@@ -19,6 +19,7 @@
     "infrahub-planning-upgrades",
     "infrahub-designing-models",
     "infrahub-diagnosing-performance",
-    "infrahub-building-sync-adapters"
+    "infrahub-building-sync-adapters",
+    "infrahub-managing-sync-configs"
   ]
 }
