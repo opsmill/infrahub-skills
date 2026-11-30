@@ -55,6 +55,9 @@ rule as covered forever.
 
    - The model read the skill anyway: record the
      before/after score on the same prompt and grader.
+     An equal score shows no prompt changes the result,
+     so the step is not met: take the carve-out in
+     § "When no task can score the rule".
    - The task measures the model: not a result. Harden
      the prompt, or grade something only the rule
      produces, and re-run.
@@ -326,9 +329,9 @@ logs.
 
   Step-4 reading: the model read the skill anyway, through
   that formula and the SDK source. The before/after score
-  on the same prompt and grader is 1.00 and 1.00, which
-  meets step 4 and shows the prose does not change the
-  score.
+  on the same prompt and grader is 1.00 and 1.00. The
+  prose does not change the score, so no prompt changes
+  the result: step 4 is not met and this section applies.
 - #241, cleanup deletes an object of a `branch: agnostic`
   kind on every branch. Two scenarios.
   - `generator-agnostic-kind-branch-run` showed the schema
