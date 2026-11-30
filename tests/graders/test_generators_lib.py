@@ -1458,6 +1458,10 @@ def test_empty_input_raises_is_registered():
         ("compliant_annotated_comprehension.py.txt", True, "keeps the previous output"),
         # A helper's own `if not racks: return []` ends the helper, not the run.
         ("compliant_helper_return.py.txt", True, "keeps the previous output"),
+        ("compliant_reclaim_walrus.py.txt", True, "keeps the previous output"),
+        ("reclaim_walrus_unrelated_ids.py.txt", False, "returns early"),
+        ("compliant_reclaim_helper_ids.py.txt", True, "keeps the previous output"),
+        ("reclaim_helper_ids_unrelated.py.txt", False, "returns early"),
     ],
 )
 def test_empty_input_raises_fixtures(fixture, expected, reason):
@@ -1627,6 +1631,14 @@ def test_empty_input_reclaims_is_registered():
         ("compliant_helper_param.py.txt", True, "keeps the previous output"),
         # Same helper, handed the pod instead of the previous group.
         ("reclaim_helper_unrelated_arg.py.txt", False, "returns early"),
+        # The previous group bound by a walrus in the if test.
+        ("compliant_reclaim_walrus.py.txt", True, "keeps the previous output"),
+        # Same walrus, but the re-claim is handed the pod's id.
+        ("reclaim_walrus_unrelated_ids.py.txt", False, "returns early"),
+        # The ids come from a helper that returns the previous members.
+        ("compliant_reclaim_helper_ids.py.txt", True, "keeps the previous output"),
+        # Same helper shape, but it returns the pod's id.
+        ("reclaim_helper_ids_unrelated.py.txt", False, "returns early"),
     ],
 )
 def test_empty_input_reclaims_fixtures(fixture, expected, reason):
