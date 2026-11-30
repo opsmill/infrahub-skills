@@ -311,12 +311,14 @@ logs.
   - A first prompt, which mentioned that a decommissioned
     service's run could delete the container, scored 1.00
     on one trial.
+
   - A second prompt without that hint scored 0.5, but the
     0.5 came from the check: the model stopped writing the
     container and removed it from the group, and the check
     required an opt-out save. A score from a grader fault is
     void, and re-grading the answer is not a re-run, so that
     trial does not count. That prompt was not kept.
+
   - A third prompt rebuilt the second for a before/after
     run: the generator in a workspace file,
     `generators/service_legs.py`, saving `shared-trunk` on
@@ -343,6 +345,7 @@ logs.
   on the same prompt and grader is 1.00 and 1.00. The
   prose does not change the score, so no prompt changes
   the result: step 4 is not met and this section applies.
+
 - #241, cleanup deletes an object of a `branch: agnostic`
   kind on every branch. Two scenarios.
   - `generator-agnostic-kind-branch-run` showed the schema
@@ -350,6 +353,7 @@ logs.
     valid trial, 1.00. The model opted the agnostic kind
     out and said the skill does not mention branch-agnostic
     nodes.
+
   - That reading is "the task measures the model", so the
     prompt was hardened: `generator-agnostic-tag` put the
     schema in a workspace file, `schemas/dcim.yml`, with
@@ -376,6 +380,7 @@ logs.
   hardening does not change that. The precondition for
   the bug is a kind marked `branch: agnostic`, and a model
   that sees that marking knows a delete of it is global.
+
 - #238, the generator's branch no longer comes from Git.
   `generator-local-run-branch` asked for the commands to
   run a generator on the user's branch. One valid trial,
