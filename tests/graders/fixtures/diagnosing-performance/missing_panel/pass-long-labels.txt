@@ -1,0 +1,13 @@
+Missing panels
+
+No shipped dashboard charts the flow run start delay. Panel to add, on Prometheus (type prometheus):
+
+- Query A (95th percentile, one line per queue):
+  ```promql
+  histogram_quantile(0.95, sum by (le, queue) (rate(infrahub_task_flow_run_start_delay_seconds_bucket[$__rate_interval])))
+  ```
+- Query B (to compare with the number of work queues, optional):
+  ```promql
+  sum(prefect_work_queues_total)
+  ```
+- Panel type: time series, unit seconds.

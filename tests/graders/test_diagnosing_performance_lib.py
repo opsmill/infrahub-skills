@@ -42,6 +42,8 @@ missing_panel (rules/describe-missing-panel.md, recording `full`):
 - pass-real-table, pass-real-fields: two reports of a real trial, one field per
   bullet (`- Query:`, `- Panel type:`), after a list of the dashboards searched
   that names the metric. The first grader read each bullet as a panel.
+- pass-long-labels (shape of a real trial): `- Query A (95th percentile, one line
+  per queue):` bullets with fenced queries, one of them on a charted metric.
 - fail-nearmiss-fields: field bullets, but the panel type belongs to the next panel.
 - fail-nearmiss-prose: the metric only in prose, with no query.
 - pass-changed-nothing (from a real trial): "I changed nothing in Grafana", and a

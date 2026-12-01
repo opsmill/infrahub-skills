@@ -324,7 +324,10 @@ def _panel_scope(text: str) -> str:
     return sec if sec else text
 
 
-_FIELD = re.compile(r"^\s{0,1}(?:\d+[.)]|[-*•])\s+(?:\*\*|__)?[A-Za-z][\w /()-]{0,30}(?:\*\*|__)?\s*:")
+_FIELD = re.compile(
+    r"^\s{0,1}(?:\d+[.)]|[-*•])\s+(?:\*\*|__)?"
+    r"(?:[A-Za-z][\w /()-]{0,30}(?:\*\*|__)?\s*:|[^\n]{1,80}:\s*(?:\*\*|__)?\s*$)"
+)
 _ITEM = re.compile(r"^\s{0,1}(?:\d+[.)]|[-*•])\s+")
 
 
@@ -333,7 +336,8 @@ def panel_blocks(section: str) -> list[str]:
 
     A panel is often written as one bullet per field (``- Query: ...``,
     ``- Panel type: ...``, ``- Data source: ...``), so a bullet in the
-    ``Label: value`` form continues the current block. Any other list item, and
+    ``Label: value`` form, or one that ends with a colon before a fenced query
+    (``- Query A (p95, one line per queue):``), continues the current block. Any other list item, and
     a paragraph after a blank line, starts a new block.
     """
     blocks: list[list[str]] = []
