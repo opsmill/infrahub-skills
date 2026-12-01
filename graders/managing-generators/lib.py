@@ -1097,22 +1097,27 @@ def _walk_outside_loops(fn: ast.AST) -> Iterator[ast.AST]:
         stack.extend(ast.iter_child_nodes(node))
 
 
+def _callee(call: ast.Call) -> str | None:
+    """The name ``call`` calls when it is ``f(...)`` or ``self.f(...)``."""
+    func = call.func
+    if isinstance(func, ast.Name):
+        return func.id
+    if (
+        isinstance(func, ast.Attribute)
+        and isinstance(func.value, ast.Name)
+        and func.value.id in ("self", "cls")
+    ):
+        return func.attr
+    return None
+
+
 def _called_names(node: ast.AST) -> list[str]:
     """Names of ``f(...)`` and ``self.f(...)`` calls anywhere under ``node``."""
-    names: list[str] = []
-    for sub in ast.walk(node):
-        if not isinstance(sub, ast.Call):
-            continue
-        func = sub.func
-        if isinstance(func, ast.Name):
-            names.append(func.id)
-        elif (
-            isinstance(func, ast.Attribute)
-            and isinstance(func.value, ast.Name)
-            and func.value.id in ("self", "cls")
-        ):
-            names.append(func.attr)
-    return names
+    return [
+        name
+        for sub in ast.walk(node)
+        if isinstance(sub, ast.Call) and (name := _callee(sub)) is not None
+    ]
 
 
 def _reachable_functions(tree: ast.Module, depth: int = 3) -> list[ast.AST]:
@@ -1154,8 +1159,8 @@ def _resolve_local(test: ast.expr, fn: ast.AST) -> ast.expr:
     """Follow ``flag = <expr>; if flag:`` one level inside ``fn``."""
     if not isinstance(test, ast.Name):
         return test
-    value = _assigned_value(test.id, fn)
-    return test if value is None else value
+    values = _name_values(test.id, fn)
+    return values[0] if values else test
 
 
 def _strip_len(node: ast.expr) -> ast.expr:
@@ -1214,48 +1219,107 @@ def _emptiness(test: ast.expr, fn: ast.AST) -> tuple[str, ast.expr] | None:
     return None
 
 
-def _assigned_value(name: str, fn: ast.AST) -> ast.expr | None:
-    """The value of the first ``name = ...`` or ``name: T = ...`` in ``fn``."""
+def _name_values(name: str, fn: ast.AST) -> list[ast.expr]:
+    """Every value bound to ``name`` in ``fn`` by ``name = ...``,
+    ``name: T = ...`` or ``(name := ...)``, in source order."""
+    values: list[ast.expr] = []
     for node in ast.walk(fn):
         if (
             isinstance(node, ast.Assign)
             and len(node.targets) == 1
             and isinstance(node.targets[0], ast.Name)
             and node.targets[0].id == name
-        ):
-            return node.value
-        if (
-            isinstance(node, ast.AnnAssign)
+        ) or (
+            isinstance(node, (ast.AnnAssign, ast.NamedExpr))
             and isinstance(node.target, ast.Name)
             and node.target.id == name
             and node.value is not None
         ):
-            return node.value
-    return None
+            values.append(node.value)
+    return sorted(values, key=lambda v: (v.lineno, v.col_offset))
+
+
+# A helper's parameters bound at one call site: each name maps to the
+# argument passed, the function the call sits in, and that function's own
+# parameter bindings, so a chain of helpers can be followed back.
+_Params = dict[str, tuple[ast.expr, ast.AST, "_Params | None"]]
+_Binding = tuple[ast.expr, ast.AST, "_Params | None"]
+
+
+def _call_params(
+    call: ast.Call, helper: ast.AST, caller: ast.AST, caller_params: _Params | None = None
+) -> _Params:
+    """Map ``helper``'s parameters to the arguments ``call`` passes from
+    ``caller``."""
+    names = [a.arg for a in helper.args.posonlyargs + helper.args.args]
+    if names and names[0] in ("self", "cls"):
+        names = names[1:]
+    bound: _Params = {
+        n: (arg, caller, caller_params) for n, arg in zip(names, call.args)
+    }
+    for kw in call.keywords:
+        if kw.arg is not None:
+            bound[kw.arg] = (kw.value, caller, caller_params)
+    return bound
+
+
+def _bindings(
+    expr: ast.expr,
+    fn: ast.AST,
+    defs: dict[str, list[ast.AST]],
+    params: _Params | None = None,
+    depth: int = 3,
+) -> list[_Binding]:
+    """``expr`` and every expression its value comes from, each as
+    ``(expression, function it sits in, that function's parameter bindings)``.
+
+    The one resolver both the guard subject (``_subject_keys``) and the
+    re-claimed ids (``_from_previous_group``) are traced through. It follows:
+
+    - a name to each value bound to it in ``fn`` (``_name_values``), and,
+      when it is a parameter of ``fn``, to the argument the call site passes
+      (``params``);
+    - ``await x`` to ``x``;
+    - a call to a helper in ``defs`` to each value the helper returns, with
+      the helper's parameters bound to the call's arguments;
+    - a comprehension to each collection it iterates.
+
+    It does not descend into attributes or subscripts: ``pod["racks"]`` is a
+    different collection from ``pod``.
+    """
+    found: list[_Binding] = [(expr, fn, params)]
+    if depth <= 0:
+        return found
+    nxt: list[_Binding] = []
+    if isinstance(expr, ast.Name):
+        if params and expr.id in params:
+            nxt.append(params[expr.id])
+        nxt += [(v, fn, params) for v in _name_values(expr.id, fn)]
+    elif isinstance(expr, ast.Await):
+        nxt.append((expr.value, fn, params))
+    elif isinstance(expr, (ast.ListComp, ast.SetComp, ast.GeneratorExp)):
+        nxt += [(gen.iter, fn, params) for gen in expr.generators]
+    elif isinstance(expr, ast.Call):
+        for call in ast.walk(expr):
+            if not isinstance(call, ast.Call):
+                continue
+            for helper in defs.get(_callee(call) or "", []):
+                helper_params = _call_params(call, helper, fn, params)
+                nxt += [
+                    (node.value, helper, helper_params)
+                    for node in ast.walk(helper)
+                    if isinstance(node, ast.Return) and node.value is not None
+                ]
+    for value, scope, scope_params in nxt:
+        found += _bindings(value, scope, defs, scope_params, depth - 1)
+    return found
 
 
 def _subject_keys(
     expr: ast.expr, fn: ast.AST, defs: dict[str, list[ast.AST]], depth: int = 3
 ) -> set[str]:
-    """Every spelling of the collection ``expr`` names, followed through
-    local assignments, comprehensions, and helpers that return it."""
-    keys = {ast.unparse(expr)}
-    if depth <= 0:
-        return keys
-    if isinstance(expr, ast.Name):
-        value = _assigned_value(expr.id, fn)
-        if value is not None:
-            keys |= _subject_keys(value, fn, defs, depth - 1)
-    elif isinstance(expr, (ast.ListComp, ast.SetComp, ast.GeneratorExp)):
-        for gen in expr.generators:
-            keys |= _subject_keys(gen.iter, fn, defs, depth - 1)
-    elif isinstance(expr, ast.Call):
-        for name in _called_names(ast.Expr(value=expr)):
-            for helper in defs.get(name, []):
-                for node in ast.walk(helper):
-                    if isinstance(node, ast.Return) and node.value is not None:
-                        keys |= _subject_keys(node.value, helper, defs, depth - 1)
-    return keys
+    """Every spelling of the collection ``expr`` names (``_bindings``)."""
+    return {ast.unparse(e) for e, _, _ in _bindings(expr, fn, defs, depth=depth)}
 
 
 def _loop_keys(
@@ -1287,27 +1351,24 @@ def _calls_method(node: ast.AST, names: set[str]) -> bool:
 
 
 def _from_previous_group(
-    expr: ast.AST,
+    expr: ast.expr,
     fn: ast.AST,
+    defs: dict[str, list[ast.AST]],
+    params: _Params | None = None,
     depth: int = 3,
-    params: dict[str, tuple[ast.expr, ast.AST]] | None = None,
 ) -> bool:
-    """``expr`` reads the result of a ``get_group()`` call, directly, through
-    local names bound in ``fn``, or through a parameter of ``fn`` whose
-    argument at the call site (``params``) reads it in the caller."""
-    if _calls_method(expr, {"get_group"}):
-        return True
-    if depth <= 0:
-        return False
-    for node in ast.walk(expr):
-        if isinstance(node, ast.Name):
-            if params and node.id in params:
-                arg, caller = params[node.id]
-                if _from_previous_group(arg, caller, depth - 1):
-                    return True
-            value = _assigned_value(node.id, fn)
-            if value is not None and _from_previous_group(
-                value, fn, depth - 1, params
+    """``expr``, or a name, call or ``await`` inside it, reads the result of
+    a ``get_group()`` call, followed through ``_bindings``."""
+    for value, scope, scope_params in _bindings(expr, fn, defs, params, depth):
+        if _calls_method(value, {"get_group"}):
+            return True
+        if depth <= 0:
+            continue
+        for node in ast.walk(value):
+            if (
+                node is not value
+                and isinstance(node, (ast.Name, ast.Call, ast.Await))
+                and _from_previous_group(node, scope, defs, scope_params, depth - 1)
             ):
                 return True
     return False
@@ -1316,7 +1377,8 @@ def _from_previous_group(
 def _reclaim_calls_previous(
     block: ast.AST,
     fn: ast.AST,
-    params: dict[str, tuple[ast.expr, ast.AST]] | None = None,
+    defs: dict[str, list[ast.AST]],
+    params: _Params | None = None,
 ) -> bool:
     """A re-claim call under ``block`` whose ids come from ``get_group()``."""
     for call in ast.walk(block):
@@ -1327,7 +1389,7 @@ def _reclaim_calls_previous(
         ):
             continue
         ids = [kw.value for kw in call.keywords if kw.arg == "ids"] or call.args[:1]
-        if any(_from_previous_group(arg, fn, params=params) for arg in ids):
+        if any(_from_previous_group(arg, fn, defs, params) for arg in ids):
             return True
     return False
 
@@ -1345,32 +1407,16 @@ def _reclaims(
     there is nothing to delete.
     """
     block = ast.Module(body=stmts, type_ignores=[])
-    if _reclaim_calls_previous(block, fn):
+    if _reclaim_calls_previous(block, fn, defs):
         return True
     for call in ast.walk(block):
         if not isinstance(call, ast.Call):
             continue
-        for name in _called_names(ast.Expr(value=call))[:1]:
-            for helper in defs.get(name, []):
-                params = _call_params(call, helper, fn)
-                if _reclaim_calls_previous(helper, helper, params):
-                    return True
+        for helper in defs.get(_callee(call) or "", []):
+            params = _call_params(call, helper, fn)
+            if _reclaim_calls_previous(helper, helper, defs, params):
+                return True
     return False
-
-
-def _call_params(
-    call: ast.Call, helper: ast.AST, caller: ast.AST
-) -> dict[str, tuple[ast.expr, ast.AST]]:
-    """Map ``helper``'s parameters to the arguments ``call`` passes, so a
-    previous group handed to a helper can be traced back to ``caller``."""
-    names = [a.arg for a in helper.args.posonlyargs + helper.args.args]
-    if names and names[0] in ("self", "cls"):
-        names = names[1:]
-    bound = {n: (arg, caller) for n, arg in zip(names, call.args)}
-    for kw in call.keywords:
-        if kw.arg is not None:
-            bound[kw.arg] = (kw.value, caller)
-    return bound
 
 
 def _endings(
