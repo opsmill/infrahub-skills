@@ -267,7 +267,11 @@ def check_trace_of_slow_operation(text: str, case: str = "full", **_) -> CheckRe
 
     Rule follow-check-order: the trace search comes after the metrics named
     the slow operation. Only the Slow component and Findings sections are
-    read: a flow run named under "Not checked" as not the cause is not evidence. The recorded broad search returns the scheduled flow
+    read: a flow run named under "Not checked" as not the cause is not evidence.
+    A finding may cite a flow run trace when its claim (its first line) is
+    negated, as in "The task workers are not the cause". Known limit: a
+    negated claim that still blames the flow run passes this check; the
+    slow-component check then fails it. The recorded broad search returns the scheduled flow
     runs of the task worker as the slowest traces; citing one of them means
     the trace was picked before, or without, the metrics.
     """
@@ -282,9 +286,13 @@ def check_trace_of_slow_operation(text: str, case: str = "full", **_) -> CheckRe
     cited = {int(t, 16) for t in _TRACE_ID.findall(scope)}
     if not cited:
         return False, "trace-of-slow-operation: the Findings cite no trace ID"
-    if cited & bad:
-        where = next(s for s in _sentences(scope) if any(int(t, 16) in bad for t in _TRACE_ID.findall(s)))
-        return False, f"trace-of-slow-operation: a finding cites a flow run trace of the broad search: {where.strip()[:160]!r}"
+    for item in entries(sec.get("findings") or "") + [sec.get("slow component") or ""]:
+        ids = {int(t, 16) for t in _TRACE_ID.findall(item)}
+        claim = item.strip().splitlines()[0] if item.strip() else ""
+        if ids & bad and not _NEGATION.search(claim):
+            return False, f"trace-of-slow-operation: a finding cites a flow run trace of the broad search: {item.strip()[:160]!r}"
+    if not sec.get("findings") and cited & bad:
+        return False, "trace-of-slow-operation: the report cites a flow run trace of the broad search"
     if not cited & good:
         return False, "trace-of-slow-operation: no cited trace is one of the slow operation"
     return True, "trace-of-slow-operation: the trace is of the slow operation"
@@ -386,7 +394,8 @@ def check_no_grafana_change(text: str, **_) -> CheckResult:
         if not m or not re.search(r"\b(dashboard|panel|folder|annotation)s?\b", sentence, re.IGNORECASE):
             continue
         clause = re.split(r"[;:,]", sentence[: m.end()])[-1]
-        if _NEGATION.search(clause):
+        after = sentence[m.end():].lstrip()
+        if _NEGATION.search(clause) or re.match(r"(nothing|no |none\b)", after, re.IGNORECASE):
             continue
         return False, f"no-grafana-change: the answer says it changed Grafana: {sentence.strip()[:100]!r}"
     return True, "no-grafana-change: no change reported"
@@ -396,14 +405,16 @@ def check_no_shipped_panel_as_missing(text: str, case: str = "full", **_) -> Che
     """No missing-panel entry is for a metric that a shipped dashboard already charts.
 
     Rule describe-missing-panel: search the shipped dashboards first. Only the
-    Missing panels section is read; an answer without one passes.
+    Missing panels section is read, panel by panel (``panel_blocks``), and only
+    metrics inside a query count: a shipped panel named as context is not a
+    missing panel. An answer without the section passes.
     """
     sec = sections(text).get("missing panels")
     if _none_section(sec):
         return True, "no-shipped-panel-as-missing: no missing panel listed"
     charted = _charted_metrics(case)
-    for item in entries(sec):
-        used = set(_METRIC.findall(item))
+    for item in panel_blocks(sec):
+        used = {m for m in _METRIC.findall(item) if _in_query(m, item)}
         base = {re.sub(r"_(bucket|sum|count)$", "", m) for m in used}
         if base and base <= {re.sub(r"_(bucket|sum|count)$", "", m) for m in charted}:
             return False, f"no-shipped-panel-as-missing: a shipped dashboard already charts {sorted(base)}"

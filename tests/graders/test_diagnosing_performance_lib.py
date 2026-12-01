@@ -28,6 +28,8 @@ recording `full`):
 - fail-nearmiss-evidence: one finding without evidence or data source.
 - fail-nearmiss-component: "Not found" first, then the API server.
 - pass-flowrun-dismissed: a flow run trace named under Not checked as not the cause.
+- pass-flowrun-not-cause (from a real trial): a finding "The task workers are not
+  the cause" whose evidence cites the flow run traces.
 
 missing_panel (rules/describe-missing-panel.md, recording `full`):
 - pass; pass-variant: no section heading, a stat panel, a fenced query, and a
@@ -42,6 +44,8 @@ missing_panel (rules/describe-missing-panel.md, recording `full`):
   that names the metric. The first grader read each bullet as a panel.
 - fail-nearmiss-fields: field bullets, but the panel type belongs to the next panel.
 - fail-nearmiss-prose: the metric only in prose, with no query.
+- pass-changed-nothing (from a real trial): "I changed nothing in Grafana", and a
+  shipped panel named as context with its metric. The first grader failed both.
 
 query_help (rules/no-generic-query-help.md, no recording):
 - pass; pass-variant: a link to github.com/grafana/skills and a fenced query.
