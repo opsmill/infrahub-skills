@@ -14,6 +14,7 @@ report format. Metric and span names are those of Infrahub 1.13.
 - [Step 4: component](#step-4-component)
 - [Step 5: trace](#step-5-trace)
 - [Step 6: logs](#step-6-logs)
+- [Trace IDs in Tempo and in Loki](#trace-ids-in-tempo-and-in-loki)
 - [No trace was sampled](#no-trace-was-sampled)
 - [Shipped dashboards](#shipped-dashboards)
 - [Report format](#report-format)
@@ -167,6 +168,10 @@ read:
 A span's self time (its duration minus the time of its children) shows
 where the code itself spent the time.
 
+Use the trace ID as the Tempo search printed it, in `get_tempo_trace`
+and in `trace:id`, even when it has fewer than 32 characters (see
+[Trace IDs in Tempo and in Loki](#trace-ids-in-tempo-and-in-loki)).
+
 Read one trace with `get_tempo_trace`. When it fails, for example with
 `tempo API returned 404` (seen with Tempo 2.5.0, the version of the
 `infrahub-observability` Helm chart at the time of writing), read the
@@ -181,10 +186,9 @@ checked":
 
 Infrahub writes the trace ID in the `trace_id` field of each log line
 written during a sampled request or flow run, as 32 lowercase
-hexadecimal characters. Tempo search results drop the leading zeros of
-a trace ID, so an ID can have 31 characters or fewer: add zeros on the
-left up to 32 characters before you search Loki, or the search finds
-nothing (`8cbf0f…` becomes `08cbf0f…`). Find the labels of the
+hexadecimal characters; pad the ID from Tempo to that form (see
+[Trace IDs in Tempo and in Loki](#trace-ids-in-tempo-and-in-loki)).
+Find the labels of the
 Infrahub streams with `list_loki_label_names` and
 `list_loki_label_values` first, then filter on the trace ID. In the
 Helm chart, the `container` label is `infrahub-server` or
@@ -202,6 +206,22 @@ log line; report that under "Not checked".
 
 The shipped stack keeps logs 24 hours. Flow run logs that Prefect
 sends to its own API have no `trace_id` and are not in this result.
+
+## Trace IDs in Tempo and in Loki
+
+Tempo search results drop the leading zeros of a trace ID, so an ID
+can have 31 characters or fewer, while Infrahub writes all 32
+characters in the `trace_id` field of its log lines. Checked on Tempo
+2.5.0 with a trace whose ID starts with 0:
+
+| Where | ID as Tempo prints it (`d3f0024a…`, 31 characters) | ID padded to 32 characters (`0d3f0024a…`) |
+| ----- | -------------------------------------------------- | ----------------------------------------- |
+| TraceQL `{ trace:id = "<id>" }` | Finds the trace | Finds nothing |
+| Loki `\|= "trace_id=<id>"` (exact field) | Finds nothing | Finds the lines |
+| Loki `\|= "<id>"` (any text) | Finds the lines | Finds the lines |
+
+So keep Tempo's form for Tempo, and add zeros on the left up to 32
+characters for Loki, which works with both Loki filters.
 
 ## No trace was sampled
 

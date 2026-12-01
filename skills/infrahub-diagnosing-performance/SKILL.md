@@ -149,8 +149,10 @@ so in "Not checked" with the next step from
 
 ### 6. Read the logs of that trace
 
-Search Loki for the lines that carry the trace ID of step 5, padded
-with leading zeros to 32 characters, because Tempo drops them. Loki
+Search Loki for the lines that carry the trace ID of step 5. Tempo
+prints some IDs without their leading zeros, while the log lines carry
+all 32 characters: keep Tempo's form for every Tempo call, and use the
+padded form for Loki ([reference.md](reference.md#trace-ids-in-tempo-and-in-loki)). Loki
 keeps logs 24 hours in the shipped stack, so a trace older than that
 has no lines; say so in "Not checked".
 
