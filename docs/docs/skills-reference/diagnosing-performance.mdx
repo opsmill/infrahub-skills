@@ -31,12 +31,13 @@ A report in six sections:
 - "The device list takes 20 seconds to load. Why?"
 - "Our generator runs take much longer than last week."
 - "Are the task workers saturated?"
+- "Which dashboard panel shows the late flow runs per work queue? If none does, what should I add?"
 
 ## Key rules enforced
 
-- **Version first**: the skill reads the Infrahub version before any other check and supports Infrahub 1.13 and later, because the metrics it reads were added or changed in 1.13; on an earlier version it tells you to upgrade instead of reporting on metrics that do not exist
+- **Version before any other query**: once it has found the Prometheus data source, the skill reads the Infrahub version before any other query and supports Infrahub 1.13 and later, because the metrics it reads were added or changed in 1.13; on an earlier version it tells you to upgrade instead of reporting on metrics that do not exist
 - **Data sources by type**: it finds the Prometheus, Tempo and Loki data sources by type, never by a fixed ID, so it works with your own Grafana; when one is missing, it says which checks did not run and runs the others
-- **A fixed order**: durations, then the component metrics, then one slow trace, then the log lines of that trace, so a single outlier trace does not decide the diagnosis
+- **A fixed order**: data sources and version, then durations, then the component metrics, then one slow trace, then the log lines of that trace, so a single outlier trace does not decide the diagnosis
 - **Evidence for each finding**: every finding names its query and value, trace ID or log line, and the data source, so you can check it and run it again after a fix
 - **Describe, do not change**: when no shipped dashboard answers a question, it describes the panel to add; it does not create or change dashboards
 - **Infrahub knowledge only**: general PromQL, TraceQL and LogQL questions go to [`grafana/skills`](https://github.com/grafana/skills)

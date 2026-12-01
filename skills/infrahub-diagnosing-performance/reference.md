@@ -8,8 +8,8 @@ report format. Metric and span names are those of Infrahub 1.13.
 
 - [Connect an AI assistant to the Grafana MCP server](#connect-an-ai-assistant-to-the-grafana-mcp-server)
 - [Grafana MCP server tools](#grafana-mcp-server-tools)
-- [Step 1: version](#step-1-version)
-- [Step 2: data sources](#step-2-data-sources)
+- [Step 1: data sources](#step-1-data-sources)
+- [Step 2: version](#step-2-version)
 - [Step 3: durations](#step-3-durations)
 - [Step 4: component](#step-4-component)
 - [Step 5: trace](#step-5-trace)
@@ -55,17 +55,34 @@ The skill uses these read tools:
 
 | Tool | Used in |
 | ---- | ------- |
-| `list_datasources` | Step 2 |
-| `query_prometheus` | Steps 1, 3 and 4 |
-| `search_dashboards`, `get_dashboard_by_uid` | Missing panels |
-| The Tempo tools, for TraceQL search and for reading one trace | Step 5 |
-| `list_loki_label_names`, `query_loki_logs` | Step 6 |
+| `list_datasources` | Step 1 |
+| `query_prometheus` | Steps 2, 3 and 4 |
+| `search_tempo_traces`, `get_tempo_trace` | Step 5 |
+| `list_loki_label_names`, `list_loki_label_values`, `query_loki_logs` | Step 6 |
+| `search_dashboards`, `get_dashboard_summary`, `get_dashboard_panel_queries` | Missing panels |
 
-Tool names can change between `mcp-grafana` releases. When a name in
-this table is missing, use the tool with the same purpose from the
-tool list.
+These are the names in `mcp-grafana` 2.0.2. Tool names can change
+between releases. When a name in this table is missing, use the tool
+with the same purpose from the tool list.
 
-## Step 1: version
+## Step 1: data sources
+
+`list_datasources` returns each data source with its `type`. Pick by
+type:
+
+| Type | Needed for | Without it |
+| ---- | ---------- | ---------- |
+| `prometheus` | Steps 2, 3 and 4 | Stop: no check can run, not even the version |
+| `tempo` | Step 5 | Steps 5 and 6 do not run, because step 6 needs a trace ID |
+| `loki` | Step 6 | Step 6 does not run |
+
+When two data sources have the same type, prefer the one whose data
+has Infrahub series (`infrahub_info` returns a value), and name the
+choice in the report. The shipped stack uses the UIDs
+`localprometheus`, `localtempo` and `localloki`; an operator's own
+Grafana uses others, which is why the UID comes from the list.
+
+## Step 2: version
 
 ```promql
 count by (version) (infrahub_info)
@@ -77,23 +94,6 @@ still answers with its version. Compare the major and minor numbers:
 `1.13.0`, `1.13.2` and a pre-release of 1.13 are supported; `1.12.4`
 is not. When processes report different versions, report each one;
 the instance is in the middle of an upgrade.
-
-## Step 2: data sources
-
-`list_datasources` returns each data source with its `type`. Pick by
-type:
-
-| Type | Needed for | Without it |
-| ---- | ---------- | ---------- |
-| `prometheus` | Steps 1, 3 and 4 | Stop: no check can run |
-| `tempo` | Step 5 | Steps 5 and 6 do not run, because step 6 needs a trace ID |
-| `loki` | Step 6 | Step 6 does not run |
-
-When two data sources have the same type, prefer the one whose data
-has Infrahub series (`infrahub_info` returns a value), and name the
-choice in the report. The shipped stack uses the UIDs
-`localprometheus`, `localtempo` and `localloki`; an operator's own
-Grafana uses others, which is why the UID comes from the list.
 
 ## Step 3: durations
 
@@ -135,6 +135,7 @@ Read these metrics over the same window, then use the table.
 | Neo4j | Database query durations are high, or the stress ratio stays above `1.0`, while connection wait is low |
 | API server | Requests are rejected or wait for admission, or connection wait is high because a process uses all its pool, while database query durations are normal |
 | Task workers | The flow run start delay rises and late runs stay above zero while flow runs in progress stay flat: the workers do not start more work |
+| API server code | One GraphQL operation or API path is slow, its database queries are fast, and nothing waits for admission or a connection: the time is in the resolvers that build the response, often many relationship fields on many nodes (confirm with the trace) |
 | Code of a generator | The flow run of a generator is long, its start delay is low, and its database queries are fast: the time is spent in the generator code itself (confirm with the trace) |
 | Not found | No metric above stands out in the window. Say so, and give the window read |
 
@@ -166,17 +167,35 @@ read:
 A span's self time (its duration minus the time of its children) shows
 where the code itself spent the time.
 
+Read one trace with `get_tempo_trace`. When it fails, for example with
+`tempo API returned 404` (seen with Tempo 2.5.0, the version of the
+`infrahub-observability` Helm chart at the time of writing), read the
+trace with TraceQL searches on its ID instead, and say so in "Not
+checked":
+
+```text
+{ trace:id = "<trace_id>" && name = "execute_db_query_with_metadata" } | select(span.query_name, span.rows)
+```
+
 ## Step 6: logs
 
 Infrahub writes the trace ID in the `trace_id` field of each log line
 written during a sampled request or flow run, as 32 lowercase
 hexadecimal characters, the form Tempo uses. Find the labels of the
-Infrahub streams with `list_loki_label_names`, then filter on the
-trace ID:
+Infrahub streams with `list_loki_label_names` and
+`list_loki_label_values` first, then filter on the trace ID. In the
+Helm chart, the `container` label is `infrahub-server` or
+`infrahub-task-worker`:
 
 ```logql
 {<label that selects the Infrahub streams>} |= "<trace_id>"
 ```
+
+Do not search every stream, for example with `{service_name=~".+"}`:
+Tempo logs each search it serves, with the trace ID in it, so the
+result fills with Tempo's own lines. The API server does not log each
+GraphQL request, so the trace of a GraphQL query can have no Infrahub
+log line; report that under "Not checked".
 
 The shipped stack keeps logs 24 hours. Flow run logs that Prefect
 sends to its own API have no `trace_id` and are not in this result.
@@ -197,13 +216,15 @@ changed at run time.
 
 ## Shipped dashboards
 
-The observability stack provisions these dashboards. Read them with
-`search_dashboards` and `get_dashboard_by_uid` to name the panel that
-shows a finding.
+The observability stack provisions these dashboards. Before you write
+"Missing panels", search them with `search_dashboards` (search for
+"Infrahub", "Prefect" and "Neo4j", not only one word) and read the
+panel queries with `get_dashboard_panel_queries`: a question that a
+shipped panel answers is not a missing panel.
 
 | Dashboard | UID | Answers |
 | --------- | --- | ------- |
-| Infrahub Monitoring | `Kn5xm-gZ3` | Request, GraphQL, database query and lock durations; connection pool; priority queues |
+| Infrahub Monitoring | `Kn5xm-gZ3` | Request, GraphQL, database query and lock durations. The version of Infrahub 1.13 also has the Connection Pool and Priority Queues rows; an older copy of the dashboard, such as the one in the Helm chart at the time of writing, does not |
 | Neo4j | `neo4j-complete1` | Neo4j server metrics |
 | Prefect / Flow Runs Overview | `prefect-flow-runs-overview` | Flow run states |
 | Prefect / Platform Overview | `prefect-platform-overview` | Work queues and work pools |

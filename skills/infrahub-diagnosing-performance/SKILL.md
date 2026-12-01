@@ -2,21 +2,21 @@
 name: infrahub-diagnosing-performance
 description: >-
   Find which component of a running, self-hosted Infrahub instance is
-  slow (Neo4j, the API server, the task workers or the code of a
-  generator) from its live Prometheus metrics, Tempo traces and Loki
-  logs, read through a Grafana MCP server, and write a report with the
-  evidence for each finding.
-  TRIGGER when: the user says Infrahub is slow, asks which component
-  or query is slow, why the API, the web interface, a generator or the
-  task workers are slow, asks to read the Infrahub metrics, traces or
-  logs in Grafana, or has Grafana MCP tools connected and asks about
-  Infrahub latency, load or a slow request.
+  slow from its live metrics, traces and logs via a Grafana MCP server.
+  TRIGGER when: the user says Infrahub, its web interface, its API,
+  GraphQL queries, a generator or the task workers are slow, feel slow
+  or got slower; asks which component, query or flow is slow; asks
+  which Infrahub metric, span, log line or Grafana dashboard panel
+  shows latency, load, queues, locks or database time, or what to add
+  when no panel shows it; asks how to query those Infrahub metrics,
+  even together with a question on how PromQL, TraceQL or LogQL work.
   DO NOT TRIGGER when: the user has a collected infrahub-collect bundle
-  or pasted bundle contents (use infrahub-analyzing-diagnostics), no
-  bundle and no Grafana MCP server exist and they want one collected
-  (use infrahub-collecting-diagnostics), the question is about the data
-  stored in Infrahub (use infrahub-analyzing-data), or a general PromQL,
-  TraceQL or LogQL question with no Infrahub part (use grafana/skills).
+  or pasted bundle contents (use infrahub-analyzing-diagnostics), they
+  want a bundle collected (use infrahub-collecting-diagnostics), the
+  question is about the data
+  stored in Infrahub (use infrahub-analyzing-data), or a PromQL, TraceQL
+  or LogQL question that names no Infrahub metric, component or
+  slowness (use grafana/skills).
 metadata:
   version: 1.4.0
   author: OpsMill
@@ -56,6 +56,10 @@ Trigger this skill when the user says things like:
 - "Our generator runs take much longer than last week."
 - "Are the task workers saturated?"
 - "Read the Infrahub traces in Grafana and tell me what is slow."
+- "Which dashboard panel shows the late flow runs per work queue? If
+  none does, what should I add?"
+- "Infrahub GraphQL feels slow. How does `histogram_quantile` work,
+  and which metric shows the slow queries?"
 
 Do not trigger when:
 
@@ -66,8 +70,8 @@ Do not trigger when:
   OpsMill support: use `infrahub-collecting-diagnostics`.
 - The question is about the infrastructure data stored in Infrahub:
   use `infrahub-analyzing-data`.
-- The question is general PromQL, TraceQL or LogQL help with no
-  Infrahub part: point to `grafana/skills`
+- The question is PromQL, TraceQL or LogQL help that names no
+  Infrahub metric, component or slowness: point to `grafana/skills`
   ([rules/no-generic-query-help.md](rules/no-generic-query-help.md)).
 
 ## Before you start
@@ -88,23 +92,23 @@ reads, so a skipped step gives a wrong component. The order and the
 stop conditions are in
 [rules/follow-check-order.md](rules/follow-check-order.md).
 
-### 1. Check the Infrahub version
-
-Read `infrahub_info` from Prometheus before anything else. The skill
-supports Infrahub 1.13 and later, because the metrics it reads were
-added or changed in 1.13. On an earlier version, stop and write a
-report with the Instance section only, which says to upgrade to 1.13
-or later. See
-[rules/check-version-first.md](rules/check-version-first.md).
-
-### 2. Find the data sources
+### 1. Find the data sources
 
 List the Grafana data sources and pick the Prometheus, Tempo and Loki
 ones by their type, never by a fixed UID: an operator's own Grafana
-uses other UIDs than the shipped stack. When one is missing, say which
-one and which checks cannot run, then run the others. Without
-Prometheus, stop. See
+uses other UIDs than the shipped stack. Without Prometheus, stop. When
+Tempo or Loki is missing, note which checks cannot run, and run the
+others. See
 [rules/check-datasources-first.md](rules/check-datasources-first.md).
+
+### 2. Check the Infrahub version
+
+Read `infrahub_info` from the Prometheus data source of step 1, before
+any other query. The skill supports Infrahub 1.13 and later, because
+the metrics it reads were added or changed in 1.13. On an earlier
+version, stop and write a report with the Instance section only, which
+says to upgrade to 1.13 or later. See
+[rules/check-version-first.md](rules/check-version-first.md).
 
 ### 3. Compare durations
 
@@ -144,16 +148,18 @@ Write the report in the format of
 evidence: the metric query and its value, the trace ID, or the log
 line with its time, and the data source
 ([rules/report-evidence-per-finding.md](rules/report-evidence-per-finding.md)).
-When a question has no panel in the shipped dashboards, describe the
-query, the panel type and the data source in "Missing panels", and
-change nothing in Grafana
+Before you fill "Missing panels", search the shipped dashboards and
+read their panel queries; this search is part of the step, not an
+option. When a question has no panel there, describe the query, the
+panel type and the data source by name and type, and change nothing
+in Grafana
 ([rules/describe-missing-panel.md](rules/describe-missing-panel.md)).
 
 ## Rule Categories
 
 | Prefix | Category | Description |
 | ------ | -------- | ----------- |
-| check | Preconditions | Version first, then data sources by type |
+| check | Preconditions | Data sources by type, then the version before any other query |
 | follow | Order | Durations, component, trace, logs |
 | report | Reporting | Evidence for each finding |
 | describe | Missing panels | Describe the panel; change nothing in Grafana |
@@ -166,7 +172,7 @@ See [rules/_sections.md](rules/_sections.md) for the full index.
 - [reference.md](reference.md): the metrics, spans and log fields
   for each step, the component table, the shipped dashboards, the
   report format, and how to connect an AI assistant. **Read it in
-  steps 3 to 7.**
+  steps 1 to 7.**
 - [examples.md](examples.md): a full report for a slow GraphQL
   query, a report for a version before 1.13, and a report with a
   missing Tempo data source.

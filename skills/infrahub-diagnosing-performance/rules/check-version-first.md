@@ -8,9 +8,9 @@ tags: version, preconditions, infrahub_info
 
 Impact: CRITICAL
 
-Read `infrahub_info` before any other check. When the instance runs a
-version before 1.13, stop and say that the operator must upgrade to
-1.13 or later.
+Read `infrahub_info` right after you find the Prometheus data source,
+before any other query. When the instance runs a version before 1.13,
+stop and say that the operator must upgrade to 1.13 or later.
 
 ### Why it matters
 
@@ -25,12 +25,13 @@ versions too, so the version is always readable.
 ### What to do
 
 1. Run `count by (version) (infrahub_info)` on the Prometheus data
-   source.
+   source found by `list_datasources`. The query needs its UID, which
+   is why the data sources come first.
 2. Compare the major and minor numbers with 1.13. A pre-release of
    1.13 counts as 1.13.
 3. Before 1.13: write the report with the Instance section only. Give
    the version found, and say that the skill supports 1.13 and later
-   and that the operator must upgrade. Run no other check.
+   and that the operator must upgrade. Run no other query.
 4. 1.13 or later: put the version in the Instance section and go on.
 5. No `infrahub_info` series at all: the Prometheus data source does
    not scrape Infrahub. Say so; do not guess a version.
@@ -61,7 +62,9 @@ Findings
 
 - Reading the version after the durations, so the report already has
   findings from metrics that do not exist in that version.
+- Guessing the Prometheus UID to read the version before listing the
+  data sources.
 - Reading "no data" for a 1.13 metric as "no problem".
 - Comparing versions as text: `1.9` is earlier than `1.13`.
 
-Reference: [reference.md](../reference.md#step-1-version)
+Reference: [reference.md](../reference.md#step-2-version)

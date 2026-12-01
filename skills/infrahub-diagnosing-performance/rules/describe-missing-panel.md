@@ -25,9 +25,11 @@ what the operator can review and keep.
 
 ### What to do
 
-1. Check the shipped dashboards first, with `search_dashboards` and
-   `get_dashboard_by_uid`. When a panel answers the question, name the
-   dashboard and the panel.
+1. Check the shipped dashboards first: `search_dashboards` for
+   "Infrahub", "Prefect" and "Neo4j", then
+   `get_dashboard_panel_queries` on each match. When a panel answers
+   the question, name the dashboard and the panel. Do not write "may
+   already exist": look.
 2. When none does, write under "Missing panels":
    - the question the panel answers;
    - the query;

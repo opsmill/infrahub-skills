@@ -1,16 +1,18 @@
 ---
-title: Find the data sources by type, before the checks
+title: Find the data sources by type, before any query
 impact: CRITICAL
 tags: datasources, preconditions, prometheus, tempo, loki
 ---
 
-## Find the data sources by type, before the checks
+## Find the data sources by type, before any query
 
 Impact: CRITICAL
 
 List the Grafana data sources and pick the Prometheus, Tempo and Loki
-ones by their `type`, never by a fixed UID. When one is missing, name
-it and the checks it stops, then run the other checks.
+ones by their `type`, never by a fixed UID. This is the first step:
+every later query, the version check included, needs a UID from this
+list. When one is missing, name it and the checks it stops, then run
+the other checks.
 
 ### Why it matters
 
@@ -32,7 +34,7 @@ diagnosis for a complete one.
 4. In the Data sources section of the report, list each one found by
    name and type.
 5. For each missing type, write which checks did not run:
-   - no Prometheus: stop, no check can run;
+   - no Prometheus: stop, no check can run, not even the version;
    - no Tempo: the trace and log checks do not run, because the log
      check needs a trace ID;
    - no Loki: the log check does not run.
@@ -62,4 +64,4 @@ Data sources
   still answer which component is slow.
 - Leaving the missing data source out of the report.
 
-Reference: [reference.md](../reference.md#step-2-data-sources)
+Reference: [reference.md](../reference.md#step-1-data-sources)

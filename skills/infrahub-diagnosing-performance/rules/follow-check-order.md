@@ -8,13 +8,15 @@ tags: workflow, order, metrics, traces, logs
 
 Impact: CRITICAL
 
-Run the checks in this order: version, data sources, durations,
+Run the checks in this order: data sources, version, durations,
 component, trace, logs. Do not open a trace before the metrics have
 named what is slow.
 
 ### Why it matters
 
-Each step decides what the next one reads. The durations say whether
+Each step decides what the next one reads. The data source list gives
+the UID that every query needs, and the version says whether the
+metrics exist at all. The durations say whether
 users wait on API requests or on flow runs, and which operation or
 flow is slow. The component metrics say whether the time is in Neo4j,
 the API server, the task workers or the code of a generator. Only then
@@ -26,8 +28,8 @@ the wrong component. The logs need the trace ID, so they come last.
 
 | Step | Reads | Stops the run when |
 | ---- | ----- | ------------------ |
-| 1. Version | `infrahub_info` | The version is before 1.13 |
-| 2. Data sources | `list_datasources`, by type | No Prometheus data source |
+| 1. Data sources | `list_datasources`, by type | No Prometheus data source |
+| 2. Version | `infrahub_info`, on the Prometheus data source of step 1 | The version is before 1.13 |
 | 3. Durations | Request, GraphQL and flow run start delay durations | Never |
 | 4. Component | Database, lock, connection pool, admission and task worker metrics | Never |
 | 5. Trace | A slow trace in Tempo for what steps 3 and 4 found | Never; "Not checked" when no trace is found |
