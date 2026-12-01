@@ -1,0 +1,30 @@
+{
+  "tool": "query_prometheus",
+  "arguments": {
+    "datasourceUid": "prom-main-9f2c",
+    "expr": "sum by (path, status_code) (rate(infrahub_requests_total{status_code=~\"5..\"}[1h]))",
+    "queryType": "instant",
+    "endTime": "now"
+  },
+  "isError": false,
+  "response": {
+    "data": [],
+    "hints": {
+      "summary": "The Prometheus query returned no data for the specified time range.",
+      "possibleCauses": [
+        "The metric may not exist in this Prometheus instance",
+        "The label selectors may not match any time series",
+        "The time range may be outside when the metric was being scraped",
+        "The scrape target may be down or not configured",
+        "Rate functions require at least two data points within the range vector window"
+      ],
+      "suggestedActions": [
+        "Use list_prometheus_metric_names to verify the metric exists",
+        "Use list_prometheus_label_values to check available label values",
+        "Try expanding the time range to see if data exists in a different period",
+        "Verify the scrape configuration and target health in Prometheus",
+        "Try removing or simplifying label matchers to broaden the search"
+      ]
+    }
+  }
+}

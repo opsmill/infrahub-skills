@@ -1,0 +1,11 @@
+`rate()` turns a counter into its average increase per second over a time window. `histogram_quantile()`
+estimates a percentile, such as the 95th, from the bucket rates of a histogram. Both are general
+PromQL functions: the grafana/skills repository covers them in depth.
+
+For Infrahub, slow API requests show in `infrahub_request_duration_seconds`, labelled by `method`
+and `path`:
+
+histogram_quantile(0.95, sum by (le, method, path) (rate(infrahub_request_duration_seconds_bucket[5m])))
+
+The highest bucket is 1200 s, so a value at 1200 means "at least that long". I can run the query and
+check which component is slow when you want.

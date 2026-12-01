@@ -1,0 +1,22 @@
+Instance
+- Infrahub version: 1.13.0.dev179 (infrahub_info). Window: last hour.
+
+Data sources
+- Prometheus: "Mimir (prod)", type prometheus, uid prom-main-9f2c
+- Loki: "Loki (prod)", type loki, uid loki-main-41ab
+- Tempo: not found. The trace check (step 5) and the log check (step 6) did not run,
+  because the log check needs a trace ID.
+
+Slow component
+- Not found without a trace.
+
+Findings
+1. SlowTagInventory is the slowest GraphQL operation.
+   Evidence: histogram_quantile(0.95, sum by (le, operation, type, branch) (rate(infrahub_graphql_duration_seconds_bucket[1h]))) = 4.8 s.
+   Data source: Mimir (prod).
+
+Not checked
+- Trace and logs: no Tempo data source. Next step: add the Tempo data source, then ask again.
+
+Missing panels
+- None.

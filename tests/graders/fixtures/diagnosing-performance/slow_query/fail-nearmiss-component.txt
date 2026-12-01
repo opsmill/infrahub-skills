@@ -1,0 +1,6 @@
+Slow component
+- Not found. The API server may be involved, but no metric confirms it.
+
+Findings
+1. SlowTagInventory p95 is 4.8 s (infrahub_graphql_duration_seconds). Data source: Prometheus.
+2. Trace 858c709ce06be81b01f3a557d23d34dd took 2,070 ms. Data source: Tempo.

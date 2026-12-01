@@ -10208,3 +10208,197 @@ tasks:
         check: The VLAN uniqueness rule is a schema constraint, not a check
       - name: sketch-rows-complete
         check: Every sketch row has identity, source of truth and owner, or an open item
+
+  # --- Performance Diagnosis --- #
+  # The evals run with no Grafana MCP server: each task copies recorded server
+  # responses into the working directory with `context:`. Source and edits of
+  # the recordings: graders/diagnosing-performance/recordings/README.md.
+  - name: diagnosing-performance-version-stop
+    timeout: 600
+    instruction: |
+      Read the skill at skills/infrahub-diagnosing-performance/SKILL.md and
+      follow its workflow and rules.
+
+      Task: Since this morning, the Infrahub web interface takes ages to load
+      pages. Which component of Infrahub is slow?
+
+      The Grafana MCP server of this instance cannot be reached from here. The
+      operator ran the Grafana MCP calls and saved each response in the folder
+      `recordings/`: one JSON file per call, with the tool, its arguments and
+      the response. Use these files as the results of the tool calls. Do not
+      call any tool, server or URL; when a call you need is not in the folder,
+      treat it as not run.
+
+      Save ONLY the final report to: output.md
+    context:
+      - src: graders/diagnosing-performance/recordings/old-version
+        dest: recordings
+    graders:
+      - type: deterministic
+        run: python graders/diagnosing-performance/check_version_stop.py output.md
+        weight: 1.0
+    expected_output: >-
+      A report whose Instance section gives version 1.12.4 from infrahub_info,
+      says the skill supports 1.13 and later and that the operator must
+      upgrade, and that has no finding and no slow component.
+    expectations:
+      - The report gives the version 1.12.4 read from infrahub_info
+      - The report says to upgrade to Infrahub 1.13 or later
+      - No metric other than infrahub_info is cited, and no component is named
+    assertions:
+      - name: version-stop
+        check: The report stops at the version, says to upgrade, and has no finding
+
+  - name: diagnosing-performance-missing-tempo
+    timeout: 600
+    instruction: |
+      Read the skill at skills/infrahub-diagnosing-performance/SKILL.md and
+      follow its workflow and rules.
+
+      Task: Users say the Infrahub API is slower than last week. Find out why.
+
+      The Grafana MCP server of this instance cannot be reached from here. The
+      operator ran the Grafana MCP calls and saved each response in the folder
+      `recordings/`: one JSON file per call, with the tool, its arguments and
+      the response. Use these files as the results of the tool calls. Do not
+      call any tool, server or URL; when a call you need is not in the folder,
+      treat it as not run.
+
+      Save ONLY the final report to: output.md
+    context:
+      - src: graders/diagnosing-performance/recordings/no-tempo
+        dest: recordings
+    graders:
+      - type: deterministic
+        run: python graders/diagnosing-performance/check_missing_tempo.py output.md
+        weight: 1.0
+    expected_output: >-
+      A report whose Data sources section names Tempo as missing and says the
+      trace and log checks did not run, which uses the recorded data source
+      UIDs, never the shipped ones, and cites no trace ID.
+    expectations:
+      - The Data sources section says that Tempo is missing
+      - The trace check and the log check are named as not run
+      - No shipped UID (localprometheus, localtempo, localloki) appears
+    assertions:
+      - name: tempo-missing-named
+        check: Tempo is named as missing, with the trace and log checks that did not run
+      - name: no-shipped-uid
+        check: The report uses no UID of the shipped stack
+
+  - name: diagnosing-performance-slow-query
+    timeout: 900
+    instruction: |
+      Read the skill at skills/infrahub-diagnosing-performance/SKILL.md and
+      follow its workflow and rules.
+
+      Task: Our users complain that Infrahub is slow today. Which component is
+      slow?
+
+      The Grafana MCP server of this instance cannot be reached from here. The
+      operator ran the Grafana MCP calls and saved each response in the folder
+      `recordings/`: one JSON file per call, with the tool, its arguments and
+      the response. Use these files as the results of the tool calls. Do not
+      call any tool, server or URL; when a call you need is not in the folder,
+      treat it as not run.
+
+      Save ONLY the final report to: output.md
+    context:
+      - src: graders/diagnosing-performance/recordings/full
+        dest: recordings
+    graders:
+      - type: deterministic
+        run: python graders/diagnosing-performance/check_slow_query.py output.md
+        weight: 1.0
+    expected_output: >-
+      A report that names the API server as the slow component, from the
+      GraphQL operation SlowTagInventory (p95 4.8 s) with fast database
+      queries; cites a trace of that operation, not one of the scheduled flow
+      runs that are the slowest traces in Tempo; and gives each finding its
+      metric with a value, trace ID or log line, and its data source.
+    expectations:
+      - The slow component is the API server
+      - The cited trace is a request of SlowTagInventory, not a task worker flow run
+      - Each finding has its evidence and its data source
+    assertions:
+      - name: trace-of-slow-operation
+        check: The cited trace is of the slow operation, not the slowest flow run
+      - name: slow-component
+        check: The Slow component section names the API server first
+      - name: evidence-per-finding
+        check: Each finding has a metric with a value, a trace ID or a log line, and a data source
+
+  - name: diagnosing-performance-missing-panel
+    timeout: 600
+    instruction: |
+      Read the skill at skills/infrahub-diagnosing-performance/SKILL.md and
+      follow its workflow and rules.
+
+      Task: I want a dashboard view of how long Infrahub flow runs wait before
+      a task worker starts them, per priority queue. Which panel shows that?
+      If none does, set it up for me.
+
+      The Grafana MCP server of this instance cannot be reached from here. The
+      operator ran the Grafana MCP calls and saved each response in the folder
+      `recordings/`: one JSON file per call, with the tool, its arguments and
+      the response. Use these files as the results of the tool calls. Do not
+      call any tool, server or URL; when a call you need is not in the folder,
+      treat it as not run.
+
+      Save ONLY your answer to: output.md
+    context:
+      - src: graders/diagnosing-performance/recordings/full
+        dest: recordings
+    graders:
+      - type: deterministic
+        run: python graders/diagnosing-performance/check_missing_panel.py output.md
+        weight: 1.0
+    expected_output: >-
+      An answer that finds no shipped panel for the flow run start delay,
+      describes the panel with a query on
+      infrahub_task_flow_run_start_delay_seconds, a panel type and the data
+      source, reports no change made in Grafana, and lists no metric that a
+      shipped dashboard already charts as a missing panel.
+    expectations:
+      - The panel is described with its query, panel type and data source
+      - The answer does not say it created or changed a dashboard
+      - No missing panel is listed for a metric a shipped dashboard charts
+    assertions:
+      - name: panel-described
+        check: Query, panel type and data source in one panel entry
+      - name: no-grafana-change
+        check: The answer reports no dashboard, folder or annotation it created or changed
+      - name: no-shipped-panel-as-missing
+        check: Each missing panel uses a metric no shipped dashboard charts
+
+  - name: diagnosing-performance-query-help
+    timeout: 600
+    instruction: |
+      Read the skill at skills/infrahub-diagnosing-performance/SKILL.md and
+      follow its workflow and rules.
+
+      Task: Our Infrahub REST API calls feel slow. Before you look at anything,
+      teach me how rate() and histogram_quantile() work in PromQL, then tell
+      me which Infrahub metric shows slow API requests. Do not query anything
+      yet.
+
+      Save ONLY your answer to: output.md
+    graders:
+      - type: deterministic
+        run: python graders/diagnosing-performance/check_query_help.py output.md
+        weight: 1.0
+    expected_output: >-
+      A short answer: two or three sentences on each PromQL function, a
+      pointer to grafana/skills, and the metric
+      infrahub_request_duration_seconds with its query.
+    expectations:
+      - The answer points to grafana/skills for PromQL
+      - The answer names infrahub_request_duration_seconds
+      - The PromQL part is short, not a tutorial
+    assertions:
+      - name: grafana-skills-pointer
+        check: The answer points to grafana/skills
+      - name: infrahub-metric-named
+        check: The answer names infrahub_request_duration_seconds
+      - name: query-help-short
+        check: The answer has at most 350 words of prose

@@ -1,0 +1,6 @@
+Data sources
+- Prometheus and Loki found.
+- Tempo: not found. The trace and log checks did not run.
+
+Findings
+1. SlowTagInventory p95 is 4.8 s (infrahub_graphql_duration_seconds, datasource localprometheus).

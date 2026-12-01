@@ -1,0 +1,8 @@
+Instance
+- Infrahub version: 1.12.4. The skill supports 1.13 and later: upgrade to 1.13 first.
+
+Findings
+None.
+
+Not checked
+- The task workers: infrahub_task_flow_run_start_delay_seconds returned no data, so they are not saturated.

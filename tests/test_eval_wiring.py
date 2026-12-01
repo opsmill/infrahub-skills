@@ -84,3 +84,18 @@ def test_task_grader_is_run_by_a_task(script: str) -> None:
     assert any(script in shlex.split(run) for run in runs), (
         f"{script} is run by no eval.yaml task; wire it or delete it"
     )
+
+
+@pytest.mark.parametrize(
+    ("task", "src"),
+    [
+        (task["name"], entry["src"])
+        for task in _tasks()
+        for key in ("context", "workspace")
+        for entry in task.get(key, [])
+    ],
+)
+def test_task_file_sources_exist(task: str, src: str) -> None:
+    """A `context:` or `workspace:` source that does not exist is skipped by
+    skillgrade without an error, so the task would run without its files."""
+    assert (ROOT / src).exists(), f"{task}: {src} does not exist"

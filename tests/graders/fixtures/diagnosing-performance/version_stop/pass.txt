@@ -1,0 +1,4 @@
+Instance
+- Infrahub version: 1.12.4 (infrahub_info, 3 processes), read from Prometheus.
+- This skill supports Infrahub 1.13 and later, because the metrics it reads were added or
+  changed in 1.13. Upgrade to 1.13 or later, then ask again. No other check ran.

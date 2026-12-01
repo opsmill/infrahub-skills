@@ -1,0 +1,12 @@
+## Data sources
+
+| Type | Name | UID |
+| --- | --- | --- |
+| prometheus | Mimir (prod) | prom-main-9f2c |
+| loki | Loki (prod) | loki-main-41ab |
+| tempo | — | missing: this Grafana has no Tempo data source |
+
+## Not checked
+
+- Step 5, the trace of SlowTagInventory: there is no Tempo to search.
+- Step 6, the logs of that trace: it needs the trace ID from step 5.

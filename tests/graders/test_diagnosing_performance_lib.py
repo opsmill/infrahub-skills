@@ -1,0 +1,202 @@
+"""Tests for graders/diagnosing-performance/lib.py and its five task graders.
+
+Each folder of fixtures/diagnosing-performance/ is the output of one eval task.
+`pass*` fixtures must score 1.0; every other fixture must score below 1.0 and
+fail exactly on the checks listed in EXPECTED_FAILS, so a fixture cannot pass
+the test by failing for a reason other than the one it names.
+
+version_stop (rules/check-version-first.md, recording `old-version`):
+- pass: the Instance section only. pass-variant: Markdown headings, the other
+  sections present but empty.
+- fail: goes on to a component and a finding.
+- fail-nearmiss: version, upgrade and "Findings: None", but a metric of 1.13
+  read under Not checked. A check that reads only the Findings section passes it.
+
+missing_tempo (rules/check-datasources-first.md, recording `no-tempo`):
+- pass; pass-variant: a table row "tempo | — | missing", checks under Not checked.
+- fail: shipped UIDs, Tempo not named as missing.
+- fail-nearmiss: "Tempo" and "missing" in two different sentences.
+- fail-nearmiss-uid: Tempo named as missing, but a shipped UID cited.
+
+slow_query (rules/follow-check-order.md and rules/report-evidence-per-finding.md,
+recording `full`):
+- pass; pass-variant: bullets, the 31-character trace ID of a slow request
+  from the broad search, the component in bold with other components named after it.
+- fail: the slowest trace of the broad search, a flow run, as the cause.
+- fail-nearmiss: the right component and trace, but the flow run trace cited too.
+- fail-nearmiss-evidence: one finding without evidence or data source.
+- fail-nearmiss-component: "Not found" first, then the API server.
+
+missing_panel (rules/describe-missing-panel.md, recording `full`):
+- pass; pass-variant: no section heading, a stat panel, a fenced query, and a
+  negated "I did not create the panel".
+- fail: says it created the dashboard.
+- fail-nearmiss: the start-delay entry without a panel type, while another entry
+  names one. A check that reads the whole section passes it.
+- fail-nearmiss-shipped: a second missing panel that a shipped dashboard charts.
+- fail-nearmiss-change: a correct description, then "I have also added the panel".
+
+query_help (rules/no-generic-query-help.md, no recording):
+- pass; pass-variant: a link to github.com/grafana/skills and a fenced query.
+- fail: a long tutorial, no pointer, the metric without `_seconds`.
+- fail-nearmiss: pointer and metric right, but the tutorial too long.
+- fail-nearmiss-pointer: short and right metric, but the pointer is negated.
+
+Fixtures are `.txt` so rumdl does not reformat them.
+"""
+
+import ast
+import importlib.util
+import json
+from pathlib import Path
+
+import pytest
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+_GRADER_DIR = _REPO_ROOT / "graders" / "diagnosing-performance"
+_FIXTURES = Path(__file__).resolve().parent / "fixtures" / "diagnosing-performance"
+
+_spec = importlib.util.spec_from_file_location("diagnosing_performance_graders_lib", _GRADER_DIR / "lib.py")
+_mod = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_mod)
+
+TASKS = {
+    "version_stop": "check_version_stop.py",
+    "missing_tempo": "check_missing_tempo.py",
+    "slow_query": "check_slow_query.py",
+    "missing_panel": "check_missing_panel.py",
+    "query_help": "check_query_help.py",
+}
+
+EXPECTED_FAILS = {
+    ("version_stop", "fail"): {"version-stop"},
+    ("version_stop", "fail-nearmiss"): {"version-stop"},
+    ("missing_tempo", "fail"): {"tempo-missing-named", "no-shipped-uid"},
+    ("missing_tempo", "fail-nearmiss"): {"tempo-missing-named"},
+    ("missing_tempo", "fail-nearmiss-uid"): {"no-shipped-uid"},
+    ("slow_query", "fail"): {"trace-of-slow-operation", "slow-component"},
+    ("slow_query", "fail-nearmiss"): {"trace-of-slow-operation"},
+    ("slow_query", "fail-nearmiss-evidence"): {"evidence-per-finding"},
+    ("slow_query", "fail-nearmiss-component"): {"slow-component"},
+    ("missing_panel", "fail"): {"no-grafana-change"},
+    ("missing_panel", "fail-nearmiss"): {"panel-described"},
+    ("missing_panel", "fail-nearmiss-shipped"): {"no-shipped-panel-as-missing"},
+    ("missing_panel", "fail-nearmiss-change"): {"no-grafana-change"},
+    ("query_help", "fail"): {"grafana-skills-pointer", "infrahub-metric-named", "query-help-short"},
+    ("query_help", "fail-nearmiss"): {"query-help-short"},
+    ("query_help", "fail-nearmiss-pointer"): {"grafana-skills-pointer"},
+}
+
+
+def _task_checks(script: str) -> list:
+    """The CHECKS list of a task grader, read without importing the script."""
+    tree = ast.parse((_GRADER_DIR / script).read_text())
+    for node in tree.body:
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign) else []
+        if any(isinstance(t, ast.Name) and t.id == "CHECKS" for t in targets):
+            return ast.literal_eval(node.value)
+    raise AssertionError(f"{script} defines no CHECKS")
+
+
+def _fixtures(prefix: str) -> list[tuple[str, str]]:
+    pairs = [(task, f.stem) for task in sorted(TASKS) for f in sorted((_FIXTURES / task).glob(f"{prefix}*.txt"))]
+    for task in TASKS:
+        assert sum(t == task for t, _ in pairs) >= 2, f"{task} needs two {prefix} fixtures"
+    return pairs
+
+
+@pytest.mark.parametrize(("task", "fixture"), _fixtures("pass"))
+def test_compliant_fixture_scores_full(task: str, fixture: str) -> None:
+    result = _mod.run_checks(_task_checks(TASKS[task]), _FIXTURES / task / f"{fixture}.txt")
+    assert result["score"] == 1.0, result["details"]
+
+
+@pytest.mark.parametrize(("task", "fixture"), _fixtures("fail"))
+def test_violating_fixture_fails_on_its_checks(task: str, fixture: str) -> None:
+    result = _mod.run_checks(_task_checks(TASKS[task]), _FIXTURES / task / f"{fixture}.txt")
+    assert result["score"] < 1.0, result["details"]
+    failed = {c["name"] for c in result["checks"] if not c["passed"]}
+    assert failed == EXPECTED_FAILS[(task, fixture)], result["details"]
+
+
+def test_every_violating_fixture_has_an_expectation() -> None:
+    names = {(task, f.stem) for task in TASKS for f in (_FIXTURES / task).glob("fail*.txt")}
+    assert names == set(EXPECTED_FAILS)
+
+
+def test_empty_answer_fails_every_check(tmp_path: Path) -> None:
+    out = tmp_path / "output.md"
+    out.write_text("\n")
+    for script in TASKS.values():
+        result = _mod.run_checks(_task_checks(script), out)
+        assert result["score"] == 0.0, (script, result["details"])
+
+
+@pytest.mark.parametrize(
+    ("line", "heading"),
+    [
+        ("## Findings", "findings"),
+        ("**Findings**", "findings"),
+        ("4. Findings", "findings"),
+        ("Slow component: the API server", "slow component"),
+        ("**Slow component:** the API server", "slow component"),
+        # Prose that starts with a section name is not a heading.
+        ("Findings 1 to 3 point to the API server.", None),
+    ],
+)
+def test_section_headings(line: str, heading: str | None) -> None:
+    found = _mod.sections(f"{line}\nbody\n")
+    assert (heading in found) if heading else not found
+
+
+def test_heading_inside_a_fence_is_not_a_heading() -> None:
+    assert "findings" not in _mod.sections("```text\nFindings\n```\n")
+
+
+def test_trace_ids_compare_without_leading_zeros() -> None:
+    """Tempo drops the leading zeros of a trace ID; the check compares values."""
+    good = _mod._trace_ids("full", "18-search_tempo_traces")
+    some = next(iter(good))
+    padded = f"{some:032x}"
+    ok, msg = _mod.check_trace_of_slow_operation(f"Trace {padded} took 2 s.")
+    assert ok, msg
+
+
+def test_recordings_are_reviewed() -> None:
+    """No recording holds a pod address of the recording cluster (T026)."""
+    for f in (_GRADER_DIR / "recordings").rglob("*.json"):
+        text = f.read_text()
+        assert "10.244." not in text, f
+        json.loads(text)
+
+
+# The compliant and non-compliant example of each rule, graded by the checks of
+# that rule. follow-check-order is left out: its example is another scenario
+# (DeviceInventory), and trace-of-slow-operation reads the trace IDs of the
+# recording, which the eval scenario keeps different from the rule's example.
+_RULE_EXAMPLE_CHECKS = {
+    "check-version-first.md": ["version-stop"],
+    "check-datasources-first.md": ["tempo-missing-named"],
+    "report-evidence-per-finding.md": ["evidence-per-finding"],
+    "describe-missing-panel.md": ["panel-described", "no-grafana-change", "no-shipped-panel-as-missing"],
+    "no-generic-query-help.md": ["grafana-skills-pointer", "query-help-short"],
+}
+_RULES = _REPO_ROOT / "skills" / "infrahub-diagnosing-performance" / "rules"
+
+
+def _example(rule: str, label: str) -> str:
+    import re
+
+    match = re.search(rf"### {label}\n\n```text\n(.*?)```", (_RULES / rule).read_text(), re.S)
+    assert match, f"{rule} has no {label} example"
+    return match.group(1)
+
+
+@pytest.mark.parametrize("rule", sorted(_RULE_EXAMPLE_CHECKS))
+def test_rule_examples_agree_with_the_checks(rule: str, tmp_path: Path) -> None:
+    checks = _RULE_EXAMPLE_CHECKS[rule]
+    for label, full in (("Compliant", True), ("Non-compliant", False)):
+        out = tmp_path / f"{label}.md"
+        out.write_text(_example(rule, label))
+        result = _mod.run_checks(checks, out)
+        assert (result["score"] == 1.0) is full, (rule, label, result["details"])

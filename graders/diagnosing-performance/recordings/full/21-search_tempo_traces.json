@@ -1,0 +1,74 @@
+{
+  "tool": "search_tempo_traces",
+  "arguments": {
+    "datasourceUid": "localtempo",
+    "query": "{ trace:id = \"858c709ce06be81b01f3a557d23d34dd\" && duration > 20ms } | select(name)"
+  },
+  "isError": false,
+  "response": {
+    "traces": [
+      {
+        "traceID": "858c709ce06be81b01f3a557d23d34dd",
+        "rootServiceName": "infrahub-server",
+        "rootTraceName": "POST",
+        "startTimeUnixNano": "1796113843234388462",
+        "durationMs": 2070,
+        "spanSet": {
+          "spans": [
+            {
+              "spanID": "61b369ee84ef0071",
+              "name": "execute_db_query_with_metadata",
+              "startTimeUnixNano": "1796113843238621296",
+              "durationNanos": "64964167"
+            },
+            {
+              "spanID": "2af0070d1dc232dd",
+              "name": "execute_db_query_with_metadata",
+              "startTimeUnixNano": "1796113843312558004",
+              "durationNanos": "49223084"
+            },
+            {
+              "spanID": "078b2745bc0c8d1d",
+              "name": "execute_db_query_with_metadata",
+              "startTimeUnixNano": "1796113843401031254",
+              "durationNanos": "238030375"
+            }
+          ],
+          "matched": 4206
+        },
+        "spanSets": [
+          {
+            "spans": [
+              {
+                "spanID": "61b369ee84ef0071",
+                "name": "execute_db_query_with_metadata",
+                "startTimeUnixNano": "1796113843238621296",
+                "durationNanos": "64964167"
+              },
+              {
+                "spanID": "2af0070d1dc232dd",
+                "name": "execute_db_query_with_metadata",
+                "startTimeUnixNano": "1796113843312558004",
+                "durationNanos": "49223084"
+              },
+              {
+                "spanID": "078b2745bc0c8d1d",
+                "name": "execute_db_query_with_metadata",
+                "startTimeUnixNano": "1796113843401031254",
+                "durationNanos": "238030375"
+              }
+            ],
+            "matched": 4206
+          }
+        ]
+      }
+    ],
+    "metrics": {
+      "inspectedBytes": "39010738",
+      "totalBlocks": 1,
+      "completedJobs": 5,
+      "totalJobs": 5,
+      "totalBlockBytes": "238344124"
+    }
+  }
+}

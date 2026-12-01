@@ -1,0 +1,1 @@
+`rate()` gives the per-second increase of a counter; `histogram_quantile()` gives a percentile from histogram buckets. This is not covered by grafana/skills, so here is the Infrahub part: slow API requests show in infrahub_request_duration_seconds.

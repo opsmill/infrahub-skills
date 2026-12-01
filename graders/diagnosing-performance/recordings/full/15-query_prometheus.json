@@ -1,0 +1,32 @@
+{
+  "tool": "query_prometheus",
+  "arguments": {
+    "datasourceUid": "localprometheus",
+    "expr": "sum by (queue) (infrahub_task_flow_runs_in_progress)",
+    "queryType": "instant",
+    "endTime": "now"
+  },
+  "isError": false,
+  "response": {
+    "data": [
+      {
+        "metric": {
+          "queue": "high"
+        },
+        "value": [
+          1796116363.047,
+          "0"
+        ]
+      },
+      {
+        "metric": {
+          "queue": "medium"
+        },
+        "value": [
+          1796116363.047,
+          "0"
+        ]
+      }
+    ]
+  }
+}

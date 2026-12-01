@@ -1,0 +1,25 @@
+{
+  "tool": "list_datasources",
+  "arguments": {},
+  "isError": false,
+  "response": {
+    "datasources": [
+      {
+        "id": 2,
+        "uid": "loki-main-41ab",
+        "name": "Loki (prod)",
+        "type": "loki",
+        "isDefault": false
+      },
+      {
+        "id": 1,
+        "uid": "prom-main-9f2c",
+        "name": "Mimir (prod)",
+        "type": "prometheus",
+        "isDefault": true
+      }
+    ],
+    "total": 2,
+    "hasMore": false
+  }
+}

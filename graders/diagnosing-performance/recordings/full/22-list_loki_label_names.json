@@ -1,0 +1,20 @@
+{
+  "tool": "list_loki_label_names",
+  "arguments": {
+    "datasourceUid": "localloki"
+  },
+  "isError": false,
+  "response": [
+    "component",
+    "container",
+    "instance",
+    "job",
+    "level",
+    "logger",
+    "message",
+    "namespace",
+    "pod",
+    "service_name",
+    "timestamp"
+  ]
+}

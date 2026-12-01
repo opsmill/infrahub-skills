@@ -29,9 +29,15 @@ report focused on the slow instance.
   or span means.
 - When the question is about the language itself, for example how
   `rate()` works or how to write a TraceQL structural query, answer in
-  one or two sentences at most and point to `grafana/skills`.
-- When the question mixes both, answer the Infrahub part and point to
-  `grafana/skills` for the rest.
+  two or three sentences per function and point to `grafana/skills`.
+  Do this also when the user says "teach me" or "explain in detail":
+  the short answer and the pointer are the help, and a full tutorial
+  here goes out of date with the next Grafana release.
+- When the question mixes both, answer the language part that way,
+  then give the Infrahub metric and its query from
+  [reference.md](../reference.md). The metric names in reference.md
+  are exact; one written from memory often misses a suffix such as
+  `_seconds`, and the query then returns nothing.
 
 ### Compliant
 
@@ -52,7 +58,9 @@ vectors... 3. Aggregation operators... 4. Functions...
 
 ### Common mistakes
 
-- A long PromQL or TraceQL tutorial in the middle of a diagnosis.
+- A long PromQL or TraceQL tutorial, in a diagnosis or because the
+  user asked to be taught.
+- An Infrahub metric name from memory instead of from reference.md.
 - Refusing to write the Infrahub queries because "query help belongs
   to grafana/skills"; the Infrahub queries are this skill's job.
 

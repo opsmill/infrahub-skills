@@ -1,0 +1,52 @@
+{
+  "tool": "query_prometheus",
+  "arguments": {
+    "datasourceUid": "localprometheus",
+    "expr": "infrahub_db_last_connection_pool_usage",
+    "queryType": "instant",
+    "endTime": "now"
+  },
+  "isError": false,
+  "response": {
+    "data": [
+      {
+        "metric": {
+          "__name__": "infrahub_db_last_connection_pool_usage",
+          "address": "infrahub-database:7687",
+          "instance": "infrahub-infrahub-server:8000",
+          "job": "infrahub-server",
+          "pid": "8"
+        },
+        "value": [
+          1796116362.983,
+          "1"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "infrahub_db_last_connection_pool_usage",
+          "address": "infrahub-database:7687",
+          "instance": "infrahub-infrahub-server:8000",
+          "job": "infrahub-server",
+          "pid": "9"
+        },
+        "value": [
+          1796116362.983,
+          "1"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "infrahub_db_last_connection_pool_usage",
+          "address": "infrahub-database:7687",
+          "instance": "10.42.0.15:8000",
+          "job": "infrahub-worker"
+        },
+        "value": [
+          1796116362.983,
+          "2"
+        ]
+      }
+    ]
+  }
+}

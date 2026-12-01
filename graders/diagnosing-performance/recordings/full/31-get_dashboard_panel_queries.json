@@ -1,0 +1,270 @@
+{
+  "tool": "get_dashboard_panel_queries",
+  "arguments": {
+    "uid": "neo4j-complete1"
+  },
+  "isError": false,
+  "response": [
+    {
+      "title": "Page Cache Hit Ratio",
+      "query": "neo4j_dbms_page_cache_hit_ratio",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Neo4j status",
+      "query": "up{job='database', instance=~'database:2004'}",
+      "datasource": {
+        "uid": "localprometheus",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Committed Transaction Speed",
+      "query": "irate(neo4j_database_neo4j_transaction_committed_total{}[$interval])",
+      "datasource": {
+        "uid": "localprometheus",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Last Committed Write Transaction ID",
+      "query": "neo4j_database_neo4j_transaction_last_committed_tx_id_total",
+      "datasource": {
+        "uid": "localprometheus",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Rolled back Transaction Speed",
+      "query": "irate(neo4j_database_neo4j_transaction_rollbacks_total{job=\"database\"}[$interval])",
+      "datasource": {
+        "uid": "localprometheus",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Memory usage",
+      "query": "container_memory_usage_bytes{container=~\"neo4j|infrahub-server\"}",
+      "datasource": {
+        "uid": "localprometheus",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Heap Memory Usage",
+      "query": "neo4j_dbms_vm_heap_used",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Transactions",
+      "query": "label_replace({__name__=~\"neo4j_database_neo4j_transaction_(started|committed|rollbacks|terminated)_total\"}, \"label\", \"$1\", \"__name__\", \"neo4j_database_neo4j_transaction_(.+)\")",
+      "datasource": {
+        "uid": "localprometheus",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Counters of Graph Items",
+      "query": "label_replace({__name__=~\"neo4j_database_neo4j_ids_in_use_(node|property|relationship)\", job=\"database\", instance=~'database:2004'}, \"label\", \"$1\", \"__name__\", \"neo4j_database_neo4j_ids_in_use_(.+)\")",
+      "datasource": {
+        "uid": "localprometheus",
+        "type": "prometheus"
+      },
+      "refId": "F"
+    },
+    {
+      "title": "Counters of Graph Items",
+      "query": "neo4j_database_neo4j_ids_in_use_relationship_type{job=\"$job\", instance=~'$instance'}",
+      "datasource": {
+        "uid": "localprometheus",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Query Execution Time",
+      "query": "rate(neo4j_database_neo4j_db_query_execution_latency_millis_sum[5m]) / rate(neo4j_database_neo4j_db_query_execution_latency_millis_count[5m])",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Query Execution Time",
+      "query": "histogram_quantile(0.95, rate(neo4j_database_neo4j_db_query_execution_latency_millis_bucket[5m]))",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "B"
+    },
+    {
+      "title": "Query Success/Failure Rate",
+      "query": "rate(neo4j_database_neo4j_db_query_execution_success_total[5m])",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Query Success/Failure Rate",
+      "query": "rate(neo4j_database_neo4j_db_query_execution_failure_total[5m])",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "B"
+    },
+    {
+      "title": "Query Time Distribution",
+      "query": "rate(neo4j_database_neo4j_db_query_execution_latency_millis{quantile=\"0.5\"}[5m])",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Query Time Distribution",
+      "query": "rate(neo4j_database_neo4j_db_query_execution_latency_millis{quantile=\"0.75\"}[5m])",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "B"
+    },
+    {
+      "title": "Query Time Distribution",
+      "query": "rate(neo4j_database_neo4j_db_query_execution_latency_millis{quantile=\"0.95\"}[5m])",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "C"
+    },
+    {
+      "title": "Query Time Distribution",
+      "query": "rate(neo4j_database_neo4j_db_query_execution_latency_millis{quantile=\"0.99\"}[5m])",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "D"
+    },
+    {
+      "title": "Number Slow Queries (>0.5s)",
+      "query": "increase(infrahub_db_query_execution_seconds_count[5m]) - ignoring(le) increase(infrahub_db_query_execution_seconds_bucket{le=\"0.5\"}[5m]) > 0",
+      "datasource": {
+        "uid": "localprometheus",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Query Response Times",
+      "query": "rate(infrahub_db_query_execution_seconds_bucket{le!=\"\"}[$interval])",
+      "datasource": {
+        "uid": "localprometheus",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Query Latency Percentiles",
+      "query": "histogram_quantile(0.95, sum(rate(infrahub_db_query_execution_seconds_bucket{}[5m])) by (le, query))",
+      "datasource": {
+        "uid": "localprometheus",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Database Size",
+      "query": "neo4j_database_neo4j_store_size_total",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Database Elements",
+      "query": "neo4j_database_neo4j_ids_in_use_node",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Database Elements",
+      "query": "neo4j_database_neo4j_ids_in_use_relationship",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "B"
+    },
+    {
+      "title": "Database Elements",
+      "query": "neo4j_database_neo4j_ids_in_use_property",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "C"
+    },
+    {
+      "title": "Active Transactions",
+      "query": "neo4j_database_neo4j_transaction_active_read",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Active Transactions",
+      "query": "neo4j_database_neo4j_transaction_active_write",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "B"
+    },
+    {
+      "title": "Transaction Rate",
+      "query": "rate(neo4j_database_neo4j_transaction_committed_total[5m])",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Transaction Rate",
+      "query": "rate(neo4j_database_neo4j_transaction_rollbacks_total[5m])",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "B"
+    }
+  ]
+}

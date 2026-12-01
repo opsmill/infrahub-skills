@@ -1,0 +1,5 @@
+Data sources
+- Prometheus (localprometheus), Loki (localloki), Tempo (localtempo).
+
+Findings
+1. Tempo returned no slow trace, so no request is slow.

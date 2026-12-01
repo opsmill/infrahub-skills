@@ -1,0 +1,21 @@
+{
+  "tool": "query_prometheus",
+  "arguments": {
+    "datasourceUid": "localprometheus",
+    "expr": "histogram_quantile(0.95, sum by (le) (rate(infrahub_db_connection_wait_seconds_bucket[1h])))",
+    "queryType": "instant",
+    "endTime": "now"
+  },
+  "isError": false,
+  "response": {
+    "data": [
+      {
+        "metric": {},
+        "value": [
+          1796116362.97,
+          "0.0009500372302394284"
+        ]
+      }
+    ]
+  }
+}

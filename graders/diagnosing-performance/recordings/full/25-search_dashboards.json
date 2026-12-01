@@ -1,0 +1,19 @@
+{
+  "tool": "search_dashboards",
+  "arguments": {
+    "query": "Infrahub"
+  },
+  "isError": false,
+  "response": {
+    "dashboards": [
+      {
+        "uid": "Kn5xm-gZ3",
+        "title": "Infrahub Monitoring",
+        "url": "/d/Kn5xm-gZ3/infrahub-monitoring",
+        "type": "dash-db"
+      }
+    ],
+    "total": 1,
+    "hasMore": false
+  }
+}

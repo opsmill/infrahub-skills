@@ -1,0 +1,74 @@
+{
+  "tool": "query_prometheus",
+  "arguments": {
+    "datasourceUid": "prom-main-9f2c",
+    "expr": "histogram_quantile(0.95, sum by (le, queue, flow) (rate(infrahub_task_flow_run_start_delay_seconds_bucket[1h])))",
+    "queryType": "instant",
+    "endTime": "now"
+  },
+  "isError": false,
+  "response": {
+    "data": [
+      {
+        "metric": {
+          "flow": "crash-zombie-flow-runs",
+          "queue": "high"
+        },
+        "value": [
+          1796116362.914,
+          "0.9530965046439768"
+        ]
+      },
+      {
+        "metric": {
+          "flow": "clean-up-deadlocks",
+          "queue": "high"
+        },
+        "value": [
+          1796116362.914,
+          "0.9500000000000001"
+        ]
+      },
+      {
+        "metric": {
+          "flow": "merge-watcher",
+          "queue": "medium"
+        },
+        "value": [
+          1796116362.914,
+          "0.9500000000000001"
+        ]
+      },
+      {
+        "metric": {
+          "flow": "git-read-only-repositories-check-refs",
+          "queue": "medium"
+        },
+        "value": [
+          1796116362.914,
+          "0.9500000000000001"
+        ]
+      },
+      {
+        "metric": {
+          "flow": "git_repositories_sync",
+          "queue": "medium"
+        },
+        "value": [
+          1796116362.914,
+          "0.9500000000000001"
+        ]
+      },
+      {
+        "metric": {
+          "flow": "create-branch",
+          "queue": "high"
+        },
+        "value": [
+          1796116362.914,
+          "NaN"
+        ]
+      }
+    ]
+  }
+}

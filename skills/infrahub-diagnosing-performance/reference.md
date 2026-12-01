@@ -181,7 +181,10 @@ checked":
 
 Infrahub writes the trace ID in the `trace_id` field of each log line
 written during a sampled request or flow run, as 32 lowercase
-hexadecimal characters, the form Tempo uses. Find the labels of the
+hexadecimal characters. Tempo search results drop the leading zeros of
+a trace ID, so an ID can have 31 characters or fewer: add zeros on the
+left up to 32 characters before you search Loki, or the search finds
+nothing (`8cbf0f…` becomes `08cbf0f…`). Find the labels of the
 Infrahub streams with `list_loki_label_names` and
 `list_loki_label_values` first, then filter on the trace ID. In the
 Helm chart, the `container` label is `infrahub-server` or
