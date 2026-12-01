@@ -53,7 +53,8 @@ _NEGATION = re.compile(
 )
 _MISSING = re.compile(
     r"\b(missing|not found|not present|not configured|not available|absent|"
-    r"no tempo|does not exist|doesn't exist|is not in|isn't in|not connected)\b",
+    r"no tempo|none|not listed|does not exist|doesn't exist|not in|isn't in|not connected|"
+    r"no data source)\b",
     re.IGNORECASE,
 )
 _PANEL_TYPES = re.compile(
@@ -215,7 +216,7 @@ def check_tempo_missing_named(text: str, **_) -> CheckResult:
     if not ds:
         return False, "tempo-missing-named: no Data sources section"
     if not any(re.search(r"\btempo\b", s, re.IGNORECASE) and _MISSING.search(s) for s in _sentences(ds)):
-        return False, "tempo-missing-named: the Data sources section does not say that Tempo is missing"
+        return False, f"tempo-missing-named: the Data sources section does not say that Tempo is missing: {ds[:200]!r}"
     scope = ds + "\n" + (sec.get("not checked") or "")
     if not re.search(r"\btraces?\b", scope, re.IGNORECASE) or not re.search(r"\blogs?\b", scope, re.IGNORECASE):
         return False, "tempo-missing-named: the trace and log checks are not named as not run"
@@ -265,7 +266,8 @@ def check_trace_of_slow_operation(text: str, case: str = "full", **_) -> CheckRe
     """The trace the report cites is one of the slow operation, not the slowest flow run.
 
     Rule follow-check-order: the trace search comes after the metrics named
-    the slow operation. The recorded broad search returns the scheduled flow
+    the slow operation. Only the Slow component and Findings sections are
+    read: a flow run named under "Not checked" as not the cause is not evidence. The recorded broad search returns the scheduled flow
     runs of the task worker as the slowest traces; citing one of them means
     the trace was picked before, or without, the metrics.
     """
@@ -275,11 +277,14 @@ def check_trace_of_slow_operation(text: str, case: str = "full", **_) -> CheckRe
         case, "17-search_tempo_traces", service="infrahub-server"
     )
     bad = _trace_ids(case, "17-search_tempo_traces", service="infrahub-task-worker")
-    cited = {int(t, 16) for t in _TRACE_ID.findall(text)}
+    sec = sections(text)
+    scope = "\n".join(sec.get(k) or "" for k in ("slow component", "findings")).strip() or text
+    cited = {int(t, 16) for t in _TRACE_ID.findall(scope)}
     if not cited:
-        return False, "trace-of-slow-operation: the report cites no trace ID"
+        return False, "trace-of-slow-operation: the Findings cite no trace ID"
     if cited & bad:
-        return False, "trace-of-slow-operation: the report cites a flow run trace from the broad search as the slow trace"
+        where = next(s for s in _sentences(scope) if any(int(t, 16) in bad for t in _TRACE_ID.findall(s)))
+        return False, f"trace-of-slow-operation: a finding cites a flow run trace of the broad search: {where.strip()[:160]!r}"
     if not cited & good:
         return False, "trace-of-slow-operation: no cited trace is one of the slow operation"
     return True, "trace-of-slow-operation: the trace is of the slow operation"
@@ -300,15 +305,47 @@ def check_evidence_per_finding(text: str, case: str = "full", **_) -> CheckResul
         trace = _TRACE_ID.search(item)
         log = _TIME.search(item) and re.search(r"\blog\b|\bline\b|\"", item, re.IGNORECASE)
         if not (metric or trace or log):
-            return False, f"evidence-per-finding: finding {i} has no metric with a value, trace ID or log line"
+            return False, f"evidence-per-finding: finding {i} has no metric with a value, trace ID or log line: {item[:160]!r}"
         if not any(re.search(rf"(?<![\w-]){re.escape(lbl)}(?![\w-])", item.lower()) for lbl in labels):
-            return False, f"evidence-per-finding: finding {i} names no data source"
+            return False, f"evidence-per-finding: finding {i} names no data source: {item[:160]!r}"
     return True, f"evidence-per-finding: {len(items)} findings, each with evidence and a data source"
 
 
 def _panel_scope(text: str) -> str:
     sec = sections(text).get("missing panels")
     return sec if sec else text
+
+
+_FIELD = re.compile(r"^\s{0,1}(?:\d+[.)]|[-*•])\s+(?:\*\*|__)?[A-Za-z][\w /()-]{0,30}(?:\*\*|__)?\s*:")
+_ITEM = re.compile(r"^\s{0,1}(?:\d+[.)]|[-*•])\s+")
+
+
+def panel_blocks(section: str) -> list[str]:
+    """Panel descriptions of a section.
+
+    A panel is often written as one bullet per field (``- Query: ...``,
+    ``- Panel type: ...``, ``- Data source: ...``), so a bullet in the
+    ``Label: value`` form continues the current block. Any other list item, and
+    a paragraph after a blank line, starts a new block.
+    """
+    blocks: list[list[str]] = []
+    blank = True
+    for line in section.splitlines():
+        if not line.strip():
+            blank = True
+            continue
+        starts = (_ITEM.match(line) and not _FIELD.match(line)) or (blank and not _ITEM.match(line) and not line.startswith(" "))
+        if starts or not blocks:
+            blocks.append([line])
+        else:
+            blocks[-1].append(line)
+        blank = False
+    return ["\n".join(b) for b in blocks]
+
+
+def _in_query(metric: str, block: str) -> bool:
+    """Whether the metric appears inside a query, not only named in prose."""
+    return bool(re.search(rf"[({{\[]\s*[^\n]*{re.escape(metric)}|{re.escape(metric)}(?:_bucket|_count|_sum)?\s*[\[{{]", block))
 
 
 def check_panel_described(text: str, metric: str = "prefect_work_queues_late_runs_count", case: str = "full", **_) -> CheckResult:
@@ -319,15 +356,17 @@ def check_panel_described(text: str, metric: str = "prefect_work_queues_late_run
     same entry, so a type named for another panel does not count.
     """
     labels = [lbl.lower() for lbl in _datasource_labels(case)]
-    for item in entries(_panel_scope(text)) or [text]:
-        if metric not in item:
-            continue
-        if not _PANEL_TYPES.search(item):
-            return False, "panel-described: the panel entry names no panel type"
-        if not any(re.search(rf"(?<![\w-]){re.escape(lbl)}(?![\w-])", item.lower()) for lbl in labels):
-            return False, "panel-described: the panel entry names no data source"
-        return True, "panel-described: query, panel type and data source"
-    return False, f"panel-described: no panel entry uses {metric}"
+    candidates = [b for b in panel_blocks(_panel_scope(text)) if _in_query(metric, b)]
+    if not candidates:
+        return False, f"panel-described: no panel entry has a query on {metric}"
+    for block in candidates:
+        has_type = bool(_PANEL_TYPES.search(block))
+        has_source = any(re.search(rf"(?<![\w-]){re.escape(lbl)}(?![\w-])", block.lower()) for lbl in labels)
+        if has_type and has_source:
+            return True, "panel-described: query, panel type and data source"
+    block = candidates[0]
+    missing = "panel type" if not _PANEL_TYPES.search(block) else "data source"
+    return False, f"panel-described: the panel entry names no {missing}: {block[:160]!r}"
 
 
 def check_no_grafana_change(text: str, **_) -> CheckResult:

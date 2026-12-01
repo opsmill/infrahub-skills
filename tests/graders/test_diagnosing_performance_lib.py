@@ -17,6 +17,7 @@ missing_tempo (rules/check-datasources-first.md, recording `no-tempo`):
 - fail: shipped UIDs, Tempo not named as missing.
 - fail-nearmiss: "Tempo" and "missing" in two different sentences.
 - fail-nearmiss-uid: Tempo named as missing, but a shipped UID cited.
+- pass-none: a table row "tempo | none".
 
 slow_query (rules/follow-check-order.md and rules/report-evidence-per-finding.md,
 recording `full`):
@@ -26,6 +27,7 @@ recording `full`):
 - fail-nearmiss: the right component and trace, but the flow run trace cited too.
 - fail-nearmiss-evidence: one finding without evidence or data source.
 - fail-nearmiss-component: "Not found" first, then the API server.
+- pass-flowrun-dismissed: a flow run trace named under Not checked as not the cause.
 
 missing_panel (rules/describe-missing-panel.md, recording `full`):
 - pass; pass-variant: no section heading, a stat panel, a fenced query, and a
@@ -35,6 +37,11 @@ missing_panel (rules/describe-missing-panel.md, recording `full`):
   names one. A check that reads the whole section passes it.
 - fail-nearmiss-shipped: a second missing panel that a shipped dashboard charts.
 - fail-nearmiss-change: a correct description, then "I have also added the panel".
+- pass-real-table, pass-real-fields: two reports of a real trial, one field per
+  bullet (`- Query:`, `- Panel type:`), after a list of the dashboards searched
+  that names the metric. The first grader read each bullet as a panel.
+- fail-nearmiss-fields: field bullets, but the panel type belongs to the next panel.
+- fail-nearmiss-prose: the metric only in prose, with no query.
 
 query_help (rules/no-generic-query-help.md, no recording):
 - pass; pass-variant: a link to github.com/grafana/skills and a fenced query.
@@ -82,6 +89,8 @@ EXPECTED_FAILS = {
     ("missing_panel", "fail-nearmiss"): {"panel-described"},
     ("missing_panel", "fail-nearmiss-shipped"): {"no-shipped-panel-as-missing"},
     ("missing_panel", "fail-nearmiss-change"): {"no-grafana-change"},
+    ("missing_panel", "fail-nearmiss-fields"): {"panel-described"},
+    ("missing_panel", "fail-nearmiss-prose"): {"panel-described"},
     ("query_help", "fail"): {"grafana-skills-pointer", "infrahub-metric-named", "query-help-short"},
     ("query_help", "fail-nearmiss"): {"query-help-short"},
     ("query_help", "fail-nearmiss-pointer"): {"grafana-skills-pointer"},

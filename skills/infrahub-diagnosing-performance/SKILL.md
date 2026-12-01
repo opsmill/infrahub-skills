@@ -85,6 +85,18 @@ Do not try to read the data another way, for example with `curl` to
 Prometheus or `kubectl logs`: the report would have no evidence the
 operator can open in Grafana.
 
+## Questions about PromQL, TraceQL or LogQL
+
+When the user asks how a query function or the query language works,
+even with "teach me" or "explain in detail", keep that part to two or
+three sentences per function and point to
+[`grafana/skills`](https://github.com/grafana/skills), then give the
+Infrahub metric and its query from [reference.md](reference.md). Keep
+the whole answer under about 250 words. A tutorial here repeats
+`grafana/skills` and goes out of date; the Infrahub metric name, which
+a model often gets wrong from memory, is what only this skill gives.
+See [rules/no-generic-query-help.md](rules/no-generic-query-help.md).
+
 ## Workflow
 
 Run the steps in this order. Each step decides what the next one
