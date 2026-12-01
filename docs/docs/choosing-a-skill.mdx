@@ -2,7 +2,7 @@
 title: Which skill do I use?
 ---
 
-Seventeen skills is a lot to hold in your head. You do not have to: start from whatever
+Eighteen skills is a lot to hold in your head. You do not have to: start from whatever
 you already have in front of you, and each row names the skill that takes it from there.
 
 ## Start from what you have
@@ -55,6 +55,7 @@ the stage you are at. Each skill's `infrahub-*` name is in the
 | --- | --- | --- |
 | An instance that is broken | A redacted bundle to hand to OpsMill | [Diagnostics Collector](./skills-reference/collecting-diagnostics.mdx) |
 | A collected bundle | A triage report naming the likely cause | [Diagnostics Analyzer](./skills-reference/analyzing-diagnostics.mdx) |
+| A slow instance with its observability stack and a Grafana MCP server | A report naming the slow component, with the evidence for each finding | [Performance Diagnoser](./skills-reference/diagnosing-performance.mdx) |
 | A bug or a feature idea for Infrahub | A filed, routed, sanitized issue | [Issue Reporter](./skills-reference/reporting-issues.mdx) |
 | A skill that kept getting it wrong | An issue proposing the rule change | [Skill Gap Reporter](./skills-reference/reporting-skill-gaps.mdx) |
 
@@ -80,6 +81,17 @@ Sequential, not alternatives. Collect first, then analyze.
 | You need the right `infrahub-collect` command for your symptom | You need to know what the collected logs actually say |
 | Output is a support bundle on disk | Output is a findings report citing that bundle |
 | The next step is sharing it with OpsMill | The next step is an upgrade, a comment on an existing issue, or a new report |
+
+### Diagnostics Analyzer, Performance Diagnoser
+
+Both explain a slow or failing instance. They differ in where the evidence comes from.
+
+| Use the Diagnostics Analyzer when... | Use the Performance Diagnoser when... |
+| --- | --- |
+| You have a collected bundle, or pasted its contents | The instance runs now, with its observability stack and a Grafana MCP server |
+| The symptom is an error, a crash or a restart | The symptom is slowness |
+| You want tracebacks matched against known issues | You want the slow component named from live metrics, traces and logs |
+| You work offline, or hand the result to OpsMill support | You want evidence you can open again in your own Grafana |
 
 ### Upgrade Planner, Repo Auditor, Diagnostics Collector
 

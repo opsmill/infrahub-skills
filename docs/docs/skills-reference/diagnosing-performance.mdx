@@ -1,0 +1,61 @@
+---
+title: Performance Diagnoser
+---
+
+Skill: `infrahub-diagnosing-performance`
+
+The Performance Diagnoser answers "why is Infrahub slow?" from the live data of your own observability stack. Your AI assistant reads the Prometheus metrics, the Tempo traces and the Loki logs of the instance through a Grafana MCP server, runs a fixed sequence of checks, and names the slow component: Neo4j, the API server, the task workers, or the code of a generator. Each finding comes with the query, the trace ID or the log line it is based on, so you can open the same evidence in Grafana. The skill only reads: it changes nothing in Grafana or in Infrahub.
+
+## When to use
+
+- Users report that the instance or the web interface is slow, and you do not know which dashboard or metric answers why
+- One page, one GraphQL query or one generator got slower, and you want to know which component spends the time
+- You suspect the task workers are saturated, or that Neo4j is under stress, and want the metrics that confirm or rule it out
+- You need a first diagnosis with evidence before you change a setting or contact OpsMill support
+
+## What it produces
+
+A report in six sections:
+
+- **Instance**: the Infrahub version, read from the `infrahub_info` metric, and the time window read
+- **Data sources**: the Prometheus, Tempo and Loki data sources found, and the checks that could not run when one is missing
+- **Slow component**: Neo4j, the API server, the task workers, the code of a generator, or "not found"
+- **Findings**: one entry per finding, each with its metric query and value, trace ID, or log line with its time, and the data source
+- **Not checked**: each check that did not run, why, and the next step, for example raising the trace sampling ratio for a limited time when no trace was recorded
+- **Missing panels**: for a question the shipped dashboards do not answer, the query, the panel type and the data source, so you can add the panel by hand
+
+## Example prompts
+
+- "Which component of Infrahub is slow?"
+- "Why is Infrahub slow today?"
+- "The device list takes 20 seconds to load. Why?"
+- "Our generator runs take much longer than last week."
+- "Are the task workers saturated?"
+
+## Key rules enforced
+
+- **Version first**: the skill reads the Infrahub version before any other check and supports Infrahub 1.13 and later, because the metrics it reads were added or changed in 1.13; on an earlier version it tells you to upgrade instead of reporting on metrics that do not exist
+- **Data sources by type**: it finds the Prometheus, Tempo and Loki data sources by type, never by a fixed ID, so it works with your own Grafana; when one is missing, it says which checks did not run and runs the others
+- **A fixed order**: durations, then the component metrics, then one slow trace, then the log lines of that trace, so a single outlier trace does not decide the diagnosis
+- **Evidence for each finding**: every finding names its query and value, trace ID or log line, and the data source, so you can check it and run it again after a fix
+- **Describe, do not change**: when no shipped dashboard answers a question, it describes the panel to add; it does not create or change dashboards
+- **Infrahub knowledge only**: general PromQL, TraceQL and LogQL questions go to [`grafana/skills`](https://github.com/grafana/skills)
+
+## Common mistakes it catches
+
+| Mistake | What the skill does instead |
+| --------- | --------------------------- |
+| Opening the slowest trace first and reasoning backwards from it | Reads the durations and the component metrics first, then a trace of what they found |
+| Querying the shipped data source ID in your own Grafana | Reads the data source IDs from Grafana at run time |
+| Reading "no data" as "no problem" on an older Infrahub | Checks the version first and stops before 1.13 |
+| A finding that says "Neo4j seems slow" | Gives the query, the value and the data source |
+| Trying to create a dashboard through the MCP server | Describes the query, the panel type and the data source |
+
+## Before you start
+
+The skill needs a Grafana MCP server connected to the Grafana that holds Infrahub's metrics, traces and logs. The Infrahub observability stack ships one, off by default. Everything that Grafana returns through it reaches your AI model provider. See the [observability stack documentation](https://docs.infrahub.app/deploy-manage/install-configure/install/observability-stack) for how to turn it on, set its token and connect your assistant.
+
+## Not sure this is the right skill?
+
+See [Which skill do I use?](../choosing-a-skill.mdx) for how this skill
+differs from the Diagnostics Analyzer, which works offline from a collected bundle.

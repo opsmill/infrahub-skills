@@ -59,7 +59,8 @@ A findings report based on bundle evidence:
 ## Not sure this is the right skill?
 
 See [Which skill do I use?](../choosing-a-skill.mdx) for how this skill
-differs from the Diagnostics Collector, which runs first.
+differs from the Diagnostics Collector, which runs first, and from the
+Performance Diagnoser, which reads a running instance through Grafana instead of a bundle.
 
 :::tip
 Benchmark data exists only if the bundle was created with `infrahub-collect create --benchmark`. For a performance symptom without it, the report asks for a new bundle created with that flag rather than guessing from logs alone: the single-CPU score and the storage IOPS of the Neo4j and PostgreSQL volumes are often what decide whether the cause is software or an undersized host.
