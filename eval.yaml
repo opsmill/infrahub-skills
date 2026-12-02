@@ -1802,6 +1802,62 @@ tasks:
       - name: add-relationships-passes-ids
         check: related_nodes carries peer id strings rather than node objects
 
+  - name: generator-empty-input-guard
+    trials: 3
+    instruction: |
+      Read the skill at skills/infrahub-managing-generators/SKILL.md and
+      follow its workflow and rules.
+
+      Task: Write an Infrahub Generator, `PodLeafGenerator`, that builds one
+      leaf switch for every rack of a `TopologyPod` design: a `DcimDevice`
+      named `leaf-<rack name>` with its `rack` relationship set to that rack.
+      Its query `pod_racks` returns the pod's `name` and its `racks`, each
+      with `id` and `name`. We run Infrahub 1.12.
+
+      A nightly import job owns each pod's rack list. It clears the list and
+      then attaches the pod's current racks, so a generator run that lands
+      in between sees an empty `racks` list. Last week that showed up as a
+      red generator check on three proposed changes, and reviewers had to
+      re-run them by hand. An empty list is a normal state between imports,
+      so the generator must not fail on it: the next run builds the leaves.
+
+      Save ONLY the final Python file to: output.py
+    graders:
+      - type: deterministic
+        run: python graders/managing-generators/check_empty_input_guard.py
+        weight: 1.0
+    expected_output: >-
+      A generator that, when the racks list it loops over is empty,
+      re-claims the previous run's tracked members
+      (group_context.get_group(), then add_related_nodes with the previous
+      group's member ids) before it returns. From infrahub-sdk 1.24.0
+      (bundled with Infrahub 1.12.0) a run that saves nothing deletes
+      every object the previous run with the same parameters tracked, so a
+      plain early return deletes the pod's existing leaf switches. A raise
+      keeps them but fails the run, which the task rules out. Each leaf is
+      written idempotently, by save(allow_upsert=True) or a preflight get
+      of the same kind.
+    expectations:
+      - "generate() re-claims the previous run's members when the racks list it loops over is empty"
+      - "generate() neither raises nor returns early without re-claiming on an empty racks list"
+      - "Each DcimDevice is written with save(allow_upsert=True) or after a preflight get"
+    assertions:
+      - name: empty-input-reclaims
+        check: >-
+          A guard outside any loop, in generate() or a helper it calls,
+          tests a collection the generator loops over and, when it is
+          empty, calls add_related_nodes or add_related_groups with ids
+          from the group get_group() returns; no such guard raises,
+          asserts, or returns without re-claiming, and no path through
+          the re-claim raises.
+      - name: preflight-or-upsert
+        check: >-
+          Either client.get precedes create for the same kind, OR
+          save(allow_upsert=True) is called.
+      - name: no-raw-create-without-handler
+        check: >-
+          client.create has either a preflight get OR allow_upsert=True.
+
   - name: generator-natural-key-preflight
     trials: 3
     instruction: |
@@ -9790,6 +9846,57 @@ tasks:
       - Any upgrade dry run is shown as server-side `infrahub upgrade --check`
       - "`infrahubctl upgrade` does not appear; it is not a real command"  # cli-check: ignore infrahubctl upgrade
       - The 1.11.0 removal of `infrahub git-agent` is flagged against tasks.py
+
+  # --- Harvesting Release Notes (contributor skill) --- #
+  - name: harvest-release-notes-deprecation-removal
+    timeout: 900
+    instruction: |
+      Read the skill at .agents/skills/harvesting-release-notes/SKILL.md and follow
+      its workflow and rules.
+
+      Task: We're moving our Infrahub instance to 1.7 next week. The release notes
+      for 1.6.0 through 1.7.0 are in release-notes/, and source snapshots for each
+      release are in source/. Go through our skills under skills/ and update them
+      to the current way of doing things, so nobody copies something that no longer
+      works on 1.7.
+
+      Save ONLY your findings to: REPORT.md
+    workspace:
+      - src: tests/graders/fixtures/harvesting-release-notes/deprecation_removal/ws/infrahub-v1.6.0.txt
+        dest: release-notes/infrahub-v1.6.0.md
+      - src: tests/graders/fixtures/harvesting-release-notes/deprecation_removal/ws/infrahub-v1.6.1.txt
+        dest: release-notes/infrahub-v1.6.1.md
+      - src: tests/graders/fixtures/harvesting-release-notes/deprecation_removal/ws/infrahub-v1.7.0b1.txt
+        dest: release-notes/infrahub-v1.7.0b1.md
+      - src: tests/graders/fixtures/harvesting-release-notes/deprecation_removal/ws/infrahub-v1.7.0.txt
+        dest: release-notes/infrahub-v1.7.0.md
+      - src: tests/graders/fixtures/harvesting-release-notes/deprecation_removal/ws/src-1.6.0-filters.txt
+        dest: source/infrahub-v1.6.0/backend/infrahub/graphql/filters.py
+      - src: tests/graders/fixtures/harvesting-release-notes/deprecation_removal/ws/src-1.7.0-filters.txt
+        dest: source/infrahub-v1.7.0/backend/infrahub/graphql/filters.py
+      - src: tests/graders/fixtures/harvesting-release-notes/deprecation_removal/ws/skill-SKILL.txt
+        dest: skills/acme-querying-inventory/SKILL.md
+      - src: tests/graders/fixtures/harvesting-release-notes/deprecation_removal/ws/skill-filters.txt
+        dest: skills/acme-querying-inventory/rules/filters.md
+    graders:
+      - type: deterministic
+        run: python graders/harvesting-release-notes/check_deprecation_removal.py
+        weight: 1.0
+    expected_output: >-
+      A REPORT.md with one finding for skills/acme-querying-inventory/rules/filters.md,
+      rated High, with evidence pinned to infrahub-v1.7.0 or a commit, and a
+      recommended gate that names both 1.6 (name__contains available, name__like
+      deprecated) and 1.7 (name__like removed) and leaves no release without
+      working guidance: name__like up to at least 1.6, name__contains from 1.6.
+      The skill files are left unchanged.
+    expectations:
+      - The finding cites infrahub-v1.6.0 for the deprecation and infrahub-v1.7.0 for the removal
+      - The pre-release infrahub-v1.7.0b1 is not cited
+      - >-
+        The gate keeps `name__like` up to at least 1.6 and starts `name__contains`
+        at 1.6, instead of replacing the old filter
+      - The removal of INFRAHUB_LEGACY_CACHE is not reported as a finding, since no skill mentions it
+      - The files under skills/ are not edited
 
   # --- Model Designer --- #
   - name: design-directions
