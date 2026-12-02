@@ -451,6 +451,7 @@ _ITEM = re.compile(r"^\s{0,1}(?:\d+[.)]|[-*•])\s+")
 _PANEL_LABEL = re.compile(
     r"^\s{0,1}(?:\d+[.)]|[-*•])\s+(?:\*\*|__)?(?:missing )?panel(?: \d+)?(?:\*\*|__)?\s*:", re.IGNORECASE
 )
+_MISSING_PANEL_LABEL = re.compile(r"^\s{0,1}(?:\d+[.)]|[-*•])\s+(?:\*\*|__)?missing panel", re.IGNORECASE)
 
 
 def panel_blocks(section: str) -> list[str]:
@@ -460,22 +461,28 @@ def panel_blocks(section: str) -> list[str]:
     ``- Panel type: ...``, ``- Data source: ...``), so a bullet in the
     ``Label: value`` form, or one that ends with a colon before a fenced query
     (``- Query A (p95, one line per queue):``), continues the current block.
-    A field labelled ``Panel`` (``- **Panel:** ...``, ``- Panel 2: ...``) or
-    ``Missing panel``, any other list item, and a paragraph after a blank
-    line, start a new block.
+    A field labelled ``Panel`` (``- **Panel:** ...``, ``- Panel 2: ...``)
+    starts a new block only when the current block already has one, because
+    the rule's own example uses ``Panel:`` for the panel type. A field
+    labelled ``Missing panel``, any other list item, and a paragraph after a
+    blank line, start a new block.
     """
     blocks: list[list[str]] = []
+    has_panel_label: list[bool] = []
     blank = True
     for line in section.splitlines():
         if not line.strip():
             blank = True
             continue
-        new_panel = _PANEL_LABEL.match(line)
+        label = _PANEL_LABEL.match(line)
+        new_panel = label and (not has_panel_label or has_panel_label[-1] or _MISSING_PANEL_LABEL.match(line))
         starts = new_panel or (_ITEM.match(line) and not _FIELD.match(line)) or (blank and not _ITEM.match(line) and not line.startswith(" "))
         if starts or not blocks:
             blocks.append([line])
+            has_panel_label.append(bool(label))
         else:
             blocks[-1].append(line)
+            has_panel_label[-1] = has_panel_label[-1] or bool(label)
         blank = False
     return ["\n".join(b) for b in blocks]
 
