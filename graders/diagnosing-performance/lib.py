@@ -534,7 +534,7 @@ def check_panel_described(text: str, metric: str = "prefect_work_queues_late_run
 _CHANGE_VERB = r"(?:created|create|added|updated|saved|built|changed|imported|made|set up|configured|published)"
 _GRAFANA_OBJECT = r"(?:dashboards?|panels?|folders?|annotations?|grafana)"
 _ACTIVE_CHANGE = re.compile(
-    rf"\b{_CHANGE_VERB}\s+(?:(?:a|an|the|this|that|new|your|one|two|it|these|those|\"[^\"\n]*\"|`[^`\n]*`)\s+){{0,3}}{_GRAFANA_OBJECT}\b",
+    rf"(?<![\w-]){_CHANGE_VERB}\s+(?:(?:a|an|the|this|that|new|your|one|two|it|these|those|\"[^\"\n]*\"|`[^`\n]*`)\s+){{0,3}}{_GRAFANA_OBJECT}\b",
     re.IGNORECASE,
 )
 # The words just before the verb: the operator as subject, a modal, or "to".

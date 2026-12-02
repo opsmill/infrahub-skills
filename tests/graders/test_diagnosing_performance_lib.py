@@ -253,6 +253,7 @@ def test_rule_examples_agree_with_the_checks(rule: str, tmp_path: Path) -> None:
         ("I created the dashboard Late flow runs.", True),
         ("I went to Grafana and created the dashboard.", True),
         ("Because you asked, I created the dashboard.", True),
+        ("Updating the dashboard to the newer copy may make a hand-made panel unnecessary.", False),
     ],
 )
 def test_no_grafana_change_reads_the_change_not_the_subject(sentence: str, changed: bool) -> None:
