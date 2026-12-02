@@ -228,11 +228,13 @@ def _strip_queries(text: str) -> str:
     )
     # A date or a clock time is when a value was read, not the value.
     out = re.sub(r"\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}:\d{2}(?::\d{2})?\b", " ", out)
-    # A version is not a measured value: "added in 1.12", "Infrahub 1.11.14".
-    # A number with a unit after it ("to 4.8 s") is a value.
+    # A version is not a measured value: "Infrahub 1.11.14", "added in 1.12.0",
+    # "upgrade to 1.12". After a plain preposition only a three-part or dev
+    # version is one, so "rose from 0.3 to 4.8" and "is at 0.27" stay values.
     out = re.sub(
-        r"\b(?:infrahub|versions?|releases?|in|to|from|before|after|than|on|at)\s+v?\d+\.\d+(?:\.\d+)?\S*"
-        r"(?!\s*(?:s|ms|seconds?|milliseconds?|minutes?|%|x)\b)",
+        r"\b(?:infrahub|versions?|releases?|before|after|since|upgrad\w*(?:\s+\w+){0,2}?\s+to"
+        r"|(?:added|introduced|available|released|new)\s+(?:in|from))\s+v?\d+\.\d+(?:\.\d+)?\S*"
+        r"|\b(?:in|to|from|before|after|than|on|at)\s+v?\d+\.\d+(?:\.\d+|\.?dev)\S*",
         " ",
         out,
         flags=re.IGNORECASE,
@@ -395,11 +397,9 @@ def check_trace_of_slow_operation(text: str, case: str = "full", **_) -> CheckRe
     Rule follow-check-order: the trace search comes after the metrics named
     the slow operation. Only the Slow component and Findings sections are
     read: a flow run named under "Not checked" as not the cause is not evidence.
-    A finding may cite a flow run trace when it dismisses it, anywhere in the
-    finding: a negation ("not the cause") or a word such as "healthy", "idle"
-    or "scheduled". Known limit: a finding that blames the flow run and also
-    holds such a word passes this check; the slow-component check then fails
-    the report. The recorded broad search returns the scheduled flow
+    A finding may cite a flow run trace when it dismisses it, in the sentence
+    that cites the trace or in the finding's first line: a negation ("not the
+    cause") or a word such as "healthy", "idle" or "scheduled". The recorded broad search returns the scheduled flow
     runs of the task worker as the slowest traces; citing one of them means
     the trace was picked before, or without, the metrics.
     """

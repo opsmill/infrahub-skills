@@ -205,7 +205,8 @@ See [rules/_sections.md](rules/_sections.md) for the full index.
   the shipped stack. Read the UID from `list_datasources`.
 - **A finding with no evidence.** "Neo4j seems slow" helps nobody.
   Give the query, the value and the data source.
-- **Trying to create a dashboard.** The server has no write tool, and
-  a failed attempt costs the user time. Describe the panel instead.
+- **Trying to create a dashboard.** The stack's server has no write
+  tool, so an attempt fails; an operator's own server may have one, and
+  a change there is one nobody reviewed. Describe the panel instead.
 - **Teaching PromQL.** Write the Infrahub queries the checks need;
   send general query questions to `grafana/skills`.

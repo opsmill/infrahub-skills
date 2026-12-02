@@ -2,7 +2,8 @@
 
 The metrics, spans and log fields that answer each question, the
 decision table for the slow component, the shipped dashboards, and the
-report format. Metric and span names are those of Infrahub 1.12 and later.
+report format. Metric and span names are those of the Infrahub versions
+that [rules/check-version-first.md](rules/check-version-first.md) supports.
 
 ## Contents
 
@@ -280,6 +281,9 @@ section with nothing in it.
    series, the
    report has only this section
    ([rules/check-version-first.md](rules/check-version-first.md)).
+   With no Prometheus data source, the report has only this section
+   and Data sources
+   ([rules/check-datasources-first.md](rules/check-datasources-first.md)).
 2. **Data sources.** The Prometheus, Tempo and Loki data sources
    found, by name and type. For each missing one, the checks that did
    not run.

@@ -312,6 +312,10 @@ def test_version_floor_matches_the_rule() -> None:
         ("`infrahub_request_duration_seconds` was read for 14:00-15:00 UTC.", False),
         ("`infrahub_request_duration_seconds` was read on 2026-12-01 at 14:00.", False),
         ("Upgrade to 1.12 to get `infrahub_task_flow_runs_in_progress`.", False),
+        ("`infrahub_task_flow_runs_in_progress` was added in 1.12.0.", False),
+        ("On Infrahub 1.11.14, `infrahub_db_connection_wait_seconds` does not exist.", False),
+        ("The p95 of `infrahub_request_duration_seconds` rose from 0.3 to 4.8.", True),
+        ("`infrahub_db_reference_query_stress_ratio_median` is at 0.27.", True),
         ("histogram_quantile(0.95, sum by (le) (rate(infrahub_request_duration_seconds_bucket[5m])))", False),
     ],
 )

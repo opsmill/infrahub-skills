@@ -36,8 +36,10 @@ what the operator can review and keep.
    - the panel type, for example time series, table or stat, and the
      unit;
    - the data source, by name and type.
-3. When the user asks you to create the dashboard, say that the server
-   has no write tool and give the description.
+3. When the user asks you to create the dashboard, say that this skill
+   only describes panels, so the operator can review the change, and
+   give the description. Do not say the server has no write tool unless
+   `tools/list` shows none.
 
 ### Compliant
 
