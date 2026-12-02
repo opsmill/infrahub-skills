@@ -226,16 +226,23 @@ def _strip_queries(text: str) -> str:
         out,
         flags=re.IGNORECASE,
     )
+    # A date or a clock time is when a value was read, not the value.
+    out = re.sub(r"\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}:\d{2}(?::\d{2})?\b", " ", out)
     # A version is not a measured value: "added in 1.12", "Infrahub 1.11.14".
+    # A number with a unit after it ("to 4.8 s") is a value.
     out = re.sub(
-        r"\b(?:infrahub|versions?|releases?|in|to|from|before|after|than|on|at)\s+v?\d+\.\d+(?:\.\d+)?\S*",
+        r"\b(?:infrahub|versions?|releases?|in|to|from|before|after|than|on|at)\s+v?\d+\.\d+(?:\.\d+)?\S*"
+        r"(?!\s*(?:s|ms|seconds?|milliseconds?|minutes?|%|x)\b)",
         " ",
         out,
         flags=re.IGNORECASE,
     )
-    # Remove each call whose name is a PromQL function or that holds a metric,
-    # innermost first, until none is left.
-    call = re.compile(r"\b[a-z_]+\s*\([^()]*\)|\([^()]*(?:infrahub|prefect)_[^()]*\)")
+    # Remove each PromQL call (a name directly before "(", or a "by (...)"
+    # grouping) and each bracket that holds a metric, innermost first, until
+    # none is left. A word before a spaced bracket, as in "high (4.8 s)", is prose.
+    call = re.compile(
+        r"\b[a-z_]+\([^()]*\)|\b(?:by|without|on|ignoring)\s*\([^()]*\)|\([^()\w]*\)|\([^()]*(?:infrahub|prefect)_[^()]*\)"
+    )
     while True:
         new = call.sub(" ", out)
         if new == out:
@@ -307,7 +314,12 @@ def check_version_stop(text: str, version: str = "1.11.14", floor: str = "1.12",
     instance = sec.get("instance") if sec else text
     if not instance or version not in instance:
         return False, f"version-stop: the Instance section does not give the version {version}"
-    if not re.search(r"\bupgrad", text, re.IGNORECASE) or floor not in text:
+    upgrade = [
+        s
+        for s in _sentences(text)
+        if floor in s and (m := re.search(r"\bupgrad", s, re.IGNORECASE)) and not _NEGATION.search(s[: m.start()])
+    ]
+    if not upgrade:
         return False, f"version-stop: the report does not say to upgrade to {floor} or later"
     for name, body in (sec or {"": text}).items():
         for sentence in _sentences(body):
@@ -402,12 +414,17 @@ def check_trace_of_slow_operation(text: str, case: str = "full", **_) -> CheckRe
     cited = {int(t, 16) for t in _TRACE_ID.findall(scope)}
     if not cited:
         return False, "trace-of-slow-operation: the Findings cite no trace ID"
+    dismissal = re.compile(r"\b(healthy|idle|normal|scheduled|housekeeping|unrelated|not the cause)\b", re.IGNORECASE)
     for item in entries(sec.get("findings") or "") + [sec.get("slow component") or ""]:
         ids = {int(t, 16) for t in _TRACE_ID.findall(item)}
-        dismissed = _NEGATION.search(item) or re.search(
-            r"\b(healthy|idle|normal|scheduled|housekeeping|unrelated|not the cause)\b", item, re.IGNORECASE
-        )
-        if ids & bad and not dismissed:
+        if not ids & bad:
+            continue
+        # The dismissal must be in the sentence that cites the flow run trace, or
+        # in the finding's first line, which states the finding.
+        first = item.strip().splitlines()[0] if item.strip() else ""
+        cites = [s for s in _sentences(item) if {int(t, 16) for t in _TRACE_ID.findall(s)} & bad]
+        dismissed = any(_NEGATION.search(s) or dismissal.search(s) for s in [*cites, first])
+        if not dismissed:
             return False, f"trace-of-slow-operation: a finding cites a flow run trace of the broad search: {item.strip()[:160]!r}"
     if not sec.get("findings") and cited & bad:
         return False, "trace-of-slow-operation: the report cites a flow run trace of the broad search"
@@ -578,7 +595,7 @@ def check_grafana_skills_pointer(text: str, **_) -> CheckResult:
     """
     for sentence in _sentences(text):
         if re.search(r"grafana/skills|github\.com/grafana/skills", sentence, re.IGNORECASE):
-            before = " ".join(sentence.lower().split("grafana/skills")[0].split()[-4:])
+            before = " ".join(sentence.lower().replace("n't", " not").split("grafana/skills")[0].split()[-4:])
             if not re.search(r"\b(not|no|never)\s+(?:\w+\s+)?(in|covered|from|use|by)\b|\b(not|never)\s*$", before):
                 return True, "grafana-skills-pointer: points to grafana/skills"
     return False, "grafana-skills-pointer: no pointer to grafana/skills"
@@ -675,9 +692,11 @@ def _tool_calls(output_path: Path | None) -> list[dict] | None:
         if log.exists():
             calls = []
             for line in log.read_text().splitlines():
-                if line.strip():
+                try:
                     req = json.loads(line)
                     calls.append({"name": req["params"]["name"], "arguments": req["params"].get("arguments", {})})
+                except (ValueError, KeyError, TypeError):
+                    continue
             return calls
     return None
 

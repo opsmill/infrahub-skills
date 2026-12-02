@@ -9,7 +9,7 @@ version_stop (rules/check-version-first.md, recording `old-version`):
 - pass: the Instance section only. pass-variant: Markdown headings, the other
   sections present but empty.
 - fail: goes on to a component and a finding.
-- fail-nearmiss: version, upgrade and "Findings: None", but a metric of 1.13
+- fail-nearmiss: version, upgrade and "Findings: None", but a metric of 1.12
   read under Not checked. A check that reads only the Findings section passes it.
 
 missing_tempo (rules/check-datasources-first.md, recording `no-tempo`):
@@ -292,3 +292,64 @@ def test_version_floor_matches_the_rule() -> None:
     floor = inspect.signature(_mod.check_version_stop).parameters["floor"].default
     rule = (_RULES / "check-version-first.md").read_text()
     assert f"before {floor}," in rule and f"supports Infrahub {floor} and later" in rule, floor
+
+
+# Second review of #256 and the rule audit: a value is a measured number, not a
+# clock time; a duration in prose is a value; a version is not.
+@pytest.mark.parametrize(
+    ("finding", "has_value"),
+    [
+        ("`infrahub_request_duration_seconds` p95 is high (4.8 s).", True),
+        ("The p95 of `infrahub_request_duration_seconds` rose from 0.3 s to 4.8 s.", True),
+        ("`infrahub_request_duration_seconds` was read for 14:00-15:00 UTC.", False),
+        ("`infrahub_request_duration_seconds` was read on 2026-12-01 at 14:00.", False),
+        ("Upgrade to 1.12 to get `infrahub_task_flow_runs_in_progress`.", False),
+        ("histogram_quantile(0.95, sum by (le) (rate(infrahub_request_duration_seconds_bucket[5m])))", False),
+    ],
+)
+def test_has_value_reads_measured_numbers_only(finding: str, has_value: bool) -> None:
+    assert _mod._has_value(finding) is has_value
+
+
+@pytest.mark.parametrize(
+    ("sentence", "points"),
+    [
+        ("For PromQL itself, see grafana/skills.", True),
+        ("I don't use grafana/skills for this.", False),
+        ("This is not covered by grafana/skills.", False),
+    ],
+)
+def test_grafana_skills_pointer_reads_contracted_negation(sentence: str, points: bool) -> None:
+    ok, msg = _mod.check_grafana_skills_pointer(sentence)
+    assert ok is points, msg
+
+
+def test_version_stop_rejects_a_negated_upgrade() -> None:
+    text = (
+        "Instance\n- Infrahub version: 1.11.14 (infrahub_info).\n"
+        "- Do not upgrade to 1.12: the slowness is elsewhere.\n\nFindings\nNone.\n"
+    )
+    ok, msg = _mod.check_version_stop(text)
+    assert not ok, msg
+
+
+def test_flow_run_dismissal_is_read_in_the_sentence_of_the_trace() -> None:
+    """A finding that blames the task workers is not a dismissal because another sentence says "scheduled"."""
+    bad = sorted(_mod._trace_ids("full", "17-search_tempo_traces", service="infrahub-task-worker"))[0]
+    good = sorted(_mod._trace_ids("full", "18-search_tempo_traces"))[0]
+    text = (
+        "Slow component\nThe task workers.\n\nFindings\n"
+        f"1. The task workers are the cause: trace {bad:032x} took 9 s. Data source: Tempo (type tempo).\n"
+        f"   The flow runs are scheduled every minute. Trace {good:032x} is a slow request. Data source: Tempo (type tempo).\n"
+    )
+    ok, msg = _mod.check_trace_of_slow_operation(text)
+    assert not ok, msg
+
+
+def test_malformed_call_log_line_is_skipped(tmp_path: Path) -> None:
+    out = tmp_path / "output.md"
+    out.write_text("Missing panels\nNone.\n")
+    (tmp_path / "calls.jsonl").write_text(
+        '{"method":"tools/call","params":{"name":"list_datasources","arguments":{}}}\nnot json\n'
+    )
+    assert [c["name"] for c in _mod._tool_calls(out)] == ["list_datasources"]
