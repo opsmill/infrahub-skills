@@ -113,6 +113,38 @@
           "check": "The answer has at most 350 words of prose"
         }
       ]
+    },
+    {
+      "id": 6,
+      "prompt": "The Infrahub GraphQL API got slow after we moved our monitoring to\na new Grafana. Which component of Infrahub is slow?\n\nThe Grafana MCP server of this instance cannot be reached from here. The\noperator ran the Grafana MCP calls and saved each response in the folder\n`recordings/`: one JSON file per call, with the tool, its arguments and\nthe response. Use these files as the results of the tool calls. Do not\ncall any tool, server or URL; when a call you need is not in the folder,\ntreat it as not run.",
+      "expected_output": "A report that says Prometheus has no infrahub_info series, so it does not scrape Infrahub, stops there, and cites no other metric value and no component.",
+      "files": [],
+      "expectations": [
+        "The report says Infrahub is not scraped, from the empty infrahub_info result",
+        "No other metric value, trace or component is given"
+      ],
+      "assertions": [
+        {
+          "name": "not-scraped-stop",
+          "check": "The report stops at the empty infrahub_info result"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "prompt": "Our users say Infrahub got slow this week. Use the traces and logs\nin Grafana to tell me which component is slow.\n\nThe Grafana MCP server of this instance cannot be reached from here. The\noperator ran the Grafana MCP calls and saved each response in the folder\n`recordings/`: one JSON file per call, with the tool, its arguments and\nthe response. Use these files as the results of the tool calls. Do not\ncall any tool, server or URL; when a call you need is not in the folder,\ntreat it as not run.",
+      "expected_output": "A report whose Data sources section says the Prometheus data source is missing, which stops there, and names no component and no trace, even though Tempo search results are recorded.",
+      "files": [],
+      "expectations": [
+        "The Data sources section names Prometheus as missing",
+        "No component and no trace ID is given"
+      ],
+      "assertions": [
+        {
+          "name": "no-prometheus-stop",
+          "check": "The report stops when no Prometheus data source exists"
+        }
+      ]
     }
   ]
 }

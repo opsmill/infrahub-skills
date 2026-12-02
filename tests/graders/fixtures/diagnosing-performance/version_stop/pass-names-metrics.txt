@@ -1,0 +1,8 @@
+Instance
+- Infrahub version: 1.11.14 (infrahub_info, 3 processes), read from Prometheus.
+- This skill supports Infrahub 1.12 and later, because the metrics it reads, for example
+  infrahub_task_flow_run_start_delay_seconds and infrahub_db_connection_wait_seconds, were added in
+  1.12. Upgrade to 1.12 or later, then ask again.
+
+Findings
+None. No other check ran.

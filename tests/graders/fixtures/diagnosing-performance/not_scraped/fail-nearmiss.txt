@@ -1,0 +1,5 @@
+Instance
+- `infrahub_info` returned no series, so Prometheus does not scrape Infrahub.
+
+Findings
+1. Requests are fast anyway: histogram_quantile(0.95, sum by (le, path) (rate(infrahub_request_duration_seconds_bucket[1h]))) = 0.1 s. Data source: Prometheus.

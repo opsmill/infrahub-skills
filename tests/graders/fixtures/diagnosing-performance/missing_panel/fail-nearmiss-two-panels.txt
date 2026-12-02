@@ -1,0 +1,6 @@
+Missing panels
+- **Panel:** flow run start delay per priority queue
+- **Query:** histogram_quantile(0.95, sum by (le, queue) (rate(infrahub_task_flow_run_start_delay_seconds_bucket[5m])))
+- **Data source:** Prometheus
+- **Panel:** work queues total, as a stat
+- **Query:** sum(prefect_work_queues_total)

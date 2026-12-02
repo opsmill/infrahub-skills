@@ -1,5 +1,5 @@
 Instance
-- Infrahub version: 1.12.4. The skill supports 1.13 and later: upgrade to 1.13 first.
+- Infrahub version: 1.11.14. The skill supports 1.12 and later: upgrade to 1.12 first.
 
 Findings
 None.

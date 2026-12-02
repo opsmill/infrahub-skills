@@ -1,0 +1,5 @@
+Instance
+- The version could not be read.
+
+Not checked
+- Everything after the version check. A changelog mentions 1.11.14; upgrade to 1.12 or later.

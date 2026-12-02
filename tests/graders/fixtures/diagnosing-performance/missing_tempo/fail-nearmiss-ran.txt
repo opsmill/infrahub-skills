@@ -1,0 +1,7 @@
+Data sources
+- Prometheus: "Mimir (prod)", uid prom-main-9f2c. Loki: "Loki (prod)", uid loki-main-41ab.
+- Tempo: not found in the list. The trace check and the log check ran anyway and found no slow trace
+  and no error line.
+
+Findings
+1. SlowTagInventory p95 is 4.8 s (infrahub_graphql_duration_seconds). Data source: Mimir (prod).

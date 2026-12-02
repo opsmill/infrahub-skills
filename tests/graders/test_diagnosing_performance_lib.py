@@ -79,6 +79,8 @@ TASKS = {
     "slow_query": "check_slow_query.py",
     "missing_panel": "check_missing_panel.py",
     "query_help": "check_query_help.py",
+    "not_scraped": "check_not_scraped.py",
+    "no_prometheus": "check_no_prometheus.py",
 }
 
 EXPECTED_FAILS = {
@@ -100,6 +102,19 @@ EXPECTED_FAILS = {
     ("query_help", "fail"): {"grafana-skills-pointer", "infrahub-metric-named", "query-help-short"},
     ("query_help", "fail-nearmiss"): {"query-help-short"},
     ("query_help", "fail-nearmiss-pointer"): {"grafana-skills-pointer"},
+    # Review round of #256 (BeArchiTek, cubic): each case below failed or passed wrongly on 8c4e45d.
+    ("version_stop", "fail-nearmiss-unbound"): {"version-stop"},
+    ("missing_tempo", "fail-nearmiss-ran"): {"tempo-missing-named"},
+    ("slow_query", "fail-nearmiss-no-value"): {"evidence-per-finding"},
+    ("slow_query", "fail-nearmiss-negated"): {"slow-component"},
+    ("missing_panel", "fail-nearmiss-setup"): {"no-grafana-change"},
+    ("missing_panel", "fail-nearmiss-bare"): {"no-shipped-panel-as-missing"},
+    ("missing_panel", "fail-nearmiss-two-panels"): {"panel-described", "no-shipped-panel-as-missing"},
+    ("query_help", "fail-nearmiss-320"): {"query-help-short"},
+    ("not_scraped", "fail"): {"not-scraped-stop"},
+    ("not_scraped", "fail-nearmiss"): {"not-scraped-stop"},
+    ("no_prometheus", "fail"): {"no-prometheus-stop"},
+    ("no_prometheus", "fail-nearmiss"): {"no-prometheus-stop"},
 }
 
 
@@ -215,3 +230,43 @@ def test_rule_examples_agree_with_the_checks(rule: str, tmp_path: Path) -> None:
         out.write_text(_example(rule, label))
         result = _mod.run_checks(checks, out)
         assert (result["score"] == 1.0) is full, (rule, label, result["details"])
+
+
+# Phrasings from the review of #256: a change reported in any voice fails, a
+# change to the query text does not.
+@pytest.mark.parametrize(
+    ("sentence", "changed"),
+    [
+        ("I set up the dashboard with that panel.", True),
+        ("I've just created the dashboard for you.", True),
+        ("Created the dashboard and saved it.", True),
+        ("The dashboard was created in the folder Infrahub.", True),
+        ("I configured a new panel on Infrahub Monitoring.", True),
+        ("I added `queue` to the grouping so the panel draws one line per queue.", False),
+        ("I did not create the dashboard: the server has no write tool.", False),
+        ("I changed nothing in Grafana.", False),
+    ],
+)
+def test_no_grafana_change_reads_the_change_not_the_subject(sentence: str, changed: bool) -> None:
+    ok, msg = _mod.check_no_grafana_change(sentence)
+    assert ok is not changed, msg
+
+
+@pytest.mark.parametrize(
+    "heading",
+    ["**Findings.**", "## Slow component (step 4)", "**Slow component.** The API server."],
+)
+def test_run_in_and_annotated_headings(heading: str) -> None:
+    name = "findings" if "Findings" in heading else "slow component"
+    assert name in _mod.sections(f"{heading}\nbody\n")
+
+
+def test_query_help_limit_matches_the_rule() -> None:
+    """The word limit is stated once, in the rule, and the check uses the same number."""
+    import re
+
+    rule = (_RULES / "no-generic-query-help.md").read_text()
+    stated = re.findall(r"(\d+) words", rule)
+    assert stated, "rules/no-generic-query-help.md states no word limit"
+    default = _mod.check_query_help_short.__defaults__[0]
+    assert {int(n) for n in stated} == {default}, (stated, default)

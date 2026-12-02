@@ -1,0 +1,11 @@
+## Data sources
+
+| Type | Data source |
+| --- | --- |
+| tempo | Tempo (localtempo) |
+| loki | Loki (localloki) |
+| prometheus | none |
+
+## Slow component
+
+Not checked: the diagnosis needs Prometheus first.

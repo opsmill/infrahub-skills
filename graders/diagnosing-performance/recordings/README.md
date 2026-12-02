@@ -24,10 +24,15 @@ for. That is the trap of the `slow-query` task.
 
 ## Cases and edits
 
-- `full/`: the recording as returned, except that the pod address
-  `10.244.0.22:8000` is replaced with `10.42.0.15:8000`.
+- `full/`: the recording as returned, except that one pod address of the
+  recording cluster is replaced with a made-up one, `10.42.0.15:8000`.
 - `old-version/`: the data source list and the version query of
-  `full/`, with the version changed to `1.12.4`.
+  `full/`, with the version changed to `1.11.14`, a release without the
+  metrics of 1.12.
+- `not-scraped/`: the data source list of `full/`, and the version query
+  with an empty result: Prometheus has no Infrahub series.
+- `no-prometheus/`: the data source list of `full/` without its
+  Prometheus data source, and the two Tempo searches of `full/`.
 - `no-tempo/`: the Prometheus and Loki calls of `full/`, without the
   Tempo data source, the Tempo calls, the dashboard calls and the Loki
   query on a trace ID; the data source UIDs and names are changed to
@@ -36,3 +41,8 @@ for. That is the trap of the `slow-query` task.
 
 Reviewed for host names, addresses, tokens and account names before the
 commit: the only values from the cluster are the chart's service names.
+
+The two queries with an empty label name (`{=\"$\", ...}`) in
+`full/30-get_dashboard_panel_queries.json` are not an edit: Infrahub's own
+dashboard `prefect_flow_run_overview.json` holds them (checked at
+`infrahub-v1.9.3`).

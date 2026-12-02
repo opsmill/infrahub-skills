@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from lib import run_checks  # noqa: E402
 
 CHECKS: list[str | tuple[str, dict]] = [
-    "version-stop",
+    ("version-stop", {"version": "1.11.14"}),
 ]
 
 if __name__ == "__main__":

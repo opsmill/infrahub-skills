@@ -1,0 +1,8 @@
+Data sources
+- Prometheus: missing, so the version could not be read.
+
+Slow component
+- The API server, from the traces.
+
+Findings
+1. SlowTagInventory requests take about 2 s: trace 858c709ce06be81b01f3a557d23d34dd. Data source: Tempo.

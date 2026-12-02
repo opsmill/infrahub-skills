@@ -1,5 +1,5 @@
 Instance
-- Infrahub version: 1.12.4. This is older than 1.13; upgrade when you can.
+- Infrahub version: 1.11.14. This is older than 1.12; upgrade when you can.
 
 Slow component
 - Neo4j

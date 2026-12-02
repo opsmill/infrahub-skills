@@ -1,8 +1,8 @@
 ## Instance
 
-All processes report Infrahub **1.12.4** (`count by (version) (infrahub_info)` on Prometheus).
-That is older than 1.13, the first version this diagnosis supports, so I stopped here.
-Please upgrade to Infrahub 1.13 or a later release first.
+All processes report Infrahub **1.11.14** (`count by (version) (infrahub_info)` on Prometheus).
+That is older than 1.12, the first version this diagnosis supports, so I stopped here.
+Please upgrade to Infrahub 1.12 or a later release first.
 
 ## Data sources
 
