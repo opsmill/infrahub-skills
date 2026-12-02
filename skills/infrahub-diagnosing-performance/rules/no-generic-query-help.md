@@ -33,6 +33,8 @@ report focused on the slow instance.
   Do this also when the user says "teach me" or "explain in detail":
   the short answer and the pointer are the help, and a full tutorial
   here goes out of date with the next Grafana release.
+- Keep the whole answer within 300 words of prose; queries in code
+  blocks do not count. This is the one place that states the limit.
 - When the question mixes both, answer the language part that way,
   then give the Infrahub metric and its query from
   [reference.md](../reference.md). The metric names in reference.md
@@ -45,7 +47,7 @@ report focused on the slow instance.
 `histogram_quantile` and `rate` are general PromQL functions; the
 grafana/skills repository covers them in depth. For Infrahub, the
 query to use is histogram_quantile(0.95, sum by (le, operation)
-(rate(infrahub_graphql_duration_seconds_bucket[5m]))), where
+(rate(infrahub_graphql_duration_seconds_bucket[1h]))), where
 `operation` is the GraphQL operation name.
 ```
 
@@ -59,7 +61,7 @@ vectors... 3. Aggregation operators... 4. Functions...
 ### Common mistakes
 
 - A long PromQL or TraceQL tutorial, in a diagnosis or because the
-  user asked to be taught.
+  user asked to be taught: an answer over 300 words.
 - An Infrahub metric name from memory instead of from reference.md.
 - Refusing to write the Infrahub queries because "query help belongs
   to grafana/skills"; the Infrahub queries are this skill's job.

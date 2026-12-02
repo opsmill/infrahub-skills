@@ -2,7 +2,7 @@
 
 The metrics, spans and log fields that answer each question, the
 decision table for the slow component, the shipped dashboards, and the
-report format. Metric and span names are those of Infrahub 1.13.
+report format. Metric and span names are those of Infrahub 1.12 and later.
 
 ## Contents
 
@@ -21,8 +21,10 @@ report format. Metric and span names are those of Infrahub 1.13.
 
 ## Connect an AI assistant to the Grafana MCP server
 
-The Infrahub observability stack ships a Grafana MCP server that is
-off by default. The operator turns it on and sets the token that AI
+The Infrahub observability stack has a Grafana MCP server that is off
+by default. It is not in a released Infrahub or observability chart at
+the time of writing; until it is, use your own server (below). Once
+released, the operator turns it on and sets the token that AI
 assistants send:
 
 | Installation | Turn it on | Token |
@@ -36,6 +38,13 @@ the Service is `ClusterIP`; reach it with a port forward:
 ```bash
 kubectl port-forward svc/<release>-grafana-mcp 8100:8000
 ```
+
+With an observability stack that has no Grafana MCP server, or your
+own Grafana, run [`grafana/mcp-grafana`](https://github.com/grafana/mcp-grafana)
+yourself: point it at the Grafana that holds Infrahub's metrics,
+traces and logs, with a service account of role Viewer, pass
+`--disable-write` so it has no tool that changes Grafana, and require
+a token from its callers. Its README gives the options.
 
 Then each user adds the server to Claude Code:
 
@@ -90,23 +99,25 @@ count by (version) (infrahub_info)
 ```
 
 `infrahub_info` is always `1`; its `version` label is the Infrahub
-version of each process. It exists before 1.13, so an older instance
+version of each process. It exists before 1.12, so an older instance
 still answers with its version. Compare the major and minor numbers:
-`1.13.0`, `1.13.2` and a pre-release of 1.13 are supported; `1.12.4`
-is not. When processes report different versions, report each one;
-the instance is in the middle of an upgrade.
+`1.12.0`, `1.12.4` and a development build such as `1.12.5.dev179` are
+supported; `1.11.14` is not. What to do with no series, or with
+several versions at once, is in
+[rules/check-version-first.md](rules/check-version-first.md).
 
 ## Step 3: durations
 
 Read the 95th percentile over the window, by the label that names
-what is slow. Replace `[5m]` with a range that fits the window.
+what is slow. The queries below use `[1h]` for the default window, the
+last hour; use the length of the window the user names.
 
 | Question | Query |
 | -------- | ----- |
-| Which API path is slow | `histogram_quantile(0.95, sum by (le, method, path) (rate(infrahub_request_duration_seconds_bucket[5m])))` |
-| Which GraphQL operation is slow | `histogram_quantile(0.95, sum by (le, operation, type, branch) (rate(infrahub_graphql_duration_seconds_bucket[5m])))` |
-| Do flow runs wait for a task worker | `histogram_quantile(0.95, sum by (le, queue, flow) (rate(infrahub_task_flow_run_start_delay_seconds_bucket[5m])))` |
-| Are API requests failing | `sum by (path, status_code) (rate(infrahub_requests_total{status_code=~"5.."}[5m]))` |
+| Which API path is slow | `histogram_quantile(0.95, sum by (le, method, path) (rate(infrahub_request_duration_seconds_bucket[1h])))` |
+| Which GraphQL operation is slow | `histogram_quantile(0.95, sum by (le, operation, type, branch) (rate(infrahub_graphql_duration_seconds_bucket[1h])))` |
+| Do flow runs wait for a task worker | `histogram_quantile(0.95, sum by (le, queue, flow) (rate(infrahub_task_flow_run_start_delay_seconds_bucket[1h])))` |
+| Are API requests failing | `sum by (path, status_code) (rate(infrahub_requests_total{status_code=~"5.."}[1h]))` |
 
 The `operation` label of the GraphQL metrics is the GraphQL operation
 name the client sent (empty when it sent none), and it is the value
@@ -118,27 +129,34 @@ for database queries) means "at least that long".
 
 ## Step 4: component
 
-Read these metrics over the same window, then use the table.
+Read these metrics over the same window, then use the table. A gauge
+holds only its last value, so read its peak over the window with
+`max_over_time`: an instant value at the end of the window misses a
+queue that filled and emptied earlier.
 
 | Metric | What it tells |
 | ------ | ------------- |
-| `histogram_quantile(0.95, sum by (le, query) (rate(infrahub_db_query_execution_seconds_bucket[5m])))` | Which database query is slow, by its query name |
+| `histogram_quantile(0.95, sum by (le, query) (rate(infrahub_db_query_execution_seconds_bucket[1h])))` | Which database query is slow, by its query name |
 | `infrahub_db_reference_query_stress_ratio_median` | Database stress; `1.0` means none |
-| `histogram_quantile(0.95, sum by (le) (rate(infrahub_db_connection_wait_seconds_bucket[5m])))` | Queries waiting for a connection in the driver pool |
-| `infrahub_db_last_connection_pool_usage` against `infrahub_db_connection_pool_size` | A process that uses all its connections (one series per process) |
-| `histogram_quantile(0.95, sum by (le, lock) (rate(infrahub_lock_acquire_seconds_bucket[5m])))` | Lock contention, by lock name |
-| `sum by (priority, reason) (rate(infrahub_admission_rejected_total[5m]))`, `infrahub_admission_waiters` | The API server rejects or queues requests under load |
-| `sum by (queue) (infrahub_task_flow_runs_in_progress)` | Flow runs the task workers run now |
-| `prefect_work_queues_late_runs_count` | Flow runs past their start time (needs the Prefect exporter) |
+| `histogram_quantile(0.95, sum by (le) (rate(infrahub_db_connection_wait_seconds_bucket[1h])))` | Queries waiting for a connection in the driver pool |
+| `max_over_time(infrahub_db_last_connection_pool_usage[1h])` against `infrahub_db_connection_pool_size` | A process that uses all its connections (one series per process) |
+| `histogram_quantile(0.95, sum by (le, lock) (rate(infrahub_lock_acquire_seconds_bucket[1h])))` | Lock contention, by lock name |
+| `sum by (priority, reason) (increase(infrahub_admission_rejected_total[1h]))`, `max_over_time(infrahub_admission_waiters[1h])` | The API server rejects or queues requests under load |
+| `sum by (queue) (max_over_time(infrahub_task_flow_runs_in_progress[1h]))` | The most flow runs the task workers ran at once |
+| `max_over_time(prefect_work_queues_late_runs_count[1h])` | Flow runs past their start time (needs the Prefect exporter) |
 
 | Component | Signs |
 | --------- | ----- |
-| Neo4j | Database query durations are high, or the stress ratio stays above `1.0`, while connection wait is low |
+| Neo4j | Database query durations are high while connection wait is low |
 | API server | Requests are rejected or wait for admission, or connection wait is high because a process uses all its pool, while database query durations are normal |
-| Task workers | The flow run start delay rises and late runs stay above zero while flow runs in progress stay flat: the workers do not start more work |
+| Task workers | The flow run start delay is high and late runs peak above zero, while the peak of flow runs in progress stays low: the workers do not start more work |
 | API server code | One GraphQL operation or API path is slow, its database queries are fast, and nothing waits for admission or a connection: the time is in the resolvers that build the response, often many relationship fields on many nodes (confirm with the trace) |
-| Code of a generator | The flow run of a generator is long, its start delay is low, and its database queries are fast: the time is spent in the generator code itself (confirm with the trace) |
+| Code of a generator | The flow run of a generator is long, its start delay is low, and its database queries are fast: the time is spent in the generator code itself. Infrahub has no flow run duration metric: take the duration from the task worker trace of step 5 |
 | Not found | No metric above stands out in the window. Say so, and give the window read |
+
+When the signs disagree, the database query durations decide. A
+stress ratio (`infrahub_db_reference_query_stress_ratio_median`) above
+`1.0` with normal query durations is a finding, not a Neo4j sign.
 
 A slow lock is a finding, not a component: name the lock, and name
 the component of the work that holds it, from the trace.
@@ -230,12 +248,10 @@ Tracing records a share of new traces, 10% by default
 The next step, in the report's "Not checked" section:
 
 - a super admin raises the sampling ratio for a limited time, without
-  a restart, with `PUT /api/troubleshooting/trace-sample-ratio` and
-  the body `{"ratio": 1.0, "duration_seconds": 3600}`;
+  a restart (a restart can remove the slow behavior). The calls, and
+  the one that restores the ratio, are in
+  [../infrahub-collecting-diagnostics/rules/create-traces.md](../infrahub-collecting-diagnostics/rules/create-traces.md);
 - the operator asks again after the slowness happens.
-
-A restart can remove the slow behavior, which is why the ratio is
-changed at run time.
 
 ## Shipped dashboards
 
@@ -247,7 +263,7 @@ shipped panel answers is not a missing panel.
 
 | Dashboard | UID | Answers |
 | --------- | --- | ------- |
-| Infrahub Monitoring | `Kn5xm-gZ3` | Request, GraphQL, database query and lock durations. The version of Infrahub 1.13 also has the Connection Pool and Priority Queues rows; an older copy of the dashboard, such as the one in the Helm chart at the time of writing, does not |
+| Infrahub Monitoring | `Kn5xm-gZ3` | Request, GraphQL, database query and lock durations. From Infrahub 1.12.0 it also has the Connection Pool and Priority Queues rows; an older copy of the dashboard, such as the one in the Helm chart at the time of writing, does not |
 | Neo4j | `neo4j-complete1` | Neo4j server metrics |
 | Prefect / Flow Runs Overview | `prefect-flow-runs-overview` | Flow run states |
 | Prefect / Platform Overview | `prefect-platform-overview` | Work queues and work pools |
@@ -260,8 +276,9 @@ Write the sections in this order. Leave none out; write "None" in a
 section with nothing in it.
 
 1. **Instance.** Infrahub version from `infrahub_info`, and the time
-   window read. Before 1.13, the report has only this section and
-   says to upgrade to 1.13 or later.
+   window read. Before 1.12, or with no `infrahub_info` series, the
+   report has only this section
+   ([rules/check-version-first.md](rules/check-version-first.md)).
 2. **Data sources.** The Prometheus, Tempo and Loki data sources
    found, by name and type. For each missing one, the checks that did
    not run.
@@ -270,7 +287,9 @@ section with nothing in it.
 4. **Findings.** One entry per finding, each with:
    - what was found, in one sentence;
    - its evidence: the metric query and its value, the trace ID, or
-     the log line with its time;
+     the log line with its time. Quote only the part of a log line or
+     query that the finding needs, and keep `[MASKED]` values as they
+     are: the operator may share the report further;
    - the data source it came from.
 5. **Not checked.** Each check that did not run, with the reason and
    the next step.

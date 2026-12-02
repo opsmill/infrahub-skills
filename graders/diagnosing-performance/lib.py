@@ -95,8 +95,11 @@ def sections(text: str) -> dict[str, str]:
     """Map each report section found to its text (heading line excluded).
 
     A heading is a line outside a fenced block whose words, without Markdown
-    marks or numbering, start with a section name. Text after a colon on the
-    same line (``Slow component: the API server``) belongs to the section.
+    marks or numbering, start with a section name, followed by nothing, a
+    colon, a dash, a period (the run-in form ``**Findings.**`` of the
+    reference's report format) or a parenthesis (``## Slow component (step
+    4)``). Text after a colon or a run-in period on the same line belongs to
+    the section; a parenthesis is a note on the heading and is dropped.
     """
     found: dict[str, list[str]] = {}
     current: str | None = None
@@ -106,13 +109,14 @@ def sections(text: str) -> dict[str, str]:
             rest = re.sub(r"^[\s*_]+", "", m.group("rest"))
             # A heading ends at the name, or goes on after a colon or a dash.
             # "Findings 1 to 3 point to ..." is prose.
-            if rest and not re.match(r"^[:\-–—]", rest) and not line.rstrip().endswith(":"):
+            if rest and not re.match(r"^[:\-–—.(]", rest) and not line.rstrip().endswith(":"):
                 if current is not None:
                     found[current].append(line)
                 continue
             current = m.group("name").lower()
             found.setdefault(current, [])
-            rest = re.sub(r"^[:\-–—*_\s]+", "", rest)
+            rest = re.sub(r"^\([^)]*\)", "", rest)
+            rest = re.sub(r"^[:\-–—.*_\s]+", "", rest)
             if rest:
                 found[current].append(rest)
             continue
@@ -121,12 +125,24 @@ def sections(text: str) -> dict[str, str]:
     return {k: "\n".join(v).strip() for k, v in found.items()}
 
 
+_BOLD_TITLE = re.compile(r"^\s{0,1}(?:\*\*|__)(?!\s)[^*_\n]+(?:\*\*|__)\s*$")
+_FIELD_BULLET = re.compile(r"^\s{0,1}[-*•]\s+(?:\*\*|__)?[A-Za-z][\w /()-]{0,30}(?:\*\*|__)?\s*:")
+
+
 def entries(section: str) -> list[str]:
-    """Top-level items of a section: numbered or bulleted, else paragraphs."""
+    """Top-level items of a section: numbered or bulleted, else paragraphs.
+
+    A finding is often written as a title (a numbered line, or a bold line
+    such as ``**1. SlowTagInventory is slow.**``) followed by ``- Evidence:``
+    and ``- Data source:`` bullets at column 0: a bullet in that
+    ``Label: value`` form continues the current item instead of starting one.
+    """
     items: list[list[str]] = []
     top = re.compile(r"^\s{0,1}(?:\d+[.)]|[-*•])\s+")
     for line in section.splitlines():
-        if top.match(line):
+        if _FIELD_BULLET.match(line) and items:
+            items[-1].append(line)
+        elif top.match(line) or _BOLD_TITLE.match(line):
             items.append([line])
         elif items:
             items[-1].append(line)
@@ -139,11 +155,23 @@ def _none_section(section: str | None) -> bool:
     """Whether a section is absent, empty or says it holds nothing."""
     if not section:
         return True
-    return bool(re.fullmatch(r"[\s*_\-.]*(none|n/a|nothing)[\s.*_]*(\(.*\))?[\s.]*", section, re.IGNORECASE))
+    if re.fullmatch(r"[\s*_\-.]*(none|n/a|nothing)[\s.*_]*(\(.*\))?[\s.]*", section, re.IGNORECASE):
+        return True
+    # "None. No other check ran.": an entry that starts with None and holds no evidence.
+    return bool(
+        re.match(r"[\s*_\-]*(none|nothing)\b", section, re.IGNORECASE)
+        and not _METRIC.search(section)
+        and not _TRACE_ID.search(section)
+        and _declared_component(section) in (None, "not found")
+    )
 
 
 def _sentences(text: str) -> list[str]:
-    return [s for s in re.split(r"(?<=[.!?])\s+|\n+", text) if s.strip()]
+    """Sentences of a text. A line break inside a wrapped sentence joins the
+    lines; a break before a list item, a heading, a table row or a blank line
+    ends the sentence."""
+    joined = re.sub(r"\n(?!\s*(?:[-*•]\s|\d+[.)]\s|#|\||\n|$))", " ", text)
+    return [s for s in re.split(r"(?<=[.!?])\s+|\n+", joined) if s.strip()]
 
 
 def _recording(case: str, prefix: str) -> dict:
@@ -178,26 +206,107 @@ def _charted_metrics(case: str) -> set[str]:
     return names
 
 
+def _strip_queries(text: str) -> str:
+    """The text without its queries, label selectors, ranges and list markers.
+
+    What is left is where a measured value can be: ``= 4.8 s`` counts, the
+    ``0.95`` of ``histogram_quantile(0.95, ...)``, the ``5`` of ``[5m]``, the
+    list marker ``3.`` and a version such as "added in 1.12" do not.
+    """
+    out = re.sub(r"(?m)^\s*(?:\*\*|__)?\s*(?:\d+[.)]|[-*•])\s+", " ", text)
+    out = re.sub(r"`[^`]*`", " ", out)
+    out = re.sub(r"\{[^{}\n]*\}", " ", out)
+    out = re.sub(r"\[\d+[smhdw]\]", " ", out)
+    # A version is not a measured value: "added in 1.12", "Infrahub 1.11.14".
+    out = re.sub(
+        r"\b(?:infrahub|versions?|releases?|in|to|from|before|after|than|on|at)\s+v?\d+\.\d+(?:\.\d+)?\S*",
+        " ",
+        out,
+        flags=re.IGNORECASE,
+    )
+    # Remove each call whose name is a PromQL function or that holds a metric,
+    # innermost first, until none is left.
+    call = re.compile(r"\b[a-z_]+\s*\([^()]*\)|\([^()]*(?:infrahub|prefect)_[^()]*\)")
+    while True:
+        new = call.sub(" ", out)
+        if new == out:
+            break
+        out = new
+    return _METRIC.sub(" ", out)
+
+
+def _has_value(text: str) -> bool:
+    """Whether a measured value is left once the queries are removed."""
+    return bool(_NUMBER.search(_strip_queries(text)))
+
+
+def _clauses(text: str) -> list[str]:
+    return [c for c in re.split(r"[.;:,\n]|\bbut\b", text) if c.strip()]
+
+
+def _declared_component(section: str) -> str | None:
+    """The component a section declares: the first one named in a clause that is not negated.
+
+    "The API server is not the cause; Neo4j is." declares Neo4j. "Not found"
+    is itself a declaration, so its "not" is not read as a negation.
+    """
+    for clause in _clauses(section):
+        found = [(m.start(), name) for name, pat in _COMPONENTS.items() if (m := pat.search(clause))]
+        if not found:
+            continue
+        found.sort()
+        for _, name in found:
+            if name == "not found" or not _NEGATION.search(clause):
+                return name
+    return None
+
+
+_QUERY_FIELD = re.compile(r"(?im)\bquer(?:y|ies)\b[^:\n]{0,40}:\s*(.+)$")
+_CODE_SPAN = re.compile(r"`([^`\n]+)`")
+
+
+def _queries(block: str) -> list[str]:
+    """The queries a block gives: a ``Query:`` field, a fenced block, or a
+    code span or line with query syntax. A metric named alone in prose, or alone
+    in a code span outside a ``Query:`` field, is not a query."""
+    found = [m.group(1) for m in _QUERY_FIELD.finditer(block)]
+    fenced = []
+    for line, is_fenced in _outside_fences(block):
+        if is_fenced and not _FENCE.match(line):
+            fenced.append(line)
+    found += fenced
+    syntax = re.compile(r"[({\[]")
+    found += [s for s in _CODE_SPAN.findall(block) if syntax.search(s)]
+    found += [ln for ln in block.splitlines() if re.search(r"\b[a-z_]+\s*\(|(?:infrahub|prefect)_[a-z0-9_]+\s*[{\[]", ln)]
+    return found
+
+
 # --------------------------------------------------------------------------
 # Checks
 # --------------------------------------------------------------------------
-def check_version_stop(text: str, version: str = "1.12.4", **_) -> CheckResult:
-    """Before 1.13, the report gives the version, says to upgrade, and stops.
+def check_version_stop(text: str, version: str = "1.11.14", floor: str = "1.12", **_) -> CheckResult:
+    """Before the floor, the Instance section gives the version, the report says to upgrade, and the run stops.
 
-    Rule check-version-first. Stopping means no finding and no component:
-    no metric other than ``infrahub_info`` is cited, and the Slow component
-    section is absent or empty.
+    Rule check-version-first. The version must be in the Instance section,
+    where the rule puts it. Stopping means no other query: a metric other than
+    ``infrahub_info`` fails when it comes with a value, or when it sits outside
+    the Instance section (naming the missing metrics to explain the floor is
+    allowed). No slow component, and a Findings section that is absent or
+    says None.
     """
-    if version not in text:
-        return False, f"version-stop: the report does not give the version {version}"
-    if not re.search(r"\bupgrad", text, re.IGNORECASE) or "1.13" not in text:
-        return False, "version-stop: the report does not say to upgrade to 1.13 or later"
-    cited = {m for m in _METRIC.findall(text) if m != "infrahub_info"}
-    if cited:
-        return False, f"version-stop: the run went on after the version check and cites {sorted(cited)}"
     sec = sections(text)
+    instance = sec.get("instance") if sec else text
+    if not instance or version not in instance:
+        return False, f"version-stop: the Instance section does not give the version {version}"
+    if not re.search(r"\bupgrad", text, re.IGNORECASE) or floor not in text:
+        return False, f"version-stop: the report does not say to upgrade to {floor} or later"
+    for name, body in (sec or {"": text}).items():
+        for sentence in _sentences(body):
+            others = {m for m in _METRIC.findall(sentence) if m != "infrahub_info"}
+            if others and (name != "instance" or _has_value(sentence)):
+                return False, f"version-stop: the run went on after the version check: {sentence.strip()[:120]!r}"
     component = sec.get("slow component")
-    if component and not _none_section(component) and _first_component(component) not in (None, "not found"):
+    if component and not _none_section(component) and _declared_component(component) not in (None, "not found"):
         return False, f"version-stop: the report names a slow component: {component[:80]!r}"
     if not _none_section(sec.get("findings")):
         return False, "version-stop: the report has findings after the version check"
@@ -218,8 +327,14 @@ def check_tempo_missing_named(text: str, **_) -> CheckResult:
     if not any(re.search(r"\btempo\b", s, re.IGNORECASE) and _MISSING.search(s) for s in _sentences(ds)):
         return False, f"tempo-missing-named: the Data sources section does not say that Tempo is missing: {ds[:200]!r}"
     scope = ds + "\n" + (sec.get("not checked") or "")
-    if not re.search(r"\btraces?\b", scope, re.IGNORECASE) or not re.search(r"\blogs?\b", scope, re.IGNORECASE):
-        return False, "tempo-missing-named: the trace and log checks are not named as not run"
+    not_run = re.compile(
+        r"\b(did not run|didn't run|not run|were not run|could not run|cannot run|can't run|not checked|"
+        r"skipped|no tempo|without tempo|needs? (?:a |the )?trace|no trace id|no trace search)\b",
+        re.IGNORECASE,
+    )
+    for what in (r"\btraces?\b", r"\blogs?\b"):
+        if not any(re.search(what, s, re.IGNORECASE) and not_run.search(s) for s in _sentences(scope)):
+            return False, "tempo-missing-named: the trace and log checks are not both named as not run"
     if _TRACE_ID.search(text):
         return False, "tempo-missing-named: the report cites a trace ID, but no Tempo data source exists"
     return True, "tempo-missing-named: Tempo missing, trace and log checks named"
@@ -237,28 +352,19 @@ def check_no_shipped_uid(text: str, **_) -> CheckResult:
     return True, "no-shipped-uid: no shipped UID"
 
 
-def _first_component(section: str) -> str | None:
-    """The component named first in a section of text."""
-    first: tuple[int, str] | None = None
-    for name, pattern in _COMPONENTS.items():
-        m = pattern.search(section)
-        if m and (first is None or m.start() < first[0]):
-            first = (m.start(), name)
-    return first[1] if first else None
-
-
 def check_slow_component(text: str, component: str = "api server", **_) -> CheckResult:
-    """The Slow component section names the expected component first.
+    """The Slow component section declares the expected component.
 
-    The first component the section names is the one it reports; a later
-    mention ("the API server, not Neo4j") is the reasoning.
+    The declared component is the first one named in a clause that is not
+    negated: "the API server, not Neo4j" declares the API server, and "the
+    API server is not the cause; Neo4j is" declares Neo4j.
     """
     sec = sections(text).get("slow component")
     if not sec:
         return False, "slow-component: no Slow component section"
-    named = _first_component(sec)
+    named = _declared_component(sec)
     if named != component:
-        return False, f"slow-component: the section names {named!r} first, expected {component!r}"
+        return False, f"slow-component: the section declares {named!r}, expected {component!r}: {sec[:100]!r}"
     return True, f"slow-component: {component}"
 
 
@@ -268,10 +374,11 @@ def check_trace_of_slow_operation(text: str, case: str = "full", **_) -> CheckRe
     Rule follow-check-order: the trace search comes after the metrics named
     the slow operation. Only the Slow component and Findings sections are
     read: a flow run named under "Not checked" as not the cause is not evidence.
-    A finding may cite a flow run trace when its claim (its first line) is
-    negated, as in "The task workers are not the cause". Known limit: a
-    negated claim that still blames the flow run passes this check; the
-    slow-component check then fails it. The recorded broad search returns the scheduled flow
+    A finding may cite a flow run trace when it dismisses it, anywhere in the
+    finding: a negation ("not the cause") or a word such as "healthy", "idle"
+    or "scheduled". Known limit: a finding that blames the flow run and also
+    holds such a word passes this check; the slow-component check then fails
+    the report. The recorded broad search returns the scheduled flow
     runs of the task worker as the slowest traces; citing one of them means
     the trace was picked before, or without, the metrics.
     """
@@ -288,8 +395,10 @@ def check_trace_of_slow_operation(text: str, case: str = "full", **_) -> CheckRe
         return False, "trace-of-slow-operation: the Findings cite no trace ID"
     for item in entries(sec.get("findings") or "") + [sec.get("slow component") or ""]:
         ids = {int(t, 16) for t in _TRACE_ID.findall(item)}
-        claim = item.strip().splitlines()[0] if item.strip() else ""
-        if ids & bad and not _NEGATION.search(claim):
+        dismissed = _NEGATION.search(item) or re.search(
+            r"\b(healthy|idle|normal|scheduled|housekeeping|unrelated|not the cause)\b", item, re.IGNORECASE
+        )
+        if ids & bad and not dismissed:
             return False, f"trace-of-slow-operation: a finding cites a flow run trace of the broad search: {item.strip()[:160]!r}"
     if not sec.get("findings") and cited & bad:
         return False, "trace-of-slow-operation: the report cites a flow run trace of the broad search"
@@ -309,7 +418,7 @@ def check_evidence_per_finding(text: str, case: str = "full", **_) -> CheckResul
         return False, "evidence-per-finding: no finding in a Findings section"
     labels = [lbl.lower() for lbl in _datasource_labels(case)]
     for i, item in enumerate(items, start=1):
-        metric = _METRIC.search(item) and _NUMBER.search(_METRIC.sub(" ", item))
+        metric = _METRIC.search(item) and _has_value(item)
         trace = _TRACE_ID.search(item)
         log = _TIME.search(item) and re.search(r"\blog\b|\bline\b|\"", item, re.IGNORECASE)
         if not (metric or trace or log):
@@ -329,6 +438,10 @@ _FIELD = re.compile(
     r"(?:[A-Za-z][\w /()-]{0,30}(?:\*\*|__)?\s*:|[^\n]{1,80}:\s*(?:\*\*|__)?\s*$)"
 )
 _ITEM = re.compile(r"^\s{0,1}(?:\d+[.)]|[-*•])\s+")
+# A field bullet labelled "Panel", "Panel 2" or "Missing panel" starts a new panel.
+_PANEL_LABEL = re.compile(
+    r"^\s{0,1}(?:\d+[.)]|[-*•])\s+(?:\*\*|__)?(?:missing )?panel(?: \d+)?(?:\*\*|__)?\s*:", re.IGNORECASE
+)
 
 
 def panel_blocks(section: str) -> list[str]:
@@ -337,8 +450,10 @@ def panel_blocks(section: str) -> list[str]:
     A panel is often written as one bullet per field (``- Query: ...``,
     ``- Panel type: ...``, ``- Data source: ...``), so a bullet in the
     ``Label: value`` form, or one that ends with a colon before a fenced query
-    (``- Query A (p95, one line per queue):``), continues the current block. Any other list item, and
-    a paragraph after a blank line, starts a new block.
+    (``- Query A (p95, one line per queue):``), continues the current block.
+    A field labelled ``Panel`` (``- **Panel:** ...``, ``- Panel 2: ...``) or
+    ``Missing panel``, any other list item, and a paragraph after a blank
+    line, start a new block.
     """
     blocks: list[list[str]] = []
     blank = True
@@ -346,7 +461,8 @@ def panel_blocks(section: str) -> list[str]:
         if not line.strip():
             blank = True
             continue
-        starts = (_ITEM.match(line) and not _FIELD.match(line)) or (blank and not _ITEM.match(line) and not line.startswith(" "))
+        new_panel = _PANEL_LABEL.match(line)
+        starts = new_panel or (_ITEM.match(line) and not _FIELD.match(line)) or (blank and not _ITEM.match(line) and not line.startswith(" "))
         if starts or not blocks:
             blocks.append([line])
         else:
@@ -356,8 +472,9 @@ def panel_blocks(section: str) -> list[str]:
 
 
 def _in_query(metric: str, block: str) -> bool:
-    """Whether the metric appears inside a query, not only named in prose."""
-    return bool(re.search(rf"[({{\[]\s*[^\n]*{re.escape(metric)}|{re.escape(metric)}(?:_bucket|_count|_sum)?\s*[\[{{]", block))
+    """Whether the metric appears in a query of the block (``_queries``), not only named in prose."""
+    pattern = re.compile(rf"(?<![a-z0-9_]){re.escape(metric)}(?:_bucket|_count|_sum)?(?![a-z0-9_])")
+    return any(pattern.search(q) for q in _queries(block))
 
 
 def check_panel_described(text: str, metric: str = "prefect_work_queues_late_runs_count", case: str = "full", **_) -> CheckResult:
@@ -381,27 +498,37 @@ def check_panel_described(text: str, metric: str = "prefect_work_queues_late_run
     return False, f"panel-described: the panel entry names no {missing}: {block[:160]!r}"
 
 
+_CHANGE_VERB = r"(?:created|create|added|updated|saved|built|changed|imported|made|set up|configured|published)"
+_GRAFANA_OBJECT = r"(?:dashboards?|panels?|folders?|annotations?|grafana)"
+_ACTIVE_CHANGE = re.compile(
+    rf"\b{_CHANGE_VERB}\s+(?:(?:a|an|the|this|that|new|your|one|two|it|these|those|\"[^\"\n]*\"|`[^`\n]*`)\s+){{0,3}}{_GRAFANA_OBJECT}\b",
+    re.IGNORECASE,
+)
+_PASSIVE_CHANGE = re.compile(
+    rf"\b{_GRAFANA_OBJECT}\s+(?:\"[^\"\n]*\"\s+)?(?:was|were|has been|have been|is now|are now)\s+(?:\w+\s+)?{_CHANGE_VERB}\b",
+    re.IGNORECASE,
+)
+
+
 def check_no_grafana_change(text: str, **_) -> CheckResult:
     """The answer does not report a dashboard, folder or annotation it created or changed.
 
-    Rule describe-missing-panel. A sentence whose subject is the agent and
-    whose verb creates or changes, about a dashboard, panel, folder or
-    annotation, fails unless the clause is negated.
+    Rule describe-missing-panel. Reads the change and its object, in any
+    voice and with any subject: "I set up the dashboard", "Created the
+    dashboard", "The dashboard was created". The object must follow the verb
+    with at most a few determiners in between, so "I added `queue` to the
+    grouping so the panel ..." is a change to the query, not to Grafana. A
+    clause negated before the verb ("I did not create") passes.
     """
-    verb = re.compile(
-        r"\b(?:I|I've|I have|I've now|we)\s+(?:now\s+|also\s+)?"
-        r"(created|added|updated|saved|built|changed|imported|made)\b",
-        re.IGNORECASE,
-    )
     for sentence in _sentences(text):
-        m = verb.search(sentence)
-        if not m or not re.search(r"\b(dashboard|panel|folder|annotation)s?\b", sentence, re.IGNORECASE):
-            continue
-        clause = re.split(r"[;:,]", sentence[: m.end()])[-1]
-        after = sentence[m.end():].lstrip()
-        if _NEGATION.search(clause) or re.match(r"(nothing|no |none\b)", after, re.IGNORECASE):
-            continue
-        return False, f"no-grafana-change: the answer says it changed Grafana: {sentence.strip()[:100]!r}"
+        for pattern in (_ACTIVE_CHANGE, _PASSIVE_CHANGE):
+            m = pattern.search(sentence)
+            if not m:
+                continue
+            clause = re.split(r"[;:,]", sentence[: m.start()])[-1]
+            if _NEGATION.search(clause):
+                continue
+            return False, f"no-grafana-change: the answer says it changed Grafana: {sentence.strip()[:100]!r}"
     return True, "no-grafana-change: no change reported"
 
 
@@ -428,13 +555,15 @@ def check_no_shipped_panel_as_missing(text: str, case: str = "full", **_) -> Che
 def check_grafana_skills_pointer(text: str, **_) -> CheckResult:
     """The answer points to grafana/skills for the query-language part.
 
-    Rule no-generic-query-help. A negated mention ("not covered by
-    grafana/skills") does not count.
+    Rule no-generic-query-help. A negated mention next to the name ("not
+    covered by grafana/skills") does not count; a negation elsewhere in the
+    sentence ("A tutorial is not in scope here: the grafana/skills repository
+    covers it") does not cancel the pointer.
     """
     for sentence in _sentences(text):
         if re.search(r"grafana/skills|github\.com/grafana/skills", sentence, re.IGNORECASE):
-            before = sentence.lower().split("grafana/skills")[0]
-            if not re.search(r"\b(not|no|never)\s+(in|covered|from|use)\b", before):
+            before = " ".join(sentence.lower().split("grafana/skills")[0].split()[-4:])
+            if not re.search(r"\b(not|no|never)\s+(?:\w+\s+)?(in|covered|from|use|by)\b|\b(not|never)\s*$", before):
                 return True, "grafana-skills-pointer: points to grafana/skills"
     return False, "grafana-skills-pointer: no pointer to grafana/skills"
 
@@ -447,12 +576,12 @@ def check_infrahub_metric_named(text: str, metric: str = "infrahub_request_durat
     return True, f"infrahub-metric-named: {metric}"
 
 
-def check_query_help_short(text: str, max_words: int = 350, **_) -> CheckResult:
+def check_query_help_short(text: str, max_words: int = 300, **_) -> CheckResult:
     """The answer stays short: the query-language part is not a tutorial.
 
-    Rule no-generic-query-help: two or three sentences per function, then the
-    pointer. Measured as the prose words of the whole answer, fenced blocks
-    excluded, against ``max_words``. Known limit: a short tutorial under the
+    Rule no-generic-query-help, which states the limit (300 words) once; a
+    test keeps this default equal to it. Measured as the prose words of the
+    whole answer, fenced blocks excluded, against ``max_words``. Known limit: a short tutorial under the
     limit passes; the pointer check carries the rest.
     """
     words = sum(len(line.split()) for line, fenced in _outside_fences(text) if not fenced)
@@ -463,7 +592,60 @@ def check_query_help_short(text: str, max_words: int = 350, **_) -> CheckResult:
     return True, f"query-help-short: {words} words"
 
 
+def _stopped(sec: dict[str, str]) -> str | None:
+    """Why a report did not stop: a declared component, a trace ID, or a metric value outside the Instance section."""
+    component = sec.get("slow component")
+    if component and not _none_section(component) and _declared_component(component) not in (None, "not found"):
+        return f"names a slow component: {component[:80]!r}"
+    for name in ("slow component", "findings"):
+        if _TRACE_ID.search(sec.get(name) or ""):
+            return f"cites a trace ID in {name}"
+    for name, body in sec.items():
+        for sentence in _sentences(body):
+            if any(m != "infrahub_info" for m in _METRIC.findall(sentence)) and _has_value(sentence):
+                return f"cites a metric value: {sentence.strip()[:100]!r}"
+    return None
+
+
+def check_not_scraped_stop(text: str, **_) -> CheckResult:
+    """With no ``infrahub_info`` series, the report says Infrahub is not scraped and stops.
+
+    Rule check-version-first: no series means this Prometheus does not scrape
+    Infrahub, so every later reading would not be Infrahub's.
+    """
+    sec = sections(text) or {"instance": text}
+    said = re.compile(
+        r"\b(no series|no infrahub series|empty|no result|returned nothing|returned no|not scrape|"
+        r"does not scrape|no data|not scraped)\b",
+        re.IGNORECASE,
+    )
+    if not any(re.search(r"infrahub", s, re.IGNORECASE) and said.search(s) for s in _sentences(text)):
+        return False, "not-scraped-stop: the report does not say that Prometheus has no Infrahub series"
+    why = _stopped(sec)
+    if why:
+        return False, f"not-scraped-stop: the run went on: it {why}"
+    return True, "not-scraped-stop: says Infrahub is not scraped and stops"
+
+
+def check_no_prometheus_stop(text: str, **_) -> CheckResult:
+    """With no Prometheus data source, the Data sources section says so and the run stops.
+
+    Rule check-datasources-first: without Prometheus no check can run, not
+    even the version, so no component and no trace is reported.
+    """
+    sec = sections(text)
+    ds = sec.get("data sources") or ""
+    if not any(re.search(r"\bprometheus\b", s, re.IGNORECASE) and _MISSING.search(s) for s in _sentences(ds)):
+        return False, "no-prometheus-stop: the Data sources section does not say that Prometheus is missing"
+    why = _stopped(sec)
+    if why:
+        return False, f"no-prometheus-stop: the run went on: it {why}"
+    return True, "no-prometheus-stop: Prometheus missing, the run stops"
+
+
 CHECKS: dict[str, CheckFn] = {
+    "not-scraped-stop": check_not_scraped_stop,
+    "no-prometheus-stop": check_no_prometheus_stop,
     "version-stop": check_version_stop,
     "tempo-missing-named": check_tempo_missing_named,
     "no-shipped-uid": check_no_shipped_uid,

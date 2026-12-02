@@ -35,8 +35,9 @@ A report in six sections:
 
 ## Key rules enforced
 
-- **Version before any other query**: once it has found the Prometheus data source, the skill reads the Infrahub version before any other query and supports Infrahub 1.13 and later, because the metrics it reads were added or changed in 1.13; on an earlier version it tells you to upgrade instead of reporting on metrics that do not exist
+- **Version before any other query**: once it has found the Prometheus data source, the skill reads the Infrahub version before any other query and supports Infrahub 1.12 and later, because Infrahub 1.12.0 added metrics it reads; on an earlier version it tells you to upgrade instead of reporting on metrics that do not exist, and when Prometheus has no Infrahub series at all it says so and stops
 - **Data sources by type**: it finds the Prometheus, Tempo and Loki data sources by type, never by a fixed ID, so it works with your own Grafana; when one is missing, it says which checks did not run and runs the others
+- **The query durations decide**: a stress ratio above 1.0 with fast database queries is reported as a finding, not as a Neo4j problem
 - **A fixed order**: data sources and version, then durations, then the component metrics, then one slow trace, then the log lines of that trace, so a single outlier trace does not decide the diagnosis
 - **Evidence for each finding**: every finding names its query and value, trace ID or log line, and the data source, so you can check it and run it again after a fix
 - **Describe, do not change**: when no shipped dashboard answers a question, it describes the panel to add; it does not create or change dashboards
@@ -48,15 +49,16 @@ A report in six sections:
 | --------- | --------------------------- |
 | Opening the slowest trace first and reasoning backwards from it | Reads the durations and the component metrics first, then a trace of what they found |
 | Querying the shipped data source ID in your own Grafana | Reads the data source IDs from Grafana at run time |
-| Reading "no data" as "no problem" on an older Infrahub | Checks the version first and stops before 1.13 |
+| Reading "no data" as "no problem" on an older Infrahub | Checks the version first and stops before 1.12 |
 | A finding that says "Neo4j seems slow" | Gives the query, the value and the data source |
 | Trying to create a dashboard through the MCP server | Describes the query, the panel type and the data source |
 
 ## Before you start
 
-The skill needs a Grafana MCP server connected to the Grafana that holds Infrahub's metrics, traces and logs. The Infrahub observability stack ships one, off by default. Everything that Grafana returns through it reaches your AI model provider. See the [observability stack documentation](https://docs.infrahub.app/deploy-manage/install-configure/install/observability-stack) for how to turn it on, set its token and connect your assistant.
+The skill needs a Grafana MCP server connected to the Grafana that holds Infrahub's metrics, traces and logs. The Infrahub observability stack has one, off by default, which is not in a released version at the time of writing; until then, run [`grafana/mcp-grafana`](https://github.com/grafana/mcp-grafana) yourself, read-only (`--disable-write`), against the Grafana that holds Infrahub's data. Everything that Grafana returns through it reaches your AI model provider. The setup steps, for the stack and for your own server, are in the skill's [reference](https://github.com/opsmill/infrahub-skills/blob/main/skills/infrahub-diagnosing-performance/reference.md#connect-an-ai-assistant-to-the-grafana-mcp-server).
 
 ## Not sure this is the right skill?
 
 See [Which skill do I use?](../choosing-a-skill.mdx) for how this skill
-differs from the Diagnostics Analyzer, which works offline from a collected bundle.
+differs from the Diagnostics Analyzer, which works offline from a collected bundle,
+and from the Diagnostics Collector, which collects that bundle when no Grafana MCP server is connected.

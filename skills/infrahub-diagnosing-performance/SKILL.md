@@ -9,11 +9,11 @@ description: >-
   which Infrahub metric, span, log line or Grafana dashboard panel
   shows latency, load, queues, locks or database time, or what to add
   when no panel shows it; asks how to query those Infrahub metrics,
-  even together with a question on how PromQL, TraceQL or LogQL work.
+  even with a PromQL, TraceQL or LogQL question.
   DO NOT TRIGGER when: the user has a collected infrahub-collect bundle
-  or pasted bundle contents (use infrahub-analyzing-diagnostics), they
-  want a bundle collected (use infrahub-collecting-diagnostics), the
-  question is about the data
+  or pasted bundle contents (use infrahub-analyzing-diagnostics), no
+  Grafana MCP server is connected or they want a bundle collected (use
+  infrahub-collecting-diagnostics), the question is about the data
   stored in Infrahub (use infrahub-analyzing-data), or a PromQL, TraceQL
   or LogQL question that names no Infrahub metric, component or
   slowness (use grafana/skills).
@@ -66,8 +66,9 @@ Do not trigger when:
 - The user has a collected `infrahub-collect` bundle, or pastes its
   contents: use `infrahub-analyzing-diagnostics`, which works offline
   from the bundle.
-- No Grafana MCP server is connected and the user wants a bundle for
-  OpsMill support: use `infrahub-collecting-diagnostics`.
+- No Grafana MCP server is connected, or the user wants a bundle,
+  whatever is connected: use `infrahub-collecting-diagnostics`, whose
+  bundle can carry the traces of a slowness.
 - The question is about the infrastructure data stored in Infrahub:
   use `infrahub-analyzing-data`.
 - The question is PromQL, TraceQL or LogQL help that names no
@@ -92,10 +93,11 @@ even with "teach me" or "explain in detail", keep that part to two or
 three sentences per function and point to
 [`grafana/skills`](https://github.com/grafana/skills), then give the
 Infrahub metric and its query from [reference.md](reference.md). Keep
-the whole answer under about 250 words. A tutorial here repeats
+the whole answer within the word limit that
+[rules/no-generic-query-help.md](rules/no-generic-query-help.md)
+states. A tutorial here repeats
 `grafana/skills` and goes out of date; the Infrahub metric name, which
 a model often gets wrong from memory, is what only this skill gives.
-See [rules/no-generic-query-help.md](rules/no-generic-query-help.md).
 
 ## Workflow
 
@@ -116,15 +118,17 @@ others. See
 ### 2. Check the Infrahub version
 
 Read `infrahub_info` from the Prometheus data source of step 1, before
-any other query. The skill supports Infrahub 1.13 and later, because
-the metrics it reads were added or changed in 1.13. On an earlier
-version, stop and write a report with the Instance section only, which
-says to upgrade to 1.13 or later. See
+any other query. The skill supports Infrahub 1.12 and later, because
+Infrahub 1.12.0 added metrics it reads. On an earlier version, or when
+`infrahub_info` has no series, stop and write a report with the
+Instance section only. Several versions at once (a rolling upgrade)
+are in the rule. See
 [rules/check-version-first.md](rules/check-version-first.md).
 
 ### 3. Compare durations
 
-Read the API request, GraphQL and flow run durations for the time
+Read the API request and GraphQL durations and the flow run start
+delay for the time
 window the user names, or the last hour by default. This tells you
 whether users wait on API requests, on background work in the task
 workers, or on both, and which request, GraphQL operation or flow is
@@ -189,7 +193,7 @@ See [rules/_sections.md](rules/_sections.md) for the full index.
   report format, and how to connect an AI assistant. **Read it in
   steps 1 to 7.**
 - [examples.md](examples.md): a full report for a slow GraphQL
-  query, a report for a version before 1.13, and a report with a
+  query, a report for a version before 1.12, and a report with a
   missing Tempo data source.
 - [../infrahub-common/rules/workflow-information-priority.md](../infrahub-common/rules/workflow-information-priority.md):
   skill content first; how to consult `docs.infrahub.app` on a gap.

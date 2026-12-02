@@ -10,7 +10,7 @@ The user asks: "Which component of Infrahub is slow?"
 
 ```text
 Instance
-- Infrahub version: 1.13.0 (infrahub_info, 5 processes)
+- Infrahub version: 1.12.4 (infrahub_info, 5 processes)
 - Window read: 2026-12-01 14:00 to 15:00 UTC
 
 Data sources
@@ -24,13 +24,13 @@ Slow component
 Findings
 1. The GraphQL operation DeviceInventory is the slowest request.
    Evidence: histogram_quantile(0.95, sum by (le, operation, type,
-   branch) (rate(infrahub_graphql_duration_seconds_bucket[5m]))) =
+   branch) (rate(infrahub_graphql_duration_seconds_bucket[1h]))) =
    8.4 s for operation="DeviceInventory", type="query",
    branch="main". Every other operation is below 0.3 s.
    Data source: Prometheus (Local).
 2. One database query takes most of that time.
    Evidence: histogram_quantile(0.95, sum by (le, query)
-   (rate(infrahub_db_query_execution_seconds_bucket[5m]))) = 7.9 s
+   (rate(infrahub_db_query_execution_seconds_bucket[1h]))) = 7.9 s
    for query="NodeGetListQuery". Connection wait p95 = 0.002 s, so
    queries do not wait for a connection.
    Data source: Prometheus (Local).
@@ -40,32 +40,30 @@ Findings
    execute_db_query_with_metadata (query_name NodeGetListQuery,
    rows 48210, 7.6 s).
    Data source: Tempo (Local).
-4. The API server logged the request with the same trace ID.
-   Evidence: 14:32:07.412 UTC, infrahub-server, the line quoted as
-   Loki returned it, with trace_id=4bf92f3577b34da6a3ce929d0e0e4736.
-   Data source: Loki (Local).
-5. The task workers are not saturated.
+4. The task workers are not saturated.
    Evidence: histogram_quantile(0.95, sum by (le, queue)
-   (rate(infrahub_task_flow_run_start_delay_seconds_bucket[5m]))) =
+   (rate(infrahub_task_flow_run_start_delay_seconds_bucket[1h]))) =
    0 s on queue="high", "medium" and "low".
    Data source: Prometheus (Local).
 
 Not checked
-- None.
+- Log lines of trace 4bf92f3577b34da6a3ce929d0e0e4736: Loki has no
+  Infrahub line with that trace ID; the API server does not write a
+  log line for each GraphQL request.
 
 Missing panels
 - None. Findings 1 and 2 are on the "Details DB Query/GraphQL" row of
   the Infrahub Monitoring dashboard.
 ```
 
-## 2. A version before 1.13
+## 2. A version before 1.12
 
 ```text
 Instance
-- Infrahub version: 1.12.4 (infrahub_info, 6 processes)
-- This skill supports Infrahub 1.13 and later, because the metrics it
-  reads were added or changed in 1.13. Upgrade to 1.13 or later, then
-  ask again. No other check ran.
+- Infrahub version: 1.11.14 (infrahub_info, 6 processes)
+- This skill supports Infrahub 1.12 and later, because the metrics it
+  reads were added in 1.12. Upgrade to 1.12 or later, then ask again.
+  No other check ran.
 ```
 
 ## 3. No Tempo data source, and a question without a panel
@@ -75,7 +73,7 @@ flow runs per work queue."
 
 ```text
 Instance
-- Infrahub version: 1.13.1 (infrahub_info, 4 processes)
+- Infrahub version: 1.12.3 (infrahub_info, 4 processes)
 - Window read: last hour, 2026-12-01 09:00 to 10:00 UTC
 
 Data sources
@@ -90,18 +88,21 @@ Findings
 1. Flow runs of the high queue wait about two minutes before a task
    worker starts them.
    Evidence: histogram_quantile(0.95, sum by (le, queue)
-   (rate(infrahub_task_flow_run_start_delay_seconds_bucket[5m]))) =
+   (rate(infrahub_task_flow_run_start_delay_seconds_bucket[1h]))) =
    118 s for queue="high".
    Data source: Mimir (prod).
-2. The task workers do not start more flow runs while the delay
-   rises.
-   Evidence: sum by (queue) (infrahub_task_flow_runs_in_progress) = 4
-   on queue="high" for the whole hour, and
-   prefect_work_queues_late_runs_count stays between 9 and 14.
+2. The task workers do not start more flow runs while the delay is
+   high.
+   Evidence: sum by (queue)
+   (max_over_time(infrahub_task_flow_runs_in_progress[1h])) = 4 on
+   queue="high", and max_over_time(prefect_work_queues_late_runs_count[1h])
+   = 14.
    Data source: Mimir (prod).
 3. The database is not the limit.
-   Evidence: infrahub_db_reference_query_stress_ratio_median = 1.0 to
-   1.1 over the hour.
+   Evidence: histogram_quantile(0.95, sum by (le, query)
+   (rate(infrahub_db_query_execution_seconds_bucket[1h]))) = 0.04 s at
+   most, and histogram_quantile(0.95, sum by (le)
+   (rate(infrahub_db_connection_wait_seconds_bucket[1h]))) = 0.001 s.
    Data source: Mimir (prod).
 
 Not checked

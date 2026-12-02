@@ -3,7 +3,7 @@
 1. **Preconditions (check-)** -- CRITICAL. List the data sources and
    pick Prometheus, Tempo and Loki by type, never by UID; name a
    missing one with the checks it stops. Then read the Infrahub version
-   from `infrahub_info` before any other query, and stop before 1.13.
+   from `infrahub_info` before any other query; stop before 1.12, or with no series.
 
 2. **Order (follow-)** -- CRITICAL. Data sources, version, durations,
    component, trace, logs. Each step decides what the next one reads.

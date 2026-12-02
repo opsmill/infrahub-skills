@@ -29,7 +29,7 @@ the wrong component. The logs need the trace ID, so they come last.
 | Step | Reads | Stops the run when |
 | ---- | ----- | ------------------ |
 | 1. Data sources | `list_datasources`, by type | No Prometheus data source |
-| 2. Version | `infrahub_info`, on the Prometheus data source of step 1 | The version is before 1.13 |
+| 2. Version | `infrahub_info`, on the Prometheus data source of step 1 | A version before 1.12, or no `infrahub_info` series |
 | 3. Durations | Request, GraphQL and flow run start delay durations | Never |
 | 4. Component | Database, lock, connection pool, admission and task worker metrics | Never |
 | 5. Trace | A slow trace in Tempo for what steps 3 and 4 found | Never; "Not checked" when no trace is found |

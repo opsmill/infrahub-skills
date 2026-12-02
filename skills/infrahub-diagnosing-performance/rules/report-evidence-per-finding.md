@@ -43,7 +43,7 @@ component, points back to the findings it rests on.
 Findings
 - The GraphQL operation DeviceInventory is the slowest request.
   Evidence: histogram_quantile(0.95, sum by (le, operation)
-  (rate(infrahub_graphql_duration_seconds_bucket[5m]))) = 8.4 s for
+  (rate(infrahub_graphql_duration_seconds_bucket[1h]))) = 8.4 s for
   operation="DeviceInventory", 14:00-15:00 UTC.
   Data source: Prometheus (Local).
 - 7.6 s of one DeviceInventory request is one database query.

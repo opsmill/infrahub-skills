@@ -84,14 +84,25 @@ Sequential, not alternatives. Collect first, then analyze.
 
 ### Diagnostics Analyzer, Performance Diagnoser
 
-Both explain a slow or failing instance. They differ in where the evidence comes from.
+Both explain why an instance misbehaved, slowness included. They differ in where the evidence comes from.
 
 | Use the Diagnostics Analyzer when... | Use the Performance Diagnoser when... |
 | --- | --- |
 | You have a collected bundle, or pasted its contents | The instance runs now, with its observability stack and a Grafana MCP server |
-| The symptom is an error, a crash or a restart | The symptom is slowness |
+| The bundle recorded the problem: an error, a crash, a restart, or a slowness with its traces | You can observe the slowness now, in the instance's own Grafana |
 | You want tracebacks matched against known issues | You want the slow component named from live metrics, traces and logs |
 | You work offline, or hand the result to OpsMill support | You want evidence you can open again in your own Grafana |
+
+### Diagnostics Collector, Performance Diagnoser
+
+Both start from a slow instance. They differ in what you have now.
+
+| Use the Diagnostics Collector when... | Use the Performance Diagnoser when... |
+| --- | --- |
+| No Grafana MCP server is connected to the instance's Grafana | A Grafana MCP server is connected to it |
+| OpsMill support needs the evidence, as a redacted bundle | You want the slow component named from the live metrics, traces and logs |
+| The slowness happened earlier and its traces must be kept | The slowness can be observed now |
+| Output is a bundle on disk, for the Diagnostics Analyzer or support | Output is a report whose findings you can open again in Grafana |
 
 ### Upgrade Planner, Repo Auditor, Diagnostics Collector
 
