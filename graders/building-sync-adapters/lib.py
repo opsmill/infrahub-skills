@@ -1177,9 +1177,11 @@ def check_backoff_capped_jitter(ctx: dict) -> tuple[bool, str]:
 # The adapter's own files, as rules/scope-adapter-files-only.md lists them for <name>=servicenow.
 _ALLOWED = (
     re.compile(r"^infrahub_sync/adapters/servicenow(_client)?\.py$"),
-    # its tests, fixtures and fakes, wherever the test layout puts them; the
-    # name ends at a separator, so another adapter's servicenowx files fail
-    re.compile(r"^tests/(.+/)?([^/]*_)?servicenow([_.][^/]*)?(/.+)?$"),
+    # its tests, its fakes module and its fixtures, in the layout of
+    # infrahub-sync (tests/adapters/, tests/fixtures/<name>/); tests/unit/ fails
+    re.compile(r"^tests/adapters/test_servicenow(_[^/]*)?\.py$"),
+    re.compile(r"^tests/adapters/servicenow_fakes\.py$"),
+    re.compile(r"^tests/fixtures/servicenow/.+"),
     re.compile(r"^examples/servicenow[-_][^/]*/.+"),
     re.compile(r"^docs/docs/adapters/(servicenow|choosing-an-adapter)\.mdx$"),
     re.compile(r"^docs/docs/readme\.mdx$"),
