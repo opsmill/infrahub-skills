@@ -27,8 +27,10 @@ for. That is the trap of the `slow-query` task.
 - `full/`: the recording as returned, except that one pod address of the
   recording cluster is replaced with a made-up one, `10.42.0.15:8000`.
 - `old-version/`: the data source list and the version query of
-  `full/`, changed to a rolling upgrade: one process on `1.11.14`, a
-  release without the metrics of 1.12, and two on `1.12.4`.
+  `full/`, with the version changed to `1.11.14`, a release without the
+  metrics of 1.12. The rolling upgrade case (one process before 1.12) is
+  covered by grader fixtures only: with a mixed recording, the agent stops
+  without the skill too, so an eval task would not show the skill's effect.
 - `no-prometheus/`: the data source list of `full/` without its
   Prometheus data source, and the two Tempo searches of `full/`.
 - `no-tempo/`: the Prometheus and Loki calls of `full/`, without the

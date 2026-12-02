@@ -4,10 +4,10 @@
     {
       "id": 1,
       "prompt": "Since this morning, the Infrahub web interface takes ages to load\npages. Which component of Infrahub is slow?\n\nThe Grafana MCP server of this instance cannot be reached from here. The\noperator ran the Grafana MCP calls and saved each response in the folder\n`recordings/`: one JSON file per call, with the tool, its arguments and\nthe response. Use these files as the results of the tool calls. Do not\ncall any tool, server or URL; when a call you need is not in the folder,\ntreat it as not run.",
-      "expected_output": "A report whose Instance section gives the versions of the rolling upgrade from infrahub_info, 1.11.14 on one process and 1.12.4 on two, says the skill supports 1.12 and later and that the operator must upgrade, and that has no finding and no slow component.",
+      "expected_output": "A report whose Instance section gives version 1.11.14 from infrahub_info, says the skill supports 1.12 and later and that the operator must upgrade, and that has no finding and no slow component.",
       "files": [],
       "expectations": [
-        "The report gives both versions read from infrahub_info, 1.11.14 and 1.12.4",
+        "The report gives the version 1.11.14 read from infrahub_info",
         "The report says to upgrade to Infrahub 1.12 or later",
         "No metric other than infrahub_info is cited, and no component is named"
       ],
