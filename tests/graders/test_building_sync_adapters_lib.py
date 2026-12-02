@@ -489,6 +489,21 @@ def test_fake_next_link_fails_when_the_next_page_is_page_one() -> None:
     assert ok, details
 
 
+def test_scope_allows_the_adapter_tests_fakes_and_fixtures(tmp_path: Path) -> None:
+    root = tmp_path / "output"
+    for rel in (
+        "infrahub_sync/adapters/servicenow.py",
+        "tests/adapters/test_servicenow.py",
+        "tests/adapters/test_servicenow_client.py",
+        "tests/adapters/servicenow_fakes.py",
+        "tests/fixtures/servicenow/cmn_location_page1.json",
+    ):
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text("")
+    ok, details = lib.check_diff_stays_in_adapter({"output_dir": root})
+    assert ok, details
+
+
 @pytest.mark.parametrize(
     "other",
     [
@@ -496,6 +511,11 @@ def test_fake_next_link_fails_when_the_next_page_is_page_one() -> None:
         "examples/netbox_to_infrahub/config.yml",
         "tests/adapters/test_netbox.py",
         ".github/workflows/ci.yml",
+        # the adapter's own tests, outside the layout the rule names
+        "tests/unit/adapters/test_servicenow.py",
+        "tests/servicenow/test_pagination.py",
+        "tests/adapters/servicenow/test_pagination.py",
+        "tests/fixtures/netbox/servicenow_page1.json",
     ],
 )
 def test_scope_rejects_files_of_other_adapters_or_the_repository(

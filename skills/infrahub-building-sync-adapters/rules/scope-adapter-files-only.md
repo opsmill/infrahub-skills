@@ -20,8 +20,9 @@ infrahub-sync checkout:
   `infrahub_sync/adapters/<name>_client.py` when the HTTP
   client is a module of its own;
 - its tests, `tests/adapters/test_<name>.py` and
-  `tests/adapters/test_<name>_*.py`, and its fixtures
-  under `tests/fixtures/<name>/`;
+  `tests/adapters/test_<name>_*.py`, its fakes module
+  `tests/adapters/<name>_fakes.py` when the tests share
+  one, and its fixtures under `tests/fixtures/<name>/`;
 - its example under `examples/<name>_*/` or
   `examples/<name>-*/`;
 - its docs page `docs/docs/adapters/<name>.mdx`, and one
@@ -78,7 +79,7 @@ was reverted file by file.
 
 ```bash
 NAME="<name>"   # the adapter name
-git diff --name-only "<base>" | grep -vE "^(infrahub_sync/adapters/${NAME}(_client)?\.py|tests/adapters/test_${NAME}(_[^/]*)?\.py|tests/fixtures/${NAME}/.+|examples/${NAME}[-_][^/]*/.+|docs/docs/adapters/(${NAME}|choosing-an-adapter)\.mdx|docs/docs/readme\.mdx|docs/sidebars\.ts|README\.md|AGENTS\.md|\.vale/styles/spelling-exceptions\.txt|changelog/[^/]+\.md|dev/specs/[0-9]+-${NAME}-adapter/.+)$"
+git diff --name-only "<base>" | grep -vE "^(infrahub_sync/adapters/${NAME}(_client)?\.py|tests/adapters/(test_${NAME}(_[^/]*)?|${NAME}_fakes)\.py|tests/fixtures/${NAME}/.+|examples/${NAME}[-_][^/]*/.+|docs/docs/adapters/(${NAME}|choosing-an-adapter)\.mdx|docs/docs/readme\.mdx|docs/sidebars\.ts|README\.md|AGENTS\.md|\.vale/styles/spelling-exceptions\.txt|changelog/[^/]+\.md|dev/specs/[0-9]+-${NAME}-adapter/.+)$"
 ```
 
 `<base>` is the commit the adapter branch started from,
