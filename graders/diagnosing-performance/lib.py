@@ -211,12 +211,21 @@ def _strip_queries(text: str) -> str:
 
     What is left is where a measured value can be: ``= 4.8 s`` counts, the
     ``0.95`` of ``histogram_quantile(0.95, ...)``, the ``5`` of ``[5m]``, the
-    list marker ``3.`` and a version such as "added in 1.12" do not.
+    list marker ``3.``, a version such as "added in 1.12" and a reference
+    such as "the step 3 queries" do not.
     """
     out = re.sub(r"(?m)^\s*(?:\*\*|__)?\s*(?:\d+[.)]|[-*•])\s+", " ", text)
     out = re.sub(r"`[^`]*`", " ", out)
     out = re.sub(r"\{[^{}\n]*\}", " ", out)
     out = re.sub(r"\[\d+[smhdw]\]", " ", out)
+    # A reference to a step, finding or check is not a measured value: "the step 3
+    # and step 4 queries", "findings 1 to 3".
+    out = re.sub(
+        r"\b(?:steps?|findings?|checks?|sections?|rows?)\s+\d+(?:\s*(?:and|to|-|–)\s*\d+)?",
+        " ",
+        out,
+        flags=re.IGNORECASE,
+    )
     # A version is not a measured value: "added in 1.12", "Infrahub 1.11.14".
     out = re.sub(
         r"\b(?:infrahub|versions?|releases?|in|to|from|before|after|than|on|at)\s+v?\d+\.\d+(?:\.\d+)?\S*",

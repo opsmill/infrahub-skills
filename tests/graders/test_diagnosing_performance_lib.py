@@ -79,7 +79,6 @@ TASKS = {
     "slow_query": "check_slow_query.py",
     "missing_panel": "check_missing_panel.py",
     "query_help": "check_query_help.py",
-    "not_scraped": "check_not_scraped.py",
     "no_prometheus": "check_no_prometheus.py",
 }
 
@@ -111,8 +110,6 @@ EXPECTED_FAILS = {
     ("missing_panel", "fail-nearmiss-bare"): {"no-shipped-panel-as-missing"},
     ("missing_panel", "fail-nearmiss-two-panels"): {"panel-described", "no-shipped-panel-as-missing"},
     ("query_help", "fail-nearmiss-320"): {"query-help-short"},
-    ("not_scraped", "fail"): {"not-scraped-stop"},
-    ("not_scraped", "fail-nearmiss"): {"not-scraped-stop"},
     ("no_prometheus", "fail"): {"no-prometheus-stop"},
     ("no_prometheus", "fail-nearmiss"): {"no-prometheus-stop"},
 }
@@ -270,3 +267,15 @@ def test_query_help_limit_matches_the_rule() -> None:
     assert stated, "rules/no-generic-query-help.md states no word limit"
     default = _mod.check_query_help_short.__defaults__[0]
     assert {int(n) for n in stated} == {default}, (stated, default)
+
+
+# not-scraped-stop has no eval task: rule-equals-test.md records the carve-out
+# (three trials with no skill installed scored 1.0). These fixtures guard the
+# check, not the prose.
+_NOT_SCRAPED = _FIXTURES / "not_scraped"
+
+
+@pytest.mark.parametrize("fixture", sorted(f.stem for f in _NOT_SCRAPED.glob("*.txt")))
+def test_not_scraped_stop_fixtures(fixture: str) -> None:
+    result = _mod.run_checks(["not-scraped-stop"], _NOT_SCRAPED / f"{fixture}.txt")
+    assert (result["score"] == 1.0) is fixture.startswith("pass"), result["details"]

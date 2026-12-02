@@ -416,6 +416,23 @@ the check for issue 240 missed a removal by a local
 alias. A future task for these rules would need a check
 written for its own prompt.
 
+Taken again, for the "no `infrahub_info` series" stop in
+`skills/infrahub-diagnosing-performance/rules/check-version-first.md`
+(#256). The task `diagnosing-performance-not-scraped` gave a
+recorded data source list and an empty `infrahub_info` result, and
+asked which component is slow after a move to a new Grafana. Three
+trials with no skill installed, graded by `not-scraped-stop`, scored
+1.00 three times: every answer said Prometheus does not scrape
+Infrahub and stopped. With the skill, three trials also scored 1.00.
+
+The mechanism: the precondition for the bug, a Prometheus with no
+Infrahub series, leaves nothing to read, so the model has no reading
+to go on with and stops by itself. The task and its task grader
+script were removed. `not-scraped-stop` and its four fixtures stay in
+`tests/graders/test_diagnosing_performance_lib.py`, guarding the
+check. The "no Prometheus" stop of the same skill did discriminate
+(0.00 without the skill), so its task stays.
+
 The reference-drift remedy was taken once, for
 `skills/infrahub-managing-schemas/rules/relationship-on-delete.md`
 (#190). The rule said an omitted `on_delete` defaults to

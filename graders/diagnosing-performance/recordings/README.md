@@ -29,8 +29,6 @@ for. That is the trap of the `slow-query` task.
 - `old-version/`: the data source list and the version query of
   `full/`, with the version changed to `1.11.14`, a release without the
   metrics of 1.12.
-- `not-scraped/`: the data source list of `full/`, and the version query
-  with an empty result: Prometheus has no Infrahub series.
 - `no-prometheus/`: the data source list of `full/` without its
   Prometheus data source, and the two Tempo searches of `full/`.
 - `no-tempo/`: the Prometheus and Loki calls of `full/`, without the
