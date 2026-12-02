@@ -59,9 +59,11 @@ paths and GraphQL operation names stay readable.
 
 ## Grafana MCP server tools
 
-The server of the observability stack runs with `--disable-write`, so
-it has no tool that creates, changes or deletes anything in Grafana.
-The skill uses these read tools:
+The server of the observability stack, once released (see
+[Connect an AI assistant](#connect-an-ai-assistant-to-the-grafana-mcp-server)),
+runs with `--disable-write`, so it has no tool that creates, changes or
+deletes anything in Grafana. An operator's own server may have write
+tools; the skill does not use them. The skill uses these read tools:
 
 | Tool | Used in |
 | ---- | ------- |
@@ -140,7 +142,7 @@ queue that filled and emptied earlier.
 | `max_over_time(infrahub_db_last_connection_pool_usage[1h])` against `infrahub_db_connection_pool_size` | A process that uses all its connections (one series per process) |
 | `histogram_quantile(0.95, sum by (le, lock) (rate(infrahub_lock_acquire_seconds_bucket[1h])))` | Lock contention, by lock name |
 | `sum by (priority, reason) (increase(infrahub_admission_rejected_total[1h]))`, `max_over_time(infrahub_admission_waiters[1h])` | The API server rejects or queues requests under load |
-| `sum by (queue) (max_over_time(infrahub_task_flow_runs_in_progress[1h]))` | The most flow runs the task workers ran at once |
+| `max_over_time(sum by (queue) (infrahub_task_flow_runs_in_progress)[1h:1m])` | The most flow runs the task workers ran at once; sum first, then take the peak, because each worker process and flow has its own series and their peaks are not at the same time |
 | `max_over_time(prefect_work_queues_late_runs_count[1h])` | Flow runs past their start time (needs the Prefect exporter) |
 
 | Component | Signs |

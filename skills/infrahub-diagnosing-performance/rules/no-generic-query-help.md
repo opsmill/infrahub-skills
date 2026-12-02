@@ -61,7 +61,7 @@ vectors... 3. Aggregation operators... 4. Functions...
 ### Common mistakes
 
 - A long PromQL or TraceQL tutorial, in a diagnosis or because the
-  user asked to be taught: an answer over 300 words.
+  user asked to be taught: an answer over the limit above.
 - An Infrahub metric name from memory instead of from reference.md.
 - Refusing to write the Infrahub queries because "query help belongs
   to grafana/skills"; the Infrahub queries are this skill's job.

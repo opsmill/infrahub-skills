@@ -93,8 +93,8 @@ Findings
    Data source: Mimir (prod).
 2. The task workers do not start more flow runs while the delay is
    high.
-   Evidence: sum by (queue)
-   (max_over_time(infrahub_task_flow_runs_in_progress[1h])) = 4 on
+   Evidence: max_over_time(sum by (queue)
+   (infrahub_task_flow_runs_in_progress)[1h:1m]) = 4 on
    queue="high", and max_over_time(prefect_work_queues_late_runs_count[1h])
    = 14.
    Data source: Mimir (prod).

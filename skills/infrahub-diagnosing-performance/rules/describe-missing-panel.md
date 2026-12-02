@@ -15,10 +15,10 @@ change a dashboard, a folder or an annotation.
 
 ### Why it matters
 
-The Grafana MCP server of the Infrahub observability stack runs with
-`--disable-write` and a Grafana service account with the Viewer role.
-It has no tool that writes, so an attempt fails and costs the user
-time. In an operator's own Grafana where writes may work, a change made
+The Grafana MCP server of the Infrahub observability stack, once
+released, runs with `--disable-write` and a Grafana service account with
+the Viewer role. It has no tool that writes, so an attempt fails and
+costs the user time. In an operator's own Grafana where writes may work, a change made
 by an assistant is a change nobody reviewed, and the shipped
 dashboards are restored at the next upgrade anyway. A description is
 what the operator can review and keep.

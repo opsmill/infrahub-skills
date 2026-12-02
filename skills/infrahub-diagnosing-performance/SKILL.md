@@ -36,9 +36,8 @@ report where each finding names the metric query, the trace ID or the
 log line it comes from, so the operator can open the same evidence in
 Grafana.
 
-The skill only reads. The Grafana MCP server that the Infrahub
-observability stack ships has no write tool, and the skill never
-tries to change Grafana: when the shipped dashboards do not answer a
+The skill only reads. It never tries to change Grafana, also when the
+server offers write tools: when the shipped dashboards do not answer a
 question, it describes the panel the operator can add by hand.
 
 The skill holds Infrahub knowledge only: which metric, span or log

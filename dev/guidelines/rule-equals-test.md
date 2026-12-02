@@ -433,6 +433,22 @@ script were removed. `not-scraped-stop` and its four fixtures stay in
 check. The "no Prometheus" stop of the same skill did discriminate
 (0.00 without the skill), so its task stays.
 
+Taken again, for the rolling upgrade stop in the same rule: stop
+while any process runs a version before the floor. The
+`diagnosing-performance-version-stop` task was given a recording
+with one process on 1.11.14 and two on 1.12.4. With the skill, three
+trials scored 1.00; with no skill installed, one trial also scored
+1.00, graded by `version-stop`: the answer named the version mix as
+the problem to fix first and stopped.
+
+The mechanism: the recording holds only the data source list and the
+version query, so a mix of versions is the one finding it offers,
+and the model reports it with or without the rule. The task went back
+to a recording with one version, 1.11.14, which scored 0.00 without
+the skill and 1.00 in three trials with it. The rolling upgrade case
+is covered by the fixtures `pass-mixed` and `fail-nearmiss-mixed` of
+`version_stop`, which guard the check, not the prose.
+
 The reference-drift remedy was taken once, for
 `skills/infrahub-managing-schemas/rules/relationship-on-delete.md`
 (#190). The rule said an omitted `on_delete` defaults to
