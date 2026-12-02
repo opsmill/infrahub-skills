@@ -35,6 +35,8 @@ report focused on the slow instance.
   here goes out of date with the next Grafana release.
 - Keep the whole answer within 300 words of prose; queries in code
   blocks do not count. This is the one place that states the limit.
+  Give only what was asked: leave out the other checks of a diagnosis
+  and any second query, unless the user asks for them.
 - When the question mixes both, answer the language part that way,
   then give the Infrahub metric and its query from
   [reference.md](../reference.md). The metric names in reference.md
