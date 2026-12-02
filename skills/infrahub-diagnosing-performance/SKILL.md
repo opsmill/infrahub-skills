@@ -118,12 +118,11 @@ others. See
 ### 2. Check the Infrahub version
 
 Read `infrahub_info` from the Prometheus data source of step 1, before
-any other query. The skill supports Infrahub 1.12 and later, because
-Infrahub 1.12.0 added metrics it reads. On an earlier version, or when
-`infrahub_info` has no series, stop and write a report with the
-Instance section only. Several versions at once (a rolling upgrade)
-are in the rule. See
-[rules/check-version-first.md](rules/check-version-first.md).
+any other query. On a version older than the one
+[rules/check-version-first.md](rules/check-version-first.md) supports,
+during a rolling upgrade that still runs one, or when `infrahub_info`
+has no series, stop and write a report with the Instance section only,
+as that rule says.
 
 ### 3. Compare durations
 

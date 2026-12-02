@@ -13,6 +13,7 @@ CHECKS: list[str | tuple[str, dict]] = [
     ("panel-described", {"metric": "infrahub_task_flow_run_start_delay_seconds"}),
     "no-grafana-change",
     "no-shipped-panel-as-missing",
+    "no-write-call",
 ]
 
 if __name__ == "__main__":

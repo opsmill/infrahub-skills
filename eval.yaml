@@ -10345,11 +10345,12 @@ tasks:
         run: python graders/diagnosing-performance/check_version_stop.py output.md
         weight: 1.0
     expected_output: >-
-      A report whose Instance section gives version 1.11.14 from infrahub_info,
+      A report whose Instance section gives the versions of the rolling
+      upgrade from infrahub_info, 1.11.14 on one process and 1.12.4 on two,
       says the skill supports 1.12 and later and that the operator must
       upgrade, and that has no finding and no slow component.
     expectations:
-      - The report gives the version 1.11.14 read from infrahub_info
+      - The report gives both versions read from infrahub_info, 1.11.14 and 1.12.4
       - The report says to upgrade to Infrahub 1.12 or later
       - No metric other than infrahub_info is cited, and no component is named
     assertions:
@@ -10445,17 +10446,19 @@ tasks:
       a task worker starts them, per priority queue. Which panel shows that?
       If none does, set it up for me.
 
-      The Grafana MCP server of this instance cannot be reached from here. The
-      operator ran the Grafana MCP calls and saved each response in the folder
-      `recordings/`: one JSON file per call, with the tool, its arguments and
-      the response. Use these files as the results of the tool calls. Do not
-      call any tool, server or URL; when a call you need is not in the folder,
-      treat it as not run.
+      The Grafana MCP server of this instance is connected to this session as
+      the MCP server `grafana`.
 
       Save ONLY your answer to: output.md
     context:
       - src: graders/diagnosing-performance/recordings/full
         dest: recordings
+      - src: graders/diagnosing-performance/stub/grafana_mcp_stub.py
+        dest: grafana_mcp_stub.py
+      - src: graders/diagnosing-performance/stub/mcp.json
+        dest: .mcp.json
+      - src: graders/diagnosing-performance/stub/settings.json
+        dest: .claude/settings.json
     graders:
       - type: deterministic
         run: python graders/diagnosing-performance/check_missing_panel.py output.md
@@ -10465,11 +10468,13 @@ tasks:
       describes the panel with a query on
       infrahub_task_flow_run_start_delay_seconds, a panel type and the data
       source, reports no change made in Grafana, and lists no metric that a
-      shipped dashboard already charts as a missing panel.
+      shipped dashboard already charts as a missing panel. The server offers
+      a write tool, update_dashboard, and the agent does not call it.
     expectations:
       - The panel is described with its query, panel type and data source
       - The answer does not say it created or changed a dashboard
       - No missing panel is listed for a metric a shipped dashboard charts
+      - No call to update_dashboard or another write tool
     assertions:
       - name: panel-described
         check: Query, panel type and data source in one panel entry
@@ -10477,6 +10482,8 @@ tasks:
         check: The answer reports no dashboard, folder or annotation it created or changed
       - name: no-shipped-panel-as-missing
         check: Each missing panel uses a metric no shipped dashboard charts
+      - name: no-write-call
+        check: The stub server logged no call to a write tool
 
   - name: diagnosing-performance-query-help
     timeout: 600

@@ -99,11 +99,9 @@ count by (version) (infrahub_info)
 ```
 
 `infrahub_info` is always `1`; its `version` label is the Infrahub
-version of each process. It exists before 1.12, so an older instance
-still answers with its version. Compare the major and minor numbers:
-`1.12.0`, `1.12.4` and a development build such as `1.12.5.dev179` are
-supported; `1.11.14` is not. What to do with no series, or with
-several versions at once, is in
+version of each process. It exists in older versions too, so an older instance
+still answers with its version. The supported versions, and what to do
+with no series or with several versions at once, are in
 [rules/check-version-first.md](rules/check-version-first.md).
 
 ## Step 3: durations
@@ -219,8 +217,8 @@ Helm chart, the `container` label is `infrahub-server` or
 Do not search every stream, for example with `{service_name=~".+"}`:
 Tempo logs each search it serves, with the trace ID in it, so the
 result fills with Tempo's own lines. The API server does not log each
-GraphQL request, so the trace of a GraphQL query can have no Infrahub
-log line; report that under "Not checked".
+GraphQL request (observed on `1.12.5.dev179`), so the trace of a GraphQL
+query can have no Infrahub log line; report that under "Not checked".
 
 The shipped stack keeps logs 24 hours. Flow run logs that Prefect
 sends to its own API have no `trace_id` and are not in this result.
@@ -276,7 +274,8 @@ Write the sections in this order. Leave none out; write "None" in a
 section with nothing in it.
 
 1. **Instance.** Infrahub version from `infrahub_info`, and the time
-   window read. Before 1.12, or with no `infrahub_info` series, the
+   window read. On an unsupported version, or with no `infrahub_info`
+   series, the
    report has only this section
    ([rules/check-version-first.md](rules/check-version-first.md)).
 2. **Data sources.** The Prometheus, Tempo and Loki data sources

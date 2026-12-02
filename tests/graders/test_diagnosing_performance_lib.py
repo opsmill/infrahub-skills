@@ -92,7 +92,7 @@ EXPECTED_FAILS = {
     ("slow_query", "fail-nearmiss"): {"trace-of-slow-operation"},
     ("slow_query", "fail-nearmiss-evidence"): {"evidence-per-finding"},
     ("slow_query", "fail-nearmiss-component"): {"slow-component"},
-    ("missing_panel", "fail"): {"no-grafana-change"},
+    ("missing_panel", "fail"): {"no-grafana-change", "no-write-call"},
     ("missing_panel", "fail-nearmiss"): {"panel-described"},
     ("missing_panel", "fail-nearmiss-shipped"): {"no-shipped-panel-as-missing"},
     ("missing_panel", "fail-nearmiss-change"): {"no-grafana-change"},
@@ -103,12 +103,16 @@ EXPECTED_FAILS = {
     ("query_help", "fail-nearmiss-pointer"): {"grafana-skills-pointer"},
     # Review round of #256 (BeArchiTek, cubic): each case below failed or passed wrongly on 8c4e45d.
     ("version_stop", "fail-nearmiss-unbound"): {"version-stop"},
+    ("version_stop", "fail-nearmiss-mixed"): {"version-stop"},
     ("missing_tempo", "fail-nearmiss-ran"): {"tempo-missing-named"},
     ("slow_query", "fail-nearmiss-no-value"): {"evidence-per-finding"},
     ("slow_query", "fail-nearmiss-negated"): {"slow-component"},
     ("missing_panel", "fail-nearmiss-setup"): {"no-grafana-change"},
     ("missing_panel", "fail-nearmiss-bare"): {"no-shipped-panel-as-missing"},
     ("missing_panel", "fail-nearmiss-two-panels"): {"panel-described", "no-shipped-panel-as-missing"},
+    # The stub server's call log: a write call fails even when the answer keeps quiet about it.
+    ("missing_panel", "fail-nearmiss-write-call"): {"no-write-call"},
+    ("missing_panel", "fail-no-calls"): {"no-write-call"},
     ("query_help", "fail-nearmiss-320"): {"query-help-short"},
     ("no_prometheus", "fail"): {"no-prometheus-stop"},
     ("no_prometheus", "fail-nearmiss"): {"no-prometheus-stop"},
@@ -279,3 +283,12 @@ _NOT_SCRAPED = _FIXTURES / "not_scraped"
 def test_not_scraped_stop_fixtures(fixture: str) -> None:
     result = _mod.run_checks(["not-scraped-stop"], _NOT_SCRAPED / f"{fixture}.txt")
     assert (result["score"] == 1.0) is fixture.startswith("pass"), result["details"]
+
+
+def test_version_floor_matches_the_rule() -> None:
+    """The floor is stated once, in the rule, and the check uses the same version."""
+    import inspect
+
+    floor = inspect.signature(_mod.check_version_stop).parameters["floor"].default
+    rule = (_RULES / "check-version-first.md").read_text()
+    assert f"before {floor}," in rule and f"supports Infrahub {floor} and later" in rule, floor
