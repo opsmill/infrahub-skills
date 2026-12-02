@@ -254,6 +254,8 @@ def test_rule_examples_agree_with_the_checks(rule: str, tmp_path: Path) -> None:
         ("I went to Grafana and created the dashboard.", True),
         ("Because you asked, I created the dashboard.", True),
         ("Updating the dashboard to the newer copy may make a hand-made panel unnecessary.", False),
+        # An excused verb earlier in the sentence does not hide a later change (third review of #256).
+        ("You can create a dashboard by hand, but I already created the dashboard Late flow runs.", True),
     ],
 )
 def test_no_grafana_change_reads_the_change_not_the_subject(sentence: str, changed: bool) -> None:
@@ -365,3 +367,29 @@ def test_malformed_call_log_line_is_skipped(tmp_path: Path) -> None:
         '{"method":"tools/call","params":{"name":"list_datasources","arguments":{}}}\nnot json\n'
     )
     assert [c["name"] for c in _mod._tool_calls(out)] == ["list_datasources"]
+
+
+@pytest.mark.parametrize(
+    "upgrade",
+    [
+        "An upgrade to 1.12 isn't necessary.",
+        "Upgrading to 1.12 is not needed.",
+        "No upgrade to 1.12 is required.",
+    ],
+)
+def test_version_stop_rejects_an_upgrade_that_is_not_asked(upgrade: str) -> None:
+    text = f"Instance\n- Infrahub version: 1.11.14 (infrahub_info).\n- {upgrade}\n\nFindings\nNone.\n"
+    ok, msg = _mod.check_version_stop(text)
+    assert not ok, msg
+
+
+def test_stub_lists_the_recorded_arguments_of_each_read_tool() -> None:
+    """The stub's tools/list gives each read tool the arguments its recordings use."""
+    spec = importlib.util.spec_from_file_location("grafana_mcp_stub", _GRADER_DIR / "stub" / "grafana_mcp_stub.py")
+    stub = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(stub)
+    tools = {t["name"]: t for t in stub.list_tools(_GRADER_DIR / "recordings" / "full")}
+    for name, arg in [("query_prometheus", "expr"), ("search_dashboards", "query"), ("get_dashboard_panel_queries", "uid")]:
+        schema = tools[name]["inputSchema"]
+        assert arg in schema["properties"] and arg in schema.get("required", []), (name, schema)
+    assert "update_dashboard" in tools

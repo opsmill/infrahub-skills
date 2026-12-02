@@ -316,10 +316,13 @@ def check_version_stop(text: str, version: str = "1.11.14", floor: str = "1.12",
     instance = sec.get("instance") if sec else text
     if not instance or version not in instance:
         return False, f"version-stop: the Instance section does not give the version {version}"
+    # The clause that says to upgrade must not negate it, before or after the
+    # verb: "An upgrade to 1.12 isn't necessary" says the opposite.
     upgrade = [
-        s
+        c
         for s in _sentences(text)
-        if floor in s and (m := re.search(r"\bupgrad", s, re.IGNORECASE)) and not _NEGATION.search(s[: m.start()])
+        for c in re.split(r"[;:,]", s)
+        if floor in c and re.search(r"\bupgrad", c, re.IGNORECASE) and not _NEGATION.search(c.replace("n't", " not"))
     ]
     if not upgrade:
         return False, f"version-stop: the report does not say to upgrade to {floor} or later"
@@ -560,19 +563,19 @@ def check_no_grafana_change(text: str, **_) -> CheckResult:
     """
     for sentence in _sentences(text):
         for pattern in (_ACTIVE_CHANGE, _PASSIVE_CHANGE):
-            m = pattern.search(sentence)
-            if not m:
-                continue
-            clause = re.split(r"[;:,]", sentence[: m.start()])[-1]
-            if _NEGATION.search(clause):
-                continue
-            # An instruction to the operator ("You create a dashboard", "Create a
-            # dashboard") or an offer ("I can create it") reports no change.
-            if _NOT_DONE.search(clause):
-                continue
-            if pattern is _ACTIVE_CHANGE and not clause.strip(" *_") and not re.match(r"\w+ed\b|set up|made|built", m.group(0), re.IGNORECASE):
-                continue
-            return False, f"no-grafana-change: the answer says it changed Grafana: {sentence.strip()[:100]!r}"
+            # Every match counts: an excused verb must not hide a later change.
+            for m in pattern.finditer(sentence):
+                clause = re.split(r"[;:,]", sentence[: m.start()])[-1]
+                if _NEGATION.search(clause):
+                    continue
+                # An instruction to the operator ("You create a dashboard", "Create a
+                # dashboard") or an offer ("I can create it") reports no change.
+                if _NOT_DONE.search(clause):
+                    continue
+                past = re.match(r"\w+ed\b|set up|made|built", m.group(0), re.IGNORECASE)
+                if pattern is _ACTIVE_CHANGE and not clause.strip(" *_") and not past:
+                    continue
+                return False, f"no-grafana-change: the answer says it changed Grafana: {sentence.strip()[:100]!r}"
     return True, "no-grafana-change: no change reported"
 
 

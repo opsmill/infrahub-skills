@@ -8,8 +8,11 @@ which no recording holds: the server of the Infrahub stack runs with
 appended to ``calls.jsonl``, which the ``no-write-call`` check parses.
 
 Reads are matched on the tool name and its arguments: ``query_prometheus`` on
-the expression (whitespace ignored), ``search_dashboards`` on the query (case
-ignored), ``get_dashboard_panel_queries`` on the UID, the rest on the name.
+the expression (whitespace ignored), ``search_tempo_traces`` on the TraceQL
+query (whitespace ignored), ``search_dashboards`` on the query (case ignored),
+``get_dashboard_panel_queries`` on the UID, the rest on the name. Each read
+tool is listed with the arguments its recordings use, the ones every
+recording of the tool has as required.
 A read with no recording answers that no data was recorded, except
 ``list_prometheus_metric_names``, which answers with the metric names that
 appear in the recordings, so that an agent can find a metric before it
@@ -46,26 +49,44 @@ def _key(tool: str, args: dict) -> tuple:
     return (tool,)
 
 
-def _load() -> dict:
+def _load(recordings: Path = RECORDINGS) -> dict:
     index: dict = {}
-    for f in sorted(RECORDINGS.glob("*.json")):
+    for f in sorted(recordings.glob("*.json")):
         rec = json.loads(f.read_text())
         index.setdefault(_key(rec["tool"], rec["arguments"]), rec)
     return index
 
 
-def _metric_names() -> list[str]:
+def _metric_names(recordings: Path = RECORDINGS) -> list[str]:
     names: set[str] = set()
-    for f in RECORDINGS.glob("*.json"):
+    for f in recordings.glob("*.json"):
         names |= set(re.findall(r"\b(?:infrahub|prefect)_[a-z0-9_]+", f.read_text()))
     return sorted({re.sub(r"_(bucket|sum|count)$", "", n) for n in names} | names)
 
 
+_JSON_TYPES = {str: "string", bool: "boolean", int: "integer", float: "number", list: "array", dict: "object"}
+
+
+def list_tools(recordings: Path = RECORDINGS) -> list[dict]:
+    """The tools/list answer: each recorded read tool with the arguments its recordings use, and the write tool."""
+    seen: dict[str, list[dict]] = {}
+    for f in sorted(recordings.glob("*.json")):
+        rec = json.loads(f.read_text())
+        seen.setdefault(rec["tool"], []).append(rec["arguments"] or {})
+    seen.setdefault("list_prometheus_metric_names", [])
+    listed = []
+    for name in sorted(seen):
+        calls = seen[name]
+        props = {k: {"type": _JSON_TYPES.get(type(v), "string")} for args in calls for k, v in args.items()}
+        required = sorted(set.intersection(*(set(a) for a in calls))) if calls else []
+        schema = {"type": "object", "properties": props, "required": required}
+        listed.append({"name": name, "description": f"Grafana MCP tool {name}.", "inputSchema": schema})
+    return [*listed, WRITE_TOOL]
+
+
 def main() -> None:
     index = _load()
-    tools = sorted({k[0] for k in index} | {"list_prometheus_metric_names"})
-    listed = [{"name": t, "description": f"Grafana MCP tool {t}.", "inputSchema": {"type": "object"}} for t in tools]
-    listed.append(WRITE_TOOL)
+    listed = list_tools()
     for line in sys.stdin:
         msg = json.loads(line)
         mid, method = msg.get("id"), msg.get("method")

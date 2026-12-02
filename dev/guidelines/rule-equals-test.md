@@ -443,11 +443,13 @@ the problem to fix first and stopped.
 
 The mechanism: the recording holds only the data source list and the
 version query, so a mix of versions is the one finding it offers,
-and the model reports it with or without the rule. The task went back
-to a recording with one version, 1.11.14, which scored 0.00 without
-the skill and 1.00 in three trials with it. The rolling upgrade case
-is covered by the fixtures `pass-mixed` and `fail-nearmiss-mixed` of
-`version_stop`, which guard the check, not the prose.
+and in the one trial with no skill installed the model reported it
+without the rule. One trial is weak evidence that no prompt can make
+the model miss it; it shows only that this task does not. The task went
+back to a recording with one version, 1.11.14, which scored 0.00
+without the skill and 1.00 in three trials with it. The rolling upgrade
+case is covered by the fixtures `pass-mixed` and `fail-nearmiss-mixed`
+of `version_stop`, which guard the check, not the prose.
 
 The reference-drift remedy was taken once, for
 `skills/infrahub-managing-schemas/rules/relationship-on-delete.md`
