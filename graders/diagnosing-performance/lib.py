@@ -537,6 +537,11 @@ _ACTIVE_CHANGE = re.compile(
     rf"\b{_CHANGE_VERB}\s+(?:(?:a|an|the|this|that|new|your|one|two|it|these|those|\"[^\"\n]*\"|`[^`\n]*`)\s+){{0,3}}{_GRAFANA_OBJECT}\b",
     re.IGNORECASE,
 )
+# The words just before the verb: the operator as subject, a modal, or "to".
+_NOT_DONE = re.compile(
+    r"(?:\b(?:you|operators?|can|could|should|would|will|must|to|please|let me)|'ll)\s+(?:\w+\s+)?$",
+    re.IGNORECASE,
+)
 _PASSIVE_CHANGE = re.compile(
     rf"\b{_GRAFANA_OBJECT}\s+(?:\"[^\"\n]*\"\s+)?(?:was|were|has been|have been|is now|are now)\s+(?:\w+\s+)?{_CHANGE_VERB}\b",
     re.IGNORECASE,
@@ -560,6 +565,12 @@ def check_no_grafana_change(text: str, **_) -> CheckResult:
                 continue
             clause = re.split(r"[;:,]", sentence[: m.start()])[-1]
             if _NEGATION.search(clause):
+                continue
+            # An instruction to the operator ("You create a dashboard", "Create a
+            # dashboard") or an offer ("I can create it") reports no change.
+            if _NOT_DONE.search(clause):
+                continue
+            if pattern is _ACTIVE_CHANGE and not clause.strip(" *_") and not re.match(r"\w+ed\b|set up|made|built", m.group(0), re.IGNORECASE):
                 continue
             return False, f"no-grafana-change: the answer says it changed Grafana: {sentence.strip()[:100]!r}"
     return True, "no-grafana-change: no change reported"

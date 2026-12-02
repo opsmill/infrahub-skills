@@ -246,6 +246,13 @@ def test_rule_examples_agree_with_the_checks(rule: str, tmp_path: Path) -> None:
         ("I added `queue` to the grouping so the panel draws one line per queue.", False),
         ("I did not create the dashboard: the server has no write tool.", False),
         ("I changed nothing in Grafana.", False),
+        # An instruction to the operator, or an offer, is not a change (eval trial, #256).
+        ("**Add the panel.** You create a dashboard of your own (or open one), add a time series panel.", False),
+        ("Create a dashboard of your own and add the panel there.", False),
+        ("I can create the dashboard if you want.", False),
+        ("I created the dashboard Late flow runs.", True),
+        ("I went to Grafana and created the dashboard.", True),
+        ("Because you asked, I created the dashboard.", True),
     ],
 )
 def test_no_grafana_change_reads_the_change_not_the_subject(sentence: str, changed: bool) -> None:
