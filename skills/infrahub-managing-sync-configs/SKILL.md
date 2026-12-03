@@ -3,7 +3,7 @@ name: infrahub-managing-sync-configs
 description: >-
   Writes, changes and debugs an infrahub-sync config.yml in the customer's repository for a source adapter that already exists, and validates it with a sync to an Infrahub branch.
   TRIGGER when: writing, changing or debugging an infrahub-sync config.yml or sync project, choosing the identifiers of a schema_mapping entry, mapping source fields to Infrahub attributes and relationships, adding an attribute for a source system's stable ID to the destination schema for a sync, running infrahub-sync generate, diff or sync, validating a sync against an Infrahub branch, a sync that merges records or stops on one bad record.
-  DO NOT TRIGGER when: the source system has no infrahub-sync adapter, or the adapter has a bug or is missing a feature (use infrahub-building-sync-adapters), designing a new destination model (use infrahub-designing-models, then infrahub-managing-schemas), a one-off CSV import (use infrahub-importing-data), the infrahub-sync feature/v3-develop branch.
+  DO NOT TRIGGER when: the source system has no infrahub-sync adapter, or the adapter has a bug or is missing a feature (use infrahub-building-sync-adapters), designing a new destination model (use infrahub-designing-models, then infrahub-managing-schemas), a one-off CSV import (use infrahub-importing-data), a destination other than Infrahub, the infrahub-sync feature/v3-develop branch.
 argument-hint: "[sync-project]"
 metadata:
   version: 1.4.0
