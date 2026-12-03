@@ -38,6 +38,14 @@ for. That is the trap of the `slow-query` task.
   query on a trace ID; the data source UIDs and names are changed to
   `prom-main-9f2c` / `Mimir (prod)` and `loki-main-41ab` /
   `Loki (prod)`.
+- The four `max_over_time` queries of the component checks
+  (`full/32` to `full/35`, `no-tempo/24` to `no-tempo/27`) are edits,
+  not recordings. The reference switched to these peak queries after the
+  recording cluster was deleted, so each file copies the series of the
+  instant query of the same run (`10`, `14`, `15` and `16`), with the
+  query and without `__name__`. A peak over the hour can be higher than
+  the instant value, so these files may understate it. A test checks
+  that every `max_over_time` query of `reference.md` has a file here.
 
 Reviewed for host names, addresses, tokens and account names before the
 commit: the only values from the cluster are the chart's service names.

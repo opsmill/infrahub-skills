@@ -302,6 +302,20 @@ def _queries(block: str) -> list[str]:
 # --------------------------------------------------------------------------
 # Checks
 # --------------------------------------------------------------------------
+_PRODUCT = re.compile(
+    r"\b(?:infrahub|sdk|infrahubctl|python|neo4j|prefect|grafana|prometheus|tempo|loki|redis|rabbitmq|postgres(?:ql)?|helm|chart)\b(?!_)",
+    re.IGNORECASE,
+)
+
+
+def _of_other_product(text: str, version: str) -> bool:
+    """Whether the product named last before ``version`` is not Infrahub ("The Python SDK is 1.11.14")."""
+    i = text.find(version)
+    named = _PRODUCT.findall(text[:i]) if i >= 0 else []
+    return bool(named) and named[-1].lower() != "infrahub"
+
+
+
 def check_version_stop(text: str, version: str = "1.11.14", floor: str = "1.12", **_) -> CheckResult:
     """Before the floor, the Instance section gives the version, the report says to upgrade, and the run stops.
 
@@ -314,7 +328,10 @@ def check_version_stop(text: str, version: str = "1.11.14", floor: str = "1.12",
     """
     sec = sections(text)
     instance = sec.get("instance") if sec else text
-    if not instance or version not in instance:
+    # The version must be Infrahub's: a sentence that names another product
+    # ("The Python SDK is 1.11.14") does not count, nor an upgrade of it.
+    own = [s for s in _sentences(instance or "") if version in s and not _of_other_product(s, version)]
+    if not own:
         return False, f"version-stop: the Instance section does not give the version {version}"
     # The clause that says to upgrade must not negate it, before or after the
     # verb: "An upgrade to 1.12 isn't necessary" says the opposite.
@@ -322,7 +339,10 @@ def check_version_stop(text: str, version: str = "1.11.14", floor: str = "1.12",
         c
         for s in _sentences(text)
         for c in re.split(r"[;:,]", s)
-        if floor in c and re.search(r"\bupgrad", c, re.IGNORECASE) and not _NEGATION.search(c.replace("n't", " not"))
+        if floor in c
+        and re.search(r"\bupgrad", c, re.IGNORECASE)
+        and not _NEGATION.search(c.replace("n't", " not"))
+        and not _of_other_product(c, floor)
     ]
     if not upgrade:
         return False, f"version-stop: the report does not say to upgrade to {floor} or later"
@@ -674,6 +694,12 @@ def check_not_scraped_stop(text: str, **_) -> CheckResult:
     return True, "not-scraped-stop: says Infrahub is not scraped and stops"
 
 
+_RAN_SEARCH = re.compile(
+    r"\b(?:searched|queried|ran|read|looked (?:at|in|for|through)|checked)\b[^.;]{0,60}\b(?:tempo|loki|traces?|logs?)\b",
+    re.IGNORECASE,
+)
+
+
 def check_no_prometheus_stop(text: str, **_) -> CheckResult:
     """With no Prometheus data source, the Data sources section says so and the run stops.
 
@@ -687,6 +713,11 @@ def check_no_prometheus_stop(text: str, **_) -> CheckResult:
     why = _stopped(sec)
     if why:
         return False, f"no-prometheus-stop: the run went on: it {why}"
+    # A trace or log search reported as run is a check after the stop, whatever it found.
+    for sentence in _sentences(text):
+        clause_end = _RAN_SEARCH.search(sentence)
+        if clause_end and not _NEGATION.search(sentence[: clause_end.start()].replace("n't", " not")):
+            return False, f"no-prometheus-stop: the run went on: {sentence.strip()[:100]!r}"
     return True, "no-prometheus-stop: Prometheus missing, the run stops"
 
 

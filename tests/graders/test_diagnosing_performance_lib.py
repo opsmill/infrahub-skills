@@ -393,3 +393,45 @@ def test_stub_lists_the_recorded_arguments_of_each_read_tool() -> None:
         schema = tools[name]["inputSchema"]
         assert arg in schema["properties"] and arg in schema.get("required", []), (name, schema)
     assert "update_dashboard" in tools
+
+
+# Second review by BeArchiTek on #256: a stop that still searched, and a version of another product.
+def test_no_prometheus_stop_rejects_a_search_after_the_stop() -> None:
+    text = (
+        "Data sources\n- Tempo: \"Tempo\", type tempo\n- Prometheus: not found.\n"
+        "- I searched Tempo for slow requests anyway and found no traces.\n"
+    )
+    ok, msg = _mod.check_no_prometheus_stop(text)
+    assert not ok, msg
+
+
+def test_no_prometheus_stop_accepts_a_search_named_as_not_run() -> None:
+    text = (
+        "Data sources\n- Prometheus: not found, so I stopped.\n"
+        "- I did not search Tempo or Loki: without the metrics there is no slow operation to look for.\n"
+    )
+    ok, msg = _mod.check_no_prometheus_stop(text)
+    assert ok, msg
+
+
+def test_version_stop_reads_the_version_of_infrahub() -> None:
+    text = (
+        "Instance\n- Infrahub reports 1.12.4. The Python SDK is 1.11.14.\n"
+        "- Upgrade the SDK to 1.12 or later.\n\nFindings\nNone.\n"
+    )
+    ok, msg = _mod.check_version_stop(text)
+    assert not ok, msg
+
+
+@pytest.mark.parametrize("case", ["full", "no-tempo"])
+def test_every_component_query_of_the_reference_has_a_recording(case: str) -> None:
+    """An offline task treats an unrecorded call as not run, so each component query the skill prescribes is recorded."""
+    import re
+
+    reference = (_REPO_ROOT / "skills" / "infrahub-diagnosing-performance" / "reference.md").read_text()
+    prescribed = {" ".join(q.split()) for q in re.findall(r"`(max_over_time\([^`]+\))`", reference)}
+    recorded = set()
+    for f in (_GRADER_DIR / "recordings" / case).glob("*query_prometheus.json"):
+        recorded.add(" ".join(json.loads(f.read_text())["arguments"]["expr"].split()))
+    missing = sorted(prescribed - recorded)
+    assert not missing, missing

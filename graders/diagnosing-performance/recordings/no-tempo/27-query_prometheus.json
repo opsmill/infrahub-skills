@@ -1,0 +1,90 @@
+{
+  "tool": "query_prometheus",
+  "arguments": {
+    "datasourceUid": "prom-main-9f2c",
+    "expr": "max_over_time(prefect_work_queues_late_runs_count[1h])",
+    "queryType": "instant",
+    "endTime": "now"
+  },
+  "isError": false,
+  "response": {
+    "data": [
+      {
+        "metric": {
+          "health_check_policy_maximum_late_runs": "0",
+          "health_check_policy_maximum_seconds_since_last_polled": "60",
+          "healthy": "True",
+          "instance": "obs-infrahub-observability-prefect-exporter:8000",
+          "is_paused": "False",
+          "job": "task-manager-exporter",
+          "priority": "4",
+          "status": "READY",
+          "type": "null",
+          "work_pool_name": "infrahub-worker",
+          "work_queue_name": "default"
+        },
+        "value": [
+          1796116363.06,
+          "0"
+        ]
+      },
+      {
+        "metric": {
+          "health_check_policy_maximum_late_runs": "0",
+          "health_check_policy_maximum_seconds_since_last_polled": "60",
+          "healthy": "True",
+          "instance": "obs-infrahub-observability-prefect-exporter:8000",
+          "is_paused": "False",
+          "job": "task-manager-exporter",
+          "priority": "1",
+          "status": "READY",
+          "type": "null",
+          "work_pool_name": "infrahub-worker",
+          "work_queue_name": "high"
+        },
+        "value": [
+          1796116363.06,
+          "0"
+        ]
+      },
+      {
+        "metric": {
+          "health_check_policy_maximum_late_runs": "0",
+          "health_check_policy_maximum_seconds_since_last_polled": "60",
+          "healthy": "True",
+          "instance": "obs-infrahub-observability-prefect-exporter:8000",
+          "is_paused": "False",
+          "job": "task-manager-exporter",
+          "priority": "3",
+          "status": "READY",
+          "type": "null",
+          "work_pool_name": "infrahub-worker",
+          "work_queue_name": "low"
+        },
+        "value": [
+          1796116363.06,
+          "0"
+        ]
+      },
+      {
+        "metric": {
+          "health_check_policy_maximum_late_runs": "0",
+          "health_check_policy_maximum_seconds_since_last_polled": "60",
+          "healthy": "True",
+          "instance": "obs-infrahub-observability-prefect-exporter:8000",
+          "is_paused": "False",
+          "job": "task-manager-exporter",
+          "priority": "2",
+          "status": "READY",
+          "type": "null",
+          "work_pool_name": "infrahub-worker",
+          "work_queue_name": "medium"
+        },
+        "value": [
+          1796116363.06,
+          "0"
+        ]
+      }
+    ]
+  }
+}
