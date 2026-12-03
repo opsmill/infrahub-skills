@@ -18,7 +18,7 @@ The Sync Config Manager helps you write, change and debug the [infrahub-sync](ht
 - `sync/<project>/README.md`, a scope note: which records and attributes the sync covers, who owns each attribute, what happens to records deleted in the source, and who runs the sync
 - `sync/<project>/config.yml`, with `identifiers` that match each destination kind's human-friendly ID
 - An optional attribute for the source system's stable ID on the destination node, when the schema has none, after you approve the schema change
-- A data check before the first run that lists every duplicate key, empty key and missing parent at once
+- A data check before the first run that lists every duplicate key, empty key and missing peer at once, with keys pooled across the entries that map to the same kind
 - A live validation run: `generate`, `diff`, `sync` to an Infrahub branch, then a second `diff` that shows no creates or updates while the source data is unchanged
 - `.infrahub-sync-cache/` added to your `.gitignore` before the first run, because the cache holds source data
 
@@ -33,7 +33,7 @@ The Sync Config Manager helps you write, change and debug the [infrahub-sync](ht
 
 - **Scope agreed before mapping**: for a new sync, or a change to what a sync covers, you agree which records and attributes it covers, who owns each attribute, and what happens to records deleted in the source. On every run, `sync` writes the source value over a mapped attribute that differs in Infrahub, and it never deletes a node.
 - **Identifiers match the human-friendly ID**: the sync `identifiers` equal the destination kind's `human_friendly_id`, including one inherited from a generic, because Infrahub turns a create whose human-friendly ID already exists into an update of that node. A stable source ID stays an ordinary field unless you approve a schema change that makes it the human-friendly ID.
-- **Data check before the first run**: one bad record stops the whole sync, so duplicate keys, empty keys and missing parents are found before the first `diff`.
+- **Data check before the first run**: one bad record stops the whole sync, so duplicate keys, empty keys and missing peers are found before the first `diff`.
 - **Branch first, diff before sync**: every write goes to an Infrahub branch, and `sync` runs only after you have viewed the `diff` and the Infrahub address and branch every command will use. A `branch` in the config's destination settings overrides `--branch`, so the live run uses a run config, kept out of Git, that sets the test branch.
 
 ## Common mistakes it catches
@@ -46,6 +46,8 @@ The Sync Config Manager helps you write, change and debug the [infrahub-sync](ht
 | Mapping an attribute that people also edit in Infrahub | Asks who owns each attribute before mapping it, because `sync` overwrites edits made in Infrahub |
 | Running `sync` straight to `main` | Syncs to a branch, after you have viewed the `diff` |
 | `generate` reading a different Infrahub than `diff` and `sync` | Sets the address in the run config and stops when it differs from `INFRAHUB_ADDRESS` |
+| Running the workflow on a config whose destination is not Infrahub, such as Peering Manager | Stops before creating the branch, because `sync` would write to that system |
+| An adapter that needs an SDK infrahub-sync does not install, such as `pynetbox` | Imports the adapter in the environment that runs the sync during preflight, and names the missing package |
 | Committing the sync cache | Adds `.infrahub-sync-cache/` to `.gitignore` before the first run |
 
 ## Approval points
@@ -57,7 +59,7 @@ The skill stops for your approval at three points:
 3. Before the first `sync` that writes to Infrahub. `sync` reads the source again, so it also writes records that changed after the `diff` you viewed.
 
 :::note
-The skill covers sync configs on the infrahub-sync `main` branch. A source with no adapter, or a bug in an adapter, goes to the [Sync Adapter Builder](./building-sync-adapters.mdx). The `feature/v3-develop` configuration format is out of scope.
+The skill covers sync configs on the infrahub-sync `main` branch. A source with no adapter, or a bug in an adapter, goes to the [Sync Adapter Builder](./building-sync-adapters.mdx). A config whose destination is not Infrahub is out of scope, and so is the `feature/v3-develop` configuration format.
 :::
 
 ## Not sure this is the right skill?

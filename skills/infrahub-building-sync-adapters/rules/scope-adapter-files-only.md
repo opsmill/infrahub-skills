@@ -79,8 +79,17 @@ was reverted file by file.
 
 ```bash
 NAME="<name>"   # the adapter name
-git diff --name-only "<base>" | grep -vE "^(infrahub_sync/adapters/${NAME}(_client)?\.py|tests/adapters/(test_${NAME}(_[^/]*)?|${NAME}_fakes)\.py|tests/fixtures/${NAME}/.+|examples/${NAME}[-_][^/]*/.+|docs/docs/adapters/(${NAME}|choosing-an-adapter)\.mdx|docs/docs/readme\.mdx|docs/sidebars\.ts|README\.md|AGENTS\.md|\.vale/styles/spelling-exceptions\.txt|changelog/[^/]+\.md|dev/specs/[0-9]+-${NAME}-adapter/.+)$"
+DOC="$NAME"     # the name of its docs page and examples, when it differs
+git diff --name-only "<base>" | grep -vE "^(infrahub_sync/adapters/${NAME}(_client)?\.py|tests/adapters/(test_${NAME}(_[^/]*)?|${NAME}_fakes)\.py|tests/fixtures/${NAME}/.+|examples/(${NAME}|${DOC})[-_][^/]*/.+|docs/docs/adapters/(${NAME}|${DOC}|choosing-an-adapter)\.mdx|docs/docs/readme\.mdx|docs/sidebars\.ts|README\.md|AGENTS\.md|\.vale/styles/spelling-exceptions\.txt|changelog/[^/]+\.md|dev/specs/[0-9]+-${NAME}-adapter/.+)$"
 ```
+
+For a new adapter, the docs page and the examples use
+the adapter name, so `DOC` stays equal to `NAME`. An
+existing adapter can use another spelling: the
+`peeringmanager` adapter has
+`docs/docs/adapters/peering-manager.mdx` and
+`examples/peering-manager_to_infrahub/`, so set
+`DOC="peering-manager"` when you change it.
 
 `<base>` is the commit the adapter branch started from,
 for example the output of

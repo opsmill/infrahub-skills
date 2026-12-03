@@ -240,8 +240,14 @@ grep -rn "BUILTIN_ADAPTER_CAPABILITIES" infrahub_sync/
   the source's primary key as a string.
 - Read a static field with `if field.static is not None`,
   so `0`, `false` and `""` survive.
-- Keep the default `cursor_tier_for`, which returns
-  `CursorTier.NONE`: every run reads the source in full.
+- In a new adapter, keep the default `cursor_tier_for`,
+  which returns `CursorTier.NONE`: every run reads the
+  source in full. When you change an existing adapter,
+  keep its `cursor_tier_for` unchanged. On `main`, the
+  NetBox and Nautobot adapters return
+  `CursorTier.TIMESTAMP` for the resources they map, and
+  read only the records changed since the last run (the
+  Nautobot adapter filters on `last_updated__gte`).
 - When `empty_result_is_valid` is `false` for an
   endpoint, raise on an empty page or a body without the
   row list instead of returning zero rows. Zero rows

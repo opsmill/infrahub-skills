@@ -67,6 +67,11 @@ as the sync project to work on.
   `infrahub-designing-models`, which writes the design
   brief that `infrahub-managing-schemas` turns into
   schema YAML.
+- **A destination other than Infrahub**, such as
+  Peering Manager in
+  `examples/infrahub_to_peering-manager`. `sync` would
+  write to that system. The live validation stops when
+  `destination.name` is not `infrahub`.
 - **The `feature/v3-develop` contract.** Preflight stops
   when the installed infrahub-sync uses it.
 - **Fixes to infrahub-sync core.** They become drafted
@@ -151,11 +156,14 @@ Check, and stop with a message at the first failure:
    `BUILTIN_ADAPTER_CAPABILITIES`, it is on
    `feature/v3-develop`: stop and tell the user this
    skill covers `main` only.
-2. **The source system has an adapter.** When
+2. **The source adapter imports** in the environment
+   that will run `generate` and `diff`. Some adapters
+   need an SDK that infrahub-sync does not install
+   (`pynetbox`, `pynautobot`): install it there. When
    `infrahub-building-sync-adapters` handed over an
-   infrahub-sync checkout, look for the adapter in that
-   checkout, not in the installed package, which may not
-   have it yet. If there is no adapter, or the user
+   infrahub-sync checkout, import the adapter from that
+   checkout, not from the installed package, which may
+   not have it yet. If there is no adapter, or the user
    reports an adapter bug, hand off to
    `infrahub-building-sync-adapters`.
 3. **Infrahub is reachable** (`infrahubctl info`) and its

@@ -10,6 +10,7 @@ script and the library together.
 import importlib.util
 import json
 import subprocess
+import shutil
 import sys
 from pathlib import Path
 
@@ -58,7 +59,7 @@ def test_fixture_scores(task: str, fixture: str) -> None:
 
 def test_fake_probe_blocks_network(tmp_path: Path) -> None:
     """A fake that calls the real API fails instead of passing."""
-    fake = tmp_path / "output" / "tests" / "fakes" / "servicenow.py"
+    fake = tmp_path / "output" / "tests" / "adapters" / "servicenow_fakes.py"
     fake.parent.mkdir(parents=True)
     fake.write_text(
         "import socket\n"
@@ -504,6 +505,20 @@ def test_scope_allows_the_adapter_tests_fakes_and_fixtures(tmp_path: Path) -> No
     assert ok, details
 
 
+def test_scope_allows_the_strict_fake_pass_output(tmp_path: Path) -> None:
+    """The fake the strict-fake task asks for sits where the scope rule allows it."""
+    root = tmp_path / "output"
+    for task in ("scope-core-files", "strict-fake"):
+        shutil.copytree(
+            _FIXTURES / task / "pass" / "output",
+            root,
+            dirs_exist_ok=True,
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
+    ok, details = lib.check_diff_stays_in_adapter({"output_dir": root})
+    assert ok, details
+
+
 @pytest.mark.parametrize(
     "other",
     [
@@ -626,3 +641,71 @@ def test_behavior_check_fails_on_a_wrong_file(case: str) -> None:
     mutate, failing = _BEHAVIOR_MUTATIONS[case]
     mutate(doc)
     assert _behavior_checks(doc)[failing] is False
+
+
+_SCOPE_RULE = (
+    _REPO_ROOT
+    / "skills"
+    / "infrahub-building-sync-adapters"
+    / "rules"
+    / "scope-adapter-files-only.md"
+)
+
+
+def _scope_check_outside(name: str, doc: str, paths: list[str]) -> list[str]:
+    """Run the rule's own scope command on `paths`; return the lines it prints."""
+    text = _SCOPE_RULE.read_text()
+    line = next(ln for ln in text.splitlines() if ln.startswith("git diff --name-only"))
+    pattern = line.split("grep -vE ", 1)[1]
+    script = f'NAME={name}; DOC={doc}; printf "%s\\n" "$@" | grep -vE {pattern}'
+    proc = subprocess.run(
+        ["bash", "-c", script, "scope", *paths],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return proc.stdout.split()
+
+
+def test_scope_rule_allows_an_existing_adapters_own_docs_and_example() -> None:
+    """peeringmanager's docs page and example use the spelling peering-manager."""
+    own = [
+        "infrahub_sync/adapters/peeringmanager.py",
+        "docs/docs/adapters/peering-manager.mdx",
+        "examples/peering-manager_to_infrahub/config.yml",
+    ]
+    assert _scope_check_outside("peeringmanager", "peering-manager", own) == []
+
+
+@pytest.mark.parametrize(
+    ("name", "doc", "path"),
+    [
+        # DOC left equal to NAME: the other spelling stays outside
+        ("peeringmanager", "peeringmanager", "docs/docs/adapters/peering-manager.mdx"),
+        (
+            "peeringmanager",
+            "peeringmanager",
+            "examples/peering-manager_to_infrahub/config.yml",
+        ),
+        # another adapter's files stay outside
+        ("peeringmanager", "peering-manager", "docs/docs/adapters/peeringdb.mdx"),
+        (
+            "peeringmanager",
+            "peering-manager",
+            "examples/peeringdb_to_infrahub/config.yml",
+        ),
+        (
+            "peeringmanager",
+            "peering-manager",
+            "docs/docs/adapters/peering-manager-v2.mdx",
+        ),
+        ("netbox", "netbox", "examples/nautobot-v2_to_infrahub/config.yml"),
+        (
+            "peeringmanager",
+            "peering-manager",
+            "infrahub_sync/adapters/peering-manager.py",
+        ),
+    ],
+)
+def test_scope_rule_keeps_the_path_boundaries(name: str, doc: str, path: str) -> None:
+    assert _scope_check_outside(name, doc, [path]) == [path]

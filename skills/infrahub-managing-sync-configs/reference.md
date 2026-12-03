@@ -16,8 +16,12 @@ failure and tell the user what failed.
 # contract: stop and tell the user.
 ! grep -rn "BUILTIN_ADAPTER_CAPABILITIES" "$(python -c 'import infrahub_sync, os; print(os.path.dirname(infrahub_sync.__file__))')"
 
-# The source system has an adapter: its module is in the installed package.
-ls "$(python -c 'import infrahub_sync, os; print(os.path.dirname(infrahub_sync.__file__))')/adapters/"
+# The source adapter imports in the environment that runs generate and diff.
+# "No module named 'infrahub_sync.adapters.<source-name>'": there is no adapter.
+# Another ModuleNotFoundError names an SDK that infrahub-sync does not install
+# (pynetbox for netbox, pynautobot for nautobot): install it in this
+# environment, then run the line again.
+python -c 'import importlib, sys; importlib.import_module("infrahub_sync.adapters." + sys.argv[1])' "<source-name>"
 
 # Infrahub is reachable and the token is in the environment.
 test -n "$INFRAHUB_API_TOKEN" && echo "INFRAHUB_API_TOKEN is set"
@@ -28,9 +32,12 @@ The adapters on `main` are `aci`, `genericrestapi`,
 `infrahub`, `ipfabricsync`, `msgraphsync`, `nautobot`,
 `netbox`, `peeringmanager`, `prometheus`, `slurpitsync`
 and `webex`. `source.name` in the config is the module
-name. A source that is not in the list, or a request
-for a new endpoint, goes to
-`infrahub-building-sync-adapters`.
+name, `<source-name>` above. A source that is not in the
+list, or a request for a new endpoint, goes to
+`infrahub-building-sync-adapters`. For an adapter in an
+infrahub-sync checkout, prefix the `python` line with
+`uv run --project "<infrahub-sync-checkout>"`, as the
+[live validation commands](#live-validation-commands) do.
 
 ## Config keys on main
 
@@ -51,6 +58,12 @@ destination:
   settings:
     url: "http://localhost:8000"
 schema_mapping:
+  - name: BuiltinTag              # the peer kind of the tags field below
+    mapping: extras.tags
+    identifiers: ["name"]
+    fields:
+      - name: name
+        mapping: name
   - name: LocationSite            # destination kind
     mapping: dcim.sites           # source resource
     identifiers: ["name"]         # see rules/mapping-identifiers-match-hfid.md
@@ -59,7 +72,7 @@ schema_mapping:
         mapping: slug             # source field
       - name: tags
         mapping: tags
-        reference: BuiltinTag     # a relationship: the peer's kind
+        reference: BuiltinTag     # a relationship: the peer's kind, mapped above
 ```
 
 - Source credentials come from environment variables,
@@ -113,7 +126,8 @@ schema_mapping:
 - A `reference` is resolved twice. The source adapter
   looks the peer up among the records it loaded for the
   referenced kind, so that kind needs its own
-  `schema_mapping` entry: the NetBox adapter, for
+  `schema_mapping` entry, as `BuiltinTag` has in the
+  example above: the NetBox adapter, for
   example, raises `Unable to locate the node ...` when the
   peer was not loaded, even if Infrahub already holds it.
   Infrahub then needs the peer node on the branch. Read
@@ -136,20 +150,21 @@ they would with `--name`.
 grep -qxF ".infrahub-sync-cache/" .gitignore || echo ".infrahub-sync-cache/" >> .gitignore
 grep -qxF "config.run.yml" .gitignore || echo "config.run.yml" >> .gitignore
 
-infrahubctl branch create "<test-branch>"
-infrahubctl schema load schemas --branch "<test-branch>"
-
 RUN="sync/<project>/config.run.yml"
 cp sync/<project>/config.yml "$RUN"
 # Edit $RUN: under destination.settings set url to the Infrahub address
 # and branch to <test-branch>. Add token only if generate fails to authenticate.
 
-# Show the effective target, and stop when the commands would not agree.
-# Each infrahub-sync command below runs only when this check passes.
+# Show the effective target, and stop when the destination is not Infrahub or
+# the commands would not agree. The branch and each infrahub-sync command
+# below are created or run only when this check passes.
 check_target() {
 python - "$RUN" <<'EOF'
 import os, sys, yaml
-settings = yaml.safe_load(open(sys.argv[1]))["destination"].get("settings") or {}
+destination = yaml.safe_load(open(sys.argv[1]))["destination"]
+if str(destination.get("name", "")).lower() != "infrahub":
+    sys.exit(f"the destination is {destination.get('name')}, not infrahub: stop, sync would write to it")
+settings = destination.get("settings") or {}
 url, branch = str(settings.get("url") or ""), settings.get("branch")
 env = os.environ.get("INFRAHUB_ADDRESS") or os.environ.get("INFRAHUB_URL") or ""
 print(f"generate reads the schema from {url} on branch {branch}")
@@ -160,6 +175,9 @@ if env and env.rstrip("/") != url.rstrip("/"):
     sys.exit("INFRAHUB_ADDRESS and destination.settings.url differ: stop")
 EOF
 }
+
+check_target && infrahubctl branch create "<test-branch>" \
+  && infrahubctl schema load schemas --branch "<test-branch>"
 
 check_target && infrahub-sync generate --config-file "$RUN" && infrahub-sync diff --config-file "$RUN"
 

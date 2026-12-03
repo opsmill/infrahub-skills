@@ -9,6 +9,7 @@ script and the library together.
 
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -199,3 +200,156 @@ def test_an_unreadable_config_fails_every_check_with_the_reason(
     result = json.loads(proc.stdout)
     assert result["score"] == 0.0
     assert all(reason in check["message"] for check in result["checks"]), result
+
+
+# --------------------------------------------------------------------------
+# The snippets the skill ships, run as a reader would copy them
+# --------------------------------------------------------------------------
+
+_SKILL = _REPO_ROOT / "skills" / "infrahub-managing-sync-configs"
+
+
+def _fence_after(path: Path, heading: str, lang: str) -> str:
+    """The first ```<lang> block after `heading` in `path`."""
+    text = path.read_text()
+    after = text[text.index(heading) :]
+    start = after.index(f"```{lang}\n") + len(f"```{lang}\n")
+    return after[start : after.index("\n```", start)]
+
+
+def test_reference_example_maps_every_referenced_kind() -> None:
+    """The source adapter resolves a reference among the records it loaded."""
+    config = lib.yaml.safe_load(
+        _fence_after(_SKILL / "reference.md", "## Config keys on main", "yaml")
+    )
+    mapped = {entry["name"] for entry in config["schema_mapping"]}
+    referenced = {
+        field["reference"]
+        for entry in config["schema_mapping"]
+        for field in entry.get("fields", [])
+        if field.get("reference")
+    }
+    assert referenced, "the example shows no reference"
+    assert referenced <= mapped, (
+        f"referenced kinds with no entry: {referenced - mapped}"
+    )
+
+
+def _check_target_script() -> str:
+    block = _fence_after(_SKILL / "reference.md", "## Live validation commands", "bash")
+    start = block.index("<<'EOF'\n") + len("<<'EOF'\n")
+    return block[start : block.index("\nEOF", start)]
+
+
+def _run_check_target(tmp_path: Path, destination: dict) -> subprocess.CompletedProcess:
+    run = tmp_path / "config.run.yml"
+    run.write_text(lib.yaml.safe_dump({"name": "p", "destination": destination}))
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in ("INFRAHUB_ADDRESS", "INFRAHUB_URL")
+    }
+    return subprocess.run(
+        [sys.executable, "-", str(run)],
+        input=_check_target_script(),
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+
+
+def test_check_target_passes_an_infrahub_destination_with_a_branch(
+    tmp_path: Path,
+) -> None:
+    proc = _run_check_target(
+        tmp_path,
+        {
+            "name": "infrahub",
+            "settings": {"url": "http://localhost:8000", "branch": "test"},
+        },
+    )
+    assert proc.returncode == 0, proc.stderr
+
+
+def test_check_target_stops_on_a_destination_other_than_infrahub(
+    tmp_path: Path,
+) -> None:
+    """examples/infrahub_to_peering-manager: sync would PATCH Peering Manager."""
+    proc = _run_check_target(
+        tmp_path,
+        {
+            "name": "peeringmanager",
+            "settings": {"url": "https://demo.peering-manager.net", "branch": "test"},
+        },
+    )
+    assert proc.returncode != 0
+    assert "not infrahub" in proc.stderr
+
+
+def _precheck():
+    code = _fence_after(
+        _SKILL / "rules" / "mapping-identifiers-match-hfid.md",
+        "### Data check before the first run",
+        "python",
+    )
+    namespace: dict = {}
+    exec(compile(code, "precheck", "exec"), namespace)  # noqa: S102
+    return namespace["precheck"]
+
+
+def _role_entry(mapping: list[str], kind: str = "RoleGeneric") -> dict:
+    return {
+        "kind": kind,
+        "identifiers": ["name"],
+        "records": [{"name": name} for name in mapping],
+    }
+
+
+def test_precheck_pools_keys_of_entries_that_map_to_one_kind() -> None:
+    """Nautobot v1: device roles and rack roles both map to RoleGeneric."""
+    report = _precheck()(
+        [_role_entry(["Device", "Edge"]), _role_entry(["Device", "Rack"])], {}
+    )
+    assert report["duplicate_identifiers"] == [("RoleGeneric", "Device")]
+
+
+def test_precheck_keeps_keys_of_different_kinds_apart() -> None:
+    report = _precheck()(
+        [_role_entry(["Device"]), _role_entry(["Device"], kind="BuiltinTag")], {}
+    )
+    assert report["duplicate_identifiers"] == []
+
+
+def test_precheck_checks_each_peer_of_a_many_valued_relationship() -> None:
+    """Peering Manager routing policies: bgp_communities holds a list."""
+    entry = {
+        "kind": "InfraRoutingPolicy",
+        "identifiers": ["name"],
+        "records": [
+            {"name": "export-a", "bgp_communities": ["blue", "missing"]},
+            {"name": "export-b", "bgp_communities": []},
+        ],
+        "references": {"bgp_communities": ("InfraBGPCommunity", False)},
+    }
+    report = _precheck()([entry], {"InfraBGPCommunity": {"blue"}})
+    assert report["missing_peers"] == [
+        ("InfraRoutingPolicy", ("export-a",), "bgp_communities", "missing")
+    ]
+    assert report["empty_references"] == []
+
+
+def test_precheck_reports_a_required_peer_that_is_empty_or_missing() -> None:
+    entry = {
+        "kind": "LocationRoom",
+        "identifiers": ["name"],
+        "records": [
+            {"name": "r1", "parent": "s1"},
+            {"name": "r2", "parent": " "},
+            {"name": "r3", "parent": "s9"},
+        ],
+        "references": {"parent": ("LocationSite", True)},
+    }
+    report = _precheck()([entry], {"LocationSite": {"s1"}})
+    assert report["empty_references"] == [("LocationRoom", ("r2",), "parent")]
+    assert report["missing_peers"] == [("LocationRoom", ("r3",), "parent", "s9")]
