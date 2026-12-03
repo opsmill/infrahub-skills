@@ -1,0 +1,1199 @@
+{
+  "tool": "search_tempo_traces",
+  "arguments": {
+    "datasourceUid": "localtempo",
+    "query": "{ resource.service.name = \"infrahub-server\" && name = \"execute_graphql\" && span.operation = \"SlowTagInventory\" && duration > 1s }"
+  },
+  "isError": false,
+  "response": {
+    "traces": [
+      {
+        "traceID": "85ab6bafd094b009927dfbb0ec364c5f",
+        "rootServiceName": "infrahub-server",
+        "rootTraceName": "POST",
+        "startTimeUnixNano": "1796115371392809003",
+        "durationMs": 2041,
+        "spanSet": {
+          "spans": [
+            {
+              "spanID": "920d5e182b6679bb",
+              "name": "execute_graphql",
+              "startTimeUnixNano": "1796115371396903503",
+              "durationNanos": "2021385918",
+              "attributes": [
+                {
+                  "key": "operation",
+                  "value": {
+                    "stringValue": "SlowTagInventory"
+                  }
+                },
+                {
+                  "key": "service.name",
+                  "value": {
+                    "stringValue": "infrahub-server"
+                  }
+                }
+              ]
+            }
+          ],
+          "matched": 1
+        },
+        "spanSets": [
+          {
+            "spans": [
+              {
+                "spanID": "920d5e182b6679bb",
+                "name": "execute_graphql",
+                "startTimeUnixNano": "1796115371396903503",
+                "durationNanos": "2021385918",
+                "attributes": [
+                  {
+                    "key": "operation",
+                    "value": {
+                      "stringValue": "SlowTagInventory"
+                    }
+                  },
+                  {
+                    "key": "service.name",
+                    "value": {
+                      "stringValue": "infrahub-server"
+                    }
+                  }
+                ]
+              }
+            ],
+            "matched": 1
+          }
+        ]
+      },
+      {
+        "traceID": "87483a8fcc80e95eb5f5e83bd07e6ec4",
+        "rootServiceName": "infrahub-server",
+        "rootTraceName": "POST",
+        "startTimeUnixNano": "1796115338187493877",
+        "durationMs": 2024,
+        "spanSet": {
+          "spans": [
+            {
+              "spanID": "28b1b1253d18c7a1",
+              "name": "execute_graphql",
+              "startTimeUnixNano": "1796115338191735043",
+              "durationNanos": "2009203210",
+              "attributes": [
+                {
+                  "key": "operation",
+                  "value": {
+                    "stringValue": "SlowTagInventory"
+                  }
+                },
+                {
+                  "key": "service.name",
+                  "value": {
+                    "stringValue": "infrahub-server"
+                  }
+                }
+              ]
+            }
+          ],
+          "matched": 1
+        },
+        "spanSets": [
+          {
+            "spans": [
+              {
+                "spanID": "28b1b1253d18c7a1",
+                "name": "execute_graphql",
+                "startTimeUnixNano": "1796115338191735043",
+                "durationNanos": "2009203210",
+                "attributes": [
+                  {
+                    "key": "operation",
+                    "value": {
+                      "stringValue": "SlowTagInventory"
+                    }
+                  },
+                  {
+                    "key": "service.name",
+                    "value": {
+                      "stringValue": "infrahub-server"
+                    }
+                  }
+                ]
+              }
+            ],
+            "matched": 1
+          }
+        ]
+      },
+      {
+        "traceID": "869181ecd4a4e5818d612055f630f015",
+        "rootServiceName": "infrahub-server",
+        "rootTraceName": "POST",
+        "startTimeUnixNano": "1796115124468677167",
+        "durationMs": 1879,
+        "spanSet": {
+          "spans": [
+            {
+              "spanID": "7c75b51c66152ef8",
+              "name": "execute_graphql",
+              "startTimeUnixNano": "1796115124473129125",
+              "durationNanos": "1856462417",
+              "attributes": [
+                {
+                  "key": "operation",
+                  "value": {
+                    "stringValue": "SlowTagInventory"
+                  }
+                },
+                {
+                  "key": "service.name",
+                  "value": {
+                    "stringValue": "infrahub-server"
+                  }
+                }
+              ]
+            }
+          ],
+          "matched": 1
+        },
+        "spanSets": [
+          {
+            "spans": [
+              {
+                "spanID": "7c75b51c66152ef8",
+                "name": "execute_graphql",
+                "startTimeUnixNano": "1796115124473129125",
+                "durationNanos": "1856462417",
+                "attributes": [
+                  {
+                    "key": "operation",
+                    "value": {
+                      "stringValue": "SlowTagInventory"
+                    }
+                  },
+                  {
+                    "key": "service.name",
+                    "value": {
+                      "stringValue": "infrahub-server"
+                    }
+                  }
+                ]
+              }
+            ],
+            "matched": 1
+          }
+        ]
+      },
+      {
+        "traceID": "86d9578e9da3314493beb7630a7e3b0f",
+        "rootServiceName": "infrahub-server",
+        "rootTraceName": "POST",
+        "startTimeUnixNano": "1796115044006769546",
+        "durationMs": 1984,
+        "spanSet": {
+          "spans": [
+            {
+              "spanID": "02aa3bbf231a948b",
+              "name": "execute_graphql",
+              "startTimeUnixNano": "1796115044010305046",
+              "durationNanos": "1970657584",
+              "attributes": [
+                {
+                  "key": "operation",
+                  "value": {
+                    "stringValue": "SlowTagInventory"
+                  }
+                },
+                {
+                  "key": "service.name",
+                  "value": {
+                    "stringValue": "infrahub-server"
+                  }
+                }
+              ]
+            }
+          ],
+          "matched": 1
+        },
+        "spanSets": [
+          {
+            "spans": [
+              {
+                "spanID": "02aa3bbf231a948b",
+                "name": "execute_graphql",
+                "startTimeUnixNano": "1796115044010305046",
+                "durationNanos": "1970657584",
+                "attributes": [
+                  {
+                    "key": "operation",
+                    "value": {
+                      "stringValue": "SlowTagInventory"
+                    }
+                  },
+                  {
+                    "key": "service.name",
+                    "value": {
+                      "stringValue": "infrahub-server"
+                    }
+                  }
+                ]
+              }
+            ],
+            "matched": 1
+          }
+        ]
+      },
+      {
+        "traceID": "86da3b8dc1a788e81416f8fab2712a2b",
+        "rootServiceName": "infrahub-server",
+        "rootTraceName": "POST",
+        "startTimeUnixNano": "1796114558960493419",
+        "durationMs": 1889,
+        "spanSet": {
+          "spans": [
+            {
+              "spanID": "16b78b7f9aa2a58e",
+              "name": "execute_graphql",
+              "startTimeUnixNano": "1796114558964520252",
+              "durationNanos": "1870749626",
+              "attributes": [
+                {
+                  "key": "operation",
+                  "value": {
+                    "stringValue": "SlowTagInventory"
+                  }
+                },
+                {
+                  "key": "service.name",
+                  "value": {
+                    "stringValue": "infrahub-server"
+                  }
+                }
+              ]
+            }
+          ],
+          "matched": 1
+        },
+        "spanSets": [
+          {
+            "spans": [
+              {
+                "spanID": "16b78b7f9aa2a58e",
+                "name": "execute_graphql",
+                "startTimeUnixNano": "1796114558964520252",
+                "durationNanos": "1870749626",
+                "attributes": [
+                  {
+                    "key": "operation",
+                    "value": {
+                      "stringValue": "SlowTagInventory"
+                    }
+                  },
+                  {
+                    "key": "service.name",
+                    "value": {
+                      "stringValue": "infrahub-server"
+                    }
+                  }
+                ]
+              }
+            ],
+            "matched": 1
+          }
+        ]
+      },
+      {
+        "traceID": "88befab17a044d2def1978d073dd21ea",
+        "rootServiceName": "infrahub-server",
+        "rootTraceName": "POST",
+        "startTimeUnixNano": "1796114313993452875",
+        "durationMs": 1621,
+        "spanSet": {
+          "spans": [
+            {
+              "spanID": "62f04b44a6e64770",
+              "name": "execute_graphql",
+              "startTimeUnixNano": "1796114313998435375",
+              "durationNanos": "1601639000",
+              "attributes": [
+                {
+                  "key": "operation",
+                  "value": {
+                    "stringValue": "SlowTagInventory"
+                  }
+                },
+                {
+                  "key": "service.name",
+                  "value": {
+                    "stringValue": "infrahub-server"
+                  }
+                }
+              ]
+            }
+          ],
+          "matched": 1
+        },
+        "spanSets": [
+          {
+            "spans": [
+              {
+                "spanID": "62f04b44a6e64770",
+                "name": "execute_graphql",
+                "startTimeUnixNano": "1796114313998435375",
+                "durationNanos": "1601639000",
+                "attributes": [
+                  {
+                    "key": "operation",
+                    "value": {
+                      "stringValue": "SlowTagInventory"
+                    }
+                  },
+                  {
+                    "key": "service.name",
+                    "value": {
+                      "stringValue": "infrahub-server"
+                    }
+                  }
+                ]
+              }
+            ],
+            "matched": 1
+          }
+        ]
+      },
+      {
+        "traceID": "86e041d588a33eefb5886f0a2992346a",
+        "rootServiceName": "infrahub-server",
+        "rootTraceName": "POST",
+        "startTimeUnixNano": "1796114151540649466",
+        "durationMs": 2038,
+        "spanSet": {
+          "spans": [
+            {
+              "spanID": "1854e4b0b9a62f5f",
+              "name": "execute_graphql",
+              "startTimeUnixNano": "1796114151551264091",
+              "durationNanos": "2015747376",
+              "attributes": [
+                {
+                  "key": "service.name",
+                  "value": {
+                    "stringValue": "infrahub-server"
+                  }
+                },
+                {
+                  "key": "operation",
+                  "value": {
+                    "stringValue": "SlowTagInventory"
+                  }
+                }
+              ]
+            }
+          ],
+          "matched": 1
+        },
+        "spanSets": [
+          {
+            "spans": [
+              {
+                "spanID": "1854e4b0b9a62f5f",
+                "name": "execute_graphql",
+                "startTimeUnixNano": "1796114151551264091",
+                "durationNanos": "2015747376",
+                "attributes": [
+                  {
+                    "key": "service.name",
+                    "value": {
+                      "stringValue": "infrahub-server"
+                    }
+                  },
+                  {
+                    "key": "operation",
+                    "value": {
+                      "stringValue": "SlowTagInventory"
+                    }
+                  }
+                ]
+              }
+            ],
+            "matched": 1
+          }
+        ]
+      },
+      {
+        "traceID": "86e666e2d1b835ce0215388d8d4f307b",
+        "rootServiceName": "infrahub-server",
+        "rootTraceName": "POST",
+        "startTimeUnixNano": "1796114141102014461",
+        "durationMs": 1892,
+        "spanSet": {
+          "spans": [
+            {
+              "spanID": "14b5f4a6fbc0b7e9",
+              "name": "execute_graphql",
+              "startTimeUnixNano": "1796114141106046670",
+              "durationNanos": "1872006751",
+              "attributes": [
+                {
+                  "key": "operation",
+                  "value": {
+                    "stringValue": "SlowTagInventory"
+                  }
+                },
+                {
+                  "key": "service.name",
+                  "value": {
+                    "stringValue": "infrahub-server"
+                  }
+                }
+              ]
+            }
+          ],
+          "matched": 1
+        },
+        "spanSets": [
+          {
+            "spans": [
+              {
+                "spanID": "14b5f4a6fbc0b7e9",
+                "name": "execute_graphql",
+                "startTimeUnixNano": "1796114141106046670",
+                "durationNanos": "1872006751",
+                "attributes": [
+                  {
+                    "key": "operation",
+                    "value": {
+                      "stringValue": "SlowTagInventory"
+                    }
+                  },
+                  {
+                    "key": "service.name",
+                    "value": {
+                      "stringValue": "infrahub-server"
+                    }
+                  }
+                ]
+              }
+            ],
+            "matched": 1
+          }
+        ]
+      },
+      {
+        "traceID": "859355a972770372ac34ac12e5ec02bc",
+        "rootServiceName": "infrahub-server",
+        "rootTraceName": "POST",
+        "startTimeUnixNano": "1796114068944155428",
+        "durationMs": 1903,
+        "spanSet": {
+          "spans": [
+            {
+              "spanID": "0d1c251f7f8b00bf",
+              "name": "execute_graphql",
+              "startTimeUnixNano": "1796114068967610470",
+              "durationNanos": "1868979084",
+              "attributes": [
+                {
+                  "key": "service.name",
+                  "value": {
+                    "stringValue": "infrahub-server"
+                  }
+                },
+                {
+                  "key": "operation",
+                  "value": {
+                    "stringValue": "SlowTagInventory"
+                  }
+                }
+              ]
+            }
+          ],
+          "matched": 1
+        },
+        "spanSets": [
+          {
+            "spans": [
+              {
+                "spanID": "0d1c251f7f8b00bf",
+                "name": "execute_graphql",
+                "startTimeUnixNano": "1796114068967610470",
+                "durationNanos": "1868979084",
+                "attributes": [
+                  {
+                    "key": "service.name",
+                    "value": {
+                      "stringValue": "infrahub-server"
+                    }
+                  },
+                  {
+                    "key": "operation",
+                    "value": {
+                      "stringValue": "SlowTagInventory"
+                    }
+                  }
+                ]
+              }
+            ],
+            "matched": 1
+          }
+        ]
+      },
+      {
+        "traceID": "87c4bbe70fbd0337e0d50c93ca8f2c8d",
+        "rootServiceName": "infrahub-server",
+        "rootTraceName": "POST",
+        "startTimeUnixNano": "1796113888518461553",
+        "durationMs": 1610,
+        "spanSet": {
+          "spans": [
+            {
+              "spanID": "f335645c6dbc279e",
+              "name": "execute_graphql",
+              "startTimeUnixNano": "1796113888522615345",
+              "durationNanos": "1590655251",
+              "attributes": [
+                {
+                  "key": "service.name",
+                  "value": {
+                    "stringValue": "infrahub-server"
+                  }
+                },
+                {
+                  "key": "operation",
+                  "value": {
+                    "stringValue": "SlowTagInventory"
+                  }
+                }
+              ]
+            }
+          ],
+          "matched": 1
+        },
+        "spanSets": [
+          {
+            "spans": [
+              {
+                "spanID": "f335645c6dbc279e",
+                "name": "execute_graphql",
+                "startTimeUnixNano": "1796113888522615345",
+                "durationNanos": "1590655251",
+                "attributes": [
+                  {
+                    "key": "service.name",
+                    "value": {
+                      "stringValue": "infrahub-server"
+                    }
+                  },
+                  {
+                    "key": "operation",
+                    "value": {
+                      "stringValue": "SlowTagInventory"
+                    }
+                  }
+                ]
+              }
+            ],
+            "matched": 1
+          }
+        ]
+      },
+      {
+        "traceID": "858c709ce06be81b01f3a557d23d34dd",
+        "rootServiceName": "infrahub-server",
+        "rootTraceName": "POST",
+        "startTimeUnixNano": "1796113843234388462",
+        "durationMs": 2070,
+        "spanSet": {
+          "spans": [
+            {
+              "spanID": "2608f284f574b9f8",
+              "name": "execute_graphql",
+              "startTimeUnixNano": "1796113843238093129",
+              "durationNanos": "2056503876",
+              "attributes": [
+                {
+                  "key": "operation",
+                  "value": {
+                    "stringValue": "SlowTagInventory"
+                  }
+                },
+                {
+                  "key": "service.name",
+                  "value": {
+                    "stringValue": "infrahub-server"
+                  }
+                }
+              ]
+            }
+          ],
+          "matched": 1
+        },
+        "spanSets": [
+          {
+            "spans": [
+              {
+                "spanID": "2608f284f574b9f8",
+                "name": "execute_graphql",
+                "startTimeUnixNano": "1796113843238093129",
+                "durationNanos": "2056503876",
+                "attributes": [
+                  {
+                    "key": "operation",
+                    "value": {
+                      "stringValue": "SlowTagInventory"
+                    }
+                  },
+                  {
+                    "key": "service.name",
+                    "value": {
+                      "stringValue": "infrahub-server"
+                    }
+                  }
+                ]
+              }
+            ],
+            "matched": 1
+          }
+        ]
+      },
+      {
+        "traceID": "883dc9d2ab5efd270094a1441d6ce318",
+        "rootServiceName": "infrahub-server",
+        "rootTraceName": "POST",
+        "startTimeUnixNano": "1796113755616775964",
+        "durationMs": 1570,
+        "spanSet": {
+          "spans": [
+            {
+              "spanID": "47cd4ba065ae21ca",
+              "name": "execute_graphql",
+              "startTimeUnixNano": "1796113755620347589",
+              "durationNanos": "1552013334",
+              "attributes": [
+                {
+                  "key": "operation",
+                  "value": {
+                    "stringValue": "SlowTagInventory"
+                  }
+                },
+                {
+                  "key": "service.name",
+                  "value": {
+                    "stringValue": "infrahub-server"
+                  }
+                }
+              ]
+            }
+          ],
+          "matched": 1
+        },
+        "spanSets": [
+          {
+            "spans": [
+              {
+                "spanID": "47cd4ba065ae21ca",
+                "name": "execute_graphql",
+                "startTimeUnixNano": "1796113755620347589",
+                "durationNanos": "1552013334",
+                "attributes": [
+                  {
+                    "key": "operation",
+                    "value": {
+                      "stringValue": "SlowTagInventory"
+                    }
+                  },
+                  {
+                    "key": "service.name",
+                    "value": {
+                      "stringValue": "infrahub-server"
+                    }
+                  }
+                ]
+              }
+            ],
+            "matched": 1
+          }
+        ]
+      },
+      {
+        "traceID": "862732eba380d58b8170ffffe8df034f",
+        "rootServiceName": "infrahub-server",
+        "rootTraceName": "POST",
+        "startTimeUnixNano": "1796113615735466343",
+        "durationMs": 1878,
+        "spanSet": {
+          "spans": [
+            {
+              "spanID": "09c4189cb0da7ea8",
+              "name": "execute_graphql",
+              "startTimeUnixNano": "1796113615739974510",
+              "durationNanos": "1859140543",
+              "attributes": [
+                {
+                  "key": "service.name",
+                  "value": {
+                    "stringValue": "infrahub-server"
+                  }
+                },
+                {
+                  "key": "operation",
+                  "value": {
+                    "stringValue": "SlowTagInventory"
+                  }
+                }
+              ]
+            }
+          ],
+          "matched": 1
+        },
+        "spanSets": [
+          {
+            "spans": [
+              {
+                "spanID": "09c4189cb0da7ea8",
+                "name": "execute_graphql",
+                "startTimeUnixNano": "1796113615739974510",
+                "durationNanos": "1859140543",
+                "attributes": [
+                  {
+                    "key": "service.name",
+                    "value": {
+                      "stringValue": "infrahub-server"
+                    }
+                  },
+                  {
+                    "key": "operation",
+                    "value": {
+                      "stringValue": "SlowTagInventory"
+                    }
+                  }
+                ]
+              }
+            ],
+            "matched": 1
+          }
+        ]
+      },
+      {
+        "traceID": "8711a4e1ade13c346dc0785098ee3c49",
+        "rootServiceName": "infrahub-server",
+        "rootTraceName": "POST",
+        "startTimeUnixNano": "1796113456474798089",
+        "durationMs": 1788,
+        "spanSet": {
+          "spans": [
+            {
+              "spanID": "75c2eba088bcae2c",
+              "name": "execute_graphql",
+              "startTimeUnixNano": "1796113456478399381",
+              "durationNanos": "1773749709",
+              "attributes": [
+                {
+                  "key": "service.name",
+                  "value": {
+                    "stringValue": "infrahub-server"
+                  }
+                },
+                {
+                  "key": "operation",
+                  "value": {
+                    "stringValue": "SlowTagInventory"
+                  }
+                }
+              ]
+            }
+          ],
+          "matched": 1
+        },
+        "spanSets": [
+          {
+            "spans": [
+              {
+                "spanID": "75c2eba088bcae2c",
+                "name": "execute_graphql",
+                "startTimeUnixNano": "1796113456478399381",
+                "durationNanos": "1773749709",
+                "attributes": [
+                  {
+                    "key": "service.name",
+                    "value": {
+                      "stringValue": "infrahub-server"
+                    }
+                  },
+                  {
+                    "key": "operation",
+                    "value": {
+                      "stringValue": "SlowTagInventory"
+                    }
+                  }
+                ]
+              }
+            ],
+            "matched": 1
+          }
+        ]
+      },
+      {
+        "traceID": "86e808df088abb27ba83d5b740e7c12a",
+        "rootServiceName": "infrahub-server",
+        "rootTraceName": "POST",
+        "startTimeUnixNano": "1796113379452136345",
+        "durationMs": 1634,
+        "spanSet": {
+          "spans": [
+            {
+              "spanID": "6dceadf9d333033e",
+              "name": "execute_graphql",
+              "startTimeUnixNano": "1796113379455799345",
+              "durationNanos": "1614382084",
+              "attributes": [
+                {
+                  "key": "service.name",
+                  "value": {
+                    "stringValue": "infrahub-server"
+                  }
+                },
+                {
+                  "key": "operation",
+                  "value": {
+                    "stringValue": "SlowTagInventory"
+                  }
+                }
+              ]
+            }
+          ],
+          "matched": 1
+        },
+        "spanSets": [
+          {
+            "spans": [
+              {
+                "spanID": "6dceadf9d333033e",
+                "name": "execute_graphql",
+                "startTimeUnixNano": "1796113379455799345",
+                "durationNanos": "1614382084",
+                "attributes": [
+                  {
+                    "key": "service.name",
+                    "value": {
+                      "stringValue": "infrahub-server"
+                    }
+                  },
+                  {
+                    "key": "operation",
+                    "value": {
+                      "stringValue": "SlowTagInventory"
+                    }
+                  }
+                ]
+              }
+            ],
+            "matched": 1
+          }
+        ]
+      },
+      {
+        "traceID": "86ce49b18392558c1c3dcac92a2fddd0",
+        "rootServiceName": "infrahub-server",
+        "rootTraceName": "POST",
+        "startTimeUnixNano": "1796113206666693834",
+        "durationMs": 1615,
+        "spanSet": {
+          "spans": [
+            {
+              "spanID": "5603ab800f99f1fa",
+              "name": "execute_graphql",
+              "startTimeUnixNano": "1796113206670561293",
+              "durationNanos": "1597342459",
+              "attributes": [
+                {
+                  "key": "service.name",
+                  "value": {
+                    "stringValue": "infrahub-server"
+                  }
+                },
+                {
+                  "key": "operation",
+                  "value": {
+                    "stringValue": "SlowTagInventory"
+                  }
+                }
+              ]
+            }
+          ],
+          "matched": 1
+        },
+        "spanSets": [
+          {
+            "spans": [
+              {
+                "spanID": "5603ab800f99f1fa",
+                "name": "execute_graphql",
+                "startTimeUnixNano": "1796113206670561293",
+                "durationNanos": "1597342459",
+                "attributes": [
+                  {
+                    "key": "service.name",
+                    "value": {
+                      "stringValue": "infrahub-server"
+                    }
+                  },
+                  {
+                    "key": "operation",
+                    "value": {
+                      "stringValue": "SlowTagInventory"
+                    }
+                  }
+                ]
+              }
+            ],
+            "matched": 1
+          }
+        ]
+      },
+      {
+        "traceID": "85c3b2fce096c4963e2e4c124ed221aa",
+        "rootServiceName": "infrahub-server",
+        "rootTraceName": "POST",
+        "startTimeUnixNano": "1796113064802937130",
+        "durationMs": 2044,
+        "spanSet": {
+          "spans": [
+            {
+              "spanID": "d215741956ae0ea2",
+              "name": "execute_graphql",
+              "startTimeUnixNano": "1796113064807548172",
+              "durationNanos": "2029141001",
+              "attributes": [
+                {
+                  "key": "service.name",
+                  "value": {
+                    "stringValue": "infrahub-server"
+                  }
+                },
+                {
+                  "key": "operation",
+                  "value": {
+                    "stringValue": "SlowTagInventory"
+                  }
+                }
+              ]
+            }
+          ],
+          "matched": 1
+        },
+        "spanSets": [
+          {
+            "spans": [
+              {
+                "spanID": "d215741956ae0ea2",
+                "name": "execute_graphql",
+                "startTimeUnixNano": "1796113064807548172",
+                "durationNanos": "2029141001",
+                "attributes": [
+                  {
+                    "key": "service.name",
+                    "value": {
+                      "stringValue": "infrahub-server"
+                    }
+                  },
+                  {
+                    "key": "operation",
+                    "value": {
+                      "stringValue": "SlowTagInventory"
+                    }
+                  }
+                ]
+              }
+            ],
+            "matched": 1
+          }
+        ]
+      },
+      {
+        "traceID": "862771dc6c5e5cd9c3c8bc5479b196b2",
+        "rootServiceName": "infrahub-server",
+        "rootTraceName": "POST",
+        "startTimeUnixNano": "1796113056556931501",
+        "durationMs": 1839,
+        "spanSet": {
+          "spans": [
+            {
+              "spanID": "414426bb33d10be9",
+              "name": "execute_graphql",
+              "startTimeUnixNano": "1796113056561655001",
+              "durationNanos": "1824126751",
+              "attributes": [
+                {
+                  "key": "service.name",
+                  "value": {
+                    "stringValue": "infrahub-server"
+                  }
+                },
+                {
+                  "key": "operation",
+                  "value": {
+                    "stringValue": "SlowTagInventory"
+                  }
+                }
+              ]
+            }
+          ],
+          "matched": 1
+        },
+        "spanSets": [
+          {
+            "spans": [
+              {
+                "spanID": "414426bb33d10be9",
+                "name": "execute_graphql",
+                "startTimeUnixNano": "1796113056561655001",
+                "durationNanos": "1824126751",
+                "attributes": [
+                  {
+                    "key": "service.name",
+                    "value": {
+                      "stringValue": "infrahub-server"
+                    }
+                  },
+                  {
+                    "key": "operation",
+                    "value": {
+                      "stringValue": "SlowTagInventory"
+                    }
+                  }
+                ]
+              }
+            ],
+            "matched": 1
+          }
+        ]
+      },
+      {
+        "traceID": "873e4e3f6bf37babfad1d208ca7451da",
+        "rootServiceName": "infrahub-server",
+        "rootTraceName": "POST",
+        "startTimeUnixNano": "1796112863041573176",
+        "durationMs": 1788,
+        "spanSet": {
+          "spans": [
+            {
+              "spanID": "050786d3277535c9",
+              "name": "execute_graphql",
+              "startTimeUnixNano": "1796112863045236384",
+              "durationNanos": "1769859542",
+              "attributes": [
+                {
+                  "key": "operation",
+                  "value": {
+                    "stringValue": "SlowTagInventory"
+                  }
+                },
+                {
+                  "key": "service.name",
+                  "value": {
+                    "stringValue": "infrahub-server"
+                  }
+                }
+              ]
+            }
+          ],
+          "matched": 1
+        },
+        "spanSets": [
+          {
+            "spans": [
+              {
+                "spanID": "050786d3277535c9",
+                "name": "execute_graphql",
+                "startTimeUnixNano": "1796112863045236384",
+                "durationNanos": "1769859542",
+                "attributes": [
+                  {
+                    "key": "operation",
+                    "value": {
+                      "stringValue": "SlowTagInventory"
+                    }
+                  },
+                  {
+                    "key": "service.name",
+                    "value": {
+                      "stringValue": "infrahub-server"
+                    }
+                  }
+                ]
+              }
+            ],
+            "matched": 1
+          }
+        ]
+      },
+      {
+        "traceID": "885b995d9c9e5a2a7ca8fe6a3b3a5c37",
+        "rootServiceName": "infrahub-server",
+        "rootTraceName": "POST",
+        "startTimeUnixNano": "1796112798013724465",
+        "durationMs": 1580,
+        "spanSet": {
+          "spans": [
+            {
+              "spanID": "1d8aff8db6ce6f17",
+              "name": "execute_graphql",
+              "startTimeUnixNano": "1796112798017696131",
+              "durationNanos": "1562265543",
+              "attributes": [
+                {
+                  "key": "operation",
+                  "value": {
+                    "stringValue": "SlowTagInventory"
+                  }
+                },
+                {
+                  "key": "service.name",
+                  "value": {
+                    "stringValue": "infrahub-server"
+                  }
+                }
+              ]
+            }
+          ],
+          "matched": 1
+        },
+        "spanSets": [
+          {
+            "spans": [
+              {
+                "spanID": "1d8aff8db6ce6f17",
+                "name": "execute_graphql",
+                "startTimeUnixNano": "1796112798017696131",
+                "durationNanos": "1562265543",
+                "attributes": [
+                  {
+                    "key": "operation",
+                    "value": {
+                      "stringValue": "SlowTagInventory"
+                    }
+                  },
+                  {
+                    "key": "service.name",
+                    "value": {
+                      "stringValue": "infrahub-server"
+                    }
+                  }
+                ]
+              }
+            ],
+            "matched": 1
+          }
+        ]
+      }
+    ],
+    "metrics": {
+      "inspectedBytes": "6226385",
+      "totalBlocks": 1,
+      "completedJobs": 1,
+      "totalJobs": 5,
+      "totalBlockBytes": "238344124"
+    }
+  }
+}

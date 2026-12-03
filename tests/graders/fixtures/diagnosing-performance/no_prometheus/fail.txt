@@ -1,0 +1,8 @@
+Data sources
+- Tempo and Loki found.
+
+Slow component
+- The task workers.
+
+Findings
+1. The slowest trace is a flow run: trace 8cbf0f25fd2d39ac18c36e357f9bc39, 9,136 ms. Data source: Tempo.

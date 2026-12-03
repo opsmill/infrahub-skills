@@ -1,0 +1,13 @@
+**Instance.** Infrahub 1.13.0.dev179 (infrahub_info, 3 processes). Window: the last hour.
+
+**Data sources.** Prometheus (localprometheus), Tempo (localtempo), Loki (localloki).
+
+**Slow component.** The API server: its resolver code.
+
+**Findings.**
+1. SlowTagInventory p95 = 4.8 s: histogram_quantile(0.95, sum by (le, operation) (rate(infrahub_graphql_duration_seconds_bucket[1h]))). Data source: Prometheus.
+2. Trace 858c709ce06be81b01f3a557d23d34dd, 2,070 ms, spends its time in resolvers. Data source: Tempo.
+
+**Not checked.** None.
+
+**Missing panels.** None.

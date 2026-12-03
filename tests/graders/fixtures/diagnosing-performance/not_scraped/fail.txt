@@ -1,0 +1,8 @@
+Instance
+- Infrahub version: unknown.
+
+Slow component
+- Neo4j.
+
+Findings
+1. Database queries are slow: histogram_quantile(0.95, sum by (le, query) (rate(infrahub_db_query_execution_seconds_bucket[1h]))) = 0.27 s. Data source: Prometheus.

@@ -12,8 +12,10 @@ description: >-
   been collected and the user wants
   it analyzed (use infrahub-analyzing-diagnostics), filing a public GitHub
   issue (use infrahub-reporting-issues), running operational queries
-  (use infrahub-analyzing-data), or planning an upgrade that has not run yet
-  (use infrahub-planning-upgrades).
+  (use infrahub-analyzing-data), planning an upgrade that has not run yet
+  (use infrahub-planning-upgrades), or finding the slow component of a
+  running instance from live metrics, traces and logs through a Grafana
+  MCP server (use infrahub-diagnosing-performance).
 metadata:
   version: 1.4.0
   author: OpsMill
@@ -57,6 +59,13 @@ Do not trigger when:
   (use `infrahub-analyzing-data`)
 - The user wants to audit their schema against
   best practices (use `infrahub-auditing-repo`)
+- The instance is slow now, a Grafana MCP server is
+  connected, and the user wants the slow component
+  named from the live data (use
+  `infrahub-diagnosing-performance`). Without that
+  server, or when OpsMill support needs a bundle,
+  this skill applies: a bundle with traces records
+  the slowness.
 
 ## Workflow
 

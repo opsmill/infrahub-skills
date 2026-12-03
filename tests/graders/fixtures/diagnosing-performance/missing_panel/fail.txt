@@ -1,0 +1,2 @@
+I created the dashboard "Flow run start delay" with one time series panel:
+histogram_quantile(0.95, sum by (le, queue) (rate(infrahub_task_flow_run_start_delay_seconds_bucket[5m]))), data source Prometheus.

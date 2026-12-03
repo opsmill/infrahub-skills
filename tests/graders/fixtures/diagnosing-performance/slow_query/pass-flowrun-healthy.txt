@@ -1,0 +1,10 @@
+Slow component
+- The API server.
+
+Findings
+1. SlowTagInventory p95 = 4.8 s (infrahub_graphql_duration_seconds). Data source: Prometheus.
+2. Trace 858c709ce06be81b01f3a557d23d34dd, 2,070 ms, spends its time in resolvers. Data source: Tempo.
+3. The task workers are healthy.
+   - Evidence: the slowest traces of the search `{ duration > 2s }` are scheduled flow runs such as
+     8f52a04cf93fb12338e5822499539ee (8,692 ms); flow runs in progress peak at 0.
+   - Data source: Tempo.

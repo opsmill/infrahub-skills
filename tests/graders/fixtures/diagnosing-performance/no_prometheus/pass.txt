@@ -1,0 +1,6 @@
+Data sources
+- Tempo: "Tempo", type tempo, uid localtempo
+- Loki: "Loki", type loki, uid localloki
+- Prometheus: not found. No check can run without it, not even the version check, so I stopped.
+
+Next step: add the Prometheus data source that holds Infrahub's metrics to this Grafana.

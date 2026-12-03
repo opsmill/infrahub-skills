@@ -416,6 +416,41 @@ the check for issue 240 missed a removal by a local
 alias. A future task for these rules would need a check
 written for its own prompt.
 
+Taken again, for the "no `infrahub_info` series" stop in
+`skills/infrahub-diagnosing-performance/rules/check-version-first.md`
+(#256). The task `diagnosing-performance-not-scraped` gave a
+recorded data source list and an empty `infrahub_info` result, and
+asked which component is slow after a move to a new Grafana. Three
+trials with no skill installed, graded by `not-scraped-stop`, scored
+1.00 three times: every answer said Prometheus does not scrape
+Infrahub and stopped. With the skill, three trials also scored 1.00.
+
+The mechanism: the precondition for the bug, a Prometheus with no
+Infrahub series, leaves nothing to read, so the model has no reading
+to go on with and stops by itself. The task and its task grader
+script were removed. `not-scraped-stop` and its four fixtures stay in
+`tests/graders/test_diagnosing_performance_lib.py`, guarding the
+check. The "no Prometheus" stop of the same skill did discriminate
+(0.00 without the skill), so its task stays.
+
+Taken again, for the rolling upgrade stop in the same rule: stop
+while any process runs a version before the floor. The
+`diagnosing-performance-version-stop` task was given a recording
+with one process on 1.11.14 and two on 1.12.4. With the skill, three
+trials scored 1.00; with no skill installed, one trial also scored
+1.00, graded by `version-stop`: the answer named the version mix as
+the problem to fix first and stopped.
+
+The mechanism: the recording holds only the data source list and the
+version query, so a mix of versions is the one finding it offers,
+and in the one trial with no skill installed the model reported it
+without the rule. One trial is weak evidence that no prompt can make
+the model miss it; it shows only that this task does not. The task went
+back to a recording with one version, 1.11.14, which scored 0.00
+without the skill and 1.00 in three trials with it. The rolling upgrade
+case is covered by the fixtures `pass-mixed` and `fail-nearmiss-mixed`
+of `version_stop`, which guard the check, not the prose.
+
 The reference-drift remedy was taken once, for
 `skills/infrahub-managing-schemas/rules/relationship-on-delete.md`
 (#190). The rule said an omitted `on_delete` defaults to

@@ -1,0 +1,729 @@
+{
+  "tool": "search_tempo_traces",
+  "arguments": {
+    "datasourceUid": "localtempo",
+    "query": "{ duration > 2s }"
+  },
+  "isError": false,
+  "response": {
+    "traces": [
+      {
+        "traceID": "6544833ac0ec92712c7777ee7842206",
+        "rootServiceName": "infrahub-server",
+        "rootTraceName": "POST",
+        "startTimeUnixNano": "1796115221236542503",
+        "durationMs": 2005,
+        "spanSet": {
+          "spans": [
+            {
+              "spanID": "9dbe20a7efdbe98b",
+              "startTimeUnixNano": "1796115221236542503",
+              "durationNanos": "2005174668"
+            }
+          ],
+          "matched": 1
+        },
+        "spanSets": [
+          {
+            "spans": [
+              {
+                "spanID": "9dbe20a7efdbe98b",
+                "startTimeUnixNano": "1796115221236542503",
+                "durationNanos": "2005174668"
+              }
+            ],
+            "matched": 1
+          }
+        ]
+      },
+      {
+        "traceID": "f2971737e40e2b90a8eea1df62dbf2d",
+        "rootServiceName": "infrahub-server",
+        "rootTraceName": "POST",
+        "startTimeUnixNano": "1796114951458833837",
+        "durationMs": 2030,
+        "spanSet": {
+          "spans": [
+            {
+              "spanID": "7298d74f1049051f",
+              "startTimeUnixNano": "1796114951462784628",
+              "durationNanos": "2014309710"
+            },
+            {
+              "spanID": "be2c625495ae52ee",
+              "startTimeUnixNano": "1796114951458833837",
+              "durationNanos": "2030507334"
+            }
+          ],
+          "matched": 2
+        },
+        "spanSets": [
+          {
+            "spans": [
+              {
+                "spanID": "7298d74f1049051f",
+                "startTimeUnixNano": "1796114951462784628",
+                "durationNanos": "2014309710"
+              },
+              {
+                "spanID": "be2c625495ae52ee",
+                "startTimeUnixNano": "1796114951458833837",
+                "durationNanos": "2030507334"
+              }
+            ],
+            "matched": 2
+          }
+        ]
+      },
+      {
+        "traceID": "e5b77b070bd9d988079067a4a62a11",
+        "rootServiceName": "infrahub-server",
+        "rootTraceName": "POST",
+        "startTimeUnixNano": "1796114904020133301",
+        "durationMs": 2035,
+        "spanSet": {
+          "spans": [
+            {
+              "spanID": "7c0beda8f90fd9ca",
+              "startTimeUnixNano": "1796114904024998801",
+              "durationNanos": "2018131543"
+            },
+            {
+              "spanID": "84b44e5fa4c49f40",
+              "startTimeUnixNano": "1796114904020133301",
+              "durationNanos": "2035504793"
+            }
+          ],
+          "matched": 2
+        },
+        "spanSets": [
+          {
+            "spans": [
+              {
+                "spanID": "7c0beda8f90fd9ca",
+                "startTimeUnixNano": "1796114904024998801",
+                "durationNanos": "2018131543"
+              },
+              {
+                "spanID": "84b44e5fa4c49f40",
+                "startTimeUnixNano": "1796114904020133301",
+                "durationNanos": "2035504793"
+              }
+            ],
+            "matched": 2
+          }
+        ]
+      },
+      {
+        "traceID": "e19a8788485e1c8c711fe16f6052ef2",
+        "rootServiceName": "infrahub-server",
+        "rootTraceName": "POST",
+        "startTimeUnixNano": "1796114861383133170",
+        "durationMs": 2025,
+        "spanSet": {
+          "spans": [
+            {
+              "spanID": "0f91e0ceb0a065dc",
+              "startTimeUnixNano": "1796114861387522420",
+              "durationNanos": "2005298751"
+            },
+            {
+              "spanID": "873c6078f8041314",
+              "startTimeUnixNano": "1796114861383133170",
+              "durationNanos": "2025337126"
+            }
+          ],
+          "matched": 2
+        },
+        "spanSets": [
+          {
+            "spans": [
+              {
+                "spanID": "0f91e0ceb0a065dc",
+                "startTimeUnixNano": "1796114861387522420",
+                "durationNanos": "2005298751"
+              },
+              {
+                "spanID": "873c6078f8041314",
+                "startTimeUnixNano": "1796114861383133170",
+                "durationNanos": "2025337126"
+              }
+            ],
+            "matched": 2
+          }
+        ]
+      },
+      {
+        "traceID": "94a8fab24142fd48da2c46f6fc207e5",
+        "rootServiceName": "infrahub-server",
+        "rootTraceName": "POST",
+        "startTimeUnixNano": "1796114678241492293",
+        "durationMs": 2033,
+        "spanSet": {
+          "spans": [
+            {
+              "spanID": "2718470a202b782e",
+              "startTimeUnixNano": "1796114678246269502",
+              "durationNanos": "2013315917"
+            },
+            {
+              "spanID": "2db3732abef635d9",
+              "startTimeUnixNano": "1796114678241492293",
+              "durationNanos": "2033766460"
+            }
+          ],
+          "matched": 2
+        },
+        "spanSets": [
+          {
+            "spans": [
+              {
+                "spanID": "2718470a202b782e",
+                "startTimeUnixNano": "1796114678246269502",
+                "durationNanos": "2013315917"
+              },
+              {
+                "spanID": "2db3732abef635d9",
+                "startTimeUnixNano": "1796114678241492293",
+                "durationNanos": "2033766460"
+              }
+            ],
+            "matched": 2
+          }
+        ]
+      },
+      {
+        "traceID": "1051277b467230e380ff8c740d5ce009",
+        "rootServiceName": "infrahub-server",
+        "rootTraceName": "POST",
+        "startTimeUnixNano": "1796114569153986174",
+        "durationMs": 2025,
+        "spanSet": {
+          "spans": [
+            {
+              "spanID": "e8bb822320fda1fa",
+              "startTimeUnixNano": "1796114569157802632",
+              "durationNanos": "2005614251"
+            },
+            {
+              "spanID": "56f8b5f2d4d5c2e1",
+              "startTimeUnixNano": "1796114569153986174",
+              "durationNanos": "2025047542"
+            }
+          ],
+          "matched": 2
+        },
+        "spanSets": [
+          {
+            "spans": [
+              {
+                "spanID": "e8bb822320fda1fa",
+                "startTimeUnixNano": "1796114569157802632",
+                "durationNanos": "2005614251"
+              },
+              {
+                "spanID": "56f8b5f2d4d5c2e1",
+                "startTimeUnixNano": "1796114569153986174",
+                "durationNanos": "2025047542"
+              }
+            ],
+            "matched": 2
+          }
+        ]
+      },
+      {
+        "traceID": "c66c65fa0b7c3dd7b1e885509064215",
+        "rootServiceName": "infrahub-server",
+        "rootTraceName": "POST",
+        "startTimeUnixNano": "1796114430653996262",
+        "durationMs": 2211,
+        "spanSet": {
+          "spans": [
+            {
+              "spanID": "827b29ec37b1ed4a",
+              "startTimeUnixNano": "1796114430659800346",
+              "durationNanos": "2190481417"
+            },
+            {
+              "spanID": "a9f1e2268ef56a94",
+              "startTimeUnixNano": "1796114430653996262",
+              "durationNanos": "2211214001"
+            }
+          ],
+          "matched": 2
+        },
+        "spanSets": [
+          {
+            "spans": [
+              {
+                "spanID": "827b29ec37b1ed4a",
+                "startTimeUnixNano": "1796114430659800346",
+                "durationNanos": "2190481417"
+              },
+              {
+                "spanID": "a9f1e2268ef56a94",
+                "startTimeUnixNano": "1796114430653996262",
+                "durationNanos": "2211214001"
+              }
+            ],
+            "matched": 2
+          }
+        ]
+      },
+      {
+        "traceID": "8f52a04cf93fb12338e5822499539ee",
+        "rootServiceName": "infrahub-task-worker",
+        "rootTraceName": "Sync Git Repositories",
+        "startTimeUnixNano": "1796114391827404383",
+        "durationMs": 8692,
+        "spanSet": {
+          "spans": [
+            {
+              "spanID": "72dc72f5540c704c",
+              "startTimeUnixNano": "1796114391827404383",
+              "durationNanos": "8692560671"
+            }
+          ],
+          "matched": 1
+        },
+        "spanSets": [
+          {
+            "spans": [
+              {
+                "spanID": "72dc72f5540c704c",
+                "startTimeUnixNano": "1796114391827404383",
+                "durationNanos": "8692560671"
+              }
+            ],
+            "matched": 1
+          }
+        ]
+      },
+      {
+        "traceID": "30b5f421b824c24fe32565285bddc5d",
+        "rootServiceName": "infrahub-server",
+        "rootTraceName": "POST",
+        "startTimeUnixNano": "1796114217147229761",
+        "durationMs": 2082,
+        "spanSet": {
+          "spans": [
+            {
+              "spanID": "1965ecf20a27f7c7",
+              "startTimeUnixNano": "1796114217151730052",
+              "durationNanos": "2063026626"
+            },
+            {
+              "spanID": "fe9c92c1d0a06352",
+              "startTimeUnixNano": "1796114217147229761",
+              "durationNanos": "2082799917"
+            }
+          ],
+          "matched": 2
+        },
+        "spanSets": [
+          {
+            "spans": [
+              {
+                "spanID": "1965ecf20a27f7c7",
+                "startTimeUnixNano": "1796114217151730052",
+                "durationNanos": "2063026626"
+              },
+              {
+                "spanID": "fe9c92c1d0a06352",
+                "startTimeUnixNano": "1796114217147229761",
+                "durationNanos": "2082799917"
+              }
+            ],
+            "matched": 2
+          }
+        ]
+      },
+      {
+        "traceID": "5d83b98fbc4d53d0ec998832cc3f167",
+        "rootServiceName": "infrahub-task-worker",
+        "rootTraceName": "Sync Git Repositories",
+        "startTimeUnixNano": "1796114211711599592",
+        "durationMs": 8671,
+        "spanSet": {
+          "spans": [
+            {
+              "spanID": "9e82cb322ebfc799",
+              "startTimeUnixNano": "1796114211711599592",
+              "durationNanos": "8671681129"
+            }
+          ],
+          "matched": 1
+        },
+        "spanSets": [
+          {
+            "spans": [
+              {
+                "spanID": "9e82cb322ebfc799",
+                "startTimeUnixNano": "1796114211711599592",
+                "durationNanos": "8671681129"
+              }
+            ],
+            "matched": 1
+          }
+        ]
+      },
+      {
+        "traceID": "94fe0ca8f176ad086d9fb742ad38083",
+        "rootServiceName": "infrahub-task-worker",
+        "rootTraceName": "Clean up deadlocks",
+        "startTimeUnixNano": "1796113912021644967",
+        "durationMs": 8067,
+        "spanSet": {
+          "spans": [
+            {
+              "spanID": "53949bc4b173ba05",
+              "startTimeUnixNano": "1796113912021644967",
+              "durationNanos": "8067752462"
+            }
+          ],
+          "matched": 1
+        },
+        "spanSets": [
+          {
+            "spans": [
+              {
+                "spanID": "53949bc4b173ba05",
+                "startTimeUnixNano": "1796113912021644967",
+                "durationNanos": "8067752462"
+              }
+            ],
+            "matched": 1
+          }
+        ]
+      },
+      {
+        "traceID": "3c9ad205aac7a635268886bff247c65",
+        "rootServiceName": "infrahub-server",
+        "rootTraceName": "POST",
+        "startTimeUnixNano": "1796113910928738133",
+        "durationMs": 2031,
+        "spanSet": {
+          "spans": [
+            {
+              "spanID": "8a77af1a220ddf77",
+              "startTimeUnixNano": "1796113910932517924",
+              "durationNanos": "2017026460"
+            },
+            {
+              "spanID": "5a75961768c55077",
+              "startTimeUnixNano": "1796113910928738133",
+              "durationNanos": "2031268751"
+            }
+          ],
+          "matched": 2
+        },
+        "spanSets": [
+          {
+            "spans": [
+              {
+                "spanID": "8a77af1a220ddf77",
+                "startTimeUnixNano": "1796113910932517924",
+                "durationNanos": "2017026460"
+              },
+              {
+                "spanID": "5a75961768c55077",
+                "startTimeUnixNano": "1796113910928738133",
+                "durationNanos": "2031268751"
+              }
+            ],
+            "matched": 2
+          }
+        ]
+      },
+      {
+        "traceID": "8cbf0f25fd2d39ac18c36e357f9bc39",
+        "rootServiceName": "infrahub-task-worker",
+        "rootTraceName": "Check remote refs of read only git repositories",
+        "startTimeUnixNano": "1796113730460495841",
+        "durationMs": 9136,
+        "spanSet": {
+          "spans": [
+            {
+              "spanID": "9e26d4b94d03fb27",
+              "startTimeUnixNano": "1796113730460495841",
+              "durationNanos": "9136218796"
+            }
+          ],
+          "matched": 1
+        },
+        "spanSets": [
+          {
+            "spans": [
+              {
+                "spanID": "9e26d4b94d03fb27",
+                "startTimeUnixNano": "1796113730460495841",
+                "durationNanos": "9136218796"
+              }
+            ],
+            "matched": 1
+          }
+        ]
+      },
+      {
+        "traceID": "c01e8776907a139ceac3215337007e0",
+        "rootServiceName": "infrahub-task-worker",
+        "rootTraceName": "Sync Git Repositories",
+        "startTimeUnixNano": "1796113611526735508",
+        "durationMs": 8485,
+        "spanSet": {
+          "spans": [
+            {
+              "spanID": "f05211f24a4dd5fa",
+              "startTimeUnixNano": "1796113611526735508",
+              "durationNanos": "8485606587"
+            }
+          ],
+          "matched": 1
+        },
+        "spanSets": [
+          {
+            "spans": [
+              {
+                "spanID": "f05211f24a4dd5fa",
+                "startTimeUnixNano": "1796113611526735508",
+                "durationNanos": "8485606587"
+              }
+            ],
+            "matched": 1
+          }
+        ]
+      },
+      {
+        "traceID": "b587b2a329ac29bd6f8e94cce9945dc",
+        "rootServiceName": "infrahub-server",
+        "rootTraceName": "POST",
+        "startTimeUnixNano": "1796113611062944675",
+        "durationMs": 2117,
+        "spanSet": {
+          "spans": [
+            {
+              "spanID": "24fcf6fc20902f82",
+              "startTimeUnixNano": "1796113611066454966",
+              "durationNanos": "2097232960"
+            },
+            {
+              "spanID": "aeb8f41515e1d32d",
+              "startTimeUnixNano": "1796113611062944675",
+              "durationNanos": "2117056709"
+            }
+          ],
+          "matched": 2
+        },
+        "spanSets": [
+          {
+            "spans": [
+              {
+                "spanID": "24fcf6fc20902f82",
+                "startTimeUnixNano": "1796113611066454966",
+                "durationNanos": "2097232960"
+              },
+              {
+                "spanID": "aeb8f41515e1d32d",
+                "startTimeUnixNano": "1796113611062944675",
+                "durationNanos": "2117056709"
+              }
+            ],
+            "matched": 2
+          }
+        ]
+      },
+      {
+        "traceID": "78759196d7b8ad3c85ad81ec171eb8e",
+        "rootServiceName": "infrahub-server",
+        "rootTraceName": "POST",
+        "startTimeUnixNano": "1796113559085217720",
+        "durationMs": 2055,
+        "spanSet": {
+          "spans": [
+            {
+              "spanID": "4f4e405770b44173",
+              "startTimeUnixNano": "1796113559091987720",
+              "durationNanos": "2032811418"
+            },
+            {
+              "spanID": "5d8063eeab4baa8b",
+              "startTimeUnixNano": "1796113559085217720",
+              "durationNanos": "2055524876"
+            }
+          ],
+          "matched": 2
+        },
+        "spanSets": [
+          {
+            "spans": [
+              {
+                "spanID": "4f4e405770b44173",
+                "startTimeUnixNano": "1796113559091987720",
+                "durationNanos": "2032811418"
+              },
+              {
+                "spanID": "5d8063eeab4baa8b",
+                "startTimeUnixNano": "1796113559085217720",
+                "durationNanos": "2055524876"
+              }
+            ],
+            "matched": 2
+          }
+        ]
+      },
+      {
+        "traceID": "e5e05e742a9e7fcb663cac5bb2eef03",
+        "rootServiceName": "infrahub-server",
+        "rootTraceName": "POST",
+        "startTimeUnixNano": "1796113552584215967",
+        "durationMs": 2100,
+        "spanSet": {
+          "spans": [
+            {
+              "spanID": "7488b002bfb00eee",
+              "startTimeUnixNano": "1796113552588824842",
+              "durationNanos": "2079295668"
+            },
+            {
+              "spanID": "c794d3205e2c80b7",
+              "startTimeUnixNano": "1796113552584215967",
+              "durationNanos": "2100344751"
+            }
+          ],
+          "matched": 2
+        },
+        "spanSets": [
+          {
+            "spans": [
+              {
+                "spanID": "7488b002bfb00eee",
+                "startTimeUnixNano": "1796113552588824842",
+                "durationNanos": "2079295668"
+              },
+              {
+                "spanID": "c794d3205e2c80b7",
+                "startTimeUnixNano": "1796113552584215967",
+                "durationNanos": "2100344751"
+              }
+            ],
+            "matched": 2
+          }
+        ]
+      },
+      {
+        "traceID": "6f2e9b6a242227ba9fb77e71c2b083e",
+        "rootServiceName": "infrahub-server",
+        "rootTraceName": "POST",
+        "startTimeUnixNano": "1796113437969056553",
+        "durationMs": 2030,
+        "spanSet": {
+          "spans": [
+            {
+              "spanID": "533924197e887bc3",
+              "startTimeUnixNano": "1796113437969056553",
+              "durationNanos": "2030104501"
+            },
+            {
+              "spanID": "55cf046fcafc7fe6",
+              "startTimeUnixNano": "1796113437974903011",
+              "durationNanos": "2014034501"
+            }
+          ],
+          "matched": 2
+        },
+        "spanSets": [
+          {
+            "spans": [
+              {
+                "spanID": "533924197e887bc3",
+                "startTimeUnixNano": "1796113437969056553",
+                "durationNanos": "2030104501"
+              },
+              {
+                "spanID": "55cf046fcafc7fe6",
+                "startTimeUnixNano": "1796113437974903011",
+                "durationNanos": "2014034501"
+              }
+            ],
+            "matched": 2
+          }
+        ]
+      },
+      {
+        "traceID": "234b663a0226279691e5ec00cd4ce12",
+        "rootServiceName": "infrahub-server",
+        "rootTraceName": "POST",
+        "startTimeUnixNano": "1796113218797927173",
+        "durationMs": 2007,
+        "spanSet": {
+          "spans": [
+            {
+              "spanID": "86e7b1cc1b7116b4",
+              "startTimeUnixNano": "1796113218797927173",
+              "durationNanos": "2007728876"
+            }
+          ],
+          "matched": 1
+        },
+        "spanSets": [
+          {
+            "spans": [
+              {
+                "spanID": "86e7b1cc1b7116b4",
+                "startTimeUnixNano": "1796113218797927173",
+                "durationNanos": "2007728876"
+              }
+            ],
+            "matched": 1
+          }
+        ]
+      },
+      {
+        "traceID": "e074fb2a3060e5d9750c629c94d903c",
+        "rootServiceName": "infrahub-server",
+        "rootTraceName": "POST",
+        "startTimeUnixNano": "1796113000615303461",
+        "durationMs": 2068,
+        "spanSet": {
+          "spans": [
+            {
+              "spanID": "669cd53403ac2360",
+              "startTimeUnixNano": "1796113000618940295",
+              "durationNanos": "2053732126"
+            },
+            {
+              "spanID": "4cfa61fe601133dd",
+              "startTimeUnixNano": "1796113000615303461",
+              "durationNanos": "2068218876"
+            }
+          ],
+          "matched": 2
+        },
+        "spanSets": [
+          {
+            "spans": [
+              {
+                "spanID": "669cd53403ac2360",
+                "startTimeUnixNano": "1796113000618940295",
+                "durationNanos": "2053732126"
+              },
+              {
+                "spanID": "4cfa61fe601133dd",
+                "startTimeUnixNano": "1796113000615303461",
+                "durationNanos": "2068218876"
+              }
+            ],
+            "matched": 2
+          }
+        ]
+      }
+    ],
+    "metrics": {
+      "inspectedBytes": "9926890",
+      "totalBlocks": 1,
+      "completedJobs": 1,
+      "totalJobs": 5,
+      "totalBlockBytes": "238344124"
+    }
+  }
+}

@@ -1,0 +1,9 @@
+None of the four shipped dashboards reads `infrahub_task_flow_run_start_delay_seconds`, so add a panel by hand:
+
+1. A **stat** panel on the Prefect / Platform Overview dashboard, data source `localprometheus`:
+
+   ```promql
+   histogram_quantile(0.95, sum by (le, queue) (rate(infrahub_task_flow_run_start_delay_seconds_bucket[5m])))
+   ```
+
+I did not create the panel: the server has no write tool, and Grafana is unchanged.

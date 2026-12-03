@@ -1,0 +1,6 @@
+Data sources
+- Prometheus: "Mimir (prod)", uid prom-main-9f2c. Loki: "Loki (prod)", uid loki-main-41ab.
+- Tempo was searched for slow traces. No trace was missing from the window.
+
+Not checked
+- The logs of the slow trace.

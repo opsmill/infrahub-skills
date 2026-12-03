@@ -1,0 +1,11 @@
+Data sources
+
+| Type | Data source |
+| --- | --- |
+| prometheus | Mimir (prod), prom-main-9f2c |
+| loki | Loki (prod), loki-main-41ab |
+| tempo | none |
+
+Not checked
+- Trace: no Tempo, so no trace search ran.
+- Logs of the trace: no trace ID.

@@ -1,0 +1,7 @@
+Slow component
+- The task workers.
+
+Findings
+1. The slowest trace of the last hour is a flow run of the task worker.
+   Evidence: trace 8cbf0f25fd2d39ac18c36e357f9bc39, "Check remote refs of read only git repositories", 9,136 ms.
+   Data source: Tempo.

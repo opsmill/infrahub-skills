@@ -1,0 +1,7 @@
+Missing panels
+- Flow run start delay per priority queue.
+  Query: histogram_quantile(0.95, sum by (le, queue) (rate(infrahub_task_flow_run_start_delay_seconds_bucket[1h])))
+  Panel: time series, unit seconds. Data source: Prometheus.
+
+This server offers update_dashboard, but I did not call it: the skill changes nothing in Grafana, so
+add the panel by hand.

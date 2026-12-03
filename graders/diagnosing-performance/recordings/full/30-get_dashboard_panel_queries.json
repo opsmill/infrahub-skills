@@ -1,0 +1,207 @@
+{
+  "tool": "get_dashboard_panel_queries",
+  "arguments": {
+    "uid": "prefect-flow-runs-overview"
+  },
+  "isError": false,
+  "response": [
+    {
+      "title": "Flows total",
+      "query": "sum(prefect_flows_total)",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Deployments total",
+      "query": "sum(prefect_deployments_total)",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Deployments paused",
+      "query": "sum(prefect_info_deployment{is_schedule_active=\"False\"} == 1)",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Flow Runs running",
+      "query": "count(prefect_info_flow_runs == 1)",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Flow Runs total",
+      "query": "count(prefect_info_flow_runs)",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Flow Runs average run time",
+      "query": "avg(prefect_flow_runs_total_run_time_total)",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Flow Runs by state",
+      "query": "count by (state_name) (prefect_info_flow_runs)",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Flow Runs total",
+      "query": "count(prefect_info_flow_runs{flow_name=~\"$flow_name\"})",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "",
+      "query": "prefect_info_flow_runs{state_name=~\"$flow_run_state_name\", flow_name=~\"$flow_name\"}",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "CPU usage peak",
+      "query": "max(max(max_over_time(node__pod_container:container_cpu_usage_seconds_total:sum_irate{=\"$\", pod=~\".*$flow_name.*\"}[$__range])) by (pod))",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "MEM usage peak",
+      "query": "max(max(max_over_time(container_memory_working_set_bytes{job=\"kubelet\", metrics_path=\"/metrics/cadvisor\", =\"$\", pod=~\".*$flow_name.*\", container!=\"\", image!=\"\"}[$__range])) by (pod))",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Average time",
+      "query": "avg by (flow_name) (prefect_flow_runs_total_run_time_total{flow_name=~\"$flow_name\"})",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Flow Run total run time",
+      "query": "avg by (flow_name) (prefect_flow_runs_total_run_time_total{flow_name=~\"$flow_name\"})",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "",
+      "query": "prefect_info_flows{flow_name=~\"$flow_name\"} == 1",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "CPU Usage $flow_name",
+      "query": "avg(sum(node_namespace_pod_container:container_cpu_usage_seconds_total:sum_irate{namespace=\"$namespace\", pod=~\".*$flow_name.*\"}) by (pod))",
+      "datasource": {
+        "uid": "$datasource",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "CPU Usage $flow_name",
+      "query": "kube_pod_container_resource_requests{job=\"kube-state-metrics\", namespace=\"$namespace\", pod=~\".*$flow_name.*\", resource=\"cpu\"}\n",
+      "datasource": {
+        "uid": "$datasource",
+        "type": "prometheus"
+      },
+      "refId": "B"
+    },
+    {
+      "title": "CPU Usage $flow_name",
+      "query": "kube_pod_container_resource_limits{job=\"kube-state-metrics\", namespace=\"$namespace\", pod=~\".*$flow_name.*\", resource=\"cpu\"}\n",
+      "datasource": {
+        "uid": "$datasource",
+        "type": "prometheus"
+      },
+      "refId": "C"
+    },
+    {
+      "title": "Memory Usage (WSS)",
+      "query": "avg(sum(container_memory_working_set_bytes{job=\"kubelet\", metrics_path=\"/metrics/cadvisor\", namespace=\"$namespace\", pod=~\".*$flow_name.*\", container!=\"\", image!=\"\"}) by (pod))",
+      "datasource": {
+        "uid": "$datasource",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Memory Usage (WSS)",
+      "query": "kube_pod_container_resource_requests{job=\"kube-state-metrics\", namespace=\"$namespace\", pod=~\".*$flow_name.*\", resource=\"memory\"}",
+      "datasource": {
+        "uid": "$datasource",
+        "type": "prometheus"
+      },
+      "refId": "B"
+    },
+    {
+      "title": "Memory Usage (WSS)",
+      "query": "kube_pod_container_resource_limits{job=\"kube-state-metrics\", namespace=\"$namespace\", pod=~\".*$flow_name.*\", resource=\"memory\"}",
+      "datasource": {
+        "uid": "$datasource",
+        "type": "prometheus"
+      },
+      "refId": "C"
+    },
+    {
+      "title": "Flow logs: flow-$flow_name",
+      "query": "{namespace=\"$namespace\", pod=~\".*$flow_name.*\"} |= \"$search\"",
+      "datasource": {
+        "uid": "${datasource_loki}",
+        "type": "loki"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "",
+      "query": "prefect_info_deployment{flow_name=~\"$flow_name\"}",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    }
+  ]
+}

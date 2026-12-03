@@ -114,6 +114,7 @@ A team already running Infrahub who needs to continue extending it — adding sc
 | **reporting-skill-gaps** | Turn friction with an Infrahub skill into a bug or feature issue, checked against the tracker for an existing report, drafted here and filed via `reporting-issues` |
 | **collecting-diagnostics** | When Infrahub is misbehaving, use the infrahub-collect tool to gather logs, config, and state into a bundle, review it, and hand it to OpsMill support |
 | **analyzing-diagnostics** | Analyze a collected diagnostic bundle: triage tracebacks and failures, correlate errors into incidents, and match findings against existing GitHub issues |
+| **diagnosing-performance** | Find which component of a running Infrahub instance is slow from its live metrics, traces and logs, read through a Grafana MCP server, and write a report with the evidence for each finding (requires a Grafana MCP connection) |
 | **importing-data** | Convert CSV/TSV inputs into Infrahub object YAML, validate, and load onto a fresh branch |
 | **teaching-concepts** | Tutor for Infrahub concepts: probes what you know, teaches through your own repo and instance, sets verified hands-on exercises, and tracks progress across sessions |
 | **converting-netbox-device-types** | Convert NetBox device-type definitions (devicetype-library / NDX) into Infrahub object templates with a bundled converter, and report what the target schema could not hold |
@@ -222,6 +223,7 @@ See [Cursor Rules docs](https://cursor.com/docs/rules).
 │   ├── infrahub-reporting-skill-gaps/ # Skill-friction issue drafting
 │   ├── infrahub-collecting-diagnostics/ # Diagnostic-bundle collection for support hand-off
 │   ├── infrahub-analyzing-diagnostics/ # Bundle triage, correlation, and known-issue matching
+│   ├── infrahub-diagnosing-performance/ # Live slowness diagnosis through Grafana (MCP)
 │   ├── infrahub-importing-data/    # CSV/TSV → Infrahub objects
 │   ├── infrahub-teaching-concepts/ # Guided tutor for Infrahub concepts
 │   ├── infrahub-converting-netbox-device-types/ # NetBox device types → object templates

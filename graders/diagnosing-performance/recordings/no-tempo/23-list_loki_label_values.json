@@ -1,0 +1,30 @@
+{
+  "tool": "list_loki_label_values",
+  "arguments": {
+    "datasourceUid": "loki-main-41ab",
+    "labelName": "container"
+  },
+  "isError": false,
+  "response": [
+    "alloy",
+    "config-reloader",
+    "grafana",
+    "grafana-sc-dashboard",
+    "grafana-sc-datasources",
+    "infrahub-server",
+    "infrahub-task-worker",
+    "loki",
+    "loki-sc-rules",
+    "mcp-grafana",
+    "neo4j",
+    "node-exporter",
+    "postgresql",
+    "prefect-exporter",
+    "prefect-server",
+    "prepare-plugins-dir",
+    "prometheus-server-configmap-reload",
+    "rabbitmq",
+    "redis",
+    "tempo"
+  ]
+}

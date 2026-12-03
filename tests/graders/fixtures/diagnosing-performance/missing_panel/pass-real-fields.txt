@@ -1,0 +1,60 @@
+## Answer
+
+No shipped panel shows how long flow runs wait before a task worker starts them, per priority queue. I did not create a panel. The Grafana MCP server of the Infrahub observability stack has no write tool, and the skill only reads. The description below lets you add the panel by hand in about two minutes.
+
+The metric exists on this instance and has data. Infrahub records it as `infrahub_task_flow_run_start_delay_seconds`. Its `queue` label is the priority queue (`high`, `medium`, `low`).
+
+## Instance
+
+- Infrahub version: 1.13.0.dev179+g0bd1b869d (`count by (version) (infrahub_info)` = 3 processes). This is a pre-release of 1.13, which the skill supports.
+- Time window read: the last hour.
+
+## Data sources
+
+- Prometheus: "Prometheus", type prometheus, uid `localprometheus`
+- Tempo: "Tempo", type tempo, uid `localtempo`
+- Loki: "Loki", type loki, uid `localloki`
+
+## Slow component
+
+Not found for the task workers. The flow run start delay is about 1 s or less in every queue that has data, and no flow run is late (see the findings). This question was about a panel, so I did not look for a slow component elsewhere.
+
+## Findings
+
+1. The task workers start flow runs in about 1 s or less in the last hour.
+   Evidence: `histogram_quantile(0.95, sum by (le, queue, flow) (rate(infrahub_task_flow_run_start_delay_seconds_bucket[1h])))`, 1 hour window, returned:
+   - `queue="high"`: `crash-zombie-flow-runs` 0.95 s, `clean-up-deadlocks` 0.95 s. `create-branch` returned NaN, so it had no flow run in the window.
+   - `queue="medium"`: `merge-watcher`, `git-read-only-repositories-check-refs` and `git_repositories_sync`, each 0.95 s.
+   - `queue="low"`: no series, so no flow run started in this queue in the window.
+   Data source: Prometheus (type prometheus).
+2. No flow run is late.
+   Evidence: `prefect_work_queues_late_runs_count` = 0 for the work queues `high`, `medium`, `low` and `default`. Data source: Prometheus (type prometheus).
+3. Task workers have no flow run in progress right now.
+   Evidence: `sum by (queue) (infrahub_task_flow_runs_in_progress)` = 0 for `high` and `medium`. Data source: Prometheus (type prometheus).
+
+## Not checked
+
+- Tempo traces and Loki logs: not needed to answer the panel question, so I did not use them.
+- The `low` queue: no start delay data in the window, so its delay is not known. This can mean only that no flow run used it.
+
+## Missing panels
+
+I searched the shipped dashboards with `search_dashboards` ("Infrahub", "Prefect", "Neo4j") and read the panel queries of the four dashboards found:
+
+- Infrahub Monitoring (`Kn5xm-gZ3`): 26 panel queries. None uses `infrahub_task_flow_run_start_delay_seconds`. This copy of the dashboard has no Priority Queues row.
+- Prefect / Platform Overview (`prefect-platform-overview`): flow run counts, states, work queue totals, CPU. No start delay.
+- Prefect / Flow Runs Overview (`prefect-flow-runs-overview`): flow run states, run time. No start delay.
+- Neo4j (`neo4j-complete1`): Neo4j server metrics only.
+
+Panel to add:
+
+- Question: how long does a flow run wait before a task worker starts it, in each priority queue?
+- Query: `histogram_quantile(0.95, sum by (le, queue) (rate(infrahub_task_flow_run_start_delay_seconds_bucket[$__rate_interval])))`
+- Panel type: time series, unit seconds (s), one line per queue (`high`, `medium`, `low`). Set the legend to `{{queue}}`.
+- Data source: Prometheus, type prometheus. Select it with the dashboard's Prometheus data source variable, not a fixed UID.
+- Where: add it to the Infrahub Monitoring dashboard, next to the other duration panels. For a view per flow, change `sum by (le, queue)` to `sum by (le, queue, flow)`.
+- Optional second query on the same panel: `sum by (queue) (infrahub_task_flow_runs_in_progress)`, as a separate panel, to see whether a rising delay comes with flow runs that stay in progress.
+
+How to read it: a delay that rises in one queue while `infrahub_task_flow_runs_in_progress` stays flat means the task workers do not start more work. A percentile cannot be higher than the highest bucket of its histogram, so a value equal to that bucket means "at least that long".
+
+Next step: you add the panel in Grafana. I can review the panel JSON after you export it.

@@ -1,0 +1,36 @@
+{
+  "tool": "query_prometheus",
+  "arguments": {
+    "datasourceUid": "localprometheus",
+    "expr": "infrahub_db_reference_query_stress_ratio_median",
+    "queryType": "instant",
+    "endTime": "now"
+  },
+  "isError": false,
+  "response": {
+    "data": [
+      {
+        "metric": {
+          "__name__": "infrahub_db_reference_query_stress_ratio_median",
+          "instance": "infrahub-infrahub-server:8000",
+          "job": "infrahub-server"
+        },
+        "value": [
+          1796116362.957,
+          "1.9666572031399874"
+        ]
+      },
+      {
+        "metric": {
+          "__name__": "infrahub_db_reference_query_stress_ratio_median",
+          "instance": "10.42.0.15:8000",
+          "job": "infrahub-worker"
+        },
+        "value": [
+          1796116362.957,
+          "0"
+        ]
+      }
+    ]
+  }
+}

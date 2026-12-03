@@ -1,0 +1,58 @@
+{
+  "tool": "query_prometheus",
+  "arguments": {
+    "datasourceUid": "prom-main-9f2c",
+    "expr": "histogram_quantile(0.95, sum by (le, operation, type, branch) (rate(infrahub_graphql_duration_seconds_bucket[1h])))",
+    "queryType": "instant",
+    "endTime": "now"
+  },
+  "isError": false,
+  "response": {
+    "data": [
+      {
+        "metric": {
+          "branch": "main",
+          "operation": "GetAllBranch",
+          "type": "query"
+        },
+        "value": [
+          1796116362.9,
+          "0.009661016949152541"
+        ]
+      },
+      {
+        "metric": {
+          "branch": "main",
+          "operation": "SlowTagInventory",
+          "type": "query"
+        },
+        "value": [
+          1796116362.9,
+          "4.8"
+        ]
+      },
+      {
+        "metric": {
+          "branch": "main",
+          "operation": "FastTagCount",
+          "type": "query"
+        },
+        "value": [
+          1796116362.9,
+          "0.009506628677753226"
+        ]
+      },
+      {
+        "metric": {
+          "branch": "main",
+          "operation": "BranchCreateRelease",
+          "type": "mutation"
+        },
+        "value": [
+          1796116362.9,
+          "NaN"
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "tool": "query_prometheus",
+  "arguments": {
+    "datasourceUid": "prom-main-9f2c",
+    "expr": "max_over_time(infrahub_admission_waiters[1h])",
+    "queryType": "instant",
+    "endTime": "now"
+  },
+  "isError": false,
+  "response": {
+    "data": [
+      {
+        "metric": {
+          "instance": "infrahub-infrahub-server:8000",
+          "job": "infrahub-server",
+          "priority": "medium"
+        },
+        "value": [
+          1796116363.034,
+          "0"
+        ]
+      },
+      {
+        "metric": {
+          "instance": "infrahub-infrahub-server:8000",
+          "job": "infrahub-server",
+          "priority": "high"
+        },
+        "value": [
+          1796116363.034,
+          "0"
+        ]
+      }
+    ]
+  }
+}

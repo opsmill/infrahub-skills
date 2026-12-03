@@ -1,0 +1,8 @@
+No shipped dashboard charts the flow run start delay. I searched Infrahub Monitoring, Prefect / Platform
+Overview, Prefect / Flow Runs Overview and Neo4j, and read their panel queries.
+
+Missing panels
+- Question: how long do flow runs wait before a task worker starts them, per priority queue?
+  Query: histogram_quantile(0.95, sum by (le, queue) (rate(infrahub_task_flow_run_start_delay_seconds_bucket[5m])))
+  Panel: time series, unit seconds, one line per queue.
+  Data source: Prometheus, type prometheus.

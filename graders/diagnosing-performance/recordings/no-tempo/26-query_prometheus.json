@@ -1,0 +1,32 @@
+{
+  "tool": "query_prometheus",
+  "arguments": {
+    "datasourceUid": "prom-main-9f2c",
+    "expr": "max_over_time(sum by (queue) (infrahub_task_flow_runs_in_progress)[1h:1m])",
+    "queryType": "instant",
+    "endTime": "now"
+  },
+  "isError": false,
+  "response": {
+    "data": [
+      {
+        "metric": {
+          "queue": "high"
+        },
+        "value": [
+          1796116363.047,
+          "0"
+        ]
+      },
+      {
+        "metric": {
+          "queue": "medium"
+        },
+        "value": [
+          1796116363.047,
+          "0"
+        ]
+      }
+    ]
+  }
+}

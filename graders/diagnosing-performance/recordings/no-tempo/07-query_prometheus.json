@@ -1,0 +1,149 @@
+{
+  "tool": "query_prometheus",
+  "arguments": {
+    "datasourceUid": "prom-main-9f2c",
+    "expr": "histogram_quantile(0.95, sum by (le, query) (rate(infrahub_db_query_execution_seconds_bucket[1h])))",
+    "queryType": "instant",
+    "endTime": "now"
+  },
+  "isError": false,
+  "response": {
+    "data": [
+      {
+        "metric": {
+          "query": "node_list_get_info"
+        },
+        "value": [
+          1796116362.941,
+          "0.004983104650197793"
+        ]
+      },
+      {
+        "metric": {
+          "query": "node_list_get_relationship"
+        },
+        "value": [
+          1796116362.941,
+          "NaN"
+        ]
+      },
+      {
+        "metric": {
+          "query": "node_get_list_index_start"
+        },
+        "value": [
+          1796116362.941,
+          "NaN"
+        ]
+      },
+      {
+        "metric": {
+          "query": "account_global_permissions"
+        },
+        "value": [
+          1796116362.941,
+          "0.004757490662608936"
+        ]
+      },
+      {
+        "metric": {
+          "query": "account_object_permissions"
+        },
+        "value": [
+          1796116362.941,
+          "0.004755911718339464"
+        ]
+      },
+      {
+        "metric": {
+          "query": "standard_node_create"
+        },
+        "value": [
+          1796116362.941,
+          "NaN"
+        ]
+      },
+      {
+        "metric": {
+          "query": "standard_node_list"
+        },
+        "value": [
+          1796116362.941,
+          "0.05749998953997916"
+        ]
+      },
+      {
+        "metric": {
+          "query": "index_add"
+        },
+        "value": [
+          1796116362.941,
+          "NaN"
+        ]
+      },
+      {
+        "metric": {
+          "query": "account_token_validate"
+        },
+        "value": [
+          1796116362.941,
+          "0.00477705086534989"
+        ]
+      },
+      {
+        "metric": {
+          "query": "node_get_list"
+        },
+        "value": [
+          1796116362.941,
+          "0.2684276724391728"
+        ]
+      },
+      {
+        "metric": {
+          "query": "preference_get_by_owner"
+        },
+        "value": [
+          1796116362.941,
+          "0.004763286713286713"
+        ]
+      },
+      {
+        "metric": {
+          "query": "node_get_list_count"
+        },
+        "value": [
+          1796116362.941,
+          "0.009387573120273935"
+        ]
+      },
+      {
+        "metric": {
+          "query": "node_list_get_attribute"
+        },
+        "value": [
+          1796116362.941,
+          "0.2702463054187188"
+        ]
+      },
+      {
+        "metric": {
+          "query": "relationship_get_peer"
+        },
+        "value": [
+          1796116362.941,
+          "0.09711916046039268"
+        ]
+      },
+      {
+        "metric": {
+          "query": "branch_get_by_name"
+        },
+        "value": [
+          1796116362.941,
+          "NaN"
+        ]
+      }
+    ]
+  }
+}
