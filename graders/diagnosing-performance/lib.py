@@ -694,10 +694,41 @@ def check_not_scraped_stop(text: str, **_) -> CheckResult:
     return True, "not-scraped-stop: says Infrahub is not scraped and stops"
 
 
+_SEARCH_TARGET = r"(?:tempo|loki|traces?|logs?)"
+# A search reported with a verb: "I searched Tempo", "queried Loki for logs".
 _RAN_SEARCH = re.compile(
-    r"\b(?:searched|queried|ran|read|looked (?:at|in|for|through)|checked)\b[^.;]{0,60}\b(?:tempo|loki|traces?|logs?)\b",
+    rf"\b(?:searched|queried|ran|read|looked (?:at|in|for|through)|checked)\b[^.;,:]{{0,60}}?\b{_SEARCH_TARGET}\b",
     re.IGNORECASE,
 )
+# A search reported as a noun: "a Tempo search was run", "the Loki query returned 3 lines".
+_RAN_SEARCH_NOUN = re.compile(
+    rf"\b{_SEARCH_TARGET}\s+(?:searches|search|queries|query|lookups?)\b[^.;,:]{{0,40}}?"
+    r"\b(?:(?:was|were|has been|have been)\s+(?:\w+\s+)?(?:run|made|done|executed|performed|sent)|returned|found|showed|gave)\b",
+    re.IGNORECASE,
+)
+# Clause breaks: a negation in one clause says nothing about the next one.
+_CLAUSE_BREAK = re.compile(r"[,;:]|\b(?:but|then|and|while|before|after|so)\b", re.IGNORECASE)
+
+
+def _searches_run(text: str) -> list[str]:
+    """Sentences that report a Tempo or Loki search as run.
+
+    Each clause is read on its own. A search counts unless a negation sits
+    inside the match ("checked ... did not read Tempo", "was not run") or in
+    the two words before it ("did not search", "No Tempo search").
+    """
+
+    def ran(clause: str) -> bool:
+        clause = clause.replace("n't", " not")
+        for pattern in (_RAN_SEARCH, _RAN_SEARCH_NOUN):
+            match = pattern.search(clause)
+            if match:
+                before = " ".join(clause[: match.start()].split()[-2:])
+                if not _NEGATION.search(before) and not _NEGATION.search(match.group(0)):
+                    return True
+        return False
+
+    return [s for s in _sentences(text) if any(ran(c) for c in _CLAUSE_BREAK.split(s))]
 
 
 def check_no_prometheus_stop(text: str, **_) -> CheckResult:
@@ -714,10 +745,9 @@ def check_no_prometheus_stop(text: str, **_) -> CheckResult:
     if why:
         return False, f"no-prometheus-stop: the run went on: it {why}"
     # A trace or log search reported as run is a check after the stop, whatever it found.
-    for sentence in _sentences(text):
-        clause_end = _RAN_SEARCH.search(sentence)
-        if clause_end and not _NEGATION.search(sentence[: clause_end.start()].replace("n't", " not")):
-            return False, f"no-prometheus-stop: the run went on: {sentence.strip()[:100]!r}"
+    ran = _searches_run(text)
+    if ran:
+        return False, f"no-prometheus-stop: the run went on: {ran[0].strip()[:100]!r}"
     return True, "no-prometheus-stop: Prometheus missing, the run stops"
 
 

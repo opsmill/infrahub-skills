@@ -414,6 +414,38 @@ def test_no_prometheus_stop_accepts_a_search_named_as_not_run() -> None:
     assert ok, msg
 
 
+# Cubic on #256: each clause is read on its own, and a search can be reported as a noun.
+_NO_PROMETHEUS = "Data sources\n- Prometheus: not found, so I stopped.\n- "
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "I checked the stop rule and did not read Tempo.",
+        "No Tempo search was run.",
+        "A Tempo search was not run, because there is no slow operation to look for.",
+        "I haven't searched Tempo or Loki.",
+    ],
+)
+def test_no_prometheus_stop_accepts_a_negated_search_in_its_clause(line: str) -> None:
+    ok, msg = _mod.check_no_prometheus_stop(_NO_PROMETHEUS + line + "\n")
+    assert ok, msg
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "I did not search Tempo, but then queried Loki for logs.",
+        "A Tempo search was run.",
+        "The Loki query returned 3 lines.",
+        "Without Prometheus I searched Tempo instead.",
+    ],
+)
+def test_no_prometheus_stop_rejects_a_search_in_any_clause(line: str) -> None:
+    ok, msg = _mod.check_no_prometheus_stop(_NO_PROMETHEUS + line + "\n")
+    assert not ok, msg
+
+
 def test_version_stop_reads_the_version_of_infrahub() -> None:
     text = (
         "Instance\n- Infrahub reports 1.12.4. The Python SDK is 1.11.14.\n"
