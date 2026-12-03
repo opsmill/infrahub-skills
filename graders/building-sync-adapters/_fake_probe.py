@@ -2,7 +2,7 @@
 
 Usage: python -I _fake_probe.py <output_dir> <captures_dir>
 
-The fake lives at <output_dir>/tests/fakes/servicenow.py and exposes
+The fake lives at <output_dir>/tests/adapters/servicenow_fakes.py and exposes
 ``make_fake_session()``, whose result has ``get(url, params=None, headers=None,
 timeout=None)`` returning an object with ``status_code``, ``headers`` and
 ``json()``. Network access is blocked before the module is imported, so a fake
@@ -68,7 +68,7 @@ def main() -> None:
     captured = json.loads((captures_dir / "cmdb_ci_netgear_page1.json").read_text())
     _confine(out_dir)
     report: dict = {}
-    fake_path = out_dir / "tests" / "fakes" / "servicenow.py"
+    fake_path = out_dir / "tests" / "adapters" / "servicenow_fakes.py"
     if not fake_path.exists():
         print(json.dumps({"error": f"{fake_path.relative_to(out_dir)} not found"}))
         return

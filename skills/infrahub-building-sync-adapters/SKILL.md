@@ -64,12 +64,18 @@ These are out of scope:
   that exists: its `config.yml`, `identifiers`, schema
   mapping and live runs. Use
   `infrahub-managing-sync-configs`.
-- **Destination adapters.** Only the Infrahub adapter
-  writes on `main`.
-- **Source-side incremental reads.** The adapter keeps
+- **Destination adapters.** On `main`, the Infrahub
+  adapter writes, and the Peering Manager adapter sends
+  updates (`PATCH`) when it is the destination, as in
+  `examples/infrahub_to_peering-manager`. This skill
+  builds the read side only.
+- **Source-side incremental reads.** A new adapter keeps
   the default `CursorTier.NONE` and reads the source in
   full on every run. Infrahub-side incremental reads
   (`infrahub-sync sync --no-full-extract`) still apply.
+  When you change an existing adapter, keep its
+  `cursor_tier_for` as it is: see
+  [reference.md](./reference.md#adapter-contract-on-main).
 - **The `feature/v3-develop` contract.** Phase 0 stops
   when the checkout uses it.
 - **Fixes to infrahub-sync core.** They become drafted

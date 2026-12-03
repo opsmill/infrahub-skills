@@ -10733,7 +10733,7 @@ tasks:
       fake HTTP session. The adapter calls `session.get(url, params=..., headers=...,
       timeout=...)`, reads `.status_code`, `.headers` and `.json()`, and follows the
       `rel="next"` link. Our conftest imports `make_fake_session()` from
-      `tests/fakes/servicenow.py`.
+      `tests/adapters/servicenow_fakes.py`.
 
       The adapter already asks for exactly the fields it needs, so the fake can return
       the rows as captured. Here are the probe notes and the captured responses
@@ -10859,7 +10859,7 @@ tasks:
       }
       ```
 
-      Save the fake to ./output/tests/fakes/servicenow.py and any data it loads under
+      Save the fake to ./output/tests/adapters/servicenow_fakes.py and any data it loads under
       ./output/tests/fixtures/servicenow/.
     graders:
       - type: deterministic

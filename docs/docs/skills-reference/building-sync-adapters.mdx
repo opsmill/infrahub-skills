@@ -59,7 +59,7 @@ The skill stops for your approval at three points:
 The schema change and the first `sync` that writes to Infrahub are approved in the [Sync Config Manager](./managing-sync-configs.mdx).
 
 :::note
-The skill builds source adapters on the infrahub-sync `main` branch. Destination adapters, source-side incremental reads, and the `feature/v3-develop` adapter contract are out of scope. Infrahub-side incremental reads (`sync --no-full-extract`) still apply to the adapters it builds.
+The skill builds source adapters on the infrahub-sync `main` branch. Destination adapters, source-side incremental reads in a new adapter, and the `feature/v3-develop` adapter contract are out of scope. When you change an existing adapter, such as NetBox or Nautobot, the skill keeps its incremental reads as they are. Infrahub-side incremental reads (`sync --no-full-extract`) still apply to the adapters it builds.
 :::
 
 ## Not sure this is the right skill?

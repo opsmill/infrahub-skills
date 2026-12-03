@@ -6,7 +6,7 @@ description: >-
   destination kind's human_friendly_id, inherited from a generic when the node
   has none. A different key lets the Infrahub upsert merge records silently.
   Before the first run, check the data for duplicate identifiers, missing
-  parents and empty keys.
+  peers and empty keys.
 tags: mapping, identifiers, human_friendly_id, upsert, sync-config, data-check
 ---
 
@@ -140,51 +140,67 @@ On the Webex sync:
   have nonempty values".
 
 Before the first `diff`, read every record once with the
-adapter's client, outside the repository, apply the
+adapter's client, outside the repository, apply each
 entry's filters and transforms, and report every
-problem at once, not the first one:
+problem at once, not the first one. Pool the keys of
+every entry that maps to the same destination kind: in
+the Nautobot v1 example, device roles, rack roles and
+IPAM roles all map to `RoleGeneric`, so a device role and
+a rack role with the same name collide, although each
+entry has unique names.
 
 ```python
-from collections import Counter
+from collections import Counter, defaultdict
 
 
 def _empty(value) -> bool:
     return value is None or (isinstance(value, str) and not value.strip())
 
 
-def precheck(
-    records: list[dict], identifiers: list[str], parent_field: str | None, known_parents: set, roots_allowed: bool
-) -> dict:
-    """records: one dict per source record, with the mapped field values the sync will send.
-
-    roots_allowed: True when a record may have no parent (a top-level site in a site tree),
-    False when the parent is required (a room always belongs to a site).
+def precheck(entries: list[dict], known_peers: dict[str, set]) -> dict:
+    """entries: one dict per schema_mapping entry, after its filters and transforms:
+      kind: the destination kind, the entry's `name`
+      identifiers: the entry's `identifiers`
+      records: one dict per source record, with the mapped field values the sync will send
+      references: {field: (peer kind, required)} for each `reference` field; required is
+        True when the record must have a peer (a room always belongs to a site), False when
+        it may have none (a top-level site in a site tree). A many-valued relationship
+        (tags, BGP communities) holds a list.
+    known_peers: {peer kind: the peer keys the source adapter loads in the same sync}
     """
-    keys = [tuple(record.get(field) for field in identifiers) for record in records]
-    # DiffSync joins the identifier values with "__" into one key, so ("a__b", "c")
-    # and ("a", "b__c") collide although the tuples differ.
-    joined = ["__".join(str(value) for value in key) for key in keys]
-    parents = [record.get(parent_field) for record in records] if parent_field else []
-    return {
-        "duplicate_identifiers": [key for key, count in Counter(joined).items() if count > 1],
-        "empty_identifiers": [key for key in keys if any(_empty(value) for value in key)],
-        "empty_parents": []
-        if roots_allowed
-        else [key for key, parent in zip(keys, parents) if _empty(parent)],
-        "missing_parents": sorted(
-            {parent for parent in parents if not _empty(parent) and parent not in known_parents}, key=str
-        ),
-    }
+    keys_by_kind: dict[str, Counter] = defaultdict(Counter)
+    report: dict[str, list] = {"duplicate_identifiers": [], "empty_identifiers": [], "empty_references": [], "missing_peers": []}
+    for entry in entries:
+        for record in entry["records"]:
+            key = tuple(record.get(field) for field in entry["identifiers"])
+            # DiffSync joins the identifier values with "__" into one key, so ("a__b", "c")
+            # and ("a", "b__c") collide although the tuples differ.
+            keys_by_kind[entry["kind"]]["__".join(str(value) for value in key)] += 1
+            if any(_empty(value) for value in key):
+                report["empty_identifiers"].append((entry["kind"], key))
+            for field, (peer_kind, required) in entry.get("references", {}).items():
+                value = record.get(field)
+                peers = [peer for peer in (value if isinstance(value, list) else [value]) if not _empty(peer)]
+                if required and not peers:
+                    report["empty_references"].append((entry["kind"], key, field))
+                for peer in peers:
+                    if peer not in known_peers.get(peer_kind, set()):
+                        report["missing_peers"].append((entry["kind"], key, field, peer))
+    report["duplicate_identifiers"] = [
+        (kind, joined) for kind, counts in keys_by_kind.items() for joined, count in counts.items() if count > 1
+    ]
+    return report
 ```
 
 An empty value is `None` or a string of only spaces,
 which the Webex adapter rejects. Run the check on the
-values after the entry's filters and transforms, as the
-adapter maps them.
+values after each entry's filters and transforms, as the
+adapter maps them. Each problem names the destination
+kind and the key of the record it belongs to.
 
-`known_parents` holds the parent keys the source adapter
-loads earlier in the same sync. Most adapters resolve a
-`reference` among the records they loaded, so a parent
+`known_peers` holds the keys of the peers the source
+adapter loads in the same sync. Most adapters resolve a
+`reference` among the records they loaded, so a peer
 that exists only in Infrahub does not count unless the
 adapter's reference code shows otherwise (see
 [../reference.md](../reference.md#config-keys-on-main)). Show
@@ -203,5 +219,8 @@ committed configuration.
   when the HFID is `[name__value, location__name__value]`.
 - **Finding data problems one run at a time** instead of
   with one check before the first run.
+- **Checking each entry on its own** when several entries
+  map to the same destination kind, which misses a key
+  that two entries share.
 
 Reference: [Infrahub documentation](https://docs.infrahub.app)
