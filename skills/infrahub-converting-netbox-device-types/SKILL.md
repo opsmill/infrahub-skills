@@ -229,9 +229,10 @@ the way that environment's package manager documents.
 
 The script asks for a read-only NetBox API token at the
 keyboard and does not read one from the environment.
-Give the user the command to run in their own terminal,
-or with the `!` prefix in Claude Code, so the token
-never enters the conversation. Do not ask the user to
+Give the user the command to run in their own
+terminal, so the token never enters the conversation.
+The script asks only when stdin is a terminal, which an
+agent's shell is not. Do not ask the user to
 paste the token, and do not pass it with `--token`,
 which puts it in the shell history.
 
