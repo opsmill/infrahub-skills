@@ -152,7 +152,10 @@ absent and false are different things.
 ### What it reports
 
 Six classes of note, on the same principle as the
-converter's coverage report:
+converter's coverage report. The script prints them to
+stderr and, when it wrote any files, also writes them to
+`export-report.md` in `--output-dir`, replacing the
+previous run's report:
 
 - **NetBox holds it, the library format has no field**
   — a custom module-type profile (the library accepts

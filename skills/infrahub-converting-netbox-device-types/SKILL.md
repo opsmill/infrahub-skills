@@ -267,9 +267,12 @@ fields NetBox holds that the library format cannot
 carry, fields NetBox left unset that the library format
 requires, endpoints absent from that NetBox version,
 file names that collided after sanitising, and a NetBox
-older than the 4.5 front-port shape. Read that list
-before converting, the same way you read the conversion
-coverage report before loading.
+older than the 4.5 front-port shape. The script prints
+that list in the user's terminal, which you do not see,
+and writes it to `export-report.md` in the output
+directory. Read that file before converting, the same
+way you read the conversion coverage report before
+loading.
 
 This is a one-way snapshot into files, not a sync.
 Continuous replication is

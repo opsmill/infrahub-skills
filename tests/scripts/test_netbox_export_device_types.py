@@ -1370,6 +1370,47 @@ def test_notes_are_printed_even_when_nothing_was_written(tmp_path, capsys, monke
     assert "endpoint absent" in capsys.readouterr().err
 
 
+def test_notes_are_written_to_a_report_in_the_output_dir(tmp_path, monkeypatch):
+    """The user runs the export in their own terminal, so stderr never reaches
+    the agent; the report file in --output-dir does."""
+    written = tmp_path / "device-types" / "Acme" / "x.yaml"
+    monkeypatch.setattr(
+        _mod,
+        "export_tree",
+        lambda *a, **k: ([written], ["AP7901: power-ports: 1 of 1 unset 'type'"]),
+    )
+    monkeypatch.setattr(_mod, "NetBoxSource", lambda *a, **k: object())
+
+    code = main(["--url", "https://nb", "--token", "t", "--output-dir", str(tmp_path)])
+
+    assert code == 0
+    report = (tmp_path / _mod.REPORT_NAME).read_text()
+    assert "AP7901: power-ports: 1 of 1 unset 'type'" in report
+
+
+def test_a_clean_export_overwrites_an_earlier_report(tmp_path, monkeypatch):
+    """An earlier run's notes must not be read as this run's."""
+    (tmp_path / _mod.REPORT_NAME).write_text("- stale note\n")
+    written = tmp_path / "device-types" / "Acme" / "x.yaml"
+    monkeypatch.setattr(_mod, "export_tree", lambda *a, **k: ([written], []))
+    monkeypatch.setattr(_mod, "NetBoxSource", lambda *a, **k: object())
+
+    assert main(["--url", "https://nb", "--token", "t", "--output-dir", str(tmp_path)]) == 0
+
+    report = (tmp_path / _mod.REPORT_NAME).read_text()
+    assert "stale note" not in report
+    assert "Nothing was reported" in report
+
+
+def test_an_export_that_matches_nothing_writes_no_report(tmp_path, monkeypatch):
+    """A run that matches nothing changes nothing in the output directory."""
+    monkeypatch.setattr(_mod, "export", lambda *a, **k: ([], ["a note"]))
+    monkeypatch.setattr(_mod, "NetBoxSource", lambda *a, **k: object())
+
+    assert main(["--url", "https://nb", "--token", "t", "--output-dir", str(tmp_path)]) == 2
+    assert not (tmp_path / _mod.REPORT_NAME).exists()
+
+
 def test_the_configured_timeout_reaches_the_session():
     """--timeout parsed but never applied left a stalled NetBox hanging forever.
 

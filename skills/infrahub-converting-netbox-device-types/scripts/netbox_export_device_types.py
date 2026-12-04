@@ -1484,6 +1484,38 @@ def prompt_for_token() -> str:
     return getpass.getpass("NetBox API token: ").strip()
 
 
+#: The report's file name inside ``--output-dir``. It sits beside the
+#: library subtrees, not inside one, so a later export does not sweep it
+#: away as a stale definition and the converter never reads it as one.
+REPORT_NAME = "export-report.md"
+
+
+def write_report(out_dir: Path, notes: list[str]) -> Path:
+    """Write the notes to a report file in the output directory.
+
+    The user runs the export in their own terminal, so what it prints there
+    never reaches an agent. The file does, and it is rewritten on every run
+    so an earlier run's notes are never read as this one's.
+
+    Args:
+        out_dir: The directory the caller asked for.
+        notes: What did not come across cleanly.
+
+    Returns:
+        The path of the report.
+    """
+    out_dir.mkdir(parents=True, exist_ok=True)
+    lines = ["# NetBox export report", ""]
+    if notes:
+        lines += ["Not carried into the library format:", ""]
+        lines += [f"- {note}" for note in notes]
+    else:
+        lines.append("Nothing was reported as not carried into the library format.")
+    path = out_dir / REPORT_NAME
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the command-line argument parser."""
     parser = argparse.ArgumentParser(
@@ -1589,7 +1621,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
-    # Print the notes before deciding the exit code: an empty export is
+    # Report the notes before deciding the exit code: an empty export is
     # exactly when the reader most needs to know what was skipped and why.
     if notes:
         print("\nNot carried into the library format:", file=sys.stderr)
@@ -1599,6 +1631,11 @@ def main(argv: list[str] | None = None) -> int:
     if not written:
         print("\nNo device types matched the given filters.", file=sys.stderr)
         return 2
+
+    # Only after something was written: a run that matches nothing changes
+    # nothing in the output directory, and that includes the report.
+    report = write_report(args.output_dir, notes)
+    print(f"\nReport written to {report}", file=sys.stderr)
 
     for path in written:
         print(path)
