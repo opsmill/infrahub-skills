@@ -811,6 +811,38 @@ def test_prompt_for_token_asks_at_a_terminal(monkeypatch):
     assert _mod.prompt_for_token() == "typed"
 
 
+def test_prompt_for_token_stops_when_the_terminal_cannot_hide_input(monkeypatch):
+    """getpass warns and then reads with echo on, which shows the token."""
+    import getpass as _getpass
+    import warnings as _warnings
+
+    def echoing_getpass(prompt):
+        # What getpass's fallback does: warn, then read with echo on.
+        _warnings.warn("Can not control echo on the terminal.", _getpass.GetPassWarning)
+        return "visible-token"
+
+    monkeypatch.setattr(_mod.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(_mod.getpass, "getpass", echoing_getpass)
+
+    with pytest.raises(_mod.ExportError, match="cannot hide the token"):
+        _mod.prompt_for_token()
+
+
+def test_ctrl_d_at_the_prompt_gives_the_no_token_error(tmp_path, monkeypatch, capsys):
+    """EOFError from getpass used to escape main() as a traceback."""
+
+    def ctrl_d(prompt):
+        raise EOFError
+
+    monkeypatch.setattr(_mod.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(_mod.getpass, "getpass", ctrl_d)
+
+    code = main(["--url", "https://nb", "--output-dir", str(tmp_path)])
+
+    assert code == 1
+    assert "No API token" in capsys.readouterr().err
+
+
 def test_prompt_for_token_does_not_ask_without_a_terminal(monkeypatch):
     def fail(prompt):
         raise AssertionError("getpass called with no terminal")

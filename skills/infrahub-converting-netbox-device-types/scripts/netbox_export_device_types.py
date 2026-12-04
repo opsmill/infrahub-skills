@@ -91,6 +91,7 @@ import shutil
 import sys
 import tempfile
 import urllib.parse
+import warnings
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any, Protocol
@@ -1477,11 +1478,28 @@ def prompt_for_token() -> str:
 
     Returns:
         The token, or an empty string when stdin is not a terminal, since
-        there is then no one to ask.
+        there is then no one to ask, or when the user ends the input with
+        Ctrl-D.
+
+    Raises:
+        ExportError: When the terminal cannot hide what is typed. ``getpass``
+            only warns about that and then reads with echo on, which would
+            show the token on screen, so the warning stops the run before
+            anything is read.
     """
     if not sys.stdin.isatty():
         return ""
-    return getpass.getpass("NetBox API token: ").strip()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", getpass.GetPassWarning)
+        try:
+            return getpass.getpass("NetBox API token: ").strip()
+        except getpass.GetPassWarning as exc:
+            raise ExportError(
+                "This terminal cannot hide the token as you type it, so the "
+                "script did not ask for it. Run it in another terminal."
+            ) from exc
+        except EOFError:
+            return ""
 
 
 #: The report's file name inside ``--output-dir``. It sits beside the
