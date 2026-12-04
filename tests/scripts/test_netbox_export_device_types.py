@@ -774,13 +774,32 @@ def test_exported_files_reload_as_the_library_format(tmp_path, tables):
 # ---------------------------------------------------------------------------
 
 
-def test_cli_requires_a_token(tmp_path, monkeypatch):
+def test_cli_requires_a_token(tmp_path, monkeypatch, capsys):
     """With no --token and no terminal to ask at, the run stops."""
     monkeypatch.setattr(_mod.sys.stdin, "isatty", lambda: False)
 
     code = main(["--url", "https://nb.example.com", "--output-dir", str(tmp_path)])
 
     assert code == 1
+    assert "No API token" in capsys.readouterr().err
+
+
+def test_the_typed_token_reaches_netbox(tmp_path, monkeypatch):
+    """Passing args.token instead would send an empty token on every prompted run."""
+    seen: dict = {}
+
+    def recording_source(url, token, **kwargs):
+        seen["token"] = token
+        raise _mod.ExportError("stop after recording the token")
+
+    monkeypatch.setattr(_mod.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(_mod.getpass, "getpass", lambda prompt: "typed")
+    monkeypatch.setattr(_mod, "NetBoxSource", recording_source)
+
+    code = main(["--url", "https://nb.example.com", "--output-dir", str(tmp_path)])
+
+    assert code == 1
+    assert seen["token"] == "typed"
 
 
 def test_cli_rejects_a_non_http_url(tmp_path):
