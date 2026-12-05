@@ -268,11 +268,15 @@ carry, fields NetBox left unset that the library format
 requires, endpoints absent from that NetBox version,
 file names that collided after sanitising, and a NetBox
 older than the 4.5 front-port shape. The script prints
-that list in the user's terminal, which you do not see,
-and writes it to `export-report.md` in the output
-directory. Read that file before converting, the same
-way you read the conversion coverage report before
-loading.
+that list in the user's terminal, which you do not see.
+When it writes any files, it also writes the list to
+`export-report.md` in the output directory, replacing
+the previous report. Read that file before converting,
+the same way you read the conversion coverage report
+before loading. A run that writes no files, because it
+failed or matched nothing, leaves any earlier report in
+place: ask the user what the run printed instead of
+reading that report.
 
 This is a one-way snapshot into files, not a sync.
 Continuous replication is
