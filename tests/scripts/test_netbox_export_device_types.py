@@ -774,12 +774,32 @@ def test_exported_files_reload_as_the_library_format(tmp_path, tables):
 # ---------------------------------------------------------------------------
 
 
-def test_cli_requires_a_token(tmp_path, monkeypatch):
-    monkeypatch.delenv("NETBOX_TOKEN", raising=False)
+def test_cli_requires_a_token(tmp_path, monkeypatch, capsys):
+    """With no --token and no terminal to ask at, the run stops."""
+    monkeypatch.setattr(_mod.sys.stdin, "isatty", lambda: False)
 
     code = main(["--url", "https://nb.example.com", "--output-dir", str(tmp_path)])
 
     assert code == 1
+    assert "No API token" in capsys.readouterr().err
+
+
+def test_the_typed_token_reaches_netbox(tmp_path, monkeypatch):
+    """Passing args.token instead would send an empty token on every prompted run."""
+    seen: dict = {}
+
+    def recording_source(url, token, **kwargs):
+        seen["token"] = token
+        raise _mod.ExportError("stop after recording the token")
+
+    monkeypatch.setattr(_mod.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(_mod.getpass, "getpass", lambda prompt: "typed")
+    monkeypatch.setattr(_mod, "NetBoxSource", recording_source)
+
+    code = main(["--url", "https://nb.example.com", "--output-dir", str(tmp_path)])
+
+    assert code == 1
+    assert seen["token"] == "typed"
 
 
 def test_cli_rejects_a_non_http_url(tmp_path):
@@ -790,15 +810,66 @@ def test_cli_rejects_a_non_http_url(tmp_path):
     assert code == 1
 
 
-def test_cli_reads_the_token_from_the_environment(tmp_path, monkeypatch):
-    """A token on the command line lands in shell history; the env var does not."""
+def test_cli_ignores_a_token_in_the_environment(tmp_path, monkeypatch):
+    """The Claude plugin directory refuses a script that reads a credential
+    from the user's environment, so the old NETBOX_TOKEN default is gone."""
     monkeypatch.setenv("NETBOX_TOKEN", "from-env")
 
     args = _mod.build_parser().parse_args(
         ["--url", "https://x", "--output-dir", str(tmp_path)]
     )
 
-    assert args.token == "from-env"
+    assert args.token == ""
+
+
+def test_prompt_for_token_asks_at_a_terminal(monkeypatch):
+    """A token typed at the prompt stays out of shell history and the agent."""
+    monkeypatch.setattr(_mod.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(_mod.getpass, "getpass", lambda prompt: " typed \n")
+
+    assert _mod.prompt_for_token() == "typed"
+
+
+def test_prompt_for_token_stops_when_the_terminal_cannot_hide_input(monkeypatch):
+    """getpass warns and then reads with echo on, which shows the token."""
+    import getpass as _getpass
+    import warnings as _warnings
+
+    def echoing_getpass(prompt):
+        # What getpass's fallback does: warn, then read with echo on.
+        _warnings.warn("Can not control echo on the terminal.", _getpass.GetPassWarning)
+        return "visible-token"
+
+    monkeypatch.setattr(_mod.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(_mod.getpass, "getpass", echoing_getpass)
+
+    with pytest.raises(_mod.ExportError, match="cannot hide the token"):
+        _mod.prompt_for_token()
+
+
+def test_ctrl_d_at_the_prompt_gives_the_no_token_error(tmp_path, monkeypatch, capsys):
+    """EOFError from getpass used to escape main() as a traceback."""
+
+    def ctrl_d(prompt):
+        raise EOFError
+
+    monkeypatch.setattr(_mod.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(_mod.getpass, "getpass", ctrl_d)
+
+    code = main(["--url", "https://nb", "--output-dir", str(tmp_path)])
+
+    assert code == 1
+    assert "No API token" in capsys.readouterr().err
+
+
+def test_prompt_for_token_does_not_ask_without_a_terminal(monkeypatch):
+    def fail(prompt):
+        raise AssertionError("getpass called with no terminal")
+
+    monkeypatch.setattr(_mod.sys.stdin, "isatty", lambda: False)
+    monkeypatch.setattr(_mod.getpass, "getpass", fail)
+
+    assert _mod.prompt_for_token() == ""
 
 
 # ---------------------------------------------------------------------------
@@ -1348,6 +1419,47 @@ def test_notes_are_printed_even_when_nothing_was_written(tmp_path, capsys, monke
 
     assert code == 2
     assert "endpoint absent" in capsys.readouterr().err
+
+
+def test_notes_are_written_to_a_report_in_the_output_dir(tmp_path, monkeypatch):
+    """The user runs the export in their own terminal, so stderr never reaches
+    the agent; the report file in --output-dir does."""
+    written = tmp_path / "device-types" / "Acme" / "x.yaml"
+    monkeypatch.setattr(
+        _mod,
+        "export_tree",
+        lambda *a, **k: ([written], ["AP7901: power-ports: 1 of 1 unset 'type'"]),
+    )
+    monkeypatch.setattr(_mod, "NetBoxSource", lambda *a, **k: object())
+
+    code = main(["--url", "https://nb", "--token", "t", "--output-dir", str(tmp_path)])
+
+    assert code == 0
+    report = (tmp_path / _mod.REPORT_NAME).read_text()
+    assert "AP7901: power-ports: 1 of 1 unset 'type'" in report
+
+
+def test_a_clean_export_overwrites_an_earlier_report(tmp_path, monkeypatch):
+    """An earlier run's notes must not be read as this run's."""
+    (tmp_path / _mod.REPORT_NAME).write_text("- stale note\n")
+    written = tmp_path / "device-types" / "Acme" / "x.yaml"
+    monkeypatch.setattr(_mod, "export_tree", lambda *a, **k: ([written], []))
+    monkeypatch.setattr(_mod, "NetBoxSource", lambda *a, **k: object())
+
+    assert main(["--url", "https://nb", "--token", "t", "--output-dir", str(tmp_path)]) == 0
+
+    report = (tmp_path / _mod.REPORT_NAME).read_text()
+    assert "stale note" not in report
+    assert "Nothing was reported" in report
+
+
+def test_an_export_that_matches_nothing_writes_no_report(tmp_path, monkeypatch):
+    """A run that matches nothing changes nothing in the output directory."""
+    monkeypatch.setattr(_mod, "export", lambda *a, **k: ([], ["a note"]))
+    monkeypatch.setattr(_mod, "NetBoxSource", lambda *a, **k: object())
+
+    assert main(["--url", "https://nb", "--token", "t", "--output-dir", str(tmp_path)]) == 2
+    assert not (tmp_path / _mod.REPORT_NAME).exists()
 
 
 def test_the_configured_timeout_reaches_the_session():

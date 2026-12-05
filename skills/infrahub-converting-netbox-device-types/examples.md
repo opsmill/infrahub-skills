@@ -190,8 +190,10 @@ the whole path.
 
 ### Export
 
+The user runs this in their own terminal, because the
+script asks for the API token at the keyboard:
+
 ```bash
-export NETBOX_TOKEN=...
 python "$SKILL/scripts/netbox_export_device_types.py" \
   --url https://netbox.example.com \
   --in-use --module-types \
@@ -199,17 +201,19 @@ python "$SKILL/scripts/netbox_export_device_types.py" \
 ```
 
 ```text
+Not carried into the library format:
+  - AP7901: power-ports: 1 of 1 unset 'type', which the library schema requires
+
+Report written to netbox-export/export-report.md
 netbox-export/device-types/APC/ap7901.yaml
 netbox-export/device-types/Cisco/c9200-48p.yaml
 netbox-export/module-types/Juniper/EX9200-32XS.yaml
 ...
-19 file(s) written to netbox-export
 
-Not carried into the library format:
-  - AP7901: power-ports: 1 of 1 unset 'type', which the library schema requires
+19 file(s) written to netbox-export
 ```
 
-That last line is the export equivalent of the coverage
+The note about AP7901 is the export equivalent of the coverage
 report. NetBox is the looser of the two formats, so it
 happily holds a power port with no type; the library
 schema requires one. The file is still written, because
@@ -246,7 +250,8 @@ done
 ```
 
 Both reports are worth reading before that last step:
-the export report says what NetBox held that the file
+the export report, `netbox-export/export-report.md`,
+says what NetBox held that the file
 format could not carry, and the conversion report says
 what the file format held that your schema could not.
 
