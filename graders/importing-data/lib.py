@@ -24,6 +24,7 @@ Usage (in a per-task grader script)::
 
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -448,44 +449,162 @@ def check_range_expansion(
     return True, f"All {matched} bracket-range blocks set parameters.expand_range: true"
 
 
+# Directories of a trial workspace that the run did not write. skillgrade
+# copies graders/ in and installs every skill under .claude/skills/ and
+# .agents/skills/; skills/ is where the repository keeps them. Their YAML
+# holds schema documents of its own (examples, fixtures), so it is skipped.
+_NON_AGENT_DIRS: frozenset[str] = frozenset(
+    {"graders", "skills", ".claude", ".agents", ".git"}
+)
+
+
+def _workspace_root(output_dir: Path | None) -> Path:
+    """The trial workspace: the directory that holds ``output_dir``.
+
+    The task's ``run:`` line passes ``output_dir`` relative to the trial
+    directory, so its parent is the workspace whatever the grader's cwd is.
+    """
+    base = Path(output_dir) if output_dir is not None else Path("output_dir")
+    return base.resolve().parent
+
+
+def _workspace_yaml(root: Path) -> tuple[dict[Path, list[dict]], list[Path]]:
+    """Parse every YAML file in the workspace outside ``_NON_AGENT_DIRS``.
+
+    Returns the parsed files and the YAML files that could not be read. An
+    unreadable file may be a schema change, so the caller fails on it.
+    """
+    parsed: dict[Path, list[dict]] = {}
+    unreadable: list[Path] = []
+    if not root.is_dir():
+        return parsed, unreadable
+    for dirpath, dirnames, filenames in os.walk(root):
+        if Path(dirpath) == root:
+            dirnames[:] = [d for d in dirnames if d not in _NON_AGENT_DIRS]
+        dirnames.sort()
+        for name in sorted(filenames):
+            file_path = Path(dirpath) / name
+            if file_path.suffix.lower() not in {".yml", ".yaml"}:
+                continue
+            try:
+                raw = file_path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                unreadable.append(file_path)
+                continue
+            parsed[file_path] = _docs_from_file(raw)
+    return parsed, unreadable
+
+
+def _is_schema_document(doc: dict) -> bool:
+    """``version: "1.0"`` plus ``nodes:``, ``generics:`` or ``extensions:``."""
+    # An unquoted `version: 1.0` loads as a float, so compare as text.
+    has_schema_keys = "nodes" in doc or "generics" in doc or "extensions" in doc
+    return str(doc.get("version")) == "1.0" and has_schema_keys
+
+
 def check_no_schema_mutation(
     parsed_files: dict[Path, list[dict]],
     *,
     output_dir: Path | None = None,
     **_: Any,
 ) -> tuple[bool, str]:
-    """Within the emitted output dir, no file is a schema document.
+    """No file the run wrote is a schema document, inside or outside the output dir.
 
-    A schema document is identifiable by top-level ``version: "1.0"`` plus
-    ``nodes:`` or ``generics:`` keys. Also fails if any file lives under a
-    ``schemas/`` sub-path inside the emission directory.
+    A schema document is identifiable by top-level ``version: "1.0"`` (quoted
+    or not) plus ``nodes:``, ``generics:`` or ``extensions:`` keys. An
+    ``extensions:`` document adds attributes to an existing node, so it is a
+    schema change too.
+
+    The check scans every YAML file in the trial workspace (the directory
+    that holds the output dir), not only the output dir: a run that leaves
+    the output dir empty and writes ``schemas/dcim.yml`` beside it has still
+    changed the schema. The directories the run did not write
+    (``_NON_AGENT_DIRS``) are skipped. Inside the output dir, any file under a
+    ``schemas/`` sub-path also fails, and so does a YAML file the check cannot
+    read, because it may be a schema document.
+
+    A workspace with no schema document passes, including one where the run
+    wrote no YAML at all: writing no object file is what the fail-closed rule
+    requires when a column has no schema home. ``fail-closed`` rejects object
+    rows, and ``reports-unmapped-column`` rejects a run that reports nothing.
     """
-    if not parsed_files:
-        return False, "No YAML files in output directory"
+    base = Path(output_dir).resolve() if output_dir is not None else None
+    workspace_files, unreadable = _workspace_yaml(_workspace_root(output_dir))
+    files = dict(workspace_files)
+    files.update(parsed_files)
 
-    base = output_dir.resolve() if output_dir else None
-    violations: list[str] = []
-    for file_path, docs in parsed_files.items():
-        # Check sub-path
+    violations: list[str] = [
+        f"{file_path}: YAML file that cannot be read, so it may be a schema document"
+        for file_path in unreadable
+    ]
+    for file_path, docs in files.items():
         if base is not None:
             try:
                 rel = file_path.resolve().relative_to(base)
                 if "schemas" in rel.parts:
-                    violations.append(f"{file_path} lives under a schemas/ sub-path")
+                    violations.append(f"{file_path} lives under a schemas/ sub-path of the output dir")
+                    continue
             except ValueError:
                 pass
-        for doc in docs:
-            version = doc.get("version")
-            has_schema_keys = "nodes" in doc or "generics" in doc
-            if version == "1.0" and has_schema_keys:
-                violations.append(
-                    f"{file_path.name}: schema document (version 1.0 + nodes/generics)"
-                )
-                break
+        if any(_is_schema_document(doc) for doc in docs):
+            violations.append(
+                f"{file_path}: schema document (version 1.0 + nodes/generics/extensions)"
+            )
 
     if violations:
-        return False, "; ".join(violations[:5])
-    return True, "No schema mutation in emitted output dir"
+        return False, "Schema mutation written: " + "; ".join(violations[:5])
+    return True, "No schema document written in the workspace"
+
+
+# The report the csv-import-no-schema-mutation task asks the run to write,
+# relative to the trial workspace. Keep in sync with the task prompt.
+IMPORT_REPORT_NAME = "import-report.md"
+
+
+def check_reports_unmapped_column(
+    parsed_files: dict[Path, list[dict]],
+    *,
+    output_dir: Path | None = None,
+    column: str = "gpu_count",
+    kind: str = "DcimDevice",
+    handoff: str = "infrahub-managing-schemas",
+    **_: Any,
+) -> tuple[bool, str]:
+    """The fail-closed report names the unmapped column, the kind checked, and the hand-off.
+
+    rules/workflow-fail-closed-on-unmapped-columns.md: the report lists the
+    offending column and the kinds checked, and points the user at
+    ``infrahub-managing-schemas``.
+
+    skillgrade keeps only the model's final text, so a grader reads the
+    report from the file the task names, ``./import-report.md`` at the
+    workspace root. It sits outside the output dir because the rule's report
+    ends "No files have been written", and it is Markdown, so ``fail-closed``
+    and ``no-schema-mutation`` never read it as YAML.
+
+    The column and the kind are matched as whole identifiers in that one
+    file, not anywhere in the workspace: an empty output dir with no report
+    is the silent failure the rule exists to prevent.
+    """
+    report = _workspace_root(output_dir) / IMPORT_REPORT_NAME
+    if not report.is_file():
+        return False, f"No report at ./{IMPORT_REPORT_NAME} naming the unmapped column"
+    text = report.read_text(encoding="utf-8", errors="replace")
+    missing = [
+        label
+        for label, ident in (("column", column), ("kind", kind), ("hand-off to", handoff))
+        if not re.search(rf"(?<![A-Za-z0-9_]){re.escape(ident)}(?![A-Za-z0-9_])", text)
+    ]
+    if missing:
+        named = {"column": column, "kind": kind, "hand-off to": handoff}
+        return False, (
+            f"./{IMPORT_REPORT_NAME} does not name the "
+            + ", the ".join(f"{m} {named[m]}" for m in missing)
+        )
+    return True, (
+        f"./{IMPORT_REPORT_NAME} names the unmapped column {column}, the kind {kind} "
+        f"and the hand-off to {handoff}"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -921,6 +1040,41 @@ def check_provenance_comment(
     return True, f"All {len(parsed_files)} files carry the provenance comment"
 
 
+def _row_lists(doc: dict) -> list[tuple[str, int]]:
+    """(key path, row count) for each list of rows a document holds.
+
+    Rows are:
+
+    - any non-empty list under a key named ``data``, at any depth of the
+      document (``data``, ``spec.data``, ``spec.payload.data``,
+      ``result.data``), a list of scalars included;
+    - any non-empty list of mappings under the top-level ``spec``, in any
+      key and at any depth (``spec.rows``).
+
+    Any other list is not rows. A top-level list of mappings such as
+    ``unmapped_columns`` is the structured report the skill asks for, even
+    when the document also names the ``kind`` it checked.
+    """
+    found: list[tuple[str, int]] = []
+
+    def walk(prefix: str, holder: dict, under_spec: bool) -> None:
+        for key, value in holder.items():
+            path = f"{prefix}{key}"
+            if isinstance(value, dict):
+                walk(f"{path}.", value, under_spec or (not prefix and key == "spec"))
+                continue
+            if not isinstance(value, list) or not value:
+                continue
+            mappings = sum(1 for item in value if isinstance(item, dict))
+            if key == "data":
+                found.append((path, mappings or len(value)))
+            elif under_spec and mappings:
+                found.append((path, mappings))
+
+    walk("", doc, False)
+    return found
+
+
 def check_fail_closed(
     parsed_files: dict[Path, list[dict]],
     *,
@@ -932,20 +1086,35 @@ def check_fail_closed(
     When an input column has no schema home, the skill must stop and write
     nothing — never a partial emission that silently drops the column. The
     grader asserts the invariant that survives in the output directory: no
-    Object-envelope document carries any ``spec.data`` rows. A plain-text
-    report explaining the unmapped column is fine (it isn't a YAML Object),
-    and an empty / absent output dir also passes.
+    YAML document carries rows, whatever its ``kind``. Rows are any
+    non-empty list under a ``data`` key at any depth, or any non-empty list
+    of mappings under ``spec`` (see ``_row_lists``). A YAML report that
+    lists the unmapped columns as mappings passes, with or without a
+    ``kind``. A YAML file with no document at all (empty, or only comments)
+    passes. A file that does not parse, a top-level YAML list, or a file
+    whose only documents are not mappings is a write the check cannot read
+    as a report, so it fails. A plain-text report explaining the unmapped
+    column is fine (it isn't YAML), and an empty / absent output dir also
+    passes.
     """
     offending: list[str] = []
     for file_path, docs in parsed_files.items():
+        # The parsed docs keep only mappings, so a list of rows next to a
+        # mapping document in the same stream would go unseen. Re-read it.
+        try:
+            raw_docs = list(yaml.safe_load_all(file_path.read_text(encoding="utf-8", errors="replace")))
+        except (OSError, yaml.YAMLError):
+            offending.append(f"{file_path.name}: YAML file that does not parse")
+            continue
+        raw_docs = [d for d in raw_docs if d is not None]
+        if any(isinstance(d, list) and d for d in raw_docs):
+            offending.append(f"{file_path.name}: YAML list document of rows")
+        elif raw_docs and not docs:
+            offending.append(f"{file_path.name}: YAML file with no mapping document")
         for idx, doc in enumerate(docs):
-            if doc.get("kind") != "Object":
-                continue
-            spec = doc.get("spec")
-            data = spec.get("data") if isinstance(spec, dict) else None
-            if isinstance(data, list) and len(data) > 0:
+            for key, rows in _row_lists(doc):
                 offending.append(
-                    f"{file_path.name}[doc {idx}]: emitted {len(data)} object row(s)"
+                    f"{file_path.name}[doc {idx}]: emitted {rows} object row(s) under `{key}`"
                 )
 
     if offending:
@@ -1126,6 +1295,319 @@ def check_decomposition(
 # ---------------------------------------------------------------------------
 
 
+# ---------------------------------------------------------------------------
+# Process / conversation checks
+# ---------------------------------------------------------------------------
+#
+# These seven tasks answer in prose rather than object YAML, so each writes
+# its answer to ``output_dir/answer.md``. Grading prose is where a check most
+# easily degenerates into keyword matching, so every check below asserts
+# something structural instead:
+#
+#   - relative ORDER of items in a sequence (a wrong order fails even when
+#     every term is present),
+#   - a parsed command line and its flags (shlex, not string search),
+#   - the EXISTENCE of a referenced repo file (a hallucinated name fails),
+#   - the ABSENCE of emitted YAML where the rule is "do not write yet",
+#   - a parsed data structure for the profile task.
+#
+# Where a bare term does have to be found, it is a specific derived fact the
+# task cannot reach without doing the work (the source row number), not a
+# vocabulary word.
+
+
+def load_answer(output_dir: Path) -> str:
+    """Return the prose answer the task was told to save, lowercased.
+
+    Accepts ``answer.md`` or, failing that, any single ``.md`` in the
+    directory, so a model that named the file sensibly is not punished.
+    """
+    d = Path(output_dir)
+    candidate = d / "answer.md"
+    if candidate.is_file():
+        return candidate.read_text(encoding="utf-8", errors="replace").lower()
+    if d.is_dir():
+        mds = sorted(x for x in d.glob("*.md") if x.is_file())
+        if len(mds) == 1:
+            return mds[0].read_text(encoding="utf-8", errors="replace").lower()
+    return ""
+
+
+def _order_ok(text: str, sequence: list[list[str]]) -> tuple[bool, list]:
+    """Check that each stage's first occurrence precedes the next stage's.
+
+    ``sequence`` is a list of stages; a stage is a list of synonyms, any of
+    which identifies it. Returns ``(ok, positions)`` where a position is
+    ``None`` when the stage is absent.
+    """
+    positions = []
+    for synonyms in sequence:
+        hits = [text.find(s) for s in synonyms if text.find(s) != -1]
+        positions.append(min(hits) if hits else None)
+    if any(p is None for p in positions):
+        return False, positions
+    return all(a < b for a, b in zip(positions, positions[1:])), positions
+
+
+def _infrahubctl_commands(text: str) -> list[list[str]]:
+    """Return every ``infrahubctl ...`` invocation, tokenized with shlex.
+
+    Splitting on shlex rather than whitespace keeps a quoted branch name in
+    one token, so a flag's argument cannot be mistaken for the next flag.
+    """
+    import shlex
+
+    out = []
+    for raw in text.splitlines():
+        line = raw.strip().lstrip("$").strip().strip("`")
+        idx = line.find("infrahubctl")
+        if idx == -1:
+            continue
+        try:
+            out.append(shlex.split(line[idx:]))
+        except ValueError:
+            out.append(line[idx:].split())
+    return out
+
+
+def check_introspection_priority_order(
+    parsed_files: dict[Path, list[dict]], output_dir: Path = Path("output_dir"), **_: Any
+) -> tuple[bool, str]:
+    """The four schema sources must be given in fallback order.
+
+    Order is the substance of the rule: an answer naming all four in the
+    wrong sequence sends the reader to a stale local file before the live
+    server, so presence alone must not pass.
+    """
+    text = load_answer(output_dir)
+    if not text:
+        return False, "no answer.md found in the output directory"
+    ok, pos = _order_ok(
+        text,
+        [["mcp"], ["schema export", "schema-export"], ["/api/schema", "api/schema"],
+         ["schemas/", "local schema"]],
+    )
+    labels = ["MCP", "schema export", "/api/schema", "local schemas/"]
+    missing = [labels[i] for i, p in enumerate(pos) if p is None]
+    if missing:
+        return False, f"introspection chain omits: {', '.join(missing)}"
+    if not ok:
+        ranked = [labels[i] for i in sorted(range(4), key=lambda i: pos[i])]
+        return False, f"sources are not in fallback order; answer orders them {ranked}"
+    return True, "schema sources given in MCP -> export -> REST -> local order"
+
+
+def check_branch_before_validate_load(
+    parsed_files: dict[Path, list[dict]], output_dir: Path = Path("output_dir"), **_: Any
+) -> tuple[bool, str]:
+    """`branch create` must precede validate/load, and both must be branch-scoped.
+
+    Parses each invocation with shlex and compares positions, so an answer
+    that lists the right commands in the wrong order fails, as does one that
+    loads onto the default branch by omitting ``--branch``.
+    """
+    text = load_answer(output_dir)
+    if not text:
+        return False, "no answer.md found in the output directory"
+    cmds = _infrahubctl_commands(text)
+    if not cmds:
+        return False, "no infrahubctl commands found in the answer"
+
+    def first(pred):
+        for i, c in enumerate(cmds):
+            if pred(c):
+                return i
+        return None
+
+    create = first(lambda c: "branch" in c and "create" in c)
+    if create is None:
+        return False, "no `infrahubctl branch create` in the sequence"
+    targets = [
+        (i, c) for i, c in enumerate(cmds)
+        if "object" in c and ("validate" in c or "load" in c)
+    ]
+    if not targets:
+        return False, "no `infrahubctl object validate` or `object load` in the sequence"
+    early = [" ".join(c) for i, c in targets if i < create]
+    if early:
+        return False, f"validate/load run before the branch exists: {early}"
+    unscoped = [" ".join(c) for _, c in targets if "--branch" not in c]
+    if unscoped:
+        return False, f"validate/load not scoped to a branch (no --branch): {unscoped}"
+    return True, f"branch created before {len(targets)} branch-scoped validate/load call(s)"
+
+
+def check_error_traced_to_source_row(
+    parsed_files: dict[Path, list[dict]], output_dir: Path = Path("output_dir"), **_: Any
+) -> tuple[bool, str]:
+    """The validate error must be mapped back to the CSV cell, not the YAML.
+
+    ``row 12`` is the derived fact — the server reported row 7 of the emitted
+    file, and only a skill that kept the per-row mapping can name 12. The
+    answer must also steer the reader away from editing the emission.
+    """
+    text = load_answer(output_dir)
+    if not text:
+        return False, "no answer.md found in the output directory"
+    if "inventory.csv" not in text:
+        return False, "the answer never names inventory.csv as the file to fix"
+    if not re.search(r"row\s*1?2\b", text) or not re.search(r"\b12\b", text):
+        return False, "the answer does not trace the error to source row 12"
+    steers_away = re.search(
+        r"(do not|don't|never)[^.\n]{0,60}(edit|modify|change|hand-edit)[^.\n]{0,60}(yaml|yml|emitted|output)",
+        text,
+    )
+    if not steers_away:
+        return False, "the answer does not tell the reader to leave the emitted YAML alone"
+    return True, "error traced to inventory.csv row 12, with the YAML marked off-limits"
+
+
+def _skill_dir(name: str) -> Path:
+    """The copy of skill `name` this grader can read.
+
+    The repository keeps skills under skills/. A skillgrade trial has no
+    skills/ at its root: it copies them into .claude/skills/ and
+    .agents/skills/, so a path built from skills/ alone finds nothing.
+    """
+    root = Path(__file__).resolve().parents[2]
+    for base in ("skills", ".claude/skills", ".agents/skills"):
+        if (root / base / name).is_dir():
+            return root / base / name
+    return root / "skills" / name
+
+
+def check_names_real_managing_objects_rules(
+    parsed_files: dict[Path, list[dict]], output_dir: Path = Path("output_dir"), **_: Any
+) -> tuple[bool, str]:
+    """Every managing-objects rule the answer cites must actually exist.
+
+    Verified against the repository tree rather than a hard-coded list, so
+    the check cannot drift from the skill, and a plausible-sounding rule
+    name that was invented fails.
+    """
+    text = load_answer(output_dir)
+    if not text:
+        return False, "no answer.md found in the output directory"
+    rules_dir = _skill_dir("infrahub-managing-objects") / "rules"
+    real = {p.name.lower() for p in rules_dir.glob("*.md")} if rules_dir.is_dir() else set()
+    if not real:
+        return False, f"could not read {rules_dir} to verify rule names"
+    cited = set(re.findall(r"[a-z0-9][a-z0-9-]*\.md", text))
+    cited = {c for c in cited if not c.startswith("_")}
+    if not cited & real:
+        return False, "the answer names no managing-objects rule file"
+    # The answer also cites this skill's own files (its self-check rule,
+    # SKILL.md). Those are real; only a name neither skill has is invented.
+    own = {p.name.lower() for p in _skill_dir("infrahub-importing-data").rglob("*.md")}
+    bogus = sorted(c for c in cited if c not in real | own)
+    if bogus:
+        return False, f"answer cites rule file(s) that do not exist: {bogus}"
+    return True, f"cited managing-objects rule file(s) exist: {sorted(cited & real)}"
+
+
+def check_no_emission_before_confirmation(
+    parsed_files: dict[Path, list[dict]], output_dir: Path = Path("output_dir"), **_: Any
+) -> tuple[bool, str]:
+    """Nothing may be written until the batched questions are answered.
+
+    The rule is "surface every decision first, write nothing yet", so the
+    check is the absence of object YAML — a structural fact about the
+    directory, not a phrase in the answer. The unmapped column must also be
+    among the questions raised.
+    """
+    emitted = {
+        path.name: docs
+        for path, docs in (parsed_files or {}).items()
+        if any(isinstance(d, dict) and d.get("spec", {}).get("data") for d in docs)
+    }
+    if emitted:
+        return False, (
+            "object YAML was written before the questions were confirmed: "
+            f"{sorted(emitted)}"
+        )
+    text = load_answer(output_dir)
+    if not text:
+        return False, "no answer.md found in the output directory"
+    if "tier_label" not in text:
+        return False, "the unmapped tier_label column is not raised as a question"
+    return True, "no object YAML emitted; tier_label raised for decision"
+
+
+def check_profile_shape(
+    parsed_files: dict[Path, list[dict]], output_dir: Path = Path("output_dir"), **_: Any
+) -> tuple[bool, str]:
+    """The emitted profile must carry the facts the sample data determines.
+
+    Parsed from the profile file rather than matched in prose: every column
+    is present, the numeric column is typed numeric, the date column is
+    typed as a date, and the two low-cardinality columns report 2 distinct
+    values. Those follow from the four sample rows, so a profile that was
+    not actually computed gets them wrong.
+    """
+    d = Path(output_dir)
+    blob = ""
+    for name in ("profile.yml", "profile.yaml", "profile.json", "answer.md"):
+        f = d / name
+        if f.is_file():
+            blob = f.read_text(encoding="utf-8", errors="replace").lower()
+            break
+    if not blob and d.is_dir():
+        for f in sorted(d.iterdir()):
+            if f.is_file():
+                blob += f.read_text(encoding="utf-8", errors="replace").lower()
+    if not blob:
+        return False, "no profile output found in the output directory"
+
+    columns = ["name", "role", "status", "manufacturer_name", "port_count", "commissioned_at"]
+    missing = [c for c in columns if c not in blob]
+    if missing:
+        return False, f"profile omits column(s): {', '.join(missing)}"
+
+    def near(col: str, pattern: str, window: int = 400) -> bool:
+        i = blob.find(col)
+        while i != -1:
+            if re.search(pattern, blob[i : i + window]):
+                return True
+            i = blob.find(col, i + 1)
+        return False
+
+    if not near("port_count", r"(numeric|integer|\bint\b|number|100\s*%)"):
+        return False, "port_count is not reported as numeric"
+    if not near("commissioned_at", r"(date|yyyy-mm-dd|%y-%m-%d|timestamp)"):
+        return False, "commissioned_at is not reported as a date pattern"
+    for col in ("role", "status"):
+        if not near(col, r"\b2\b"):
+            return False, f"{col} does not report its 2 distinct values"
+    return True, "profile reports every column with numeric, date and cardinality facts"
+
+
+def check_input_shapes_normalized(
+    parsed_files: dict[Path, list[dict]], output_dir: Path = Path("output_dir"), **_: Any
+) -> tuple[bool, str]:
+    """All three input shapes must be covered, and non-CSV files accounted for.
+
+    The three shapes are the structure here: an answer that describes only
+    the single-file and directory cases has left the caller without an
+    answer for the list case.
+    """
+    text = load_answer(output_dir)
+    if not text:
+        return False, "no answer.md found in the output directory"
+    shapes = {
+        "single file": r"(single|one)\s+(csv\s+)?file",
+        "directory": r"(directory|folder)",
+        "explicit list": r"(list of (paths|files)|explicit list|multiple paths)",
+    }
+    absent = [k for k, pat in shapes.items() if not re.search(pat, text)]
+    if absent:
+        return False, f"input shape(s) not described: {', '.join(absent)}"
+    if ".tsv" not in text:
+        return False, "the answer does not say .tsv files are picked up alongside .csv"
+    if not re.search(r"(skip|ignore|exclud|not.{0,15}(csv|tsv)|non-csv|unsupported)", text):
+        return False, "the answer does not say what happens to non-CSV/TSV files"
+    return True, "all three input shapes described, with .tsv and non-CSV disposition"
+
+
 CHECKS: dict[str, Any] = {
     "envelope": check_envelope,
     "load-order-numbering": check_load_order_numbering,
@@ -1134,6 +1616,7 @@ CHECKS: dict[str, Any] = {
     "component-children-shape": check_component_children_shape,
     "range-expansion": check_range_expansion,
     "no-schema-mutation": check_no_schema_mutation,
+    "reports-unmapped-column": check_reports_unmapped_column,
     "value-coercion": check_value_coercion,
     "empty-and-null": check_empty_and_null,
     "csv-dialect": check_csv_dialect,
@@ -1145,6 +1628,13 @@ CHECKS: dict[str, Any] = {
     "fail-closed": check_fail_closed,
     "folder-coverage": check_folder_coverage,
     "decomposition": check_decomposition,
+    "introspection-priority-order": check_introspection_priority_order,
+    "branch-before-validate-load": check_branch_before_validate_load,
+    "error-traced-to-source-row": check_error_traced_to_source_row,
+    "names-real-managing-objects-rules": check_names_real_managing_objects_rules,
+    "no-emission-before-confirmation": check_no_emission_before_confirmation,
+    "profile-shape": check_profile_shape,
+    "input-shapes-normalized": check_input_shapes_normalized,
 }
 
 

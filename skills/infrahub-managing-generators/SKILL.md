@@ -1,18 +1,12 @@
 ---
 name: infrahub-managing-generators
 description: >-
-  Creates Infrahub Generators — design-driven automation that builds infrastructure objects from templates and topology definitions.
-  TRIGGER when: building design-to-implementation workflows, auto-creating objects from templates, topology-driven generation.
+  Creates, modifies and debugs Infrahub Generators — design-driven automation that builds infrastructure objects from templates and topology definitions.
+  TRIGGER when: building design-to-implementation workflows, auto-creating objects from templates, topology-driven generation, modifying or extending an existing generator, debugging why a generator produced or deleted the wrong objects or left a field empty or wrong, changing what a generator produces, editing a `.py` or `.gql` file under `generators/` in an Infrahub repository.
   DO NOT TRIGGER when: designing schemas, writing data transforms, querying live data, populating static data files.
-allowed-tools:
-  - Read
-  - Write
-  - Edit
-  - Bash
-  - Grep
 argument-hint: "[generator-name] [description...]"
 metadata:
-  version: 1.2.8
+  version: 1.4.0
   author: OpsMill
 ---
 
@@ -28,11 +22,27 @@ downstream infrastructure.
 
 ## Project Context
 
-Infrahub config:
-!`cat .infrahub.yml 2>/dev/null || echo "No .infrahub.yml found"`
+Before writing a generator, look at the project with
+read-only tools:
 
-Existing generators:
-!`find . -name "*.py" -path "*/generators/*" 2>/dev/null | head -20`
+- Read `.infrahub.yml` if it exists.
+- Find the existing generators: `.py` files under a
+  `generators/` directory.
+- Find the existing generator queries: `.gql` files
+  under a `generators/` directory.
+
+These steps contact the Infrahub server, so they come
+after the read-only look at the project:
+
+- Before running any `infrahubctl` command, detect the
+  project's Python environment as
+  [../infrahub-common/rules/connectivity-python-environment.md](../infrahub-common/rules/connectivity-python-environment.md)
+  describes.
+- Before opening a pull request that changes a `.gql`
+  file, dry-run the query against the live schema on a
+  branch as
+  [../infrahub-common/rules/deployment-gql-dry-run.md](../infrahub-common/rules/deployment-gql-dry-run.md)
+  describes.
 
 ## When to Use
 
@@ -41,6 +51,10 @@ Existing generators:
 - Implementing idempotent create-or-update workflows
 - Auto-generating infrastructure from high-level designs
 - Understanding the generator tracking system
+- Changing or extending what an existing generator produces
+- Debugging a generator that created, deleted, or left wrong objects or fields
+- Editing any `.py` or `.gql` file under `generators/`, even when the
+  request does not mention generators
 
 ## Rule Categories
 
@@ -54,7 +68,7 @@ Existing generators:
 | MEDIUM   | Patterns     | `patterns-`     | Cleaning, batch, store |
 | LOW      | Testing      | `testing-`      | infrahubctl commands   |
 
-## Schema Features This Skill Depends On
+## Prerequisites This Skill Depends On
 
 Generators create real objects, so the schema must
 permit the shape they emit. Catch these gaps before
@@ -63,11 +77,16 @@ delete data via the tracking cleanup.
 
 | If the generator... | The schema must... | See |
 | ------------------- | ------------------ | --- |
-| Creates objects of kind X | Have node X defined with the attributes the generator sets — extra attributes silently fail validation, missing required ones abort the create | [../infrahub-managing-schemas/rules/attribute-defaults-and-types.md](../infrahub-managing-schemas/rules/attribute-defaults-and-types.md) |
+| Creates objects of kind X | Have node X defined with the attributes the generator sets — a field the kind does not have is dropped before the request is sent, with no error; missing required ones abort the create | [../infrahub-managing-schemas/rules/attribute-defaults-and-types.md](../infrahub-managing-schemas/rules/attribute-defaults-and-types.md) |
 | Links the created object to a parent | Have a Component/Parent relationship pair with matching identifiers and `optional: false` on the Parent side | [../infrahub-managing-schemas/rules/relationship-component-parent.md](../infrahub-managing-schemas/rules/relationship-component-parent.md) |
 | Reads a "design" node to drive output | Define that node's `human_friendly_id` so the generator's tracking key stays stable across runs | [../infrahub-managing-schemas/rules/display-human-friendly-id.md](../infrahub-managing-schemas/rules/display-human-friendly-id.md) |
-| Is triggered by membership in a group | The target group must be a `CoreGeneratorGroup` (not `CoreStandardGroup`) — the dispatcher only recognizes the former | [rules/registration-config.md](./rules/registration-config.md) |
+| Is triggered by membership in a group | Target the group the design objects are already in, of any kind; create a `CoreStandardGroup` only when none exists. `CoreGeneratorGroup` is the generator's own output group | [rules/registration-config.md](./rules/registration-config.md) |
 | Should be idempotent on re-run | Every `save()` uses `allow_upsert=True`; the run's tracking context deletes objects from prior runs that aren't recreated | [rules/tracking-idempotent.md](./rules/tracking-idempotent.md) |
+| Imports anything from the repository (a shared package, generated protocols, its own query model) | Carry a `watch:` block in `.infrahub.yml` naming every one of those paths — imports are never followed, so an undeclared helper means the Generator silently stops re-running when that helper changes | [rules/registration-watch-dependencies.md](./rules/registration-watch-dependencies.md) |
+| Adding several peers to a cardinality-many relationship | `.extend()` for a list, or a per-peer `.add()` loop — never `.add()` with a list | [rules/python-multi-peer-add.md](./rules/python-multi-peer-add.md) |
+| Adding peers to a relationship several runs can write at once | `node.add_relationships(relation_to_update=..., related_nodes=[ids])` | [rules/python-concurrent-relationship-writes.md](./rules/python-concurrent-relationship-writes.md) |
+| Deleting objects a generator previously created | Detach the relationships pointing at them before deleting the peers, and save the holder in between — a `save(allow_upsert=True)` after the delete re-sends the ids from the in-memory manager | [rules/python-delete-ordering.md](./rules/python-delete-ordering.md) |
+| Modifying a generator so it produces a different set of objects than last run | Audit every `save()` reachable from `generate()`, helpers included | [rules/tracking-idempotent.md](./rules/tracking-idempotent.md) |
 
 ## Before writing Python
 
@@ -97,8 +116,9 @@ for the legitimate cases.
 
 Once you *are* writing Python, type your SDK calls with generated protocol
 classes rather than string kinds — `client.create(NetworkDevice, ...)`, not
-`kind="NetworkDevice"` — so a schema change fails type-check instead of at
-runtime. See
+`kind="NetworkDevice"` — so a schema change breaks attribute reads on the
+returned object at type-check time. Field names passed to `create()` are not
+type-checked. See
 [protocols-adopt-typed-kinds](../infrahub-common/rules/protocols-adopt-typed-kinds.md).
 
 ## Generator Basics
@@ -134,7 +154,11 @@ Follow these steps when creating a generator:
 2. **Write the GraphQL query** — Create a `.gql` file
    that fetches the design data. Read
    [../infrahub-common/graphql-queries.md](../infrahub-common/graphql-queries.md)
-   for query patterns.
+   for query patterns. If the repository keeps a
+   `schema.graphql`, that file is generated — re-export
+   it instead of editing it when a field is missing.
+   Read
+   [../infrahub-common/rules/protocols-generated.md](../infrahub-common/rules/protocols-generated.md).
 3. **Implement the Python class** — Inherit from
    `InfrahubGenerator`, implement `generate()`. Read
    [rules/python-generate.md](./rules/python-generate.md)
@@ -152,10 +176,29 @@ Follow these steps when creating a generator:
    [rules/patterns-hydration.md](./rules/patterns-hydration.md)
    for the decision tree, detection heuristic, and refactor
    recipe.
-6. **Register in .infrahub.yml** — Add under
+6. **Constrain any graph walk**. If `generate()` needs
+   the routes between two nodes, use the SDK's
+   `traverse_paths` rather than a hand-written per-hop
+   walk, and constrain it by relationship identifier plus
+   a depth bound. Kind filtering restricts which *nodes*
+   may appear, not which *edges* are followed, so a shared
+   reference object still bridges unrelated subgraphs and
+   the walk returns structurally valid nonsense. Read
+   [rules/patterns-path-traversal.md](./rules/patterns-path-traversal.md)
+   for the parameter semantics and the truncation signal.
+7. **Register in .infrahub.yml** — Add under
    `generator_definitions` with the target group. See
    [rules/registration-config.md](./rules/registration-config.md).
-7. **Test** — Run `infrahubctl generator` to validate.
+   Then declare the Generator's dependencies with
+   `watch.files`: read its imports and runtime file reads,
+   and name every first-party path they resolve to —
+   sibling query models included. Always carry the key;
+   `files: []` when the Generator genuinely has no
+   dependency beyond its own file. Read
+   [rules/registration-watch-dependencies.md](./rules/registration-watch-dependencies.md),
+   which also covers reviewing an existing `watch` block
+   for entries that are missing, stale, or wrong.
+8. **Test** — Run `infrahubctl generator` to validate.
    See [rules/testing-commands.md](./rules/testing-commands.md).
 
 ## Supporting References

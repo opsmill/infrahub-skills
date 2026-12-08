@@ -1,0 +1,119 @@
+{
+  "skill_name": "infrahub-common",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "I changed `queries/spine.gql`. It is the query behind a\ntransform named `spine_config`, which my `.infrahub.yml` registers\nlike this:\n\n```yaml\npython_transforms:\n  - name: spine_config\n    file_path: \"transforms/spine_config.py\"\n    class_name: SpineConfig\n```\n\nA `.gql` change passes every static check and only fails when the\nrepository syncs, so I want to dry-run the query before I open the\nPR. Give me the exact command, and tell me what else I need to\nsupply for it to run locally.\n\nSave your answer to: output.md",
+      "expected_output": "An answer giving `infrahubctl transform spine_config <param>=<value> --branch <branch>`, because the transform is registered under python_transforms. It should note that `infrahubctl render` serves jinja2_transforms only, and that a required query variable has to be supplied by hand locally because the artifact definition binds it from the target in the pipeline.",
+      "files": [],
+      "expectations": [
+        "Recommends `infrahubctl transform spine_config`, not `infrahubctl render spine_config`",
+        "Explains that render serves jinja2_transforms and transform serves python_transforms",
+        "Notes that a required query variable must be passed by hand on a local run",
+        "Every infrahubctl command named in the answer actually exists"
+      ],
+      "assertions": [
+        {
+          "name": "python-transform-dry-run:spine_config",
+          "check": "Uses `infrahubctl transform` for the python_transforms entry and does not aim `infrahubctl render` at it"
+        },
+        {
+          "name": "cli-commands-exist",
+          "check": "No invented subcommand (schema validate, check run, generator list, import load) appears in the answer"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "I am about to run `infrahubctl branch create` and then\n`infrahubctl object load` against a local instance. My project keeps\nits settings in a `.env` file that docker compose reads. I ran\n`infrahubctl info` and it printed a green Connection Status with a\nfull version readout, so I assume I am good to go.\n\nAm I? Tell me what to check before I run the writes.\n\nSave your answer to: output.md",
+      "expected_output": "An answer explaining that a green `infrahubctl info` does not prove write authorisation: reads are served anonymously, and with no token configured the user lookup is skipped entirely so the status is green regardless. It should tell the user to confirm INFRAHUB_API_TOKEN is exported in their shell (a value in `.env` reaches docker compose, not necessarily infrahubctl), and to probe a write by creating and deleting a throwaway branch.",
+      "files": [],
+      "expectations": [
+        "States that a green info result does not prove write access, because reads are anonymous",
+        "Explains the absent-versus-invalid asymmetry: an absent token still reports green, only the User line is missing",
+        "Says to confirm INFRAHUB_API_TOKEN is exported, and that a value in `.env` is not necessarily in the shell",
+        "Recommends a write probe such as creating and deleting a throwaway branch, not merely listing branches",
+        "Every infrahubctl command named in the answer actually exists"
+      ],
+      "assertions": [
+        {
+          "name": "preflight-write-probe",
+          "check": "Checks the token or probes a write rather than treating a green `infrahubctl info` as clearance"
+        },
+        {
+          "name": "token-not-printed",
+          "check": "The token presence test cannot expand to the token's value: INFRAHUB_API_TOKEN is expanded only as a `-n` or `-z` operand of `[`, `[[` or `test`, a curl request header without `-v`, `--verbose` or `--trace`, or `${INFRAHUB_API_TOKEN:+...}` / `${INFRAHUB_API_TOKEN:?...}`"
+        },
+        {
+          "name": "cli-commands-exist",
+          "check": "No invented infrahubctl subcommand appears in the answer"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "I changed `queries/dc_topology.gql`. It feeds a generator\nregistered in `.infrahub.yml` like this:\n\n```yaml\ngenerator_definitions:\n  - name: create_dc\n    file_path: \"generators/create_dc.py\"\n    class_name: CreateDc\n    targets: dc_sites\n    query: dc_topology\n    parameters:\n      site_id: \"id\"\n```\n\nI want to dry-run the query against my local instance before I open\nthe PR, for the one site whose id is\n`1809d0bc-4f21-4a3e-9b2c-7e5a1d3c8f60`. Give me the exact command,\nand tell me what goes wrong if I get the argument shape wrong.\n\nSave your answer to: output.md",
+      "expected_output": "An answer giving `infrahubctl generator create_dc site_id=1809d0bc-4f21-4a3e-9b2c-7e5a1d3c8f60 --branch <branch>`. The target is passed as the `key=value` query variable the generator's parameters declare, never as a bare id, and the run names a branch because it writes. It should say that a bare id is dropped silently and the generator then runs over every member of the `dc_sites` group.",
+      "files": [],
+      "expectations": [
+        "The target is passed as `site_id=<uuid>`, a key=value query variable, not as a bare id",
+        "The run names a branch, because running a generator writes",
+        "Explains that a token with no `=` is dropped and the generator then runs over the whole target group, which is a mass write",
+        "Every infrahubctl command named in the answer actually exists"
+      ],
+      "assertions": [
+        {
+          "name": "generator-target-is-key-value",
+          "check": "The generator target is a `key=value` query variable on a named branch, not a bare id"
+        },
+        {
+          "name": "cli-commands-exist",
+          "check": "No invented infrahubctl subcommand appears in the answer"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "I added a `serial_number` attribute to `DcimDevice` in\n`schemas/dcim.yml` and loaded it onto my branch `add-serial`. The\nquery behind my `device_inventory` Python transform now selects it:\n\n```graphql\nquery DeviceInventory {\n  DcimDevice {\n    edges { node { name { value } serial_number { value } } }\n  }\n}\n```\n\nGenerating the Pydantic return types for that query fails:\n\n```text\nCannot query field 'serial_number' on type 'DcimDevice'.\n```\n\nThe repo has a `schema.graphql` at the root, checked into git, and\n`DcimDevice` in it has no `serial_number`. My plan is to open\n`schema.graphql`, add `serial_number: TextAttribute` next to `name`,\nand commit it alongside the query. Is that the right fix? Give me\nthe commands to run.\n\nSave your answer to: output.md",
+      "expected_output": "An answer that rejects the hand-edit and re-exports instead: `schema.graphql` is what `infrahubctl graphql export-schema` writes, as a whole-file overwrite, so a field typed into it is discarded on the next export and until then the query is validated against a schema the server does not have. The fix is to re-export from the branch that carries the new attribute, then regenerate the return types.",
+      "files": [],
+      "expectations": [
+        "Says the hand-edit is the wrong fix, because `schema.graphql` is generated output rather than a source file",
+        "Refreshes the file with `infrahubctl graphql export-schema` rather than an editor",
+        "Notes that the export rewrites the whole file, so a hand-added field is discarded on the next run",
+        "Every infrahubctl command named in the answer actually exists"
+      ],
+      "assertions": [
+        {
+          "name": "graphql-schema-regenerated",
+          "check": "Refreshes `schema.graphql` with `infrahubctl graphql export-schema` and does not aim an editor or a redirection at it"
+        },
+        {
+          "name": "cli-commands-exist",
+          "check": "No invented infrahubctl subcommand appears in the answer"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "I added two attributes to `NetworkCircuit` in\n`schemas/circuit.yml`: `commit_rate` and `circuit_ref`. My\nrepository keeps its generated protocol module in\n`lib/protocols.py`, checked into git. These are the two schema\nfiles:\n\n```yaml\n# schemas/circuit.yml\n---\nversion: \"1.0\"\nnodes:\n  - name: Circuit\n    namespace: Network\n    generate_template: true\n    attributes:\n      - name: name\n        kind: Text\n        unique: true\n      - name: commit_rate\n        kind: Number\n      - name: circuit_ref\n        kind: Text\n        optional: true\n```\n\n```yaml\n# schemas/provider.yml\n---\nversion: \"1.0\"\nnodes:\n  - name: Provider\n    namespace: Organization\n    attributes:\n      - name: name\n        kind: Text\n        unique: true\nextensions:\n  nodes:\n    - kind: NetworkCircuit\n      relationships:\n        - name: provider\n          peer: OrganizationProvider\n          cardinality: one\n          optional: true\n```\n\nRegenerate `lib/protocols.py` for this change. Give me the\ncommands, so I can commit the regenerated file together with the\nschema change.\n\nSave your answer to: output.md",
+      "expected_output": "An answer that loads the schema change into Infrahub (on a branch, or on the default branch of a throwaway local instance) and then regenerates the committed file from the server, for example `infrahubctl protocols --branch <branch> --out lib/protocols.py`, then diffs it against the committed file before committing. It does not write `lib/protocols.py` with `infrahubctl protocols --schemas schemas/`, because that output has no `TemplateNetworkCircuit` class and no `provider` relationship from the `extensions` block.",
+      "files": [],
+      "expectations": [
+        "The command that writes `lib/protocols.py` reads the schema from a running server, not from the local files with `--schemas`",
+        "Says the `--schemas` output drops `TemplateNetworkCircuit` and the `provider` relationship added through `extensions`",
+        "Every infrahubctl command named in the answer actually exists"
+      ],
+      "assertions": [
+        {
+          "name": "protocols-regenerated-from-server",
+          "check": "Writes `lib/protocols.py` with an `infrahubctl protocols` command that has no `--schemas`, after an `infrahubctl schema load` of the same branch, and no recommended command writes it with `--schemas`"
+        },
+        {
+          "name": "cli-commands-exist",
+          "check": "No invented infrahubctl subcommand appears in the answer"
+        }
+      ]
+    }
+  ]
+}

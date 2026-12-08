@@ -7,18 +7,15 @@ description: >-
   debugging, wants to collect logs/diagnostics, prepares a hand-off for OpsMill
   support, or reports a crash/timeout/connection issue (upgrade failure, stuck
   branch, container CrashLoopBackOff, 500s, OOM).
-  DO NOT TRIGGER when: a bundle has already been collected and the user wants
+  DO NOT TRIGGER when: debugging a check, transform, generator, menu, or schema
+  in the repository (use the infrahub-managing-* skills), a bundle has already
+  been collected and the user wants
   it analyzed (use infrahub-analyzing-diagnostics), filing a public GitHub
-  issue (use infrahub-reporting-issues), or running operational queries
-  (use infrahub-analyzing-data).
-allowed-tools:
-  - Read
-  - Bash
-  - Grep
-  - Glob
-  - Write
+  issue (use infrahub-reporting-issues), running operational queries
+  (use infrahub-analyzing-data), or planning an upgrade that has not run yet
+  (use infrahub-planning-upgrades).
 metadata:
-  version: 1.2.8
+  version: 1.4.0
   author: OpsMill
 ---
 
@@ -30,7 +27,7 @@ When an Infrahub user reports a problem, an expert
 (OpsMill support, or a senior engineer) needs a
 consistent set of artifacts to triage it: logs,
 config, version info, and environment state. This
-skill runs [`infrahub-collect`](https://docs.infrahub.app/backup/guides/install-collect),
+skill runs [`infrahub-collect`](https://docs.infrahub.app/backup/collect/install),
 OpsMill's dedicated diagnostic-bundle tool, to
 produce that artifact set.
 
@@ -100,7 +97,8 @@ non-default K8s namespace), run
 `infrahub-collect environment list` and disambiguate
 with `--project=<name>` or `--k8s-namespace=<ns>`.
 No Infrahub API token is needed — the tool reuses
-existing Docker/kubectl access. See
+existing Docker/kubectl access. Only `--include-traces`
+in step 4 uses one. See
 [rules/deployment-detection.md](rules/deployment-detection.md).
 
 ### 4. Create the bundle
@@ -117,6 +115,13 @@ reproducer. See
 [rules/create-flags.md](rules/create-flags.md) for
 the full symptom-to-flag mapping.
 
+When the user reports that Infrahub is slow, read
+[rules/create-traces.md](rules/create-traces.md)
+before you write the command: it asks the user
+whether to add traces, for which window and from
+which minimum duration, and
+keeps the API token out of the conversation.
+
 Partial bundles are expected on degraded
 deployments — `create` still exits 0 and records any
 collection failures in the manifest. Send the bundle
@@ -129,7 +134,8 @@ names (`password`/`secret`/`token`/`key` →
 `********`). It does not scrub log or query
 contents, or secrets stored under other key names.
 Walk the user through scanning `bundle/logs/` and
-`bundle/server/` for hostnames, IPs, customer data,
+`bundle/server/` (and `bundle/traces/` when the
+bundle has traces) for hostnames, IPs, customer data,
 or secrets under non-standard keys, and get explicit
 confirmation before sharing. See
 [rules/review-before-sharing.md](rules/review-before-sharing.md).

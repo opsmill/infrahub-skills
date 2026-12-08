@@ -5,25 +5,19 @@ description: >-
   devicetype-library format, also published via the NetBox Data Exchange / NDX)
   into Infrahub object templates as Infrahub object YAML, using a bundled Python
   converter driven by a schema mapping profile.
-  TRIGGER when: importing NetBox device types or module types into Infrahub,
-  converting devicetype-library YAML, building object templates from vendor
-  device models, seeding Infrahub with device types from NDX, converting line
-  cards / PSUs / transceivers from NetBox module types, turning NetBox hardware
-  definitions into Template* objects.
+  TRIGGER when: importing NetBox device types or module types, exporting device
+  types from a running NetBox instance, building object templates from vendor
+  device models, converting line cards / PSUs / transceivers from NetBox module
+  types into Template* objects, re-running a conversion after changing the
+  mapping profile, debugging a wrong or failed conversion.
   DO NOT TRIGGER when: importing CSV/TSV data (use infrahub-importing-data),
   authoring schemas from scratch (use infrahub-managing-schemas), writing ordinary
-  object data files (use infrahub-managing-objects), or syncing live NetBox
-  instances (that is infrahub-sync, a separate product).
-allowed-tools:
-  - Read
-  - Write
-  - Edit
-  - Bash
-  - Glob
-  - Grep
+  object data files (use infrahub-managing-objects), or setting up continuous
+  two-way replication with a live NetBox (that is infrahub-sync, a separate
+  product; a one-off export of device types is in scope here).
 argument-hint: "[netbox-device-type-path...]"
 metadata:
-  version: 1.2.8
+  version: 1.4.0
   author: OpsMill
 ---
 
@@ -47,11 +41,13 @@ at the right schema and reading what it tells you.
 
 ## Project Context
 
-Target schema files:
-!`find . -name "*.yml" -path "*schema*" 2>/dev/null | head -10`
+Before converting, look at the project with read-only
+tools:
 
-Existing mapping profiles:
-!`find . -name "*.yml" -path "*mappings*" 2>/dev/null | head -10`
+- Find the target schema files: `.yml` files with
+  `schema` in their path.
+- Find any existing mapping profiles: `.yml` files with
+  `mappings` in their path.
 
 ## When to Use
 
@@ -64,11 +60,12 @@ Existing mapping profiles:
 - Building the mapping profile that binds NetBox
   fields to a custom Infrahub schema
 
-Not for syncing a **live** NetBox instance into
-Infrahub — that is
+Not for keeping a **live** NetBox and Infrahub in
+sync — that is
 [infrahub-sync](https://docs.infrahub.app/sync/),
-a separate product. This skill converts the static
-YAML definitions.
+a separate product. This skill converts device-type
+definitions, from the published library or from a
+one-off export of a running NetBox.
 
 ## The Shape of the Conversion
 
@@ -93,17 +90,22 @@ tree converts in one pass. They follow the same split
 and land in `04_module_types.yml` /
 `05_module_templates.yml`. Read
 [extending-your-schema.md](./extending-your-schema.md#converting-module-types)
-before promising much here: against the stock
-schema-library a module type has **no component
-relationships**, so its ports do not convert.
+before promising much here: a module's ports convert
+only onto a **module template**, and stock
+schema-library's `DcimModule` does not generate one.
+With `schema-library-modules.yml` they are reported as
+skipped; `schema-library-module-ports.yml` carries them
+once `DcimModule` sets `generate_template: true`.
 
 Module port names carry NetBox's `{module}` token, which
 no conversion can resolve — the bay position is only
-known once the module is installed. Once the
-schema-library module extensions are loaded so the ports
-import as `DcimModulePort` declarations, the bundled
-generator resolves the token per installed module and
-creates the real device interfaces. See
+known once the module is installed. Once the ports
+import as `DcimModulePort` declarations on a module
+template, the bundled generator resolves the token per
+installed module and creates the real device
+interfaces from the interface ports. Console ports need
+a console interface kind in the schema, and power ports
+stay declarations. See
 [generators-module-ports.md](./generators-module-ports.md).
 
 Three facts drive almost every surprise in this
@@ -116,7 +118,8 @@ workflow — explain them rather than assuming them:
    relationships.** An `Attribute` relationship keeps
    pointing at real objects.
 3. **Model data lives on the device type, not the
-   template.** That is why three files, in that order.
+   template.** That is why the device files are three,
+   in that order.
 
 New to Infrahub's data model, or explaining it to
 someone who is? [concepts.md](./concepts.md) covers
@@ -126,12 +129,12 @@ these with links to the Infrahub docs.
 
 | Priority | Category | Prefix | Description |
 | -------- | -------- | ------ | ----------- |
-| CRITICAL | Workflow | `workflow-` | `generate_template` must be enabled first |
+| CRITICAL | Workflow | `workflow-` | `generate_template` must be enabled first; the bundled scripts do the work |
 | CRITICAL | Mapping | `mapping-` | Names come from the schema, never guessed; competing fields declare precedence |
 | CRITICAL | Format | `format-` | Envelope, `Template<Kind>`, nested components |
 | HIGH | Naming | `naming-` | Slug-based, parent-namespaced, unique |
 | HIGH | Coverage | `coverage-` | Report what did not convert |
-| MEDIUM | Output | `output-` | Three files, load order, branch-first |
+| MEDIUM | Output | `output-` | Up to five files, load order, branch-first |
 
 Full index: [rules/_sections.md](./rules/_sections.md).
 
@@ -174,10 +177,16 @@ name.
 - Using the OpsMill schema-library? Start with
   `scripts/mappings/schema-library.yml`, or
   `scripts/mappings/schema-library-modules.yml` if you
-  also want module types.
+  also want module types, or
+  `scripts/mappings/schema-library-module-ports.yml` if
+  you want their ports too (see
+  [generators-module-ports.md](./generators-module-ports.md)).
 - Custom schema? Copy `scripts/mappings/_template.yml`
-  and fill it in **by reading the schema YAML**, kind
-  by kind and attribute by attribute.
+  into the working directory (say
+  `./mappings/my-schema.yml`, never inside `$SKILL`,
+  which a plugin reinstall wipes) and fill it in **by
+  reading the schema YAML**, kind by kind and attribute
+  by attribute.
 
 Read
 [rules/mapping-profile-driven.md](./rules/mapping-profile-driven.md)
@@ -204,38 +213,130 @@ provide.
 
 ### 3. Get the input
 
-The library is a git repo; NDX is its browsable front
-end. There is no public bulk API, so clone it — but
-sparsely. A plain `--depth 1` clone pulls 1.6 GB,
-almost all of it rack elevation images the converter
-never reads. Restricting to `device-types/` gets the
-same 5,900+ definitions in 29 MB:
+Two sources, depending on where the device types live.
+
+**From a running NetBox.** The catalogue in someone's
+own instance is usually what they actually want to
+import, and it is not the same set as the published
+library. `scripts/netbox_export_device_types.py` reads
+a live instance over its REST API and writes the
+library file format. It needs
+[pynetbox](https://pynetbox.readthedocs.io/) 7.0 or
+later, NetBox's Python client, and
+[PyYAML](https://pyyaml.org/wiki/PyYAMLDocumentation)
+in the Python environment that runs it. Install both
+the way that environment's package manager documents.
 
 ```bash
-git clone --depth 1 --filter=blob:none --sparse \
-  https://github.com/netbox-community/devicetype-library.git
-cd devicetype-library
-git sparse-checkout set device-types module-types
+# SKILL is this skill's own directory, wherever it is installed
+SKILL=/path/to/infrahub-converting-netbox-device-types
+export NETBOX_TOKEN=...
+python "$SKILL/scripts/netbox_export_device_types.py" \
+  --url https://netbox.example.com \
+  --in-use \
+  --module-types \
+  --output-dir ./netbox-export
 ```
 
-Drop `module-types` from that list if you only want
-devices.
+**Stay in the user's working directory and name the
+scripts by their full path.** `$SKILL` is wherever this
+skill is installed, which for a plugin install is under
+`~/.claude/plugins/cache/` — a directory reinstalling
+the plugin wipes. Running from there puts the export,
+the cloned library and the generated YAML inside it, so
+the next update deletes the user's data. Everything the
+commands below read or write (`./netbox-export`,
+`devicetype-library/`, `./generated`) stays relative to
+where the user actually is.
+
+`--in-use` keeps only device types with at least one
+device, and module types with at least one module,
+which on a real instance is a much smaller and more
+relevant set than the whole catalogue.
+
+It reports anything that did not come across cleanly:
+fields NetBox holds that the library format cannot
+carry, fields NetBox left unset that the library format
+requires, endpoints absent from that NetBox version,
+file names that collided after sanitising, and a NetBox
+older than the 4.5 front-port shape. Read that list
+before converting, the same way you read the conversion
+coverage report before loading.
+
+This is a one-way snapshot into files, not a sync.
+Continuous replication is
+[infrahub-sync](https://docs.infrahub.app/sync/), a
+separate product.
+
+**From the published library.** For seeding vendor
+models nobody has yet, use the upstream
+[netbox-community/devicetype-library](https://github.com/netbox-community/devicetype-library)
+repository. Clone it into a `devicetype-library/`
+directory with the `--depth 1`, `--filter=blob:none` and
+`--sparse` options, then set the
+[sparse checkout](https://git-scm.com/docs/git-sparse-checkout)
+to `device-types` and `module-types`. Later steps and
+`examples.md` use `devicetype-library/` as a relative
+path. A sparse checkout alone still downloads every
+file: all three options are needed to keep the download
+small.
+A full copy is 1.6 GB, almost all of it rack elevation
+images the converter never reads. The two definition
+directories hold all 11,500+ device types and 2,000+
+module types in about 60 MB. Leave out `module-types/`
+if you only want devices.
 
 The converter accepts files, directories (walked
 recursively), and globs.
 
 ### 4. Run the converter
 
+Run it — do not reimplement it. Both scripts carry
+correctness that a hand-rolled equivalent silently
+loses, and the failure looks like success: valid YAML,
+no error, no coverage report, wrong data. Read
+[rules/workflow-use-the-bundled-scripts.md](./rules/workflow-use-the-bundled-scripts.md).
+When a schema does not fit, the answer is a mapping
+profile, not a different script.
+
 ```bash
-python skills/infrahub-converting-netbox-device-types/scripts/netbox_to_infrahub_templates.py \
+python "$SKILL/scripts/netbox_to_infrahub_templates.py" \
   devicetype-library/device-types/Cisco/ \
-  --mapping skills/infrahub-converting-netbox-device-types/scripts/mappings/schema-library.yml \
+  --mapping "$SKILL/scripts/mappings/schema-library.yml" \
+  --output-dir ./generated \
+  --report ./generated/coverage-report.md
+```
+
+For a live export, point it at the export directory.
+It walks `device-types/` and `module-types/` together,
+which needs the profile that maps both:
+
+```bash
+python "$SKILL/scripts/netbox_to_infrahub_templates.py" \
+  ./netbox-export/ \
+  --mapping "$SKILL/scripts/mappings/schema-library-modules.yml" \
   --output-dir ./generated \
   --report ./generated/coverage-report.md
 ```
 
 Exit codes: `0` converted, `1` bad profile or
 malformed input, `2` no files matched.
+
+It refuses two device types with the same `model` and
+lists every pair. A template names its device type by
+model, so loading both would overwrite one with the
+other without an error; the published library has a
+handful, shared between vendors. Leave one of each out
+of the input.
+
+Before writing or hand-editing any emitted file, read
+[rules/format-template-objects.md](./rules/format-template-objects.md)
+— the envelope, the `Template<Kind>` split, and the
+`{kind, data}` component wrapper are what makes the
+output loadable — and
+[rules/naming-template-names.md](./rules/naming-template-names.md),
+because component names collide across device types
+unless they are namespaced by their parent.
 
 ### 5. Read the coverage report, explain the loss, offer the fix
 
@@ -266,8 +367,9 @@ Read
 Two cases worth flagging by name when they apply:
 
 - **Modular chassis** — their ports live in module
-  bays, so 13.5% of the published library converts to a
-  template with no interfaces. On schema-library **v2**
+  bays, so 414 published device types (3.6%) declare
+  bays and no interfaces, and convert to a template with
+  no interfaces. On schema-library **v2**
   the bays themselves convert (`TemplateDcimModuleBay`),
   which turns an empty template into a useful one; the
   `schema-library-modules.yml` profile maps them. On
@@ -319,6 +421,7 @@ uv run invoke test
 | File | Read it when |
 | ---- | ------------ |
 | [concepts.md](./concepts.md) | The Infrahub model is unfamiliar, or you need to explain it |
+| [reference.md](./reference.md) § Exporting from a live NetBox | The device types are in a running NetBox: the flags, the auth, and what the export reports |
 | [extending-your-schema.md](./extending-your-schema.md) | Turning a reported gap into a schema change |
 | [generators-module-ports.md](./generators-module-ports.md) | Module ports imported as declarations and the `{module}` token needs resolving into real device interfaces |
 | [reference.md](./reference.md) | Looking up a NetBox field or its Infrahub counterpart |

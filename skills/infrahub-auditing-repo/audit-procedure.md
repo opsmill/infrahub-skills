@@ -4,6 +4,58 @@ This document defines the step-by-step audit procedure.
 When running an audit, follow each phase in order and
 collect findings into a structured report.
 
+## Phase 0: The audit is read-only (CRITICAL)
+
+Read
+[rules/audit-is-read-only.md](./rules/audit-is-read-only.md)
+before Phase 1. It is not a phase you walk; it is the
+constraint every phase runs under.
+
+In one line: **do not write to the working tree or the
+index, and do not run a git command that would.** The
+report file (`AUDIT_REPORT.md`) is the only file this
+audit creates.
+
+That line is not enough to act on. Which git verbs are
+forbidden, which read another revision without touching
+the tree, what to do about a script whose `--check`
+flag may write, and how to report a tree you have
+already dirtied are all in the rule, and none of them
+are restated here. Open it.
+
+## Phase 0.1: Evidence requirements for every finding
+
+Phase 0 constrains what the audit may write. This
+constrains what it may claim.
+
+**A finding states how it was verified, or says in
+`verified_against` that it could not be.** A proposed
+fix reads identically whether it was established or
+inferred, so a reader cannot tell the two apart and will
+not re-derive one that sounds confident. The cost lands
+on whoever implements it, in a component they did not
+touch. What weakens is the claim, never the severity:
+that belongs to the rule, and per-rule graders assert it
+across the corpus.
+
+Two rules carry this, and both apply to every phase
+below, not only to Phase 9:
+
+- [rules/audit-cites-all-reference-sites.md](./rules/audit-cites-all-reference-sites.md).
+  A finding that proposes removing or renaming a symbol
+  enumerates every reference site in `sites`, from a
+  repo-wide search. Render and execution sites come from
+  the registration graph, not from the filename.
+- [rules/audit-verifies-proposed-syntax.md](./rules/audit-verifies-proposed-syntax.md).
+  A finding that proposes a filter, field or config key
+  resolves it against the version under audit and
+  records how in `verified_against`. The published docs
+  describe the current release, which may not be the one
+  being audited.
+
+Read both before emitting the first finding. They add
+three fields to the finding shape, described in 9.6.
+
 ## Phase 1: Project Structure (CRITICAL)
 
 ### 1.1 Check `.infrahub.yml` exists
@@ -240,7 +292,9 @@ convention).
 - Must use `await self.client.create()` for object
   creation
 - Must call `save(allow_upsert=True)` on created objects
-- Should handle empty/missing data gracefully
+- Should keep the previous output on empty input when that
+  means something is wrong: see
+  [python-classes Generators check 4](./rules/python-classes.md#generators)
 
 ### 4.3 Transform classes
 
@@ -271,9 +325,8 @@ convention).
 ### 5.2 Target group consistency
 
 - All `targets` referenced in `.infrahub.yml` should
-  be documented or exist as `CoreStandardGroup` /
-  `CoreGeneratorGroup`
-- Generator targets must be `CoreGeneratorGroup`
+  be documented or exist as a group of any `CoreGroup`
+  kind
 
 ### 5.3 Artifact → Transform linkage
 
@@ -333,6 +386,29 @@ convention).
 - `delete_unused_nodes=True` for generator cleanup
 - Shared utility functions in common.py when patterns
   repeat
+
+### 7.4 Dependency declarations (`watch`)
+
+- Every `python_transforms` and `generator_definitions`
+  entry carries a `watch` key — absent, the commit id is
+  folded into its fingerprint and it re-renders or re-runs
+  on every commit
+- `watch.files` names every first-party import and every
+  file read at runtime, siblings included (imports are
+  never followed)
+- Every entry resolves to a Git-tracked file
+  (`git ls-files -- <entry>`); one that does not still
+  counts as a declaration
+- `watch` never on `check_definitions` or
+  `artifact_definitions` — the models reject it and the
+  whole repository import fails
+- `jinja2_transforms` flagged only where a computed
+  include leaves the closure incomplete
+- Confirm the version under audit accepts the key before
+  proposing it, and say how
+
+See
+[rules/practices-watch-dependencies.md](./rules/practices-watch-dependencies.md).
 
 ---
 
@@ -404,6 +480,16 @@ numbers are cheaper fixes; sort findings by
 `ladder_step` ascending within this phase only (other
 phases keep their existing order).
 
+**Feasibility is not assumed.** An extraction finding
+proposes a schema change that may not be performable at
+all: hoisting a relationship whose members declare
+different identifiers collapses distinct edges silently,
+and identifiers are immutable once loaded. Before
+labelling any generic-extraction finding `clear`, walk
+the feasibility gate in
+[rules/yagni-duplicate-shape-not-extracted-to-generic.md](./rules/yagni-duplicate-shape-not-extracted-to-generic.md#feasibility-gate).
+The default verdict is `clear (unverified)`.
+
 ### 9.1 Schema rules
 
 - `yagni-reuse-existing-marketplace-schema` (step 1, MEDIUM)
@@ -460,7 +546,7 @@ phases keep their existing order).
   (step 2, MEDIUM) — also applies when a generator's
   output shape duplicates an existing generic.
 - `yagni-generator-query-shape-too-broad` (step 4, LOW) —
-  `CoreGeneratorGroup` in the data query, focal-exclude
+  the trigger group in the data query, focal-exclude
   loops, or `>2` top-level kind sections. Frequently
   co-occurs with `yagni-missing-inverse-forces-python-filter`;
   re-check both together.
@@ -477,12 +563,14 @@ phases keep their existing order).
 
 - `yagni-untyped-python-vs-generated-protocols` (step 7, LOW)
   — a bare string `kind` (`kind="Foo"` or positional `"Foo"`)
-  passed to `client.create/get/all/filters/count`, or a
-  hand-built dict payload, when a generated protocol class for
-  that kind is available (a repo `protocols.py` /
-  `schema_protocols.py` / `*_sync.py` / `*_async.py`, or
-  `infrahub_sdk.protocols`). Pass the class instead for
-  author-time type checking. Attributes only — do not flag
+  passed to `client.create/get/all/filters/count`, including
+  one sent with a hand-built dict payload, when a generated
+  protocol class for that kind is available (a repo
+  `protocols.py` / `schema_protocols.py` / `*_sync.py` /
+  `*_async.py`, or `infrahub_sdk.protocols`). Pass the class
+  instead for author-time type checking of attribute reads; the
+  payload's field names stay unchecked either way. Attributes
+  only — do not flag
   relationship-only access, trivial one-offs, or code already
   using protocol classes.
 
@@ -503,6 +591,28 @@ form carries the same `rule`, `severity`,
 markdown report — the two are different
 serialisations of the same finding set, ordered the
 same way.
+
+A finding about one registration in `.infrahub.yml`
+keeps `file: .infrahub.yml` and names the registration
+in an `entry` field: its `file_path` or
+`template_path`, or its `name` for an
+`artifact_definitions` entry, which has neither.
+`.infrahub.yml` alone does not say which of its
+entries is defective.
+
+Three further fields carry the finding's evidence. They
+are not YAGNI-specific; any phase's finding uses the
+ones that apply to it:
+
+| Field | Type | Carried by |
+| ----- | ---- | ---------- |
+| `sites` | list of `path` or `path:line` | Any finding proposing a removal or rename. Every live reference site, from a repo-wide search; a file nothing registers, includes or imports is dead code, not a site ([Check 3](rules/audit-cites-all-reference-sites.md)). `file` locates the finding; `sites` is the set to change |
+| `verified_against` | string | Any finding whose claim rests on something it had to go and check. Names the artifact introspected and its version for a proposed filter, schema field or config key, and records an incomplete or unrun reference sweep for `sites`. States plainly when verification was not possible; an in-repo analogy is not verification |
+| `feasibility` | verdict token | Any generic-extraction finding. Defaults to `clear (unverified)`; see the rule's feasibility gate for the full verdict list |
+
+In the markdown report the same three appear as a
+**Sites**, **Verified against**, and **Feasibility**
+line under the finding.
 
 ---
 

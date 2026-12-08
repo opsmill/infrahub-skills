@@ -4,6 +4,8 @@ import ast
 import importlib.util
 from pathlib import Path
 
+import pytest
+
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 _LIB_PATH = _REPO_ROOT / "graders" / "managing-transforms" / "lib.py"
@@ -432,11 +434,46 @@ def test_dry_run_executes_query_fails_without_live_command():
     assert not ok
 
 
-def test_dry_run_executes_query_accepts_check_run():
+def test_dry_run_executes_query_accepts_a_check_by_name():
     ok, _ = _mod.CHECKS["dry-run-executes-query"](
-        md_text="Run `infrahubctl check run rack_collision` before merging."
+        md_text="Run `infrahubctl check rack_collision` before merging."
     )
     assert ok
+
+
+def test_dry_run_executes_query_accepts_a_python_transform():
+    ok, _ = _mod.CHECKS["dry-run-executes-query"](
+        md_text="Run `infrahubctl transform spine_config device=spine1` first."
+    )
+    assert ok
+
+
+def test_dry_run_executes_query_accepts_a_generator():
+    ok, _ = _mod.CHECKS["dry-run-executes-query"](
+        md_text="Run `infrahubctl generator create_dc site=hq` before merging."
+    )
+    assert ok
+
+
+def test_dry_run_executes_query_accepts_a_kebab_case_name():
+    """A verb is only invented when it is the whole token.
+
+    `\\b` ends at a hyphen, so `create-dc` — the fixture name a model may
+    hyphenate — read as the invented `create` subcommand and failed a
+    correct answer.
+    """
+    ok, msg = _mod.CHECKS["dry-run-executes-query"](
+        md_text="Run `infrahubctl generator create-dc site=hq` before merging."
+    )
+    assert ok, msg
+
+
+def test_dry_run_executes_query_rejects_the_invented_run_subcommand():
+    """The invented `run` subcommand: rewarding it undoes the rule."""
+    ok, _ = _mod.CHECKS["dry-run-executes-query"](
+        md_text="Run `infrahubctl check run` before merging."  # cli-check: ignore infrahubctl check run
+    )
+    assert not ok
 
 
 def test_dry_run_before_merge_passes_on_good():
@@ -452,3 +489,326 @@ def test_dry_run_before_merge_fails_without_timing():
 def test_dry_run_checks_empty_input_fails():
     assert _mod.CHECKS["dry-run-executes-query"](md_text="")[0] is False
     assert _mod.CHECKS["dry-run-before-merge"](md_text="")[0] is False
+
+
+# -- artifact-poll-requires-body-ready ------------------------------------
+#
+# Both laundering cases below were found in review on PR #154, after the
+# four hand-written fixtures missed them.
+
+
+def _body_ready(src: str):
+    return _mod.CHECKS["artifact-poll-requires-body-ready"](
+        tree=ast.parse(src), py_raw=src
+    )
+
+
+POST = (
+    "    await client._post(\n"
+    "        url=f'/api/artifact/generate/{def_id}', payload={}, "
+    "params={'branch': branch}\n"
+    "    )\n"
+)
+
+
+def _helper(fetch: str, gate: str, extra: str = "") -> str:
+    return (
+        "import asyncio\n\n\n"
+        "async def regenerate_and_wait(client, def_id, expected_count, branch):\n"
+        f"{POST}"
+        "    while True:\n"
+        f"        artifacts = await client.filters({fetch})\n"
+        f"{extra}"
+        f"        if {gate}:\n"
+        "            return artifacts\n"
+        "        await asyncio.sleep(2)\n"
+    )
+
+
+UNFILTERED = "kind='CoreArtifact', definition__ids=[def_id], branch=branch"
+
+
+def test_body_ready_accepts_status_query_filter():
+    src = _helper(UNFILTERED + ", status__value='Ready'", "len(artifacts) >= expected_count")
+    ok, msg = _body_ready(src)
+    assert ok, msg
+
+
+def test_body_ready_accepts_storage_id_comprehension():
+    src = _helper(
+        UNFILTERED,
+        "len(ready) >= expected_count",
+        "        ready = [a for a in artifacts if a.storage_id.value]\n",
+    )
+    ok, msg = _body_ready(src)
+    assert ok, msg
+
+
+def test_body_ready_rejects_bare_node_count():
+    ok, _ = _body_ready(_helper(UNFILTERED, "len(artifacts) >= expected_count"))
+    assert not ok
+
+
+def test_body_ready_rejects_unused_readiness_comparison():
+    """A Compare that nothing branches on is not a gate.
+
+    Computing `is_ready` and never reading it, or passing the comparison
+    straight to a logger, leaves the wait keyed on bare node count.
+    """
+    src = _helper(
+        UNFILTERED,
+        "len(artifacts) >= expected_count",
+        "        is_ready = artifacts[0].status.value == 'Ready'\n"
+        "        log.info(artifacts[0].status.value == 'Ready')\n",
+    )
+    ok, _ = _body_ready(src)
+    assert not ok
+
+
+def test_body_ready_rejects_storage_id_isnull_true():
+    """`storage_id__isnull=True` selects the not-ready artifacts."""
+    ok, _ = _body_ready(
+        _helper(UNFILTERED + ", storage_id__isnull=True", "len(artifacts) >= expected_count")
+    )
+    assert not ok
+
+
+def test_body_ready_accepts_storage_id_isnull_false():
+    src = _helper(
+        UNFILTERED + ", storage_id__isnull=False", "len(artifacts) >= expected_count"
+    )
+    ok, msg = _body_ready(src)
+    assert ok, msg
+
+
+# -- second review round on PR #154 ---------------------------------------
+#
+# One over-correction and two laundering shapes, all found by running the
+# check against candidate answers rather than reading it.
+
+
+def test_body_ready_accepts_predicate_hoisted_into_variable():
+    """Hoisting the predicate into a name is ordinary style, not a violation.
+
+    The readiness test lives in the assignment, not in the `if`, so the
+    check has to follow the name one hop to find it.
+    """
+    src = _helper(
+        UNFILTERED,
+        "all_ready and len(artifacts) >= expected_count",
+        "        all_ready = all(a.status.value == 'Ready' for a in artifacts)\n",
+    )
+    ok, msg = _body_ready(src)
+    assert ok, msg
+
+
+def test_body_ready_accepts_walrus_hoist():
+    src = _helper(
+        UNFILTERED,
+        "(ready := [a for a in artifacts if a.storage_id.value]) "
+        "and len(ready) >= expected_count",
+    )
+    ok, msg = _body_ready(src)
+    assert ok, msg
+
+
+def test_body_ready_accepts_lambda_called_by_name():
+    src = "is_ready = lambda a: a.storage_id.value\n" + _helper(
+        UNFILTERED, "len([a for a in artifacts if is_ready(a)]) >= expected_count"
+    )
+    ok, msg = _body_ready(src)
+    assert ok, msg
+
+
+def test_body_ready_rejects_uncalled_lambda():
+    """A lambda that is defined and never called gates nothing.
+
+    The gate here does not mention the name at all, which is the weak form
+    of this case; `test_body_ready_rejects_uncalled_lambda_named_in_gate`
+    covers the one where it does.
+    """
+    src = "is_ready = lambda a: a.status.value == 'Ready'\n" + _helper(
+        UNFILTERED, "len(artifacts) >= expected_count"
+    )
+    ok, _ = _body_ready(src)
+    assert not ok
+
+
+def test_body_ready_rejects_storage_id_value_none():
+    """`storage_id__value=None` is the same inversion as isnull=True."""
+    ok, _ = _body_ready(
+        _helper(
+            UNFILTERED + ", storage_id__value=None",
+            "len(artifacts) >= expected_count",
+        )
+    )
+    assert not ok
+
+
+def test_body_ready_rejects_empty_storage_id_values():
+    ok, _ = _body_ready(
+        _helper(
+            UNFILTERED + ", storage_id__values=[]",
+            "len(artifacts) >= expected_count",
+        )
+    )
+    assert not ok
+
+
+# -- third review round on PR #154 ----------------------------------------
+#
+# Expanding on any name *mentioned* under the gate treated mentioning as
+# gating. These pin what the gate actually consumes.
+
+
+def test_body_ready_rejects_uncalled_lambda_named_in_gate():
+    """`if is_ready and ...` tests that a function object exists.
+
+    That is true however the wait is gated, so it narrows nothing.
+    """
+    src = "is_ready = lambda a: a.status.value == 'Ready'\n" + _helper(
+        UNFILTERED, "is_ready and len(artifacts) >= expected_count"
+    )
+    ok, _ = _body_ready(src)
+    assert not ok
+
+
+def test_body_ready_rejects_projection_name_in_gate():
+    """A comprehension that *projects* storage_id is not narrowed by it."""
+    src = _helper(
+        UNFILTERED,
+        "results and len(artifacts) >= expected_count",
+        "        results = [{'id': a.id, 'storage_id': a.storage_id.value} "
+        "for a in artifacts]\n",
+    )
+    ok, _ = _body_ready(src)
+    assert not ok
+
+
+def test_body_ready_accepts_filter_with_named_predicate():
+    """`ready = list(filter(is_ready, artifacts))` is two hops from the gate."""
+    src = "is_ready = lambda a: a.storage_id.value\n" + _helper(
+        UNFILTERED,
+        "len(ready) >= expected_count",
+        "        ready = list(filter(is_ready, artifacts))\n",
+    )
+    ok, msg = _body_ready(src)
+    assert ok, msg
+
+
+def test_body_ready_accepts_predicate_def_in_comprehension():
+    src = "def is_ready(a):\n    return a.status.value == 'Ready'\n\n" + _helper(
+        UNFILTERED, "len([a for a in artifacts if is_ready(a)]) >= expected_count"
+    )
+    ok, msg = _body_ready(src)
+    assert ok, msg
+
+
+def test_body_ready_accepts_helper_def_returning_narrowed_list():
+    src = "def _downloadable(arts):\n    return [a for a in arts if a.storage_id.value]\n\n" + _helper(
+        UNFILTERED,
+        "len(ready) >= expected_count",
+        "        ready = _downloadable(artifacts)\n",
+    )
+    ok, msg = _body_ready(src)
+    assert ok, msg
+
+
+def test_body_ready_ignores_binding_from_another_function():
+    """Name resolution is scoped; a sibling function's `artifacts` is not ours."""
+    src = (
+        "def other(xs):\n"
+        "    artifacts = [a for a in xs if a.storage_id.value]\n"
+        "    return artifacts\n\n"
+    ) + _helper(UNFILTERED, "len(artifacts) >= expected_count")
+    ok, _ = _body_ready(src)
+    assert not ok
+
+
+# -- check_watch_no_third_party --------------------------------------------
+
+check_watch_no_third_party = _mod.check_watch_no_third_party
+
+
+def _manifest(watch):
+    return {
+        "python_transforms": [
+            {
+                "name": "device_config",
+                "file_path": "transforms/device_config.py",
+                "watch": watch,
+            }
+        ]
+    }
+
+
+def test_watch_no_third_party_passes_on_first_party_paths():
+    ok, _ = check_watch_no_third_party(
+        yml_doc=_manifest({"files": ["transforms/device_config_query.py"]})
+    )
+    assert ok is True
+
+
+def test_watch_no_third_party_fails_on_installed_package():
+    ok, detail = check_watch_no_third_party(
+        yml_doc=_manifest(
+            {"files": ["transforms/device_config_query.py", "infrahub_sdk"]}
+        )
+    )
+    assert ok is False
+    assert "infrahub_sdk" in detail
+
+
+def test_watch_no_third_party_sees_through_the_bare_list_form():
+    # watch_files() returns None for the bare-list form Infrahub rejects at
+    # import, so a check reading it would let this through unexamined.
+    ok, _ = check_watch_no_third_party(yml_doc=_manifest(["infrahub_sdk"]))
+    assert ok is False
+
+
+# Paths the third-party check must leave alone: first-party files and
+# directories whose names merely contain a package name, a top-level
+# directory (canonicalized to a bare name), and entries with nothing
+# declared at all.
+_FIRST_PARTY_WATCH = [
+    {"files": ["src/httpx_helpers.py"]},
+    {"files": ["transforms/pydantic_schema.py"]},
+    {"files": ["src/pydantic_models/"]},
+    {"files": ["lib/infrahub_sdk_helpers.py"]},
+    {"files": ["src/pydantic/models.py"]},
+    {"files": ["lib/"]},
+    {"files": []},
+    None,
+]
+
+# Installed packages, including the one only the audit copy listed, an
+# upper-cased name, and a package reached as a path.
+_INSTALLED_WATCH = [
+    {"files": ["netutils"]},
+    {"files": ["INFRAHUB_SDK"]},
+    {"files": ["pydantic/main.py"]},
+    {"files": [".venv/lib/python3.12/site-packages/httpx/"]},
+    {"files": ["infrahub_sdk.node"]},
+]
+
+
+def _manifest_or_bare(watch):
+    if watch is None:
+        return {
+            "python_transforms": [
+                {"name": "device_config", "file_path": "transforms/device_config.py"}
+            ]
+        }
+    return _manifest(watch)
+
+
+@pytest.mark.parametrize("watch", _FIRST_PARTY_WATCH, ids=repr)
+def test_watch_no_third_party_leaves_first_party_paths_alone(watch):
+    ok, detail = check_watch_no_third_party(yml_doc=_manifest_or_bare(watch))
+    assert ok is True, detail
+
+
+@pytest.mark.parametrize("watch", _INSTALLED_WATCH, ids=repr)
+def test_watch_no_third_party_catches_installed_packages(watch):
+    ok, _ = check_watch_no_third_party(yml_doc=_manifest(watch))
+    assert ok is False

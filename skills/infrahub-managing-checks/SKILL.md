@@ -1,18 +1,12 @@
 ---
 name: infrahub-managing-checks
 description: >-
-  Creates Infrahub check definitions — Python validation logic, GraphQL queries, and YAML-driven tests for proposed change pipelines.
-  TRIGGER when: writing validation checks, creating Python checks, building data quality guards for proposed changes, writing or running tests for a check.
+  Creates, modifies and debugs Infrahub check definitions — Python validation logic, GraphQL queries, and YAML-driven tests for proposed change pipelines.
+  TRIGGER when: writing validation checks, creating Python checks, building data quality guards for proposed changes, writing or running tests for a check, modifying or extending an existing check, debugging why a check fails, passes when it should not, or flags the wrong nodes, editing a `.py` file under `checks/` or a `.gql` file under `queries/` that a check in `.infrahub.yml` uses, in an Infrahub repository.
   DO NOT TRIGGER when: designing schemas, querying live data, building transforms or generators.
-allowed-tools:
-  - Read
-  - Write
-  - Edit
-  - Bash
-  - Grep
 argument-hint: "[check-name] [description...]"
 metadata:
-  version: 1.2.8
+  version: 1.4.0
   author: OpsMill
 ---
 
@@ -27,14 +21,27 @@ errors, the proposed change cannot be merged.
 
 ## Project Context
 
-Infrahub config:
-!`cat .infrahub.yml 2>/dev/null || echo "No .infrahub.yml found"`
+Before writing a check, look at the project with
+read-only tools:
 
-Existing checks:
-!`find . -name "*.py" -path "*/checks/*" 2>/dev/null | head -20`
+- Read `.infrahub.yml` if it exists.
+- Find the existing checks: `.py` files under a
+  `checks/` directory.
+- Find the existing queries: `.gql` files under a
+  `queries/` directory.
 
-Existing queries:
-!`find . -name "*.gql" -path "*/queries/*" 2>/dev/null | head -20`
+These steps contact the Infrahub server, so they come
+after the read-only look at the project:
+
+- Before running any `infrahubctl` command, detect the
+  project's Python environment as
+  [../infrahub-common/rules/connectivity-python-environment.md](../infrahub-common/rules/connectivity-python-environment.md)
+  describes.
+- Before opening a pull request that changes a `.gql`
+  file, dry-run the query against the live schema on a
+  branch as
+  [../infrahub-common/rules/deployment-gql-dry-run.md](../infrahub-common/rules/deployment-gql-dry-run.md)
+  describes.
 
 ## When to Use
 
@@ -46,6 +53,9 @@ Existing queries:
   objects
 - Debugging check failures or understanding the check
   lifecycle
+- Editing any `.py` file under `checks/`, or a `.gql` file
+  under `queries/` that a check in `.infrahub.yml` uses,
+  even when the request does not mention checks
 
 ## Rule Categories
 
@@ -55,10 +65,10 @@ Existing queries:
 | -------- | -------- | ------ | ----------- |
 | CRITICAL | Architecture | `architecture-` | Three components, global vs targeted, execution flow |
 | CRITICAL | Python Class | `python-` | InfrahubCheck base class, validate(), log_error/log_info |
-| HIGH | API Reference | `api-` | Class attributes, instance properties, methods, lifecycle |
+| HIGH | API Reference | `api-` | Class attributes, instance properties, methods, lifecycle, and which API surfaces a rejection (a GraphQL error is a 200) |
 | HIGH | Registration | `registration-` | .infrahub.yml config, query name matching, parameters |
-| MEDIUM | Patterns | `patterns-` | Error collection, shared utilities, scoped validation, relationship-traversal validation |
-| HIGH | Testing | `testing-` | Resources Testing Framework (YAML-driven tests), infrahubctl check commands |
+| MEDIUM (HIGH for `patterns-shared-module`) | Patterns | `patterns-` | Error collection, shared utilities, scoped validation, relationship-traversal validation, sharing a module across artifact types |
+| HIGH | Testing | `testing-` | Resources Testing Framework (YAML-driven tests), infrahubctl check commands, which repository commit a proposed change's checks run |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -138,7 +148,7 @@ class MyCheck(InfrahubCheck):
 > repository config model uses `extra="forbid"`, so
 > putting `query:` under `check_definitions:` makes
 > the whole repo config fail validation. This is the
-> #1 confusion vs. `generator_definitions:`, which
+> most common confusion vs. `generator_definitions:`, which
 > *does* take a top-level `query:`. See
 > [rules/registration-config.md](./rules/registration-config.md).
 
@@ -165,7 +175,15 @@ Follow these steps when creating a check:
    [rules/python-validate.md](./rules/python-validate.md)
    for the class pattern and
    [rules/api-reference.md](./rules/api-reference.md)
-   for available methods.
+   for available methods. If the check calls back into
+   Infrahub, read
+   [rules/api-error-surfaces.md](./rules/api-error-surfaces.md)
+   too: a rejected GraphQL request still returns HTTP
+   200, so branching on a status code makes the check
+   pass on the failure it exists to catch. If the logic
+   is shared with a generator or a transform, read
+   [rules/patterns-shared-module.md](./rules/patterns-shared-module.md)
+   before reaching for a relative import.
 4. **Register in .infrahub.yml** — Add the check under
    `check_definitions`. The query name must match the
    Python class `query` attribute. See
@@ -178,6 +196,12 @@ Follow these steps when creating a check:
 6. **Test locally** — Run `infrahubctl check` to validate
    against a feature branch. See
    [rules/testing-commands.md](./rules/testing-commands.md).
+   To run a changed check against an existing proposed
+   change, read
+   [rules/testing-proposed-change-commit.md](./rules/testing-proposed-change-commit.md):
+   the pipeline runs the code at the source branch's
+   repository commit, not `main`'s, and a branch rebase
+   does not move it on a branch synced with Git.
 
 ## Supporting References
 

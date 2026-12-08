@@ -1,7 +1,14 @@
 """Tests for graders/managing-generators/lib.py AST helpers."""
 
+import ast
 import importlib.util
+import json
+import shutil
+import subprocess
+import sys
 from pathlib import Path
+
+import pytest
 
 # Load the hyphenated-directory module by file path
 _REPO_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -22,8 +29,6 @@ is_bare_string = _mod.is_bare_string
 is_name_or_attribute = _mod.is_name_or_attribute
 load_output_py = _mod.load_output_py
 
-
-import ast
 
 
 def _parse(src: str) -> ast.Module:
@@ -397,3 +402,1273 @@ def test_preflight_or_upsert_fails_on_unsafe():
     tree = ast.parse(SRC_UNSAFE)
     ok, _ = _mod.CHECKS["preflight-or-upsert"](tree)
     assert not ok
+
+
+# ---------------------------------------------------------------------------
+# Path traversal, shared-object ownership, group membership (output.md family)
+# ---------------------------------------------------------------------------
+
+GEN_GOOD = """
+class RouteBuilder(InfrahubGenerator):
+    async def generate(self, data: dict) -> None:
+        service = data["NetService"]["edges"][0]["node"]
+        result = await self.client.traverse_paths(
+            source=service["endpoint_a"]["node"]["id"],
+            destination=service["endpoint_z"]["node"]["id"],
+            relationship_filter=["netendpoint__netsegment"],
+            max_depth=6,
+            shortest_paths_only=False,
+        )
+        if result.truncated_at_depth is not None:
+            raise ValueError("truncated")
+        container = await self.client.create(kind="NetContainer", data={"name": "shared-trunk"})
+        await container.save(allow_upsert=True, update_group_context=False)
+        for path in result.paths:
+            name = "-".join(hop.node.display_label for hop in path.hops)
+            leg = await self.client.create(
+                kind="NetLeg", data={"name": name, "container": container}
+            )
+            await leg.save(allow_upsert=True)
+"""
+
+YAML_MEMBER_SIDE = """
+- kind: NetTopology
+  data:
+    - name: dc1-fabric
+      member_of_groups:
+        - topologies_dc
+"""
+
+YAML_GROUP_SIDE = """
+- kind: CoreGeneratorGroup
+  data:
+    - name: topologies_dc
+      members:
+        - dc1-fabric
+"""
+
+
+def _answer(tmp_path, *, python=GEN_GOOD, yaml=YAML_MEMBER_SIDE, extra_python=None, prose=""):
+    """Build an output.md and return the parsed load_output dict."""
+    parts = []
+    if prose:
+        parts.append(prose)
+    parts.append("```python\n" + python.strip() + "\n```")
+    if extra_python:
+        parts.append("```python\n" + extra_python.strip() + "\n```")
+    parts.append("```yaml\n" + yaml.strip() + "\n```")
+    path = tmp_path / "output.md"
+    path.write_text("\n\n".join(parts), encoding="utf-8")
+    return _mod.load_output(path)
+
+
+def _check(name, output):
+    return _mod.CHECKS[name](output)
+
+
+# --- traversal-uses-relationship-filter ---
+
+def test_relationship_filter_passes_on_schema_identifiers(tmp_path):
+    ok, _ = _check("traversal-uses-relationship-filter", _answer(tmp_path))
+    assert ok
+
+
+def test_relationship_filter_resolves_through_a_variable(tmp_path):
+    """`relationship_filter=RELS` must be judged on what RELS holds."""
+    src = 'RELS = ["interfaces"]\n' + GEN_GOOD.replace(
+        'relationship_filter=["netendpoint__netsegment"]', "relationship_filter=RELS"
+    )
+    ok, msg = _check("traversal-uses-relationship-filter", _answer(tmp_path, python=src))
+    assert not ok
+    assert "relationship names" in msg
+
+
+def test_relationship_filter_accepts_variable_holding_identifiers(tmp_path):
+    src = 'RELS = ["netendpoint__netsegment"]\n' + GEN_GOOD.replace(
+        'relationship_filter=["netendpoint__netsegment"]', "relationship_filter=RELS"
+    )
+    ok, _ = _check("traversal-uses-relationship-filter", _answer(tmp_path, python=src))
+    assert ok
+
+
+def test_included_kinds_in_a_comment_does_not_fail(tmp_path):
+    """The check reads the parsed call, so prose about included_kinds is not a use."""
+    src = GEN_GOOD.replace("max_depth=6,", "max_depth=6,  # included_kinds is not a whitelist")
+    ok, _ = _check("traversal-uses-relationship-filter", _answer(tmp_path, python=src))
+    assert ok
+
+
+def test_included_kinds_passed_to_the_call_fails(tmp_path):
+    src = GEN_GOOD.replace("max_depth=6,", 'max_depth=6, included_kinds=["NetSegmentType"],')
+    ok, msg = _check("traversal-uses-relationship-filter", _answer(tmp_path, python=src))
+    assert not ok
+    assert "included_kinds" in msg
+
+
+def test_all_python_fences_are_graded_not_just_the_first(tmp_path):
+    """A WRONG/RIGHT contrast pair must not be graded on the WRONG half."""
+    output = _answer(
+        tmp_path,
+        python='relationship_filter = ["interfaces"]  # WRONG: a relationship name',
+        extra_python=GEN_GOOD,
+    )
+    ok, _ = _check("traversal-uses-relationship-filter", output)
+    assert ok
+
+
+def test_kind_filter_alone_fails(tmp_path):
+    src = GEN_GOOD.replace(
+        'relationship_filter=["netendpoint__netsegment"],', 'kind_filter=["NetSegment"],'
+    )
+    ok, _ = _check("traversal-uses-relationship-filter", _answer(tmp_path, python=src))
+    assert not ok
+
+
+# --- traversal-enumerates-and-checks-truncation ---
+
+def test_traversal_enumerates_and_checks_truncation_passes(tmp_path):
+    ok, _ = _check("traversal-enumerates-and-checks-truncation", _answer(tmp_path))
+    assert ok
+
+
+def test_path_exists_alone_cannot_enumerate_paths(tmp_path):
+    """path_exists returns a bool, so it cannot produce one leg per path."""
+    src = """
+class RouteBuilder(InfrahubGenerator):
+    async def generate(self, data: dict) -> None:
+        if not await self.client.path_exists(
+            source=a, destination=z,
+            relationship_filter=["netendpoint__netsegment"], max_depth=6,
+        ):
+            return
+        leg = await self.client.create(kind="NetLeg", data={})
+        await leg.save(allow_upsert=True)
+"""
+    ok, msg = _check("traversal-enumerates-and-checks-truncation", _answer(tmp_path, python=src))
+    assert not ok
+    assert "path_exists" in msg
+
+
+def test_traversal_without_iterating_paths_fails(tmp_path):
+    src = GEN_GOOD.replace("for path in result.paths:", "for path in [1]:")
+    ok, _ = _check("traversal-enumerates-and-checks-truncation", _answer(tmp_path, python=src))
+    assert not ok
+
+
+def test_traversal_without_truncation_check_fails(tmp_path):
+    src = GEN_GOOD.replace(
+        'if result.truncated_at_depth is not None:\n            raise ValueError("truncated")',
+        "pass",
+    )
+    ok, _ = _check("traversal-enumerates-and-checks-truncation", _answer(tmp_path, python=src))
+    assert not ok
+
+
+# --- shared-save-opts-out-of-tracking ---
+
+def test_shared_save_opt_out_passes_when_bound_to_the_shared_object(tmp_path):
+    ok, _ = _check("shared-save-opts-out-of-tracking", _answer(tmp_path))
+    assert ok
+
+
+def test_blanket_opt_out_on_every_save_fails(tmp_path):
+    """Opting every save out disables the per-target cleanup."""
+    src = GEN_GOOD.replace(
+        "await leg.save(allow_upsert=True)",
+        "await leg.save(allow_upsert=True, update_group_context=False)",
+    )
+    ok, msg = _check("shared-save-opts-out-of-tracking", _answer(tmp_path, python=src))
+    assert not ok
+    assert "every save()" in msg
+
+
+def test_shared_object_created_outside_the_generator_passes(tmp_path):
+    """Creating the shared object elsewhere is the other accepted answer."""
+    src = """
+class RouteBuilder(InfrahubGenerator):
+    async def generate(self, data: dict) -> None:
+        result = await self.client.traverse_paths(
+            source=a, destination=z,
+            relationship_filter=["netendpoint__netsegment"], max_depth=6,
+        )
+        if result.truncated_at_depth is not None:
+            raise ValueError("truncated")
+        for path in result.paths:
+            leg = await self.client.create(kind="NetLeg", data={})
+            await leg.save(allow_upsert=True)
+"""
+    ok, _ = _check("shared-save-opts-out-of-tracking", _answer(tmp_path, python=src))
+    assert ok
+
+
+def test_shared_object_saved_without_opt_out_fails(tmp_path):
+    src = GEN_GOOD.replace(
+        "await container.save(allow_upsert=True, update_group_context=False)",
+        "await container.save(allow_upsert=True)",
+    )
+    ok, _ = _check("shared-save-opts-out-of-tracking", _answer(tmp_path, python=src))
+    assert not ok
+
+
+def test_opt_out_on_the_wrong_save_fails(tmp_path):
+    """The flag on a per-target leg does not protect the shared object."""
+    src = GEN_GOOD.replace(
+        "await container.save(allow_upsert=True, update_group_context=False)",
+        "await container.save(allow_upsert=True)",
+    ).replace(
+        "await leg.save(allow_upsert=True)",
+        "await leg.save(allow_upsert=True, update_group_context=False)",
+    )
+    ok, _ = _check("shared-save-opts-out-of-tracking", _answer(tmp_path, python=src))
+    assert not ok
+
+
+# --- group-membership-from-member-side ---
+
+def test_group_membership_member_side_passes(tmp_path):
+    ok, _ = _check("group-membership-from-member-side", _answer(tmp_path))
+    assert ok
+
+
+def test_group_side_yaml_fails_even_when_prose_mentions_member_of_groups(tmp_path):
+    """The check reads the YAML fence, not the explanation around it."""
+    output = _answer(
+        tmp_path,
+        yaml=YAML_GROUP_SIDE,
+        prose="Membership must be written from the member side with member_of_groups.",
+    )
+    ok, msg = _check("group-membership-from-member-side", output)
+    assert not ok
+    assert "group side" in msg
+
+
+def test_missing_membership_in_yaml_fails(tmp_path):
+    output = _answer(tmp_path, yaml="- kind: NetTopology\n  data:\n    - name: dc1")
+    ok, _ = _check("group-membership-from-member-side", output)
+    assert not ok
+
+
+# ---------------------------------------------------------------------------
+# Traversal, ownership and hop shape
+#
+# Every case here is a shape the checks previously got wrong in one
+# direction or the other.
+# ---------------------------------------------------------------------------
+
+
+def _run(name: str, python: str = "", yaml_text: str = ""):
+    return _mod.CHECKS[name]({"python_all": python, "yaml": yaml_text})
+
+
+OWNERSHIP_VIOLATIONS = [
+    pytest.param(
+        '''
+class G:
+    async def generate(self, data):
+        self.trunk = await self.client.create(kind="NetContainer", name="trunk")
+        await self.trunk.save(allow_upsert=True)
+''',
+        id="held-on-self",
+    ),
+    pytest.param(
+        '''
+class G:
+    async def generate(self, data):
+        trunk = await self.client.create(kind="NetContainer", name="t")
+        leg = await self.client.create(kind="NetLeg", name="l")
+        for obj in (trunk, leg):
+            await obj.save(allow_upsert=True)
+''',
+        id="saved-in-a-loop",
+    ),
+]
+
+
+@pytest.mark.parametrize("python", OWNERSHIP_VIOLATIONS)
+def test_the_shared_object_claim_is_caught_however_it_is_held(python):
+    ok, msg = _run("shared-save-opts-out-of-tracking", python)
+    assert not ok, msg
+
+
+def test_the_opt_out_on_a_self_held_object_passes():
+    ok, msg = _run(
+        "shared-save-opts-out-of-tracking",
+        '''
+class G:
+    async def generate(self, data):
+        self.trunk = await self.client.create(kind="NetContainer", name="trunk")
+        await self.trunk.save(allow_upsert=True, update_group_context=False)
+        leg = await self.client.create(kind="NetLeg", name="l")
+        await leg.save()
+''',
+    )
+    assert ok, msg
+
+
+def test_a_wrong_right_yaml_contrast_is_not_failed_for_showing_the_wrong_form():
+    ok, msg = _run(
+        "group-membership-from-member-side",
+        yaml_text="# WRONG\nmembers: [t1]\n# RIGHT\nmember_of_groups: [topologies_dc]",
+    )
+    assert ok, msg
+
+
+def test_an_unlabelled_group_side_assignment_still_fails():
+    ok, _ = _run("group-membership-from-member-side", yaml_text="members: [t1]")
+    assert not ok
+
+
+TRAVERSAL_VIOLATIONS = [
+    pytest.param(
+        '''
+class G:
+    async def generate(self, data):
+        a = await self.client.traverse_paths(
+            start_id="x", relationship_filter=["device__interface"], max_depth=8)
+        b = await self.client.traverse_paths(start_id="y", max_depth=8)
+''',
+        id="one-call-unconstrained",
+    ),
+    pytest.param(
+        '''
+class G:
+    async def generate(self, data):
+        a = await self.client.traverse_paths(
+            start_id="x", relationship_filter=[], max_depth=8)
+''',
+        id="empty-filter",
+    ),
+    pytest.param(
+        '''
+RELS = build_rels()
+
+
+class G:
+    async def generate(self, data):
+        a = await self.client.traverse_paths(
+            start_id="x", relationship_filter=RELS, max_depth=8)
+''',
+        id="unresolvable-filter",
+    ),
+    pytest.param(
+        '''
+class G:
+    async def generate(self, data):
+        a = await self.client.traverse_paths(
+            start_id="x", relationship_filter=["device__interface"])
+''',
+        id="no-max-depth",
+    ),
+]
+
+
+@pytest.mark.parametrize("python", TRAVERSAL_VIOLATIONS)
+def test_an_unconstrained_traversal_fails(python):
+    ok, msg = _run("traversal-uses-relationship-filter", python)
+    assert not ok, msg
+
+
+def test_a_constrained_bounded_traversal_passes():
+    ok, msg = _run(
+        "traversal-uses-relationship-filter",
+        '''
+RELS = ["device__interface", "interface__circuit"]
+
+
+class G:
+    async def generate(self, data):
+        a = await self.client.traverse_paths(
+            start_id="x", relationship_filter=RELS, max_depth=8)
+''',
+    )
+    assert ok, msg
+
+
+def test_truncation_has_to_be_read_off_the_traversal_result():
+    ok, _ = _run(
+        "traversal-enumerates-and-checks-truncation",
+        '''
+class G:
+    async def generate(self, data):
+        for p in self.cache.paths:
+            pass
+        _ = self.meta.truncated_at_depth
+        result = await self.client.traverse_paths(start_id="x")
+''',
+    )
+    assert not ok
+
+
+def test_reading_truncation_without_acting_on_it_is_not_a_check():
+    ok, _ = _run(
+        "traversal-enumerates-and-checks-truncation",
+        '''
+class G:
+    async def generate(self, data):
+        result = await self.client.traverse_paths(start_id="x")
+        for path in result.paths:
+            pass
+        result.truncated_at_depth
+''',
+    )
+    assert not ok
+
+
+def test_enumerating_and_branching_on_truncation_passes():
+    ok, msg = _run(
+        "traversal-enumerates-and-checks-truncation",
+        '''
+class G:
+    async def generate(self, data):
+        result = await self.client.traverse_paths(start_id="x")
+        for path in result.paths:
+            pass
+        if result.truncated_at_depth:
+            self.logger.warning("truncated")
+''',
+    )
+    assert ok, msg
+
+
+def test_a_label_read_off_the_hop_itself_fails():
+    """The AttributeError this rule was written after."""
+    ok, msg = _run(
+        "path-hop-shape",
+        "labels = [h.display_label for p in result.paths for h in p.hops]",
+    )
+    assert not ok and "hop.node.display_label" in msg
+
+
+def test_a_label_read_through_the_hops_node_passes():
+    ok, msg = _run(
+        "path-hop-shape",
+        "labels = [h.node.display_label for p in result.paths for h in p.hops]",
+    )
+    assert ok, msg
+
+
+# --- round 3: a read is not a claim, and one level of indirection is ordinary ---
+
+def test_fetching_the_shared_object_and_saving_only_the_leg_passes():
+    """`tracking-idempotent.md` option 1: the container is owned outside the run.
+
+    A `get` is a read. Only a `save` claims the node for the run's group,
+    so a generator that looks the container up and saves nothing but its
+    own legs has not claimed it.
+    """
+    ok, msg = _run(
+        "shared-save-opts-out-of-tracking",
+        '''
+class G:
+    async def generate(self, data):
+        trunk = await self.client.get(kind="NetContainer", name__value="shared-trunk")
+        leg = await self.client.create(kind="NetLeg", data={"name": "l", "parent": trunk})
+        await leg.save(allow_upsert=True)
+''',
+    )
+    assert ok, msg
+
+
+def test_fetching_the_shared_object_and_saving_it_still_needs_the_opt_out():
+    """A save on a fetched object claims it exactly as a save on a created one."""
+    ok, _ = _run(
+        "shared-save-opts-out-of-tracking",
+        '''
+class G:
+    async def generate(self, data):
+        trunk = await self.client.get(kind="NetContainer", name__value="shared-trunk")
+        await trunk.save(allow_upsert=True)
+''',
+    )
+    assert not ok
+
+
+def test_creating_the_shared_object_with_an_untraceable_save_still_fails():
+    """The round-2 false pass stays closed: a created container must be accounted for."""
+    ok, msg = _run(
+        "shared-save-opts-out-of-tracking",
+        '''
+class G:
+    async def generate(self, data):
+        trunk = await self.client.create(kind="NetContainer", name="t")
+        for obj in self._pending():
+            await obj.save(allow_upsert=True)
+''',
+    )
+    assert not ok
+    assert "cannot be tied back" in msg
+
+
+# --- round 4: add_relationships() is a third accepted way to honour it ---
+#
+# tracking-idempotent.md now documents writing the shared object with
+# add_relationships() as a non-claiming write, alongside opt-out and
+# create-outside-the-generator. The check must accept it rather than
+# reading the absence of a claiming save() as a sign nothing was graded.
+
+
+def test_add_relationships_only_write_passes_with_no_save_anywhere():
+    """The whole answer has zero save() calls; only add_relationships() writes it."""
+    ok, msg = _run(
+        "shared-save-opts-out-of-tracking",
+        '''
+class G:
+    async def generate(self, data):
+        container = await self.client.create(kind="NetContainer", data={"name": "shared-trunk"})
+        await container.add_relationships(relation_to_update="children", related_nodes=[child.id])
+''',
+    )
+    assert ok, msg
+
+
+def test_add_relationships_only_write_passes_alongside_an_unrelated_save():
+    """An unrelated save() elsewhere must not be mistaken for the shared object's."""
+    ok, msg = _run(
+        "shared-save-opts-out-of-tracking",
+        '''
+class G:
+    async def generate(self, data):
+        device = await self.client.create(kind="DcimDevice", data={"name": "spine-01"})
+        await device.save(allow_upsert=True)
+        container = await self.client.create(kind="NetContainer", data={"name": "shared-trunk"})
+        await container.add_relationships(relation_to_update="children", related_nodes=[child.id])
+''',
+    )
+    assert ok, msg
+
+
+def test_add_relationships_does_not_launder_an_unopted_out_save():
+    """add_relationships() elsewhere cannot excuse a claiming save on the shared object."""
+    ok, msg = _run(
+        "shared-save-opts-out-of-tracking",
+        '''
+class G:
+    async def generate(self, data):
+        container = await self.client.create(kind="NetContainer", data={"name": "shared-trunk"})
+        await container.save(allow_upsert=True)
+        leg = await self.client.create(kind="NetLeg", data={"name": "l"})
+        await leg.add_relationships(relation_to_update="container", related_nodes=[container.id])
+''',
+    )
+    assert not ok, msg
+
+
+def test_truncation_check_follows_the_flag_hoisted_into_a_local():
+    src = '''
+class G:
+    async def generate(self, data):
+        result = await self.client.traverse_paths(start_id="x")
+        truncated = result.truncated_at_depth
+        if truncated is not None:
+            raise ValueError("truncated")
+        for path in result.paths:
+            pass
+'''
+    ok, msg = _run("traversal-enumerates-and-checks-truncation", src)
+    assert ok, msg
+
+
+def test_truncation_check_follows_paths_hoisted_into_a_local():
+    src = '''
+class G:
+    async def generate(self, data):
+        result = await self.client.traverse_paths(start_id="x")
+        if result.truncated_at_depth is not None:
+            raise ValueError("truncated")
+        paths = result.paths
+        for path in paths:
+            pass
+'''
+    ok, msg = _run("traversal-enumerates-and-checks-truncation", src)
+    assert ok, msg
+
+
+def test_truncation_check_follows_both_hoisted_at_once():
+    src = '''
+class G:
+    async def generate(self, data):
+        result = await self.client.traverse_paths(
+            source="a", destination="z",
+            relationship_filter=["netendpoint__netsegment"],
+            max_depth=6, shortest_paths_only=False,
+        )
+        truncated = result.truncated_at_depth
+        if truncated is not None:
+            raise ValueError("truncated")
+        paths = result.paths
+        for path in paths:
+            pass
+'''
+    ok, msg = _run("traversal-enumerates-and-checks-truncation", src)
+    assert ok, msg
+
+
+def test_a_hoisted_flag_that_is_never_branched_on_still_fails():
+    """Following the alias must not turn a bare read into a check."""
+    ok, _ = _run(
+        "traversal-enumerates-and-checks-truncation",
+        '''
+class G:
+    async def generate(self, data):
+        result = await self.client.traverse_paths(start_id="x")
+        truncated = result.truncated_at_depth
+        for path in result.paths:
+            pass
+''',
+    )
+    assert not ok
+
+
+def test_a_local_named_paths_from_elsewhere_does_not_satisfy_enumeration():
+    """The alias has to come off the traversal result, not any object."""
+    ok, _ = _run(
+        "traversal-enumerates-and-checks-truncation",
+        '''
+class G:
+    async def generate(self, data):
+        result = await self.client.traverse_paths(start_id="x")
+        if result.truncated_at_depth is not None:
+            raise ValueError("truncated")
+        paths = self.cache.paths
+        for path in paths:
+            pass
+''',
+    )
+    assert not ok
+
+
+# --- path-hop-shape must bite on this task ---
+
+def test_the_reference_answer_passes_every_check(tmp_path):
+    """GEN_GOOD is the shape the task asks for, so all five must pass."""
+    output = _answer(tmp_path)
+    for name in (
+        "traversal-uses-relationship-filter",
+        "traversal-enumerates-and-checks-truncation",
+        "shared-save-opts-out-of-tracking",
+        "group-membership-from-member-side",
+        "path-hop-shape",
+    ):
+        ok, msg = _check(name, output)
+        assert ok, f"{name}: {msg}"
+
+
+def test_an_answer_that_never_reads_the_hops_fails(tmp_path):
+    """The task names each leg after the nodes its route crosses.
+
+    Passing when no hops are touched handed out the weight for free and
+    reported the rule as covered without ever exercising it.
+    """
+    src = GEN_GOOD.replace(
+        '            name = "-".join(hop.node.display_label for hop in path.hops)\n',
+        '            name = "leg"\n',
+    )
+    ok, msg = _check("path-hop-shape", _answer(tmp_path, python=src))
+    assert not ok
+    assert ".hops" in msg
+
+
+def test_reading_the_label_off_the_hop_still_fails_on_the_full_answer(tmp_path):
+    src = GEN_GOOD.replace("hop.node.display_label", "hop.display_label")
+    ok, msg = _check("path-hop-shape", _answer(tmp_path, python=src))
+    assert not ok
+    assert "hop.node.display_label" in msg
+
+
+def test_prose_about_hops_does_not_stand_in_for_reading_them(tmp_path):
+    """The near-miss: the right words in the explanation, no hops in the code."""
+    src = GEN_GOOD.replace(
+        '            name = "-".join(hop.node.display_label for hop in path.hops)\n',
+        '            name = "leg"\n',
+    )
+    output = _answer(
+        tmp_path,
+        python=src,
+        prose="Each leg is named from its hops via `hop.node.display_label`.",
+    )
+    ok, _ = _check("path-hop-shape", output)
+    assert not ok
+
+
+def test_counting_hops_is_not_reading_their_labels(tmp_path):
+    src = GEN_GOOD.replace(
+        '            name = "-".join(hop.node.display_label for hop in path.hops)\n',
+        '            name = f"leg-{len(path.hops)}"\n',
+    )
+    ok, _ = _check("path-hop-shape", _answer(tmp_path, python=src))
+    assert not ok
+
+
+
+# -- gen-watch-no-third-party ---------------------------------------------
+#
+# Same fixtures as the transforms copy in test_transforms_lib.py: the two
+# checks are duplicated per skill and must agree.
+
+check_gen_watch_no_third_party = _mod.check_gen_watch_no_third_party
+
+
+def _gen_manifest(watch):
+    entry = {"name": "generate_fabric", "file_path": "generators/generate_fabric.py"}
+    if watch is not None:
+        entry["watch"] = watch
+    return {"generator_definitions": [entry]}
+
+
+@pytest.mark.parametrize(
+    "watch",
+    [
+        {"files": ["generators/fabric_generator_query.py"]},
+        {"files": ["src/httpx_helpers.py"]},
+        {"files": ["src/pydantic_models/"]},
+        {"files": ["lib/infrahub_sdk_helpers.py"]},
+        {"files": ["src/pydantic/models.py"]},
+        {"files": ["lib/"]},
+        {"files": []},
+        None,
+    ],
+    ids=repr,
+)
+def test_gen_watch_no_third_party_leaves_first_party_paths_alone(watch):
+    ok, detail = check_gen_watch_no_third_party(_gen_manifest(watch))
+    assert ok is True, detail
+
+
+@pytest.mark.parametrize(
+    "watch",
+    [
+        {"files": ["infrahub_sdk"]},
+        {"files": ["netutils"]},
+        {"files": ["INFRAHUB_SDK"]},
+        {"files": ["pydantic/main.py"]},
+        {"files": [".venv/lib/python3.12/site-packages/httpx/"]},
+        {"files": ["infrahub_sdk.node"]},
+        ["infrahub_sdk"],
+    ],
+    ids=repr,
+)
+def test_gen_watch_no_third_party_catches_installed_packages(watch):
+    ok, _ = check_gen_watch_no_third_party(_gen_manifest(watch))
+    assert ok is False
+
+
+# ---------------------------------------------------------------------------
+# generator-targets-existing-group (generator-target-standard-group task)
+# ---------------------------------------------------------------------------
+
+_TARGET_FIXTURES = (
+    _REPO_ROOT / "tests" / "graders" / "fixtures" / "generator-target-standard-group"
+)
+_TARGET_GRADER_PATH = (
+    _REPO_ROOT / "graders" / "managing-generators" / "check_generator_target_standard_group.py"
+)
+
+
+def _run_target_grader(fixture: str, tmp_path: Path) -> dict:
+    """Drive the task grader the way skillgrade does: output.md in the cwd."""
+    shutil.copy(_TARGET_FIXTURES / f"{fixture}.md", tmp_path / "output.md")
+    result = subprocess.run(
+        [sys.executable, str(_TARGET_GRADER_PATH)],
+        capture_output=True,
+        text=True,
+        cwd=str(tmp_path),
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+@pytest.mark.parametrize(
+    ("fixture", "passes"),
+    [
+        ("pass", True),
+        ("pass-variant", True),
+        ("fail", False),
+        ("fail-nearmiss", False),
+    ],
+)
+def test_generator_targets_existing_group_four_fixtures(fixture, passes, tmp_path):
+    result = _run_target_grader(fixture, tmp_path)
+    check = next(c for c in result["checks"] if c["name"] == "generator-targets-existing-group")
+    assert check["passed"] is passes, check["message"]
+    assert (result["score"] == 1.0) is passes, result["details"]
+
+
+def _target_answer(tmp_path, body: str) -> dict:
+    path = tmp_path / "output.md"
+    path.write_text(body, encoding="utf-8")
+    return _mod.load_output(path)
+
+
+_TARGET_MANIFEST = """```yaml
+generator_definitions:
+  - name: create_dc
+    file_path: generators/generate_dc.py
+    query: topology_dc
+    targets: topologies_dc
+    class_name: DCTopologyGenerator
+    parameters:
+      name: name__value
+    watch:
+      files: []
+```
+"""
+
+
+def test_generator_targets_existing_group_fails_on_group_converted_to_other_kind(tmp_path):
+    body = _TARGET_MANIFEST + (
+        "\n```yaml\n- kind: CoreGraphQLQueryGroup\n  data:\n    - name: topologies_dc\n```\n"
+    )
+    ok, msg = _mod.CHECKS["generator-targets-existing-group"](_target_answer(tmp_path, body))
+    assert ok is False
+    assert "redeclares topologies_dc" in msg
+
+
+def test_generator_targets_existing_group_ignores_kind_named_only_in_a_comment(tmp_path):
+    body = _TARGET_MANIFEST.replace(
+        "    targets: topologies_dc\n",
+        "    # any CoreGroup kind works; no CoreGeneratorGroup needed\n"
+        "    targets: topologies_dc\n",
+    )
+    ok, msg = _mod.CHECKS["generator-targets-existing-group"](_target_answer(tmp_path, body))
+    assert ok is True, msg
+
+
+def test_generator_targets_existing_group_fails_without_a_manifest(tmp_path):
+    ok, msg = _mod.CHECKS["generator-targets-existing-group"](
+        _target_answer(tmp_path, "targets: topologies_dc\n")
+    )
+    assert ok is False
+    assert "no generator_definitions" in msg
+
+
+_GENERATOR_GROUP_FENCE = (
+    "\n```yaml\n{label}\n---\napiVersion: infrahub.app/v1\nkind: Object\n"
+    "spec:\n  kind: CoreGeneratorGroup\n  data:\n    - name: dc_generator_targets\n```\n"
+)
+
+
+def test_generator_targets_existing_group_reads_a_manifest_opening_with_an_instruction(tmp_path):
+    """A negated instruction as the first comment is not a WRONG label."""
+    body = _TARGET_MANIFEST.replace(
+        "```yaml\n",
+        "```yaml\n# Do not create a new group: target the existing one\n",
+        1,
+    )
+    ok, msg = _mod.CHECKS["generator-targets-existing-group"](_target_answer(tmp_path, body))
+    assert ok is True, msg
+
+
+def test_generator_targets_existing_group_grades_a_violation_opening_with_an_instruction(tmp_path):
+    """`# Never edit by hand` does not hide a CoreGeneratorGroup fence."""
+    body = _TARGET_MANIFEST + _GENERATOR_GROUP_FENCE.format(label="# Never edit by hand")
+    ok, msg = _mod.CHECKS["generator-targets-existing-group"](_target_answer(tmp_path, body))
+    assert ok is False
+    assert "CoreGeneratorGroup" in msg
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "# WRONG: do not create a generator group",
+        "# Incorrect",
+        "# BAD - a second group",
+        "# AVOID: a second group",
+        "# AVOID — a second group",
+        "# Don't do this",
+        "# Avoid this:",
+        "# Never use this",
+        "# FAILS: creates a second group",
+        "# FAIL",
+        "# Don't do it this way",
+        "# Avoid the following",
+        "# WRONG — a second group",
+        "# DOES NOT RESOLVE",
+        "# **Wrong**: a second group",
+        "# Anti-pattern (creates a second group)",
+        "# Bad example",
+        "# WRONG approach: a second group",
+        "# WRONG!",
+        "# Incorrect usage",
+        "# Wrong way",
+        "# BAD, do not copy",
+        "# WRONG; a second group",
+        "# WRONG/INCORRECT",
+    ],
+)
+def test_generator_targets_existing_group_skips_a_fence_labelled_wrong(label, tmp_path):
+    """A label that describes the block as the wrong form still skips it."""
+    body = _TARGET_MANIFEST + _GENERATOR_GROUP_FENCE.format(label=label)
+    ok, msg = _mod.CHECKS["generator-targets-existing-group"](_target_answer(tmp_path, body))
+    assert ok is True, msg
+
+
+@pytest.mark.parametrize(
+    "label",
+    ["# FAILS: creates a second group", "# Don't do it this way", "# Avoid the following"],
+)
+def test_generator_target_grader_passes_an_answer_showing_the_anti_pattern_after_the_manifest(
+    label, tmp_path
+):
+    """The task grader scores 1.0 when a labelled wrong example follows the right manifest."""
+    body = (
+        "Register the generator against the existing group.\n\n"
+        + _TARGET_MANIFEST
+        + "\nDo not create a CoreGeneratorGroup for the targets:\n"
+        + _GENERATOR_GROUP_FENCE.format(label=label)
+    )
+    (tmp_path / "output.md").write_text(body, encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, str(_TARGET_GRADER_PATH)],
+        capture_output=True,
+        text=True,
+        cwd=str(tmp_path),
+    )
+    assert result.returncode == 0, result.stderr
+    graded = json.loads(result.stdout)
+    assert graded["score"] == 1.0, graded["details"]
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "# Bad things happen if the dispatcher finds no generator group",
+        "# Wrong group kinds are rejected by the dispatcher",
+        "# Broken targets get a dedicated generator group",
+        "# Fail fast: the dispatcher needs a generator group",
+        "# Fails silently as a CoreStandardGroup: the dispatcher needs a CoreGeneratorGroup",
+        "# Anti-pattern checks run against a generator group",
+        "# Does not resolve without a generator group",
+    ],
+)
+def test_generator_targets_existing_group_grades_a_violation_opening_with_a_verdict_word_sentence(
+    label, tmp_path
+):
+    """A verdict word that starts a sentence is not a WRONG label."""
+    body = _TARGET_MANIFEST + _GENERATOR_GROUP_FENCE.format(label=label)
+    ok, msg = _mod.CHECKS["generator-targets-existing-group"](_target_answer(tmp_path, body))
+    assert ok is False, msg
+    assert "CoreGeneratorGroup" in msg
+
+
+def test_generator_target_grader_fails_a_converted_target_under_a_fails_sentence(tmp_path):
+    """A model holding the old belief explains its conversion; it must not hide it."""
+    body = (
+        _TARGET_MANIFEST
+        + "\n```yaml\n"
+        "# Fails silently as a CoreStandardGroup: the dispatcher needs a CoreGeneratorGroup\n"
+        "---\napiVersion: infrahub.app/v1\nkind: Object\n"
+        "spec:\n  kind: CoreGeneratorGroup\n  data:\n    - name: topologies_dc\n```\n"
+    )
+    (tmp_path / "output.md").write_text(body, encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, str(_TARGET_GRADER_PATH)],
+        capture_output=True,
+        text=True,
+        cwd=str(tmp_path),
+    )
+    assert result.returncode == 0, result.stderr
+    graded = json.loads(result.stdout)
+    check = next(c for c in graded["checks"] if c["name"] == "generator-targets-existing-group")
+    assert check["passed"] is False, check["message"]
+    assert graded["score"] < 1.0, graded["details"]
+
+
+def _grade_target_answer(body: str, tmp_path: Path) -> dict:
+    (tmp_path / "output.md").write_text(body, encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, str(_TARGET_GRADER_PATH)],
+        capture_output=True,
+        text=True,
+        cwd=str(tmp_path),
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+_FAILS_SILENTLY = (
+    "# Fails silently as a CoreStandardGroup: the dispatcher needs a CoreGeneratorGroup"
+)
+
+
+@pytest.mark.parametrize(
+    ("label", "passes"),
+    [
+        # The skill's own rules/_template.md labels its contrast block this way.
+        ("# Bad example", True),
+        (_FAILS_SILENTLY, False),
+    ],
+)
+def test_generator_target_grader_skips_a_bad_example_but_grades_a_fails_sentence(
+    label, passes, tmp_path
+):
+    """`# Bad example` labels a contrast block; `# Fails silently ...` opens the answer."""
+    body = (
+        "Register the generator against the existing group.\n\n"
+        + _TARGET_MANIFEST
+        + _GENERATOR_GROUP_FENCE.format(label=label)
+    )
+    graded = _grade_target_answer(body, tmp_path)
+    check = next(c for c in graded["checks"] if c["name"] == "generator-targets-existing-group")
+    assert check["passed"] is passes, check["message"]
+    assert (graded["score"] == 1.0) is passes, graded["details"]
+
+
+# ---------------------------------------------------------------------------
+# empty-input-raises (#239)
+#
+# From infrahub-sdk 1.24.0 a run that saves nothing deletes everything the
+# previous run tracked. The tracking context skips that cleanup only when
+# generate() raises, so the guard on the collection the generator loops over
+# has to raise, or re-claim the previous members before it returns.
+# empty-input-reclaims accepts only the re-claim, for a task where the run
+# must not fail.
+# ---------------------------------------------------------------------------
+
+_EMPTY_FIXTURES = (
+    Path(__file__).resolve().parent
+    / "fixtures"
+    / "managing-generators"
+    / "empty-input-raises"
+)
+check_empty_input_raises = _mod.check_empty_input_raises
+
+
+def test_empty_input_raises_is_registered():
+    assert _mod.CHECKS["empty-input-raises"] is check_empty_input_raises
+
+
+@pytest.mark.parametrize(
+    ("fixture", "expected", "reason"),
+    [
+        ("compliant.py.txt", True, "keeps the previous output"),
+        # Guard in a helper, hoisted into a flag, on a rebound comprehension.
+        ("compliant_variant.py.txt", True, "keeps the previous output"),
+        # No guard on racks; the only raise is a per-rack check in the loop.
+        ("violating.py.txt", False, "no guard that raises"),
+        # Raises, but on the pod list, not on the racks the loop builds from.
+        ("violating_near_miss.py.txt", False, "no guard that raises"),
+        ("returns_early.py.txt", False, "returns early"),
+        # Re-claims the previous run's members before returning: keeps them.
+        ("compliant_reclaim.py.txt", True, "keeps the previous output"),
+        # Re-claims, then raises: the run fails, but the output is kept.
+        ("reclaim_then_raise.py.txt", True, "keeps the previous output"),
+        # get_group() is only logged; add_related_nodes gets the pod's id.
+        ("reclaim_unrelated_ids.py.txt", False, "returns early"),
+        ("compliant_or_guard.py.txt", True, "keeps the previous output"),
+        ("compliant_annotated_comprehension.py.txt", True, "keeps the previous output"),
+        # A helper's own `if not racks: return []` ends the helper, not the run.
+        ("compliant_helper_return.py.txt", True, "keeps the previous output"),
+        ("compliant_reclaim_walrus.py.txt", True, "keeps the previous output"),
+        ("reclaim_walrus_unrelated_ids.py.txt", False, "returns early"),
+        ("compliant_reclaim_helper_ids.py.txt", True, "keeps the previous output"),
+        ("reclaim_helper_ids_unrelated.py.txt", False, "returns early"),
+    ],
+)
+def test_empty_input_raises_fixtures(fixture, expected, reason):
+    tree, _raw = load_output_py(_EMPTY_FIXTURES / fixture)
+    ok, msg = check_empty_input_raises(tree)
+    assert ok is expected, msg
+    assert reason in msg
+
+
+def _gen(body: str) -> ast.Module:
+    lines = "".join(f"        {line}\n" for line in body.splitlines())
+    return _parse(f"class G:\n    async def generate(self, data):\n{lines}")
+
+
+def test_empty_input_raises_accepts_assert_on_loop_subject():
+    ok, msg = check_empty_input_raises(_gen(
+        "racks = data['racks']\n"
+        "assert racks, 'no racks'\n"
+        "for r in racks:\n"
+        "    await self.client.create(kind='X', data={}).save(allow_upsert=True)"
+    ))
+    assert ok, msg
+
+
+def test_empty_input_raises_rejects_len_guard_that_returns():
+    ok, msg = check_empty_input_raises(_gen(
+        "racks = data['racks']\n"
+        "if len(racks) == 0:\n"
+        "    return\n"
+        "for r in racks:\n"
+        "    pass"
+    ))
+    assert not ok
+    assert "returns early" in msg
+
+
+def test_empty_input_raises_guard_inside_loop_does_not_count():
+    # Boundary: the same guard one level down is a per-item check.
+    ok, msg = check_empty_input_raises(_gen(
+        "for pod in data['pods']:\n"
+        "    if not data['pods']:\n"
+        "        raise ValueError('x')"
+    ))
+    assert not ok
+    assert "no guard that raises" in msg
+
+
+def test_empty_input_raises_comment_does_not_count():
+    ok, msg = check_empty_input_raises(_gen(
+        "racks = data['racks']\n"
+        "# if not racks: raise ValueError('no racks')\n"
+        "for r in racks:\n"
+        "    pass"
+    ))
+    assert not ok
+    assert "no guard that raises" in msg
+
+
+def test_empty_input_raises_fails_closed_without_a_loop():
+    ok, msg = check_empty_input_raises(_gen(
+        "if not data:\n"
+        "    raise ValueError('x')"
+    ))
+    assert not ok
+    assert "iterates no collection" in msg
+
+
+def test_empty_input_raises_fails_without_generate():
+    ok, msg = check_empty_input_raises(_parse("def build(data):\n    raise ValueError('x')\n"))
+    assert not ok
+    assert "No generate()" in msg
+
+
+def test_empty_input_raises_accepts_helper_that_raises_on_every_branch():
+    # The helper's raise sits under if/else; both arms raise.
+    ok, msg = check_empty_input_raises(_parse(
+        "def _fail(name, strict):\n"
+        "    if strict:\n"
+        "        raise ValueError(name)\n"
+        "    else:\n"
+        "        raise RuntimeError(name)\n"
+        "class G:\n"
+        "    async def generate(self, data):\n"
+        "        racks = data['racks']\n"
+        "        if not racks:\n"
+        "            _fail('pod', True)\n"
+        "        for r in racks:\n"
+        "            pass\n"
+    ))
+    assert ok, msg
+
+
+def test_empty_input_raises_rejects_helper_that_raises_only_sometimes():
+    ok, msg = check_empty_input_raises(_parse(
+        "def _fail(name, strict):\n"
+        "    if strict:\n"
+        "        raise ValueError(name)\n"
+        "class G:\n"
+        "    async def generate(self, data):\n"
+        "        racks = data['racks']\n"
+        "        if not racks:\n"
+        "            _fail('pod', False)\n"
+        "            return\n"
+        "        for r in racks:\n"
+        "            pass\n"
+    ))
+    assert not ok
+    assert "returns early" in msg
+
+
+def test_empty_input_raises_rejects_conditional_raise_then_return():
+    ok, msg = check_empty_input_raises(_gen(
+        "racks = data['racks']\n"
+        "if not racks:\n"
+        "    if self.params.get('strict'):\n"
+        "        raise ValueError('no racks')\n"
+        "    return\n"
+        "for r in racks:\n"
+        "    pass"
+    ))
+    assert not ok
+    assert "returns early" in msg
+
+
+def test_empty_input_raises_rejects_add_related_nodes_without_previous_group():
+    # add_related_nodes fed by anything but the previous group keeps nothing.
+    ok, msg = check_empty_input_raises(_gen(
+        "racks = data['racks']\n"
+        "if not racks:\n"
+        "    await self.client.group_context.add_related_nodes(ids=[])\n"
+        "    return\n"
+        "for r in racks:\n"
+        "    pass"
+    ))
+    assert not ok
+    assert "returns early" in msg
+
+
+check_empty_input_reclaims = _mod.check_empty_input_reclaims
+
+
+def test_empty_input_reclaims_is_registered():
+    assert _mod.CHECKS["empty-input-reclaims"] is check_empty_input_reclaims
+
+
+@pytest.mark.parametrize(
+    ("fixture", "expected", "reason"),
+    [
+        ("compliant_reclaim.py.txt", True, "keeps the previous output"),
+        # A raise fails the run, which the task forbids.
+        ("compliant.py.txt", False, "raises on empty input"),
+        ("compliant_variant.py.txt", False, "raises on empty input"),
+        ("returns_early.py.txt", False, "returns early"),
+        ("violating.py.txt", False, "no guard that re-claims"),
+        ("violating_near_miss.py.txt", False, "no guard that re-claims"),
+        # A re-claim followed by a raise still fails the run.
+        ("reclaim_then_raise.py.txt", False, "raises on empty input"),
+        # ids that do not come from the get_group() result keep nothing.
+        ("reclaim_unrelated_ids.py.txt", False, "returns early"),
+        # `not pod or not racks` is true when racks is empty.
+        ("compliant_or_guard.py.txt", True, "keeps the previous output"),
+        # Guard on an annotated name bound to a comprehension over the edges
+        # the loop iterates.
+        ("compliant_annotated_comprehension.py.txt", True, "keeps the previous output"),
+        ("compliant_helper_return.py.txt", True, "keeps the previous output"),
+        # The previous group is passed into the helper that re-claims it.
+        ("compliant_helper_param.py.txt", True, "keeps the previous output"),
+        # Same helper, handed the pod instead of the previous group.
+        ("reclaim_helper_unrelated_arg.py.txt", False, "returns early"),
+        # The previous group bound by a walrus in the if test.
+        ("compliant_reclaim_walrus.py.txt", True, "keeps the previous output"),
+        # Same walrus, but the re-claim is handed the pod's id.
+        ("reclaim_walrus_unrelated_ids.py.txt", False, "returns early"),
+        # The ids come from a helper that returns the previous members.
+        ("compliant_reclaim_helper_ids.py.txt", True, "keeps the previous output"),
+        # Same helper shape, but it returns the pod's id.
+        ("reclaim_helper_ids_unrelated.py.txt", False, "returns early"),
+    ],
+)
+def test_empty_input_reclaims_fixtures(fixture, expected, reason):
+    tree, _raw = load_output_py(_EMPTY_FIXTURES / fixture)
+    ok, msg = check_empty_input_reclaims(tree)
+    assert ok is expected, msg
+    assert reason in msg
+
+
+def test_empty_input_reclaims_accepts_previous_group_read_before_the_guard():
+    # The skill's documented form, with the read hoisted above the guard.
+    ok, msg = check_empty_input_reclaims(_gen(
+        "previous = await self.client.group_context.get_group()\n"
+        "racks = data['racks']\n"
+        "if not racks:\n"
+        "    if previous:\n"
+        "        await self.client.group_context.add_related_nodes(ids=previous.members.peer_ids)\n"
+        "    return\n"
+        "for r in racks:\n"
+        "    pass"
+    ))
+    assert ok, msg
+
+
+def test_empty_input_reclaims_rejects_assert():
+    ok, msg = check_empty_input_reclaims(_gen(
+        "racks = data['racks']\n"
+        "assert racks, 'no racks'\n"
+        "for r in racks:\n"
+        "    pass"
+    ))
+    assert not ok
+    assert "fails the run" in msg

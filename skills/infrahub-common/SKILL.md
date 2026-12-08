@@ -5,7 +5,7 @@ description: >-
   DO NOT TRIGGER directly — loaded automatically by other Infrahub skills when they need shared references.
 user-invocable: false
 metadata:
-  version: 1.2.8
+  version: 1.4.0
   author: OpsMill
 ---
 
@@ -39,8 +39,14 @@ Infrahub skills. It is not meant to be invoked directly.
   - Caching display labels in queries
   - Python environment and connectivity checks
   - Git integration and deployment patterns
+  - Dry-running a changed `.gql` query against the live
+    schema before merge, and which `infrahubctl` command
+    does it for a transform, check or generator
   - Recovery from partial repository syncs
   - Generated file protocol conventions
+  - `schema.graphql` as `infrahubctl graphql
+    export-schema` output — re-exported, never
+    hand-edited
   - Adopting generated protocols for typed SDK calls
   - Information-source priority (skill content first,
     with a concrete last-resort procedure for consulting

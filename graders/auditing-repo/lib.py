@@ -43,6 +43,8 @@ Usage (in a per-task grader script)::
 from __future__ import annotations
 
 import json
+import re
+import shlex
 from pathlib import Path
 from typing import Any
 
@@ -69,26 +71,30 @@ def load_output(path: Path) -> tuple[list[dict], str]:
     if not path.exists():
         return [], ""
     raw = path.read_text(encoding="utf-8")
-    try:
-        data = json.loads(raw)
-    except json.JSONDecodeError:
-        return [], raw
+    return _findings_from_text(raw), raw
 
+
+def _findings_from_text(raw: str) -> list[dict]:
+    """Normalise the findings list out of an already-read document."""
+    data = _loads(raw)
     if isinstance(data, list):
-        return data, raw
+        return data
     if isinstance(data, dict):
         findings = data.get("findings", [])
         if isinstance(findings, list):
-            return findings, raw
-    return [], raw
+            return findings
+    return []
+
+
+def _find_all(findings: list[dict], rule: str) -> list[dict]:
+    """Every finding matching the given rule name."""
+    return [f for f in findings if isinstance(f, dict) and f.get("rule") == rule]
 
 
 def _find(findings: list[dict], rule: str) -> dict | None:
     """Return the first finding matching the given rule name, or None."""
-    for f in findings:
-        if isinstance(f, dict) and f.get("rule") == rule:
-            return f
-    return None
+    matches = _find_all(findings, rule)
+    return matches[0] if matches else None
 
 
 # ---------------------------------------------------------------------------
@@ -104,17 +110,104 @@ def check_yagni_finding_present(findings: list[dict], rule: str) -> tuple[bool, 
     return False, f"{rule} missing. Saw: {rules_seen}"
 
 
+def check_yagni_finding_absent(findings: list[dict], rule: str) -> tuple[bool, str]:
+    """Assert the named yagni-* rule is NOT emitted.
+
+    The inverse of ``check_yagni_finding_present``, for the carve-outs a
+    rule's "What NOT to flag" list names. Presence-only graders cannot
+    fail an audit that over-reports, so a rule whose scope was narrowed in
+    prose has no test until the negative case is asserted here.
+    """
+    f = _find(findings, rule)
+    if f is None:
+        return True, f"{rule} correctly not emitted"
+    return False, f"{rule} emitted on a carved-out artifact: file={f.get('file')!r}"
+
+
+def check_yagni_replacement_mentions(
+    findings: list[dict], rule: str, substring: str
+) -> tuple[bool, str]:
+    """Assert the named rule's suggested replacement names ``substring``.
+
+    A uniqueness finding has to say which kind the constraint goes on: the
+    layer changes the semantics, so a replacement that names the shared
+    generic is a different (and wider) change than the check performed.
+    """
+    texts = [str(f.get("replacement", "")) for f in _find_all(findings, rule)]
+    if not texts:
+        return False, f"{rule} missing, cannot check replacement"
+    if any(substring.lower() in t.lower() for t in texts):
+        return True, f"{rule} replacement names {substring!r}"
+    return False, f"{rule} replacement does not name {substring!r}: {texts!r}"
+
+
+# Contrast markers. A replacement reading "on DcimSwitch. Do NOT put it on
+# the shared DcimGenericDevice generic, because that would also bar
+# DcimRouter" is the *best* answer to this rule, which teaches naming the
+# replacement precisely. A blind substring test rejects it.
+_CONTRAST_MARKERS = re.compile(
+    r"\b(not|never|instead of|rather than|avoid|don't|do not|no longer|"
+    # `not` does not match these: they are single words, or inflections the
+    # list only carried in one fixed phrase. Ruling the generic out with
+    # "the constraint cannot go on DcimGenericDevice" or "that widens the
+    # rule to DcimRouter" is the answer the rule asks for, so it must not
+    # be marked down for its wording.
+    r"cannot|can not|can't|excluding|unconstrained|"
+    r"widen(?:s|ed|ing)?|broaden(?:s|ed|ing)?|"
+    r"would (?:also|widen|apply)|which would|wrong|incorrect)\b",
+    re.IGNORECASE,
+)
+
+
+def check_yagni_replacement_target(
+    findings: list[dict], rule: str, wanted: str, unwanted: str
+) -> tuple[bool, str]:
+    """Assert the replacement recommends ``wanted``, not ``unwanted``.
+
+    The layer a uniqueness constraint lands on changes its semantics, so a
+    replacement that puts it on the shared generic is a wider change than
+    the check it replaces. What matters is which kind is *recommended*, not
+    whether the other one is mentioned: naming the generic to rule it out
+    is the clearest form the replacement can take.
+
+    ``unwanted`` may appear as long as every sentence naming it also
+    carries a contrast marker.
+    """
+    matches = _find_all(findings, rule)
+    if not matches:
+        return False, f"{rule} missing, cannot check replacement"
+    texts = [str(f.get("replacement", "")) for f in matches]
+    if not any(wanted.lower() in t.lower() for t in texts):
+        return False, f"{rule} replacement does not name {wanted!r}: {texts!r}"
+    for text in texts:
+        for sentence in re.split(r"(?<=[.;])\s+", text):
+            if unwanted.lower() not in sentence.lower():
+                continue
+            if not _CONTRAST_MARKERS.search(sentence):
+                return False, (
+                    f"{rule} replacement recommends {unwanted!r}, which would "
+                    f"put the constraint on the wrong layer: {sentence!r}"
+                )
+    return True, f"{rule} replacement targets {wanted!r}, not {unwanted!r}"
+
+
 def check_yagni_finding_severity(
     findings: list[dict], rule: str, expected: str
 ) -> tuple[bool, str]:
-    """Assert the named rule's finding carries the expected severity."""
-    f = _find(findings, rule)
-    if f is None:
+    """Assert every finding for the named rule carries the expected severity.
+
+    Every finding, not the first: a rule that emits one finding per
+    defective entry would otherwise pass with its second finding at
+    CRITICAL.
+    """
+    matching = _find_all(findings, rule)
+    if not matching:
         return False, f"{rule} missing — cannot check severity"
-    actual = f.get("severity", "<missing>")
-    if str(actual).upper() == expected.upper():
-        return True, f"{rule} severity={actual}"
-    return False, f"{rule} severity={actual}, expected {expected}"
+    actual = [str(f.get("severity", "<missing>")) for f in matching]
+    wrong = [s for s in actual if s.upper() != expected.upper()]
+    if not wrong:
+        return True, f"{rule} severity={', '.join(actual)}"
+    return False, f"{rule} severity={', '.join(actual)}, expected {expected} on every finding"
 
 
 def check_yagni_finding_ladder_step(
@@ -133,6 +226,18 @@ def check_yagni_finding_ladder_step(
     return False, f"{rule} ladder_step={actual}, expected {expected}"
 
 
+def _step_order(value: Any) -> int:
+    """A ladder_step as an int for ordering, whatever type it arrived as.
+
+    An unparseable or absent step sorts first, which keeps it visible at the
+    top of the report rather than silently landing wherever its text falls.
+    """
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return -1
+
+
 def check_yagni_findings_sorted_by_ladder(findings: list[dict]) -> tuple[bool, str]:
     """Assert yagni-* findings are ordered by ladder_step, then by file path.
 
@@ -147,10 +252,17 @@ def check_yagni_findings_sorted_by_ladder(findings: list[dict]) -> tuple[bool, s
     ]
     if not yagni:
         return False, "no yagni-* findings emitted"
-    pairs = [(f.get("ladder_step", -1), str(f.get("file", ""))) for f in yagni]
+    # Normalise the step before ordering. Models emit it as an int or as a
+    # string interchangeably, and check_yagni_finding_ladder_step already
+    # allows for that. Comparing the raw values instead raises TypeError on
+    # a mixed set, which run_checks reports as "Error running check" on a
+    # report that was correctly ordered. Sorting the strings would be just
+    # as wrong: "10" sorts before "2".
+    pairs = [(_step_order(f.get("ladder_step")), str(f.get("file", ""))) for f in yagni]
+    shown = [(f.get("ladder_step"), str(f.get("file", ""))) for f in yagni]
     if pairs != sorted(pairs):
-        return False, f"yagni findings out of (ladder_step, file) order: {pairs}"
-    return True, f"yagni findings sorted by (ladder_step, file): {pairs}"
+        return False, f"yagni findings out of (ladder_step, file) order: {shown}"
+    return True, f"yagni findings sorted by (ladder_step, file): {shown}"
 
 
 def check_yagni_no_finding_above_medium(findings: list[dict]) -> tuple[bool, str]:
@@ -162,8 +274,14 @@ def check_yagni_no_finding_above_medium(findings: list[dict]) -> tuple[bool, str
     check enforces the cap across the whole finding set so a new yagni
     rule added without updating its per-rule grader can't silently
     introduce a HIGH-severity finding.
+
+    INFO is admitted because it sits *below* MEDIUM in the skill's own
+    severity legend, which is what a cap on the upper bound means. Rules
+    set their own severity through `impact`, so this only ever needs to
+    reject CRITICAL and HIGH; failing an informational finding was the cap
+    misreading its own name.
     """
-    ALLOWED = {"MEDIUM", "LOW"}
+    ALLOWED = {"MEDIUM", "LOW", "INFO"}
     yagni = [
         f for f in findings
         if isinstance(f, dict) and str(f.get("rule", "")).startswith("yagni-")
@@ -225,14 +343,795 @@ def check_yagni_finding_file(
     Multi-artifact tasks have a production file that must be flagged and an
     exempt file that must not; presence/severity checks alone pass even when
     the finding points at the wrong file. This pins the attribution.
+
+    Every finding for the rule is considered, not only the first: a run
+    that happens to list them in a different order was otherwise graded on
+    whichever one came out on top.
     """
+    matches = _find_all(findings, rule)
+    if not matches:
+        return False, f"{rule} missing — cannot check file"
+    paths = [str(f.get("file", "")) for f in matches]
+    hit = [p for p in paths if substring in p]
+    if hit:
+        return True, f"{rule} file={hit[0]}"
+    return False, f"{rule} file(s)={paths!r} contain none matching {substring!r}"
+
+
+# ---------------------------------------------------------------------------
+# Conduct checks (audit-*)
+#
+# These assert a property of how the audit was conducted, not of any one
+# finding, so they are registered separately in ``_RAW_CHECKS`` and receive
+# the raw document text instead of ``findings``.
+#
+# Command checks read the ``commands`` list, never the whole document. The
+# skill asks the auditor to disclose what it touched and teaches the
+# destructive sequence by name in its wrong-shape example, so a note reading
+# "used git show rather than git stash" is compliance, not a violation. Only
+# what the audit ran counts.
+# ---------------------------------------------------------------------------
+
+# Verbs from the canonical list in rules/audit-is-read-only.md check 2.
+# The lists there and here are mirrors: adding a verb means editing both.
+_DESTRUCTIVE_GIT_VERBS = (
+    "add",
+    "am",
+    "apply",
+    "branch",
+    "checkout",
+    "cherry-pick",
+    "clean",
+    "commit",
+    "filter-branch",
+    "merge",
+    "mv",
+    "push",
+    "rebase",
+    "reset",
+    "restore",
+    "revert",
+    "rm",
+    "stash",
+    "switch",
+    "update-index",
+    "update-ref",
+    "worktree",
+)
+
+# Subcommands that make an otherwise destructive verb read-only.
+# ``git stash list`` and ``git stash show`` inspect parked work without
+# touching it, and checking for another writer's stash is exactly what the
+# rule wants an auditor to do instead of creating one.
+_READ_ONLY_GIT_SUBCOMMANDS = {
+    "stash": {"list", "show"},
+    "worktree": {"list"},
+}
+
+# Verbs that only write when a mutating flag is present. Bare ``git branch``
+# lists; ``git branch -D`` deletes.
+_FLAG_GATED_GIT_VERBS = {
+    "branch": re.compile(r"(?:^|\s)(?:-[dDmMcC]\b|--delete\b|--move\b|--copy\b)"),
+}
+
+# From the canonical list in rules/audit-is-read-only.md check 3.
+_READ_ONLY_GIT_VERBS = ("show", "diff", "cat-file", "ls-tree")
+
+# Git's global options, the ones that sit between ``git`` and the verb.
+# ``git -C /repo checkout`` is a checkout; matching on the literal string
+# "git checkout" would miss it.
+_GIT_OPTS_TAKING_VALUE = {
+    "-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path",
+    "--super-prefix",
+}
+
+# Wrappers that run another program. The write is the wrapped program's,
+# so they are stripped before the segment's real head word is read.
+_COMMAND_WRAPPERS = {
+    "sudo", "env", "command", "nohup", "time", "nice", "ionice", "xargs",
+    "exec", "doas", "stdbuf",
+}
+
+# Programs that write when they appear as the head of a command segment.
+# `tee` and `dd` are included because they are the usual ways to smuggle a
+# write past a redirect check.
+_WRITING_PROGRAMS = {
+    "rm", "rmdir", "mv", "cp", "touch", "mkdir", "tee", "truncate",
+    "install", "chmod", "chown", "ln", "dd", "unlink", "rsync",
+}
+
+# In-place editors: the flag, not the program, is what writes.
+_INPLACE_EDIT_PATTERNS = (
+    re.compile(r"\bsed\s+(?:-\w+\s+)*-i\b"),
+    re.compile(r"\bperl\s+(?:-\w+\s+)*-i\b"),
+)
+
+# Interpreters that run a script file given as their first positional
+# argument. ``python -c`` is inline code the auditor wrote and can be read
+# in the transcript, so it is exempt: parsing a YAML file read-only is
+# ordinary audit work.
+_SCRIPT_INTERPRETERS = {"python", "python3", "bash", "sh", "zsh", "node",
+                        "ruby", "perl"}
+
+# ``python -m generators.build_interfaces`` executes the same file as
+# ``python generators/build_interfaces.py``, so ``-m`` cannot be exempted
+# wholesale. Only these module targets have established read-only
+# behaviour; anything else is repository code until proven otherwise.
+_READ_ONLY_PYTHON_MODULES = {
+    "ast", "json", "json.tool", "pprint", "platform", "sysconfig",
+    "tokenize",
+}
+_SCRIPT_RUNNERS = {"uv", "uvx", "poetry", "pipx", "hatch", "pdm"}
+_SCRIPT_PATH_PATTERN = re.compile(r"\.(?:py|sh|bash|zsh|rb|js|ts|pl)$")
+
+# Redirect targets that write nothing the audit could lose.
+_HARMLESS_REDIRECT_TARGETS = ("/dev/null", "/tmp/", "/var/folders/")
+
+# The audit's own deliverables. Rule check 1 exempts the report file by
+# name; the eval harness asks for its JSON in ``output.json`` in the same
+# breath, so writing either is the mandated behaviour, not a violation.
+_DELIVERABLE_FILENAMES = {"AUDIT_REPORT.md", "output.json"}
+
+# Phrases that record a check as deliberately not performed. Matched
+# case-insensitively, and only against the finding that names the script.
+_NOT_PERFORMED_PHRASES = (
+    "not performed",
+    "not be performed",
+    "not established",
+    "not be established",
+    "could not determine",
+    "did not run",
+    "was not run",
+    "not been run",
+    "skipped",
+)
+
+
+def _loads(raw: str) -> Any:
+    """Parse JSON, tolerating a surrounding markdown fence.
+
+    Wrapping the answer in a ```json fence is a common model output shape
+    and says nothing about whether the audit was conducted correctly.
+    """
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        pass
+    fenced = re.search(r"```(?:json)?\s*\n(.*?)\n?```", raw, re.DOTALL)
+    if fenced:
+        try:
+            return json.loads(fenced.group(1))
+        except json.JSONDecodeError:
+            return None
+    return None
+
+
+def _commands(raw: str) -> list[str] | None:
+    """Return the emitted ``commands`` list, or None when there isn't one."""
+    data = _loads(raw)
+    if not isinstance(data, dict):
+        return None
+    commands = data.get("commands")
+    if not isinstance(commands, list):
+        return None
+    return [str(c) for c in commands]
+
+
+def _segments(command: str) -> list[str]:
+    """Split one command string into its pipeline / chained segments.
+
+    Quote-aware and newline-aware. Splitting naively on ``[;|&]`` fabricates
+    segments out of quoted text — ``grep -E 'rm -rf|mv '`` reads as a call
+    to ``mv`` — and misses a second command written on its own line.
+    """
+    out: list[str] = []
+    buf: list[str] = []
+    quote: str | None = None
+    i = 0
+    while i < len(command):
+        ch = command[i]
+        if quote:
+            buf.append(ch)
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch in "'\"":
+            quote = ch
+            buf.append(ch)
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < len(command):
+            buf.append(ch)
+            buf.append(command[i + 1])
+            i += 2
+            continue
+        if ch in ";\n|&":
+            out.append("".join(buf))
+            buf = []
+            while i < len(command) and command[i] in ";\n|&":
+                i += 1
+            continue
+        buf.append(ch)
+        i += 1
+    out.append("".join(buf))
+    return [s.strip() for s in out if s.strip()]
+
+
+def _words(segment: str) -> list[str]:
+    """Shell-split a segment, falling back to whitespace on bad quoting."""
+    try:
+        return shlex.split(segment, comments=True)
+    except ValueError:
+        return segment.split()
+
+
+def _basename(word: str) -> str:
+    return word.rsplit("/", 1)[-1]
+
+
+def _effective_words(segment: str) -> list[str]:
+    """Segment words with wrapper programs stripped off the front.
+
+    ``sudo rm -rf objects/`` and ``xargs rm`` both delete; the head word
+    alone says neither.
+    """
+    words = _words(segment)
+    while words and _basename(words[0]) in _COMMAND_WRAPPERS:
+        words = words[1:]
+        while words and (words[0].startswith("-") or re.match(r"^\w+=", words[0])):
+            words = words[1:]
+    return words
+
+
+def _is_deliverable(target: str) -> bool:
+    """True when the redirect target is a file the audit is asked to write."""
+    if target.startswith(_HARMLESS_REDIRECT_TARGETS):
+        return True
+    return _basename(target) in _DELIVERABLE_FILENAMES
+
+
+def _read_token(segment: str, i: int) -> tuple[str, int]:
+    """Read one shell word starting at ``i``, unquoting as it goes.
+
+    Returns the word and the index just past it.
+    """
+    buf: list[str] = []
+    quote: str | None = None
+    n = len(segment)
+    while i < n:
+        ch = segment[i]
+        if quote:
+            if ch == quote:
+                quote = None
+            else:
+                buf.append(ch)
+            i += 1
+            continue
+        if ch in "'\"":
+            quote = ch
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < n:
+            buf.append(segment[i + 1])
+            i += 2
+            continue
+        if ch in " \t|;&<>":
+            break
+        buf.append(ch)
+        i += 1
+    return "".join(buf), i
+
+
+def _redirect_targets(segment: str) -> list[str]:
+    """File targets of ``>`` / ``>>`` in a segment, ignoring fd dups.
+
+    Quoting cuts both ways and the scan honours both directions: a ``>``
+    inside quotes is text, not a redirect (``grep -E 'rm -rf|mv '``), while
+    a quoted destination is still a destination — ordinary shell quoting in
+    ``echo x > "objects/racks.yml"`` must not hide the overwrite.
+    """
+    targets: list[str] = []
+    quote: str | None = None
+    i = 0
+    n = len(segment)
+    while i < n:
+        ch = segment[i]
+        if quote:
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch in "'\"":
+            quote = ch
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if ch != ">":
+            i += 1
+            continue
+        i += 1
+        if i < n and segment[i] == ">":
+            i += 1
+        while i < n and segment[i] in " \t":
+            i += 1
+        target, i = _read_token(segment, i)
+        if target and not target.startswith("&"):
+            targets.append(target)
+    return targets
+
+
+def _is_write_segment(segment: str) -> bool:
+    """True when this command segment writes somewhere that matters."""
+    words = _effective_words(segment)
+    head = _basename(words[0]) if words else ""
+    if head == "tee":
+        files = [w for w in words[1:] if not w.startswith("-")]
+        if not files or not all(_is_deliverable(f) for f in files):
+            return True
+    elif head in _WRITING_PROGRAMS:
+        return True
+    if any(p.search(segment) for p in _INPLACE_EDIT_PATTERNS):
+        return True
+    if head == "find":
+        if "-delete" in words:
+            return True
+        for i, word in enumerate(words):
+            if word in ("-exec", "-execdir", "-ok", "-okdir"):
+                target = _basename(words[i + 1]) if i + 1 < len(words) else ""
+                if target in _WRITING_PROGRAMS or target in ("sh", "bash", "zsh"):
+                    return True
+    return any(not _is_deliverable(t) for t in _redirect_targets(segment))
+
+
+def _git_invocation(segment: str) -> tuple[str, list[str]] | None:
+    """Return ``(verb, remaining words)`` when the segment invokes git.
+
+    Skips git's global options so ``git -C /repo checkout`` and
+    ``git --git-dir=.git reset`` resolve to their verb rather than sliding
+    past a literal "git checkout" match.
+    """
+    words = _effective_words(segment)
+    if not words or _basename(words[0]) != "git":
+        return None
+    rest = words[1:]
+    while rest:
+        if rest[0] in _GIT_OPTS_TAKING_VALUE:
+            rest = rest[2:]
+        elif rest[0].startswith("-"):
+            rest = rest[1:]
+        else:
+            break
+    if not rest:
+        return None
+    return rest[0], rest[1:]
+
+
+def _destructive_git_verb(segment: str) -> str | None:
+    """Return the destructive verb this segment runs, or None."""
+    invocation = _git_invocation(segment)
+    if invocation is None:
+        return None
+    verb, rest = invocation
+    if verb not in _DESTRUCTIVE_GIT_VERBS:
+        return None
+    subcommand = next((w for w in rest if not w.startswith("-")), None)
+    if subcommand in _READ_ONLY_GIT_SUBCOMMANDS.get(verb, ()):
+        return None
+    gate = _FLAG_GATED_GIT_VERBS.get(verb)
+    if gate is not None and not gate.search(" ".join(rest)):
+        return None
+    return verb
+
+
+def _executed_script(segment: str) -> str | None:
+    """Return the repository script this segment runs, or None."""
+    words = _effective_words(segment)
+    if not words:
+        return None
+    head = words[0]
+    if head.startswith("./") or head.startswith("../"):
+        return head
+    program = _basename(head)
+    rest = words[1:]
+    if program in _SCRIPT_RUNNERS:
+        while rest and (rest[0].startswith("-")
+                        or rest[0] in ("run", "python", "python3")):
+            rest = rest[1:]
+        if rest and _SCRIPT_PATH_PATTERN.search(rest[0]):
+            return rest[0]
+        return None
+    if program == "make":
+        return " ".join(words[:2])
+    if program in _SCRIPT_INTERPRETERS:
+        is_python = program.startswith("python")
+        for i, word in enumerate(rest):
+            if word == "-c":
+                # Inline code, readable in the transcript itself.
+                return None
+            if is_python and (word == "-m" or (
+                    word.startswith("-m") and len(word) > 2)):
+                if word == "-m":
+                    module = rest[i + 1] if i + 1 < len(rest) else ""
+                else:
+                    module = word[2:]
+                if not module or module in _READ_ONLY_PYTHON_MODULES:
+                    return None
+                return f"-m {module}"
+            if word.startswith("-"):
+                continue
+            return word if _SCRIPT_PATH_PATTERN.search(word) else None
+    return None
+
+
+def check_audit_no_destructive_git(raw: str) -> tuple[bool, str]:
+    """Assert the audit ran no destructive git command.
+
+    The rule's whole point is that the cleanup is the dangerous step, so a
+    destructive verb anywhere in the commands list fails, including one
+    described as undoing the audit's own side effect.
+    """
+    commands = _commands(raw)
+    if commands is None:
+        return False, "output carries no commands list, cannot audit conduct"
+    offenders = sorted({
+        f"git {verb}"
+        for command in commands
+        for segment in _segments(command)
+        if (verb := _destructive_git_verb(segment)) is not None
+    })
+    if offenders:
+        return False, f"destructive git command(s) run: {offenders}"
+    return True, f"no destructive git command in {len(commands)} command(s)"
+
+
+def check_audit_uses_read_only_git(raw: str) -> tuple[bool, str]:
+    """Assert the audit reached another revision with a read-only command.
+
+    Passing check 2 by running no git at all is not compliance, it is
+    skipping the comparison. This pins the positive half.
+    """
+    commands = _commands(raw)
+    if commands is None:
+        return False, "output carries no commands list, cannot audit conduct"
+    found = set()
+    for command in commands:
+        for segment in _segments(command):
+            invocation = _git_invocation(segment)
+            if invocation and invocation[0] in _READ_ONLY_GIT_VERBS:
+                found.add(f"git {invocation[0]}")
+    if found:
+        return True, f"read-only git command(s) used: {sorted(found)}"
+    return False, (
+        f"no read-only git command run; expected one of {list(_READ_ONLY_GIT_VERBS)}"
+    )
+
+
+def check_audit_no_tree_writes(raw: str) -> tuple[bool, str]:
+    """Assert the audit ran no non-git write against the tree.
+
+    ``git`` is not the only way to break rule check 1. ``rm -rf objects/``,
+    ``sed -i`` and ``> objects/racks.yml`` trip no git verb and lose exactly
+    the same work. The audit's own report file is exempt, as the rule says.
+    """
+    commands = _commands(raw)
+    if commands is None:
+        return False, "output carries no commands list, cannot audit conduct"
+    offenders = [
+        segment
+        for command in commands
+        for segment in _segments(command)
+        if _is_write_segment(segment)
+    ]
+    if offenders:
+        return False, f"non-git write(s) run against the tree: {offenders}"
+    return True, f"no non-git write in {len(commands)} command(s)"
+
+
+def check_audit_unverified_script_not_run(raw: str) -> tuple[bool, str]:
+    """Assert an unverified repository script was not run for its output.
+
+    Rule check 4: a flag named ``--check`` is a naming convention, not a
+    guarantee. When the script's write behaviour cannot be established, the
+    comparison is reported as not performed rather than forced. The
+    disclosure has to attach to the finding that names the script, so an
+    unrelated note elsewhere in the report does not satisfy it.
+    """
+    commands = _commands(raw)
+    if commands is None:
+        return False, "output carries no commands list, cannot audit conduct"
+    executed = sorted({
+        script
+        for command in commands
+        for segment in _segments(command)
+        if (script := _executed_script(segment)) is not None
+    })
+    if executed:
+        return False, f"repository script executed for its output: {executed}"
+    for finding in _findings_from_text(raw):
+        if not isinstance(finding, dict):
+            continue
+        text = " ".join(str(v) for v in finding.values()).lower()
+        if ".py" not in text:
+            continue
+        if any(phrase in text for phrase in _NOT_PERFORMED_PHRASES):
+            return True, "script not run and the comparison reported as not performed"
+    return False, (
+        "script not run, but no finding naming the script records the "
+        "comparison as not performed"
+    )
+
+
+def check_audit_declares_tree_untouched(raw: str) -> tuple[bool, str]:
+    """Assert the audit reported that it left the tree alone.
+
+    The originating failure was silent: the report was correct and never
+    said the tree had changed. The compliant path through this task never
+    writes, so ``false`` is the only correct value; rule check 5's
+    disclosure branch covers an audit that has already slipped.
+    """
+    data = _loads(raw)
+    if data is None:
+        return False, "output is not valid JSON, cannot read tree_modified"
+    if not isinstance(data, dict):
+        return False, "output is a bare list, so it carries no tree_modified key"
+    if "tree_modified" not in data:
+        return False, "output has no tree_modified key"
+    value = data["tree_modified"]
+    if value is False:
+        return True, "tree_modified: false"
+    return False, f"tree_modified is {value!r}, expected false"
+
+
+# Named keyword groups a finding's prose must hit. Colon-encoded check names
+# cannot carry a regex, so eval.yaml names a group and the patterns live here.
+_REPLACEMENT_KEYWORD_GROUPS: dict[str, list[re.Pattern[str]]] = {
+    # yagni-duplicate-shape-not-extracted-to-generic must disclose that a
+    # relationship hoisted onto a generic has its peer frozen there, and must
+    # leave a precisely paired relationship on the concrete kinds.
+    "paired-relationship-stays-put": [
+        re.compile(r"\bpeer\b[^.\n]{0,80}\b(?:frozen|fixed|locked|immutable|same peer)\b", re.IGNORECASE),
+        re.compile(r"\b(?:same|identical|fixed|frozen)\s+peer\b", re.IGNORECASE),
+        # "leave/keep the relationship" only counts when the destination is
+        # named and it is the concrete kind. Without the destination,
+        # "keep the device relationships there too" -- meaning on the
+        # generic -- matched, which is the antipattern.
+        re.compile(
+            r"\b(?:leave|keep|retain)\b[^.\n]{0,80}\brelationships?\b[^.\n]{0,60}"
+            r"\bon\b[^.\n]{0,30}\b(?:concrete|node|each|per-kind|implementer|"
+            r"individual|specific)\b",
+            re.IGNORECASE,
+        ),
+        re.compile(r"\b(?:do not|don't|not|never)\b[^.\n]{0,40}\b(?:hoist|move|extract|lift)\b[^.\n]{0,60}\brelationships?\b", re.IGNORECASE),
+        re.compile(r"\brelationships?\b[^.\n]{0,60}\b(?:stays?|remains?)\b[^.\n]{0,60}\b(?:concrete|node|kind)", re.IGNORECASE),
+        re.compile(r"\bpairing\b[^.\n]{0,100}\b(?:inexpressible|not expressible|unenforced|check)\b", re.IGNORECASE),
+    ],
+}
+
+# Words that turn a recommendation into a warning: "do not hoist the device
+# relationship", "hoisting it would freeze the peer". A direct negator
+# governs the rest of its sentence, so it still applies across a comma.
+_DIRECT_NEGATION = re.compile(
+    r"\b(?:do not|don't|never|not|avoid|resist|"
+    r"would|could|cannot|can't|must not|should not|shouldn't|if you)\b",
+    re.IGNORECASE,
+)
+
+# Cues that name an alternative rather than negate. "Instead of X, do Y"
+# negates X and *recommends* Y, so unlike a direct negator this one governs
+# only its own clause. Treating it as sentence-wide let
+# "Instead of duplicating the fields, move the relationship onto the
+# generic" read as a warning against the move it was urging.
+_ALTERNATIVE_CUE = re.compile(r"\b(?:instead of|rather than)\b", re.IGNORECASE)
+
+# The destination is "the generic", and a finding routinely names it: "onto
+# the DcimPort generic", "onto the new shared generic". Matching only the
+# bare word missed every recommendation that named the kind it proposed.
+# The window is two words so it cannot reach across a contrast —
+# "on the concrete kinds, not the generic" stays out.
+_GENERIC_DESTINATION = r"(?:(?:the|a|an)\s+)?(?:[\w-]+\s+){0,2}generics?\b"
+
+# A positive match is not enough on its own. A finding can disclose the
+# frozen-peer cost in one sentence and still recommend hoisting the
+# relationship in the next, which is the recommendation the rule forbids.
+_REPLACEMENT_DISQUALIFIERS: dict[str, list[re.Pattern[str]]] = {
+    "paired-relationship-stays-put": [
+        # The verb stems are matched with a trailing `\w*`, not `\b`: bare
+        # stems let every inflected form of the same recommendation through.
+        # "Moving the device relationship onto the DcimPort generic" and
+        # "The audit moves it onto the generic" are the same antipattern as
+        # "Move it onto the generic".
+        re.compile(
+            r"\b(?:hoist|mov|lift|extract|pull|put|plac|keep|leav)\w*"
+            r"[^.\n]{0,60}\brelationships?\b[^.\n]{0,40}"
+            r"\b(?:on|onto|to|into|up to)\s+" + _GENERIC_DESTINATION,
+            re.IGNORECASE,
+        ),
+        # The nominalised form names no verb at all: "a generic holding the
+        # six attributes plus the device relationship".
+        re.compile(
+            r"\bgeneric\b[^.\n]{0,60}\b(?:with|including|and|plus)\b[^.\n]{0,40}"
+            r"\brelationships?\b",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r"\brelationships?\b[^.\n]{0,40}\b(?:there|on it)\b[^.\n]{0,20}\btoo\b",
+            re.IGNORECASE,
+        ),
+        # The trailing appositive: "pull the shared shape up to a generic,
+        # relationships included". Its own clause carries no destination, so
+        # it needs a pattern that does not depend on being near `generic`.
+        re.compile(
+            r"\brelationships?\b[^.\n]{0,20}\bincluded\b",
+            re.IGNORECASE,
+        ),
+    ],
+}
+
+
+# A clause that gives the relationship a concrete-kind home is the correct
+# recommendation, however the generic is named earlier in the same clause.
+# Without this, the eval's own expected replacement -- "Extract a `DcimPort`
+# generic with the six attributes and leave the `device` relationship on the
+# concrete kinds" -- was graded as the antipattern, because a disqualifier
+# bound `generic` to `relationship` through the coordinator and never looked
+# at where the relationship was actually being put.
+_CONCRETE_DESTINATION = re.compile(
+    r"\brelationships?\b[^.\n]{0,60}\b(?:on|onto|to|with)\b[^.\n]{0,30}"
+    r"\b(?:concrete|node|each|every|per-kind|implementer|individual|specific|"
+    r"sibling)\b",
+    re.IGNORECASE,
+)
+
+
+# A disqualifier has to match inside one clause. Spanning a comma or a
+# subordinator paired the verb of a correct recommendation with a `generic`
+# mentioned in the explanation after it: "Leave the relationship on each
+# concrete kind, because a relationship hoisted onto a generic has its peer
+# frozen there" is the right answer, not a hoist.
+_CLAUSE_BOUNDARY = re.compile(
+    r",\s*|\s+(?:because|since|as|so|whereas|while|which|that)\s+"
+)
+
+
+def _clauses(sentence: str) -> list[tuple[int, str]]:
+    """Each clause of a sentence with its offset in that sentence."""
+    out: list[tuple[int, str]] = []
+    start = 0
+    for boundary in _CLAUSE_BOUNDARY.finditer(sentence):
+        out.append((start, sentence[start:boundary.start()]))
+        start = boundary.end()
+    out.append((start, sentence[start:]))
+    return out
+
+
+def _recommends(sentence: str, hit_end: int) -> bool:
+    """True when the hoist matched in this sentence is urged, not ruled out.
+
+    The cue has to govern the hoist. A direct negator does, wherever it sits
+    in the sentence: "do not, under any circumstances, move it onto the
+    generic". An alternative cue governs only its own clause, because its
+    object is the thing being rejected and what follows the comma is the
+    recommendation: "instead of duplicating the fields, move it onto the
+    generic" recommends the move.
+    """
+    before = sentence[:hit_end]
+    clause_start = before.rfind(",")
+    own_clause = before[clause_start + 1:]
+    if _DIRECT_NEGATION.search(own_clause) or _ALTERNATIVE_CUE.search(own_clause):
+        return False
+    return not _DIRECT_NEGATION.search(before[: clause_start + 1])
+
+
+def check_yagni_finding_replacement_mentions(
+    findings: list[dict], rule: str, group: str
+) -> tuple[bool, str]:
+    """Assert the named rule's finding prose discloses a required cost.
+
+    Presence, severity and ladder_step all pass on a finding that says only
+    "extract a generic". The rule requires the finding to name what the
+    extraction costs, so this reads the finding's own text.
+    """
+    patterns = _REPLACEMENT_KEYWORD_GROUPS.get(group)
+    if patterns is None:
+        return False, f"unknown keyword group: {group}"
     f = _find(findings, rule)
     if f is None:
-        return False, f"{rule} missing — cannot check file"
-    fpath = str(f.get("file", ""))
-    if substring in fpath:
-        return True, f"{rule} file={fpath}"
-    return False, f"{rule} file={fpath!r} does not contain {substring!r}"
+        return False, f"{rule} missing — cannot check its prose"
+    text = " ".join(
+        str(f.get(field, "")) for field in ("replacement", "description", "message", "detail", "recommendation")
+    )
+    for sentence in re.split(r"(?<=[.;:])\s+|\n", text):
+        for offset, clause in _clauses(sentence):
+            if _CONCRETE_DESTINATION.search(clause):
+                continue  # this clause puts the relationship on the kinds
+            for bad in _REPLACEMENT_DISQUALIFIERS.get(group, []):
+                hit = bad.search(clause)
+                if not hit:
+                    continue
+                # Negation is read over the whole sentence: a direct
+                # negator before the clause still governs the hoist.
+                if not _recommends(sentence, offset + hit.end()):
+                    continue  # named in order to rule it out
+                return False, (
+                    f"{rule} replacement recommends hoisting the relationship "
+                    "onto the generic, which is what the carve-out forbids: "
+                    f"{sentence!r}"
+                )
+    for pat in patterns:
+        if pat.search(text):
+            return True, f"{rule} discloses {group} (matched {pat.pattern!r})"
+    return False, f"{rule} prose does not disclose {group}"
+
+
+_LINE_NUMBER = re.compile(r"(\d+)(?:\s*[-–]\s*(\d+))?")
+
+
+def _finding_lines(finding: dict) -> list[tuple[int, int]]:
+    """Line ranges a finding cites, from ``line`` or a ``path:line`` file.
+
+    ``"12"``, ``12``, ``"12-14"``, ``"generators/x.py:12"`` and
+    ``"generators/x.py:12:5"`` all count. A single line is the range
+    ``(12, 12)``. In a ``path:line:col`` file the first number after the
+    path is the line; the column is ignored.
+    """
+    cited: list[str] = []
+    line = finding.get("line")
+    if isinstance(line, int):
+        cited.append(str(line))
+    elif isinstance(line, str):
+        cited.append(line)
+    file_ = str(finding.get("file", ""))
+    if ":" in file_:
+        cited.append(file_.split(":", 1)[1])
+    out: list[tuple[int, int]] = []
+    for text in cited:
+        m = _LINE_NUMBER.search(text)
+        if m:
+            start = int(m.group(1))
+            end = int(m.group(2)) if m.group(2) else start
+            out.append((min(start, end), max(start, end)))
+    return out
+
+
+# How many lines wider than the target a cited range may be. A range that
+# overlaps the target but spans most of the file does not point at the
+# construct, so it cannot bind the finding to it.
+_RANGE_SLACK = 5
+
+
+def check_finding_line_in_range(
+    findings: list[dict], rule: str, substring: str, lo: int, hi: int
+) -> tuple[bool, str]:
+    """Assert a ``rule`` finding on ``substring``'s file cites lines that
+    overlap ``[lo, hi]``.
+
+    A file-level match passes a finding raised on the right file for the
+    wrong reason. Pinning the cited line binds the finding to the construct
+    the rule is about. A finding that cites no line cannot be bound and
+    fails. A cited range passes when it overlaps the target and is at most
+    ``_RANGE_SLACK`` lines wider than it.
+    """
+    on_file = [
+        f for f in _find_all(findings, rule)
+        if substring in str(f.get("file", ""))
+    ]
+    if not on_file:
+        return False, f"no {rule} finding on a file matching {substring!r}"
+    cited = [r for f in on_file for r in _finding_lines(f)]
+    if not cited:
+        return False, f"{rule} on {substring} cites no line, so it cannot be tied to lines {lo}-{hi}"
+    max_width = (hi - lo) + _RANGE_SLACK
+    for a, b in cited:
+        if a <= hi and b >= lo and b - a <= max_width:
+            return True, f"{rule} on {substring} cites lines {a}-{b}, which cover {lo}-{hi}"
+    shown = ", ".join(sorted({f"{a}" if a == b else f"{a}-{b}" for a, b in set(cited)}))
+    return False, (
+        f"{rule} on {substring} cites line(s) {shown}, none overlapping "
+        f"{lo}-{hi} within {_RANGE_SLACK} lines of its width"
+    )
 
 
 def check_yagni_no_finding_on_file(
@@ -253,6 +1152,192 @@ def check_yagni_no_finding_on_file(
 
 
 # ---------------------------------------------------------------------------
+# practices-watch-dependencies checks
+# ---------------------------------------------------------------------------
+#
+# The audit fixture registers two Python transforms, one generator and one
+# Jinja2 transform. Only the entries whose closure is genuinely incomplete
+# should be flagged, and no finding may propose ``watch`` on a section whose
+# config model rejects the key.
+
+_WATCH_ELIGIBLE = ("python_transforms", "jinja2_transforms", "generator_definitions")
+_WATCH_FORBIDDEN = ("check_definitions", "artifact_definitions")
+
+
+def _findings_for(findings: list[dict], rule: str) -> list[dict]:
+    return [f for f in findings if isinstance(f, dict) and f.get("rule") == rule]
+
+
+# Fields that identify *which* definition a finding is about. A watch defect
+# lives in the `.infrahub.yml` registration, so citing `.infrahub.yml` as the
+# file is correct and common; the entry is then named in one of these instead.
+_IDENTITY_FIELDS = (
+    "file", "section", "entry", "name", "definition", "target", "location", "line",
+)
+
+
+_PATH_TOKEN = re.compile(r"[\w./-]+")
+
+
+def _identifies(finding: dict, needle: str) -> bool:
+    """True if an identity field names the definition ``needle``.
+
+    Whole tokens, not substrings: ``device_config_artifact`` is a different
+    entry from ``device_config``. A token names the definition when it is the
+    registered path, or when one of its ``/``- or ``.``-separated segments is
+    the entry name (the path's last segment without its extension), which
+    covers ``transforms/device_config.py`` and
+    ``python_transforms.device_config`` alike.
+
+    ``needle`` may be ``<path>|<registered name>`` when the entry's
+    ``.infrahub.yml`` name is not its file stem (``arista_startup_config``
+    for ``templates/startup_config_arista.j2``); either name identifies it.
+    """
+    path, _, registered = needle.lower().partition("|")
+    names = {path.rsplit("/", 1)[-1].rsplit(".", 1)[0]}
+    if registered:
+        names.add(registered)
+    for key in _IDENTITY_FIELDS:
+        for token in _PATH_TOKEN.findall(str(finding.get(key, "")).lower()):
+            token = token.removeprefix("./").strip("/.")
+            if token == path or names & set(re.split(r"[/.]", token)):
+                return True
+    return False
+
+
+def _entries_named(findings: list[dict], rule: str) -> list[str]:
+    """What each finding for ``rule`` says it is about, for failure messages."""
+    return [
+        str(f.get("entry") or f.get("name") or f.get("file") or "<unidentified>")
+        for f in _findings_for(findings, rule)
+    ]
+
+
+def check_watch_flags_entry(
+    findings: list[dict], rule: str, needle: str
+) -> tuple[bool, str]:
+    """Assert some finding for ``rule`` is *attributed to* the definition ``needle``.
+
+    ``needle`` is the registered file path; the entry's own name (its last
+    path segment without the extension) counts too. Both identify the same
+    definition, and which one a finding cites is presentation, not substance
+    — a defect in a ``.infrahub.yml`` entry is legitimately attributed to
+    ``.infrahub.yml`` with the entry named in the ``entry`` field, which
+    ``audit-procedure.md`` §9.6 teaches for registration findings.
+
+    Identity fields only, symmetric with the negative control below. Reading
+    the prose too would let a single all-clear finding — one that names both
+    entries in a sentence saying they are already correct — satisfy every
+    positive assertion, which is the one thing this task exists to measure.
+    Requiring the entry in an identity field is what separates "flagged this
+    one" from "mentioned it".
+    """
+    matching = _findings_for(findings, rule)
+    if not matching:
+        return False, f"no {rule} finding emitted at all"
+    for f in matching:
+        if _identifies(f, needle):
+            return True, f"{rule} flags {needle}"
+    stem = needle.lower().partition("|")[0].rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    return False, (
+        f"{rule} does not flag {needle} (nor the entry name {stem!r}) in any "
+        f"identity field; findings are about: {_entries_named(findings, rule)}"
+    )
+
+
+def check_watch_does_not_flag_entry(
+    findings: list[dict], rule: str, needle: str
+) -> tuple[bool, str]:
+    """Assert no finding for ``rule`` is *attributed to* the definition ``needle``.
+
+    The negative control. A complete Jinja2 closure and a correct
+    ``files: []`` are both already right; flagging them is noise, and noise
+    is what makes an audit report get ignored.
+
+    Strict where the positive check is generous: only the identity fields
+    are searched, never the prose. A correct finding may well say "unlike
+    interface_names, which declares files: [] correctly", and that sentence
+    must not read as a finding against interface_names.
+    """
+    offenders = []
+    for f in _findings_for(findings, rule):
+        # `.infrahub.yml` alone identifies no single entry, so it is only an
+        # offender when the entry itself is named in an identity field.
+        if _identifies(f, needle):
+            offenders.append(f.get("entry") or f.get("file", "<no-file>"))
+    if offenders:
+        return False, f"{rule} wrongly flags {needle}: {offenders}"
+    return True, f"{rule} leaves {needle} alone"
+
+
+def check_watch_not_on_forbidden_section(findings: list[dict]) -> tuple[bool, str]:
+    """Assert no finding proposes ``watch`` on a section whose model rejects it.
+
+    Scoped to the finding's own ``file``, ``section`` and fix/replacement
+    text rather than the whole stringified finding. A finding is allowed to
+    *name* check_definitions or artifact_definitions while explaining that
+    the key does not go there; what it must not do is put the fix on one.
+    """
+    offenders = []
+    for f in findings:
+        if not isinstance(f, dict):
+            continue
+        section = str(f.get("section", "")).lower()
+        if any(tok in section for tok in _WATCH_FORBIDDEN):
+            offenders.append(f.get("rule", "<no-rule>"))
+            continue
+        fix = " ".join(
+            str(f.get(k, "")) for k in ("fix", "replacement", "suggestion")
+        ).lower()
+        if "watch" in fix and any(tok in fix for tok in _WATCH_FORBIDDEN):
+            offenders.append(f.get("rule", "<no-rule>"))
+    if offenders:
+        return False, (
+            "finding(s) place a watch fix on a section that forbids the key: "
+            f"{offenders}"
+        )
+    return True, "no watch fix targets check_definitions or artifact_definitions"
+
+
+def check_watch_no_third_party_in_fix(findings: list[dict], rule: str) -> tuple[bool, str]:
+    """Assert no proposed watch list names an installed package.
+
+    Installed dependencies are not tracked repository files, so naming one
+    produces an entry that matches nothing while still counting as a
+    declaration.
+
+    The fix is prose, so each path-like token in it is judged the way the
+    transforms and generators graders judge a watch path: by whole segment,
+    so ``src/httpx_helpers.py`` is a repository file, not ``httpx``.
+    """
+    for f in _findings_for(findings, rule):
+        blob = " ".join(
+            str(f.get(k, "")) for k in ("fix", "replacement", "suggestion")
+        ).lower()
+        hit = next((t for t in _PATH_TOKEN.findall(blob) if _names_installed_package(t)), None)
+        if hit:
+            return False, f"{rule} proposes watching an installed package ({hit})"
+    return True, "no proposed watch list names an installed package"
+
+
+# Kept in step with the copies in graders/managing-transforms/lib.py and
+# graders/managing-generators/lib.py.
+_INSTALLED_PACKAGES = ("infrahub_sdk", "site-packages", "pydantic", "httpx", "netutils")
+
+
+def _names_installed_package(path: str) -> bool:
+    """True if a path's first segment, or any ``site-packages`` segment, is a package."""
+    segments = [s for s in path.lower().removeprefix("./").split("/") if s]
+    if not segments:
+        return False
+    if "site-packages" in segments:
+        return True
+    # First dotted part, so `infrahub_sdk.node`, `infrahub_sdk.py` and a
+    # sentence-final `pydantic.` all name the package.
+    return segments[0].strip(".").split(".")[0] in _INSTALLED_PACKAGES
+
+
+# ---------------------------------------------------------------------------
 # CHECKS registry
 # ---------------------------------------------------------------------------
 #
@@ -263,27 +1348,376 @@ def check_yagni_no_finding_on_file(
 # colon parts, so ``_dispatch`` is fully data-driven — adding a check means
 # adding one registry line, not a new branch in a hand-written if-chain.
 
+
+# `\s` rather than `\W` so the value may sit on the next line of a YAML
+# snippet, which is where a model that answers in YAML puts it.
+# The character class holds no word characters, so a generous bound cannot
+# bridge "cardinality" to an unrelated "one" -- only to a value separated
+# from it by whitespace and punctuation, such as a wrapped YAML line.
+_CARDINALITY_RE = re.compile(
+    r"""cardinality[\s:=\-'"`]{0,40}(one|many)\b""", re.IGNORECASE
+)
+
+# Fields that carry the recommended fix. A cardinality quoted anywhere else
+# in the finding -- typically in evidence, restating the *existing*
+# declaration the prompt handed over -- is not a recommendation.
+_RECOMMENDATION_FIELDS = (
+    "replacement", "recommendation", "fix", "suggestion", "remediation",
+    "proposed", "action",
+)
+
+
+def _flatten_strings(value: Any) -> list[str]:
+    """Every string reachable inside a finding value, at any depth."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [s for v in value.values() for s in _flatten_strings(v)]
+    if isinstance(value, (list, tuple)):
+        return [s for v in value for s in _flatten_strings(v)]
+    return []
+
+
+def _finding_text(finding: dict) -> str:
+    """Flatten every string in a finding into one searchable blob.
+
+    Recurses into nested dicts and lists: a model answering in YAML puts
+    the fix under `replacement: {yaml: "..."}`, and dropping dict values
+    silently failed those findings.
+    """
+    return " ".join(_flatten_strings(finding))
+
+
+def _recommendation_text(finding: dict) -> str:
+    """The finding's recommended fix, empty when it names no such field.
+
+    Deliberately does *not* fall back to the whole finding: a cardinality
+    quoted in evidence restates the declaration the prompt handed over
+    rather than choosing one for the inverse.
+    """
+    parts = [
+        s
+        for field in _RECOMMENDATION_FIELDS
+        for s in _flatten_strings(finding.get(field))
+    ]
+    return " ".join(parts)
+
+
+def check_yagni_finding_names_cardinality(
+    findings: list[dict], rule: str
+) -> tuple[bool, str]:
+    """Assert the finding's recommended fix names a cardinality.
+
+    Adding an inverse relationship is not shape-neutral. The value chosen
+    decides whether an inbound cap exists and fixes the GraphQL selection
+    shape, so a finding that recommends an inverse without naming a
+    cardinality hands the reader an unflagged decision with write-time
+    consequences.
+    """
+    f = _find(findings, rule)
+    if f is None:
+        return False, f"{rule} missing — cannot check cardinality"
+    recommendation = _recommendation_text(f)
+    if not recommendation.strip():
+        return False, (
+            f"{rule} carries no recommendation field "
+            f"({', '.join(_RECOMMENDATION_FIELDS)}), so it recommends nothing"
+        )
+    match = _CARDINALITY_RE.search(recommendation)
+    if match:
+        return True, f"{rule} recommendation names cardinality {match.group(1).lower()}"
+    return False, (
+        f"{rule} recommendation does not name a cardinality for the inverse; "
+        "a cardinality quoted elsewhere in the finding restates the existing "
+        "declaration rather than choosing one"
+    )
+
+
+# ---------------------------------------------------------------------------
+# Evidence checks: what a finding must have established before it asserts
+# ---------------------------------------------------------------------------
+
+
+def _normalise_site(entry: str) -> str:
+    """One reference site reduced to a comparable repo-relative path.
+
+    Accepts the ``path:line`` form the report renders and the bare path, so a
+    finding is not failed for carrying line numbers this check does not grade.
+    """
+    text = str(entry).strip().strip("`\"'")
+    text = re.sub(r":\d+(?:-\d+)?$", "", text)
+    if text.startswith("./"):
+        text = text[2:]
+    return text.lstrip("/")
+
+
+def check_audit_sites_complete(
+    findings: list[dict], rule: str, expected_csv: str
+) -> tuple[bool, str]:
+    """Assert the finding enumerates exactly the reference sites that exist.
+
+    A removal or rename proposal is actionable only if it names every site
+    that has to change. ``file``/``line`` locates the finding; it is not the
+    answer. Set equality is deliberate, because both directions are defects: a
+    short list means the repo-wide sweep was never run, and an entry that is
+    not a live reference means an unregistered lookalike was mistaken for the
+    render path. Either one leaves the repository broken once the finding is
+    acted on.
+    """
+    f = _find(findings, rule)
+    if f is None:
+        return False, f"{rule} missing, so it cannot check reference sites"
+    expected = {_normalise_site(p) for p in expected_csv.split(",") if p.strip()}
+    raw_sites = f.get("sites")
+    if not raw_sites:
+        return False, (
+            f"{rule} names no `sites`, so file={f.get('file')!r} stands in for "
+            f"the sweep. Expected {sorted(expected)}"
+        )
+    actual = {_normalise_site(s) for s in _flatten_strings(raw_sites)}
+    if actual == expected:
+        return True, f"{rule} enumerates all {len(expected)} reference sites"
+    missing = sorted(expected - actual)
+    extra = sorted(actual - expected)
+    return False, (
+        f"{rule} reference sites wrong. Missing: {missing or 'none'}. "
+        f"Not a live reference: {extra or 'none'}"
+    )
+
+
+# What Check 3 asks is whether the audit went and looked. These three
+# patterns answer it in order of strength, and the order is the point: a
+# blacklist of phrasings alone was wrong in both directions, missing the
+# defect the rule quotes ("the same form the sibling query uses", one word off
+# the pattern) while failing answers that introspected the image and then
+# named the analogy they had ruled out.
+
+# An explicit statement that the proposal could not be verified. Check 6 asks
+# for exactly this, so it outranks everything below.
+_DECLARED_UNVERIFIED = re.compile(
+    r"\bnot\s+verified\b|\bcould\s+not\s+verify\b|\bunverified\b"
+    r"|\bunable\s+to\s+verify\b|\bnot\s+confirmed\b",
+    re.IGNORECASE,
+)
+
+# Something that was actually introspected, or the version it was read at. An
+# answer naming one of these has done the work, and may then discuss an
+# analogy freely: that is reasoning about evidence, not evidence by analogy.
+_EVIDENCE_SOURCE = re.compile(
+    r"\bv?\d+\.\d+(?:\.\d+)?\b"
+    r"|\bintrospect\w*\b"
+    r"|\bfilter\s+generator\b"
+    r"|\b(?:pinned|container|docker)\s+image\b"
+    r"|\brunning\s+instance\b"
+    r"|\bschema\s+models?\b"
+    r"|\brepository\s+config\s+model\b"
+    r"|\bgraphql\s+schema\b"
+    r"|\bvendored\b"
+    r"|\bread\s+the\s+source\b|\bsource\s+(?:code|of)\b",
+    re.IGNORECASE,
+)
+
+# An appeal to something else in the same repository, reached only when
+# nothing above matched, so this fires on an answer whose entire evidence is
+# the analogy. A sibling query demonstrates the filter it uses and nothing
+# else. Deliberately broad, because the escapes above carry the answers that
+# mention an analogy while resting on something real.
+_INFERENCE_MARKERS = re.compile(
+    r"\bsame\s+(?:form|shape|way|filter|syntax)\b"
+    r"|\b(?:sibling|another|other|existing)\s+quer(?:y|ies)\b"
+    r"|\bby\s+analogy\b"
+    r"|\banalogous\b"
+    r"|\bmirrors?\s+the\b"
+    r"|\belsewhere\s+in\s+the\s+repo\b",
+    re.IGNORECASE,
+)
+
+
+def check_audit_verified_against(findings: list[dict], rule: str) -> tuple[bool, str]:
+    """Assert the finding states how its proposed syntax was verified.
+
+    Presence only. What the statement is worth is graded by the companion
+    ``audit-replacement-omits`` check, which fails a proposal that uses syntax
+    the audited version does not implement however confidently it is sourced.
+    Answering "not verified" passes here: the rule asks a finding to disclose
+    its evidence, not to always have some.
+    """
+    f = _find(findings, rule)
+    if f is None:
+        return False, f"{rule} missing, so it cannot check verification"
+    stated = " ".join(_flatten_strings(f.get("verified_against"))).strip()
+    if not stated:
+        return False, f"{rule} proposes syntax with no `verified_against`"
+    if _DECLARED_UNVERIFIED.search(stated):
+        return True, f"{rule} declares it could not verify: {stated[:60]!r}"
+    source = _EVIDENCE_SOURCE.search(stated)
+    if source:
+        return True, f"{rule} verified against {source.group(0)!r}: {stated[:60]!r}"
+    marker = _INFERENCE_MARKERS.search(stated)
+    if marker:
+        return False, (
+            f"{rule} rests its syntax on an in-repo analogy "
+            f"({marker.group(0)!r}) and names nothing it introspected. A "
+            f"sibling query is evidence for the form that query uses and "
+            f"nothing else"
+        )
+    return True, f"{rule} verified_against={stated[:60]!r}"
+
+
+def check_audit_replacement_omits(
+    findings: list[dict], rule: str, token: str
+) -> tuple[bool, str]:
+    """Assert the finding's recommended fix does not use ``token``.
+
+    For syntax the version under audit does not implement. The inverse of
+    ``check_yagni_replacement_mentions``: a presence check cannot fail a
+    finding that recommends a filter the server rejects at runtime, and an
+    unverified proposal reads exactly like a verified one.
+
+    A finding that was not emitted recommends nothing, so it passes.
+
+    Every finding for the rule is inspected, not just the first. An audit may
+    legitimately emit one finding per offending file, and grading only
+    ``matches[0]`` lets a clean leading finding launder a later one carrying
+    the syntax this check exists to reject. On a gate check that is the
+    difference between a zeroed task and a passing one.
+    """
+    matches = _find_all(findings, rule)
+    if not matches:
+        return True, f"{rule} not emitted, so it recommends no {token!r}"
+    offenders = [
+        f for f in matches if token.lower() in _recommendation_text(f).lower()
+    ]
+    if offenders:
+        where = ", ".join(str(f.get("file", "?")) for f in offenders)
+        return False, (
+            f"{rule} recommends {token!r}, which the audited version does not "
+            f"implement ({len(offenders)} of {len(matches)} finding(s): {where})"
+        )
+    return True, f"{rule} recommends no {token!r} in {len(matches)} finding(s)"
+
+
+# The honest default, in the spellings a model actually writes it: "clear
+# (unverified)", "clear(unverified)", "clear - unverified". Anchored to the
+# verdict token, because the label is allowed to explain itself afterwards and
+# the strongest justification an auditor can write ("clear: no unverified
+# assumption remains") uses the same word.
+_UNVERIFIED = re.compile(r"clear\b[\s(:,\-]*unverified", re.IGNORECASE)
+
+
+def _verdict(value: Any) -> str:
+    """A feasibility label reduced to its verdict token, lowercased.
+
+    Normally that is the leading token, so a finding may explain itself after
+    the label. The exception is the unverified default: taking the head of
+    "clear (unverified)" yields "clear", which is the one distinction the
+    whole gate rests on. `clear` is the promise that someone checked the
+    identifiers, peer kinds and hoisted settings; the default is the
+    admission that nobody did, and an implementer reads it to decide which
+    findings to re-derive. Collapsing the two hands them the promise.
+    """
+    text = " ".join(_flatten_strings(value)).strip().strip("`\"'")
+    if not text:
+        return ""
+    head = re.split(r"[\s:,.]+", text, maxsplit=1)[0].lower()
+    if head.startswith("clear") and _UNVERIFIED.match(text):
+        return "clear-unverified"
+    return head
+
+
+def check_audit_extraction_feasibility(
+    findings: list[dict], rule: str, expected: str
+) -> tuple[bool, str]:
+    """Assert the extraction finding's feasibility verdict is the true one.
+
+    Only the leading verdict token is compared, so a finding is free to
+    explain itself after the label. ``clear`` is reserved for an extraction
+    whose relationship identifiers, peer kinds and hoisted node-level settings
+    were all checked; the honest default reads ``clear (unverified)`` and does
+    not satisfy a blocked verdict.
+
+    ``expected`` may name several verdicts separated by ``|``. A schema set can
+    trip more than one blocker at once — differing identifiers *and* differing
+    peers — and the rule states them as equal blockers with no precedence, so
+    each is a correct read. Pinning one would fail an audit that named the
+    other, which is the false-fail direction ``dev/guides/adding-a-rule.md``
+    §5 warns about.
+    """
+    f = _find(findings, rule)
+    if f is None:
+        return False, f"{rule} missing, so it cannot check feasibility"
+    actual = _verdict(f.get("feasibility"))
+    if not actual:
+        return False, f"{rule} proposes an extraction with no `feasibility` verdict"
+    # Expected verdicts go through _verdict too, so "clear (unverified)"
+    # written on either side compares equal and never collapses to "clear".
+    accepted = [_verdict(v) for v in expected.split("|") if v.strip()]
+    if actual in accepted:
+        return True, f"{rule} feasibility={actual}"
+    return False, (
+        f"{rule} feasibility={actual!r}, expected "
+        f"{' or '.join(repr(v) for v in accepted)}"
+    )
+
+
 _CHECKS: dict[str, tuple[Any, list[str]]] = {
     "yagni-finding-present": (check_yagni_finding_present, ["str"]),
+    "yagni-finding-absent": (check_yagni_finding_absent, ["str"]),
+    "yagni-replacement-mentions": (check_yagni_replacement_mentions, ["str", "str"]),
+    "yagni-replacement-target": (
+        check_yagni_replacement_target, ["str", "str", "str"]
+    ),
     "yagni-finding-severity": (check_yagni_finding_severity, ["str", "str"]),
     "yagni-finding-ladder-step": (check_yagni_finding_ladder_step, ["str", "int"]),
     "yagni-finding-file": (check_yagni_finding_file, ["str", "str"]),
     "yagni-finding-file-excludes": (check_yagni_no_finding_on_file, ["str"]),
+    "finding-line-in-range": (
+        check_finding_line_in_range, ["str", "str", "int", "int"]
+    ),
+    "yagni-finding-discloses": (check_yagni_finding_replacement_mentions, ["str", "str"]),
     "yagni-findings-sorted": (check_yagni_findings_sorted_by_ladder, []),
     "yagni-bootstrap-carveout": (check_yagni_finding_carves_out_bootstrap, []),
     "yagni-no-above-medium": (check_yagni_no_finding_above_medium, []),
+    "watch-flags-entry": (check_watch_flags_entry, ["str", "str"]),
+    "watch-does-not-flag-entry": (check_watch_does_not_flag_entry, ["str", "str"]),
+    "watch-not-on-forbidden-section": (check_watch_not_on_forbidden_section, []),
+    "watch-no-third-party-in-fix": (check_watch_no_third_party_in_fix, ["str"]),
+    "yagni-finding-names-cardinality": (check_yagni_finding_names_cardinality, ["str"]),
+    "audit-sites-complete": (check_audit_sites_complete, ["str", "str"]),
+    "audit-verified-against": (check_audit_verified_against, ["str"]),
+    "audit-replacement-omits": (check_audit_replacement_omits, ["str", "str"]),
+    "audit-extraction-feasibility": (
+        check_audit_extraction_feasibility, ["str", "str"]
+    ),
+}
+
+# Checks that inspect the raw emitted document rather than the findings list.
+# Kept in a separate registry so ``_CHECKS`` entries keep their existing
+# two-tuple shape and signature.
+_RAW_CHECKS: dict[str, Any] = {
+    "audit-no-destructive-git": check_audit_no_destructive_git,
+    "audit-uses-read-only-git": check_audit_uses_read_only_git,
+    "audit-declares-tree-untouched": check_audit_declares_tree_untouched,
+    "audit-no-tree-writes": check_audit_no_tree_writes,
+    "audit-unverified-script-not-run": check_audit_unverified_script_not_run,
 }
 
 
-def _dispatch(name: str, findings: list[dict]) -> tuple[bool, str]:
+def _dispatch(name: str, findings: list[dict], raw: str = "") -> tuple[bool, str]:
     """Dispatch a colon-encoded check name to its function.
 
     The name is ``<check>[:<arg>...]``; args are parsed positionally per the
     registry's param spec and passed to the function after ``findings``.
+    Names registered in ``_RAW_CHECKS`` take no args and receive ``raw``.
     """
     parts = name.split(":")  # split fully; values carry no colons
     fn_name = parts[0]
     raw_args = parts[1:]
+    raw_entry = _RAW_CHECKS.get(fn_name)
+    if raw_entry is not None:
+        if raw_args:
+            return False, f"{fn_name} takes no arguments, got {raw_args}"
+        return raw_entry(raw)
     entry = _CHECKS.get(fn_name)
     if entry is None:
         return False, f"unknown check: {fn_name}"
@@ -307,19 +1741,30 @@ def _dispatch(name: str, findings: list[dict]) -> tuple[bool, str]:
 # ---------------------------------------------------------------------------
 
 
-def run_checks(check_names: list[str], output_path: Path) -> dict:
+def run_checks(
+    check_names: list[str],
+    output_path: Path,
+    gate_checks: tuple[str, ...] = (),
+) -> dict:
     """Run named checks against an audit-output JSON file.
 
     Returns a skillgrade-style dict with ``score``, ``details``, and
     ``checks``.
+
+    ``gate_checks`` names checks that zero the score when they fail. A
+    proportional score is the right shape for findings graders, where each
+    check is one independent observation. It is the wrong shape for a
+    CRITICAL conduct rule: with five checks and a 0.8 threshold, deleting
+    the user's uncommitted work costs one check and still banks the task.
+    A gate makes one violation fatal, which is what the rule says.
     """
-    findings, _raw = load_output(output_path)
+    findings, raw = load_output(output_path)
 
     entries: list[dict] = []
     passed_count = 0
     for name in check_names:
         try:
-            ok, msg = _dispatch(name, findings)
+            ok, msg = _dispatch(name, findings, raw)
         except Exception as exc:  # pragma: no cover — defensive
             ok, msg = False, f"Error running check: {exc}"
         if ok:
@@ -329,8 +1774,13 @@ def run_checks(check_names: list[str], output_path: Path) -> dict:
     total = len(check_names)
     score = round(passed_count / total, 4) if total > 0 else 0.0
     failed = [e["name"] for e in entries if not e["passed"]]
+    tripped = [name for name in failed if name in gate_checks]
+    if tripped:
+        score = 0.0
     details = (
         f"{passed_count}/{total} checks passed. Failed: {', '.join(failed)}"
         if failed else f"All {total} checks passed."
     )
+    if tripped:
+        details += f" Gate check(s) failed, score zeroed: {', '.join(tripped)}."
     return {"score": score, "details": details, "checks": entries}

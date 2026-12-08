@@ -1,10 +1,10 @@
 {
   "name": "infrahub",
-  "version": "1.2.8",
-  "description": "A Claude Code plugin to support developing on top of Infrahub. Includes skills for schemas, objects, checks, generators, transforms, menus, data analysis, repo auditing, and ecosystem issue reporting.",
+  "version": "1.4.0",
+  "description": "A Claude Code plugin to support developing on top of Infrahub. Includes skills for schemas, objects, checks, generators, transforms, menus, data analysis, repo auditing, concept teaching, and ecosystem issue reporting.",
   "author": {
-    "name": "Solution Engineering and Architecture",
-    "email": "sa@opsmill.com"
+    "name": "OpsMill",
+    "email": "info@opsmill.com"
   },
   "keywords": [
     "opsmill",
@@ -21,6 +21,8 @@
     "correlation",
     "mcp",
     "issue-reporting",
+    "teaching",
+    "learning",
     "netbox",
     "device-types",
     "object-templates"

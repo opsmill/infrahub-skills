@@ -1,9 +1,10 @@
 ---
 title: Check Manager
-sidebar_position: 3
 ---
 
-The Check Manager produces Python validation checks that run in Infrahub's proposed change pipeline. Each check consists of three components: a GraphQL query file, a Python class inheriting from `InfrahubCheck`, and a `.infrahub.yml` registration entry. The skill generates all three and ensures they are correctly wired together.
+Skill: `infrahub-managing-checks`
+
+The Check Manager produces, modifies, and debugs Python validation checks that run in Infrahub's proposed change pipeline. Each check consists of three components: a GraphQL query file, a Python class inheriting from `InfrahubCheck`, and a `.infrahub.yml` registration entry. The skill generates all three and ensures they are correctly wired together.
 
 ## When to use
 
@@ -11,28 +12,32 @@ The Check Manager produces Python validation checks that run in Infrahub's propo
 - Validating that required relationships are populated (e.g., every device has a primary IP)
 - Blocking changes that would violate design intent (e.g., a BGP session referencing a decommissioned device)
 - Any validation that should block a proposed change from merging
+- Changing what an existing check validates, or working out why one fails, passes when it should not, or flags the wrong nodes
+- Editing a `.py` file under `checks/`, or a `.gql` file under `queries/` that a check in `.infrahub.yml` uses, even when your request does not mention checks
 
 ## What it produces
 
 Three files that must be used together:
 
-1. **GraphQL query file** (`.gql`) — fetches the data the check needs. Named to match the `query` attribute in the Python class.
-2. **Python class** (`InfrahubCheck` subclass) — implements the `validate()` method. Uses `self.log_error()` to flag violations (which blocks the change) and `self.log_info()` for informational messages (which does not block).
-3. **`.infrahub.yml` entry** — registers the check under `check_definitions` with the class name, query name, and any parameters.
+1. **GraphQL query file** (`.gql`): fetches the data the check needs. Named to match the `query` attribute in the Python class.
+2. **Python class** (`InfrahubCheck` subclass): implements the `validate()` method. Uses `self.log_error()` to flag violations (which blocks the change) and `self.log_info()` for informational messages (which does not block).
+3. **`.infrahub.yml` entry**: registers the check under `check_definitions` with the class name, query name, and any parameters.
 
 ## Example prompts
 
 - "Create a check that validates every device has a primary IP assigned"
 - "Write a check that enforces the naming convention `<site>-<role>-<number>` for all device names"
 - "Create a check that blocks any proposed change that removes a BGP session from an active device"
+- "This check passes even when a device has no primary IP. Work out why and fix it"
 
 ## Key rules enforced
 
-- **Three-component structure** — all three files are always generated together; missing any one causes the check to fail at runtime
-- **`log_error()` vs `log_info()`** — `log_error()` blocks the proposed change; `log_info()` does not. The skill uses the correct one based on the intent described
-- **GraphQL query naming** — the query name in the `.gql` file must match the `query` class attribute exactly
-- **Parameter mapping** — if the check accepts parameters (e.g., to parameterize a naming pattern), the parameters are declared in both the Python class and the `.infrahub.yml` registration
-- **Error collection before logging** — errors are collected across all objects first, then logged together, rather than short-circuiting on the first error
+- **Three-component structure**: all three files are always generated together; missing any one causes the check to fail at runtime
+- **`log_error()` vs `log_info()`**: `log_error()` blocks the proposed change; `log_info()` does not. The skill uses the correct one based on the intent described
+- **GraphQL query naming**: the query name in the `.gql` file must match the `query` class attribute exactly
+- **Parameter mapping**: if the check accepts parameters (e.g., to parameterize a naming pattern), the parameters are declared in both the Python class and the `.infrahub.yml` registration
+- **Error collection before logging**: errors are collected across all objects first, then logged together, rather than short-circuiting on the first error
+- **Which code a proposed change runs**: a proposed change runs the check code at its source branch's repository commit. On a branch synced with Git, a branch rebase or a retry of the checks reruns that same commit, so the skill merges `main` into the branch's Git branch and pushes it instead. It merges with `git merge` or `git pull --no-rebase`, and does not rebase that Git branch, because a rebase rewrites the branch and a plain push is then rejected. On Infrahub 1.11 and earlier, the repository sync also cannot pull a force-pushed branch
 
 ## Common mistakes it catches
 
@@ -42,11 +47,17 @@ Three files that must be used together:
 | Query name mismatch between `.gql` and Python class | Uses the same name in both |
 | Missing `.infrahub.yml` registration | Generates the registration entry alongside the check |
 | Short-circuiting on first error | Collects all errors before logging |
+| Rebasing a branch synced with Git to pick up a check fix merged to `main` | Merges `main` into the source branch's Git branch and pushes it, then reruns the checks |
 
-## Running checks
+## Running it
 
-Checks run automatically in the proposed change pipeline when a change is submitted to Infrahub. To test a check locally:
+Checks run automatically in the proposed change pipeline when a change is submitted to Infrahub. The pipeline runs the code at the repository commit recorded on the source branch, not the latest commit on `main`. To test a check locally:
 
 ```bash
-infrahubctl check run <check-name>
+infrahubctl check <check-name>
 ```
+
+## Not sure this is the right skill?
+
+See [Which skill do I use?](../choosing-a-skill.mdx) for how the Check
+Manager differs from the Data Analyzer and the Transform Manager.

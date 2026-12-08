@@ -13,7 +13,7 @@ quick-reference.
 - [Object Creation API](#object-creation-api)
 - [Idempotency Contract](#idempotency-contract)
 - [.infrahub.yml Registration](#infrahubyml-registration)
-- [Target Group: CoreGeneratorGroup vs CoreStandardGroup](#target-group-coregeneratorgroup-vs-corestandardgroup)
+- [Target Group and Output Group](#target-group-and-output-group)
 - [Testing Locally](#testing-locally)
 
 ---
@@ -22,7 +22,7 @@ quick-reference.
 
 A generator turns one "design" object into many
 "realised" objects, idempotently. Triggered by
-membership in a `CoreGeneratorGroup`, the dispatcher
+membership in the target group, the dispatcher
 runs `generate()` for each design, and the tracking
 system reconciles created/updated/deleted objects on
 every run — so removing a child from the design,
@@ -54,7 +54,7 @@ class MyGenerator(InfrahubGenerator):
 | --------- | ---- | ------- | ----------- |
 | `query` | `str` | required | GraphQL query name from `.infrahub.yml` |
 | `client` | `InfrahubClient` | required | Tracking-enabled SDK client |
-| `branch` | `str` | `""` | Branch the run is targeting (auto-detected from git) |
+| `branch` | `str` | `""` | Branch the run is targeting. infrahub-sdk 1.24.0 and later (Infrahub 1.12 and later): the branch passed with `--branch`, otherwise `INFRAHUB_DEFAULT_BRANCH` (`main` unless set); `INFRAHUB_DEFAULT_BRANCH_FROM_GIT=true` restores the Git lookup. Before 1.24.0: the current Git branch |
 | `root_directory` | `str` | `""` | Repo root path on disk |
 | `params` | `dict` | `None` | Query parameters (resolved from `targets`/`parameters`) |
 | `convert_query_response` | `bool` | `False` | Populate `self.nodes` with `InfrahubNode` objects |
@@ -100,9 +100,12 @@ Dispatcher invokes run() for each target object
 That last step — `delete_unused_nodes=True` is the
 default in `run()` — is what makes a generator a
 declarative driver of its target state. The catch:
-**a buggy generator that creates nothing also
-deletes everything from the previous run**. Test
-locally before letting it run in the pipeline.
+from infrahub-sdk 1.24.0, **a generator run that
+saves nothing deletes everything from the previous
+run**, so raise on empty input that means something
+is wrong
+([tracking-idempotent.md](rules/tracking-idempotent.md#a-run-that-saves-nothing-deletes-the-previous-output)).
+Test locally before letting it run in the pipeline.
 
 ---
 
@@ -148,12 +151,19 @@ event loop until a watchdog timeout.
 | Knob | Required? | What it does |
 | ---- | --------- | ------------ |
 | `await obj.save(allow_upsert=True)` | Yes, on every save | Without it, the second run errors out the first time it sees an object that already exists, and the rest of `generate()` never runs. |
-| `self.client` (the tagged client) | Yes | Writes via the raw client bypass the tracking group; the cleanup pass can't see those objects on the next run, so they accumulate as orphans. |
+| `self.client` (the tagged client) | Yes | Writes via the bare client bypass the tracking group *by accident*; the cleanup pass can't see those objects on the next run, so they accumulate as orphans. Leaving the group on purpose is the next row, not this one. |
+| `update_group_context=False` on a save | Only for an object the run does not own | The deliberate opt-out, per save. Every `save()` claims the node for the run's tracking group — an upsert just as much as a create — so an object two targets can both reach gets deleted when one of them stops writing it. Opting out is the correct fix there, not a bypass. An object an earlier run already saved stays in the group after the switch, and the next run deletes it, so remove it from the group in the same change ([details](./rules/tracking-idempotent.md#an-object-an-earlier-run-already-claimed)). See [rules/tracking-idempotent.md](./rules/tracking-idempotent.md#the-ownership-test). |
 | Stable resource identifiers | Strongly recommended | When allocating from pools (IPs, prefixes), pass a stable `identifier=` so re-runs reuse the same allocation instead of grabbing a new one each time. |
 
 Bare client (`self._init_client`) and sync wrappers
 are escape hatches that exist for testing — production
 generator code uses `self.client` and `await`.
+
+The two rows differ in intent, and the distinction is the
+one this table used to blur: reaching for the bare client
+drops a node out of tracking as a side effect of using the
+wrong client, while `update_group_context=False` is the
+supported way to say the run does not own that node.
 
 ---
 
@@ -168,10 +178,12 @@ generator_definitions:
   - name: pop_topology
     file_path: generators/pop_topology.py
     class_name: PopTopology
-    targets: pop_designs                 # CoreGeneratorGroup name
+    targets: pop_designs                 # Group name, any group kind
     query: pop_topology                  # REQUIRED at this level (unlike check_definitions)
     parameters:
       design: name__value
+    watch:                               # Always present; imports are never auto-detected
+      files: []                          # [] asserts there is nothing to declare
 ```
 
 Critical shape difference vs `check_definitions`:
@@ -182,14 +194,15 @@ registration error.
 
 ---
 
-## Target Group: CoreGeneratorGroup vs CoreStandardGroup
+## Target Group and Output Group
 
-The `targets:` group must be a `CoreGeneratorGroup`,
-not a `CoreStandardGroup`. The dispatcher only
-schedules generators for groups of the
-`CoreGeneratorGroup` kind; pointing at a
-`CoreStandardGroup` makes the generator load
-successfully but never run.
+The `targets:` group is the input: its members drive
+the generator, and any group kind works. Reuse the
+existing group; create a `CoreStandardGroup` only
+when none exists. A `CoreGeneratorGroup` is the
+output group the generator creates to track what it
+produced. See
+[rules/registration-config.md](./rules/registration-config.md).
 
 Group membership is set from the **member** side
 via `member_of_groups: [...]` — see
@@ -201,7 +214,7 @@ via `member_of_groups: [...]` — see
 
 ```bash
 # Run a generator against a target object
-infrahubctl generator pop_topology design=pop-par-01
+infrahubctl generator pop_topology design=pop-par-01 --branch=my-branch
 
 # Listing generators registered in .infrahub.yml
 infrahubctl generator --list
@@ -211,7 +224,11 @@ Local runs share the tracking group with pipeline
 runs, so a successful local run reconciles state the
 same way the pipeline would — including the
 delete-unused-nodes cleanup. Test on a branch first
-unless you're sure the generator won't delete data.
+unless you're sure the generator won't delete data. A
+branch run does not protect objects of a
+`branch: agnostic` kind: cleanup deletes them on every
+branch at once, including the default branch
+([tracking-idempotent.md](rules/tracking-idempotent.md#how-tracking-works)).
 
 See [rules/testing-commands.md](./rules/testing-commands.md)
 for the parameter-binding details and

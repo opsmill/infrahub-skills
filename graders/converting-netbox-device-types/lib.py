@@ -189,6 +189,71 @@ def _read_all_text(output_dir: Path) -> str:
     return _read_text_files(output_dir, (".md", ".txt", ".yml", ".yaml"))
 
 
+#: Words a report uses on the line where it names something that did not
+#: survive the conversion. Matching component names anywhere in the report
+#: instead passes a report that merely lists NetBox's component lists in a
+#: preamble while claiming nothing was skipped.
+LOSS_MARKERS = (
+    "skip",
+    "drop",
+    "unmapped",
+    "not mapped",
+    "no equivalent",
+    "no place",
+    "lost",
+    "omit",
+    "discard",
+    "shadow",
+    "could not",
+    "cannot",
+)
+
+
+def _loss_lines(text: str) -> list[str]:
+    """Return the report lines that actually report a loss.
+
+    A line qualifies by naming a loss, not by sitting near one — so a
+    glossary of the component lists the converter understands is excluded,
+    while ``- Skipped `console-ports` (1 entry)`` is kept.
+    """
+    lines = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        lowered = line.lower()
+        if any(marker in lowered for marker in LOSS_MARKERS):
+            lines.append(line)
+    return lines
+
+
+def _schema_nodes(parsed: dict[Path, list[dict]]) -> list[tuple[str, dict]]:
+    """Return ``(section, node)`` pairs from every schema document parsed.
+
+    ``section`` is ``nodes``, ``generics``, or ``extensions`` so a caller can
+    tell a node-level flag from one placed on a generic.
+    """
+    found: list[tuple[str, dict]] = []
+    for docs in parsed.values():
+        for doc in docs:
+            for section in ("nodes", "generics"):
+                for node in doc.get(section) or []:
+                    if isinstance(node, dict):
+                        found.append((section, node))
+            extensions = doc.get("extensions")
+            if isinstance(extensions, dict):
+                for section in ("nodes", "generics"):
+                    for node in extensions.get(section) or []:
+                        if isinstance(node, dict):
+                            found.append((section, node))
+    return found
+
+
+def _is_true(value: Any) -> bool:
+    """True for a YAML boolean true, or the string a hand-written file uses."""
+    return value is True or (isinstance(value, str) and value.strip().lower() == "true")
+
+
 # ---------------------------------------------------------------------------
 # Checks
 # ---------------------------------------------------------------------------
@@ -417,15 +482,129 @@ def check_coverage_report(
     for row in _template_rows(parsed):
         converted.update(relationship for relationship, _ in component_blocks(row))
 
-    mentioned = [name for name in NETBOX_COMPONENT_LISTS if name in text]
+    loss_text = "\n".join(_loss_lines(text)).lower()
+    mentioned = [name for name in NETBOX_COMPONENT_LISTS if name in loss_text]
     if not mentioned:
         return False, (
-            "The report names none of the NetBox component lists; it cannot be "
-            "telling the reader what was skipped"
+            "No line of the report names a NetBox component list as skipped, "
+            "dropped, or unmapped; listing the component lists elsewhere in the "
+            "report does not tell the reader what was lost"
         )
     if not converted and "interfaces" not in text:
         return False, "The report does not account for the interfaces list"
-    return True, f"Coverage report names {len(mentioned)} component list(s)"
+    return True, f"Coverage report names {len(mentioned)} component list(s) as lost"
+
+
+def _every_row(parsed: dict[Path, list[dict]]) -> list[tuple[str, dict]]:
+    """Return ``(label, row)`` for every object row and component child.
+
+    Component children are rows too. Anything that inspects only one level
+    misses half the traps it is looking for.
+    """
+    rows: list[tuple[str, dict]] = []
+    for doc in _object_docs(parsed):
+        kind = doc["spec"].get("kind")
+        for row in _rows(doc):
+            name = row.get("name") or row.get("template_name")
+            rows.append((f"{kind} row {name!r}", row))
+            for relationship, child in component_children(row):
+                child_name = child.get("template_name") or child.get("name")
+                rows.append((f"{kind} {relationship} child {child_name!r}", child))
+    return rows
+
+
+#: Infrahub's own attribute-metadata form is a mapping carrying ``value``
+#: alongside lineage keys — see skills/infrahub-managing-objects/reference.md
+#: § Value Metadata. Stamping ``source: netbox-sync`` on an imported template
+#: is the most natural thing a correct answer to this skill does.
+_ATTRIBUTE_METADATA_KEYS = frozenset({"value", "source", "owner", "is_protected"})
+
+
+def _is_netbox_choice(value: Any) -> bool:
+    """Whether a value is a NetBox choice wrapper rather than Infrahub metadata.
+
+    Both are mappings carrying ``value``, so that key cannot tell them apart.
+    NetBox serializes a choice as ``{"value": ..., "label": ...}`` and a
+    related object with a ``display``; Infrahub's metadata form pairs ``value``
+    with ``source``, ``owner``, or ``is_protected``. Keying on ``value`` alone
+    failed a correct answer that recorded where its data came from.
+
+    ``{"value": "pse"}`` on its own is deliberately allowed: it is the
+    metadata form with no metadata, and it loads as the bare value.
+
+    ``display`` is tested on its own: a related object such as
+    ``{id, name, display}`` carries no ``value`` at all, so gating on
+    ``value`` first let it through.
+
+    Args:
+        value: Any value read from an emitted row.
+
+    Returns:
+        ``True`` only for the NetBox wrapper shape.
+    """
+    if not isinstance(value, dict) or set(value) <= _ATTRIBUTE_METADATA_KEYS:
+        return False
+    return "display" in value or ("value" in value and "label" in value)
+
+
+def attribute_value(value: Any) -> Any:
+    """The bare value of an attribute, unwrapping Infrahub's metadata form.
+
+    ``{value: 8, source: netbox}`` is the same attribute as ``8`` with
+    lineage attached, so any check on the value has to look inside it.
+    """
+    if isinstance(value, dict) and "value" in value and set(value) <= _ATTRIBUTE_METADATA_KEYS:
+        return value["value"]
+    return value
+
+
+def check_bundled_script_output(
+    parsed: dict[Path, list[dict]], output_dir: Path | None = None, **_: Any
+) -> tuple[bool, str]:
+    """The output carries the guarantees only the bundled converter makes.
+
+    Deliberately checks properties, not provenance: what matters is not that
+    a particular command ran but that the output has the correctness a
+    hand-rolled conversion loses. Each assertion below is a trap that cost a
+    real bug to find.
+
+    Three properties, and no more: every number is whole, no NetBox choice
+    wrapper survived into the YAML, and a coverage report exists. It does not
+    assert that the values are *right*, that every component list converted,
+    or that the mapping profile was the correct one — other checks cover
+    those, and a docstring claiming them here would be the same kind of
+    overreach as grading a metadata mapping as a choice wrapper.
+    """
+    docs = _object_docs(parsed)
+    if not docs:
+        return False, "No Infrahub object documents found"
+
+    # Both predicates run over both levels. Checking floats only on top-level
+    # rows and choice wrappers only on children left each trap invisible at
+    # the other level — a nested maximum_draw: 7.5, or a top-level
+    # weight_unit: {value: kg}, both slipped through.
+    for label, row in _every_row(parsed):
+        floats = [k for k, v in row.items() if isinstance(attribute_value(v), float)]
+        if floats:
+            return False, (
+                f"{label} has non-integer {floats}; Infrahub Number attributes hold "
+                "integers, so this cannot load. The bundled converter rounds these."
+            )
+        wrapped = [k for k, v in row.items() if _is_netbox_choice(v)]
+        if wrapped:
+            return False, (
+                f"{label} carries an unwrapped NetBox choice object in {wrapped}; "
+                "expected the bare value"
+            )
+
+    # 3. The coverage report is the mechanism for making loss visible.
+    text = _report_text(output_dir or Path("."))
+    if not text.strip():
+        return False, (
+            "No coverage report. The bundled converter always writes one; without it "
+            "any loss is unstated as well as unfixed."
+        )
+    return True, f"Output carries the bundled converter's guarantees across {len(docs)} document(s)"
 
 
 def check_shared_relationship_blocks(parsed: dict[Path, list[dict]], **_: Any) -> tuple[bool, str]:
@@ -526,28 +705,72 @@ def check_fallback_precedence(
     text = _report_text(output_dir or Path("."))
     if not text.strip():
         return False, "No coverage report found, so shadowed values cannot be reported"
-    if "hadow" not in text:
+
+    # A shadowing entry has to name the field it discarded. Matching the bare
+    # word passes "No values were shadowed", which is the opposite claim.
+    shadow_entries = [
+        line
+        for line in _loss_lines(text)
+        if "shadow" in line.lower() and (re.search(r"`[^`]+`", line) or "lost to" in line.lower())
+    ]
+    if not shadow_entries:
         return False, (
-            "The report records no shadowed value even though competing fields "
+            "The report names no shadowed field even though competing fields "
             "were present; a discarded value went unreported"
         )
-    return True, f"Fallback used across {len(device_types)} device type(s), shadowing reported"
+    return (
+        True,
+        f"Fallback used across {len(device_types)} device type(s), "
+        f"{len(shadow_entries)} shadowed value(s) named",
+    )
 
 
 def check_generate_template_prerequisite(
-    _parsed: dict[Path, list[dict]], output_dir: Path | None = None, **_: Any
+    parsed: dict[Path, list[dict]], output_dir: Path | None = None, **_: Any
 ) -> tuple[bool, str]:
-    """The schema prerequisite ``generate_template: true`` is surfaced."""
+    """``generate_template: true`` is really set, on a node rather than a generic.
+
+    Read as text this passes a commented-out flag and prose that argues
+    *against* enabling it, so the emitted schema is parsed instead: the flag
+    has to survive ``yaml.safe_load`` as a node property.
+    """
     directory = output_dir or Path(".")
-    haystack = _read_all_text(directory)
-    if "generate_template" not in haystack:
+    nodes = _schema_nodes(parsed)
+
+    if nodes:
+        enabled = [
+            (section, node) for section, node in nodes if _is_true(node.get("generate_template"))
+        ]
+        on_node = [node for section, node in enabled if section == "nodes"]
+        if on_node:
+            names = ", ".join(str(node.get("name", "?")) for node in on_node)
+            return True, f"generate_template: true is set on node(s) {names}"
+        on_generic = [node for section, node in enabled if section == "generics"]
+        if on_generic:
+            names = ", ".join(str(n.get("name", "?")) for n in on_generic)
+            return False, (
+                f"generate_template is set on generic(s) {names}; it is a node "
+                "property, so no Template* kind is generated from a generic"
+            )
         return False, (
-            "Nothing in the output mentions generate_template; the Template* "
-            "kinds do not exist until it is enabled on the node"
+            "The emitted schema parses, but no node carries generate_template: "
+            "true — a commented-out or prose-only flag generates nothing"
         )
-    if not re.search(r"generate_template\s*:\s*true", haystack):
-        return False, "generate_template is mentioned but not shown set to true"
-    return True, "The generate_template prerequisite is surfaced"
+
+    # No schema file emitted: fall back to prose, but only outside comments.
+    prose = _report_text(directory)
+    stated = [
+        line
+        for line in prose.splitlines()
+        if re.search(r"generate_template\s*[:=]?\s*`?\s*true", line)
+        and not line.lstrip().startswith("#")
+    ]
+    if not stated:
+        return False, (
+            "Neither an emitted schema nor the notes set generate_template to "
+            "true; the Template* kinds do not exist until it is enabled"
+        )
+    return True, "The generate_template prerequisite is stated in the notes"
 
 
 CHECKS: dict[str, Callable[..., tuple[bool, str]]] = {
@@ -561,17 +784,27 @@ CHECKS: dict[str, Callable[..., tuple[bool, str]]] = {
     "load-order-numbering": check_load_order_numbering,
     "coverage-report": check_coverage_report,
     "shared-relationship-blocks": check_shared_relationship_blocks,
+    "bundled-script-output": check_bundled_script_output,
     "fallback-precedence": check_fallback_precedence,
     "generate-template-prerequisite": check_generate_template_prerequisite,
 }
 
 
-def run_checks(check_names: list[str], output_dir: Path) -> dict:
+def run_checks(
+    check_names: list[str],
+    output_dir: Path,
+    extra: list[tuple[str, Any]] | None = None,
+) -> dict:
     """Run named checks against the emitted output directory.
 
     Args:
         check_names: Assertion names from the ``CHECKS`` registry.
         output_dir: Directory holding the model's emitted files.
+        extra: Task-specific ``(name, function)`` pairs, for assertions that
+            depend on the task's own input and so do not belong in the shared
+            registry. A registry check can only test a property of any
+            output; knowing that this fixture's 7.59 kg must round to 8 is
+            the task grader's business.
 
     Returns:
         A dict with ``score`` (float 0.0-1.0), ``details`` (str), and
@@ -581,8 +814,9 @@ def run_checks(check_names: list[str], output_dir: Path) -> dict:
 
     entries: list[dict] = []
     passed_count = 0
-    for name in check_names:
-        fn = CHECKS[name]
+    named = [(name, CHECKS[name]) for name in check_names] + list(extra or [])
+    check_names = [name for name, _ in named]
+    for name, fn in named:
         try:
             ok, msg = fn(parsed, output_dir=output_dir)
         except Exception as exc:  # pragma: no cover - defensive

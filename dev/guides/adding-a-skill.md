@@ -173,13 +173,17 @@ should have:
 
 ### 5. Update Version Tracking
 
-The skill's `metadata.version` in SKILL.md must match:
-
-1. `.claude-plugin/plugin.json` (`version` field)
-2. `.github/.release-manifest.json` (`version` field)
+The skill's `metadata.version` in SKILL.md must match
+the current release version, which lives in five files
+— see [../guidelines/versioning.md](../guidelines/versioning.md).
+For a new skill, copy the version already in
+`.claude-plugin/plugin.json` rather than bumping
+anything.
 
 Add the skill name to the `skills` array in
-`.github/.release-manifest.json`.
+`.github/.release-manifest.json`. That array is what the
+published release claims to ship; a skill missing from
+it is not in the release.
 
 ### 6. Write Evaluations
 
@@ -188,30 +192,58 @@ create deterministic grader scripts in
 `graders/my-skill/` to test the skill produces
 correct output.
 
-```yaml
-skill_name: infrahub-my-skill
+Each task names the skill to load in its own
+`instruction`, which is how tasks for different skills
+coexist in one file:
 
+```yaml
 tasks:
-  - id: basic-scenario
-    prompt: >-
+  - name: basic-scenario
+    trials: 3
+    instruction: |
+      Read the skill at skills/infrahub-my-skill/SKILL.md
+      and follow its workflow and rules.
+
       A realistic user request with specific names,
       namespaces, and field types.
+
+      Save ONLY the final YAML to: output.yml
+    graders:
+      - type: deterministic
+        run: python graders/my-skill/check_basic_scenario.py
+        weight: 1.0
     expected_output: >-
       What correct output looks like.
-    grader: graders/my-skill/basic-scenario.sh
 
-  - id: advanced-scenario
-    prompt: >-
+  - name: advanced-scenario
+    trials: 3
+    instruction: |
+      Read the skill at skills/infrahub-my-skill/SKILL.md
+      and follow its workflow and rules.
+
       A more complex request covering relationships
       or edge cases.
+
+      Save ONLY the final YAML to: output.yml
+    graders:
+      - type: deterministic
+        run: python graders/my-skill/check_advanced_scenario.py
+        weight: 1.0
     expected_output: >-
       What correct output looks like.
-    grader: graders/my-skill/advanced-scenario.sh
 ```
 
-Each grader script in `graders/my-skill/` reads the model
-output on stdin and prints `{"pass": true}` or
-`{"pass": false, "reason": "..."}` to stdout.
+`graders` is what skillgrade scores, by weight. The
+full task shape, including the `expectations` and
+`assertions` blocks that document a task without
+failing a run, is in
+[running-evals.md](./running-evals.md#evalyaml-format).
+
+Each grader script in `graders/my-skill/` calls the
+shared `run_checks` library and prints the result as
+JSON to stdout. See
+[adding-a-rule.md](./adding-a-rule.md#4-add-a-task-grader-script)
+for the script shape.
 
 **Writing good eval prompts**: Make them realistic —
 the kind of thing an actual user would type, with
@@ -223,12 +255,12 @@ VLAN management system with...".
 **Writing good assertions**: Each grader should be
 objectively deterministic. Use descriptive file names
 that explain what's being tested at a glance (e.g.,
-`dropdown-for-status.sh` not `check-1.sh`).
+`check_dropdown_for_status.py` not `check_1.py`).
 
-Run evals with skillgrade to iterate on quality:
+Run each new task with skillgrade to iterate on quality:
 
 ```bash
-skillgrade --smoke
+skillgrade --eval=<task-name> --trials=1
 ```
 
 After editing `eval.yaml`, regenerate the JSON
@@ -248,17 +280,28 @@ case once a skill exists), see
 
 ### 7. Register in Documentation
 
-- Add the skill to the table in `CLAUDE.md`
-- Add the skill to `README.md`
-  (skills section + project structure)
-- Update `AGENTS.md` quick reference table
+The surfaces, what to add to each, and the shape the
+skills-reference page takes are in
+[../guidelines/skill-registration.md](../guidelines/skill-registration.md),
+which loads on its own when you edit a `SKILL.md`.
+`uv run invoke lint` fails a skill missing from any of
+them. It does not judge the prose, and it does not build
+the docs: run `npm run build` in `docs/` too.
 
-Release notes are generated automatically by
-[release-drafter](../../.github/release-drafter.yml)
-from PR labels — no manual changelog edit is needed.
-Apply the appropriate `type/*` and `changes/*` labels
-to your PR so it lands in the right release-notes
-category.
+Add a news fragment describing the skill — CI fails
+the pull request without one:
+
+```bash
+uv run towncrier create -c "New skill: does X." 42.added.md
+```
+
+Release notes are assembled from these fragments by
+towncrier, so do not edit `CHANGELOG.md` by hand. Apply
+the appropriate `changes/*` label as well: it drives the
+version bump. The assembled section is a starting point,
+not the release notes: each release also gets a curated
+page, per the same rule. See the Changelog section of
+[AGENTS.md](../../AGENTS.md).
 
 ### 8. Verification
 
@@ -280,10 +323,19 @@ Confirm the skill works before submitting for review.
    `infrahubctl schema check` (for schema skills) or
    equivalent tooling
 
-**Run evaluations** (see [Step 6](#6-write-evaluations)):
+**Check the skill against itself.** For each term,
+tag, path, and step order the skill defines, grep
+`skills/infrahub-my-skill/` and read every hit. A
+workflow step, a rule, and a reference that restate the
+same fact are three homes, and a review fix to one
+leaves the others saying the old thing. Keep each fact
+in one file and link to it from the others.
+
+**Run evaluations** (see [Step 6](#6-write-evaluations)),
+one task at a time:
 
 ```bash
-skillgrade --smoke
+skillgrade --eval=<task-name> --trials=1
 ```
 
 Review results with `skillgrade preview`.
@@ -298,13 +350,15 @@ Review results with `skillgrade preview`.
 - [ ] `graders/my-skill/` with grader scripts
 - [ ] `python scripts/sync-evals.py` run and the
   regenerated `evaluations/*.json` committed
-- [ ] `CLAUDE.md` updated with the new skill
-- [ ] `README.md` updated (skills section + project
-  structure)
-- [ ] `AGENTS.md` quick reference table updated
+- [ ] Every surface in
+  [../guidelines/skill-registration.md](../guidelines/skill-registration.md)
+  wired, with the reference page in the shape it gives
   (see [Step 7](#7-register-in-documentation))
-- [ ] PR labeled with `type/*` and `changes/*` so
-  release-drafter categorizes it correctly
+- [ ] `uv run invoke lint` and `npm run build` in
+  `docs/` both pass
+- [ ] News fragment added under `changelog/`
+- [ ] PR labeled with `changes/*` so the version bump
+  is calculated correctly
 
 **Validate version consistency:**
 

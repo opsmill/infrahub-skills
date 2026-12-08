@@ -1,5 +1,5 @@
 {
-  "version": "1.2.8",
+  "version": "1.4.0",
   "skills": [
     "infrahub-managing-schemas",
     "infrahub-managing-objects",
@@ -10,9 +10,13 @@
     "infrahub-auditing-repo",
     "infrahub-analyzing-data",
     "infrahub-reporting-issues",
+    "infrahub-reporting-skill-gaps",
     "infrahub-collecting-diagnostics",
     "infrahub-analyzing-diagnostics",
     "infrahub-importing-data",
-    "infrahub-converting-netbox-device-types"
+    "infrahub-teaching-concepts",
+    "infrahub-converting-netbox-device-types",
+    "infrahub-planning-upgrades",
+    "infrahub-designing-models"
   ]
 }

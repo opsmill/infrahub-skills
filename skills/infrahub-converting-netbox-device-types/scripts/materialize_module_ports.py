@@ -93,7 +93,7 @@ Registration
 
     queries:
       - name: module_ports_for_device
-        file_path: queries/module_ports_for_device.gql
+        file_path: queries/materialize_module_ports.gql
 
     generator_definitions:
       - name: materialize_module_ports
@@ -108,8 +108,7 @@ Registration
 the variable the query declares — ``infrahubctl generator`` uses it for both,
 which is why the query's variable is ``$name`` and not ``$device_name``.
 
-``targets`` must be a ``CoreGeneratorGroup``; a ``CoreStandardGroup`` of the
-same name parses but never triggers. Its ``members`` cannot be populated from
+The target group's ``members`` cannot be populated from
 an object file, and an installed module needs ``object_template`` set at
 creation or it has no ports for this generator to resolve. Both are covered in
 ``generators-module-ports.md`` → Registration / Installing a module. See also
@@ -122,8 +121,8 @@ Unit tests for the planning logic:
 shape -- run it end to end against a live instance before declaring it done,
 per ``skills/infrahub-managing-generators/rules/testing-integration.md``::
 
-    infrahubctl generator list
-    infrahubctl generator run materialize_module_ports --branch <branch>
+    infrahubctl generator --list
+    infrahubctl generator materialize_module_ports --branch <branch>
 """
 
 from __future__ import annotations

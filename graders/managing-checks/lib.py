@@ -11,7 +11,10 @@ field on `check_definitions`) lives.
 from __future__ import annotations
 
 import ast
+import importlib.util
 import re
+import shlex
+import sys
 import textwrap
 from pathlib import Path
 from typing import Any
@@ -56,6 +59,542 @@ def load_output(path: Path) -> tuple[dict, str]:
 # ---------------------------------------------------------------------------
 # Individual check functions
 # ---------------------------------------------------------------------------
+
+
+def load_output_py(path: Path) -> tuple[ast.Module | None, str]:
+    """Load a Python check file and return ``(parsed_tree, raw_text)``.
+
+    ``(None, "")`` when absent, ``(None, raw)`` on a syntax error, so the
+    checks below can distinguish "no file" from "unparseable file".
+    """
+    try:
+        raw = Path(path).read_text(encoding="utf-8")
+    except (FileNotFoundError, OSError):
+        return None, ""
+    try:
+        return ast.parse(raw), raw
+    except SyntaxError:
+        return None, raw
+
+
+# ---------------------------------------------------------------------------
+# Error-surface checks
+#
+# The server hard-codes status_code=200 on every executed GraphQL request and
+# puts rejections in the body's `errors` array, so branching on the status
+# code fails OPEN: the check passes on the case it exists to catch. The SDK's
+# execute_graphql already raises GraphQLError when `"errors" in response`, so
+# the fix is to use it. Verified against Infrahub 1.11.0 / SDK 1.23.1.
+# ---------------------------------------------------------------------------
+
+_RAW_HTTP_MODULES = frozenset({"httpx", "requests", "aiohttp", "urllib"})
+
+
+def _raw_http_modules_used(tree: ast.Module) -> list[str]:
+    """Names of raw HTTP clients actually imported or called, ignoring prose.
+
+    AST-only on purpose: a compliant check that *names* the antipattern in a
+    comment or docstring, which both the rule and the eval prompt invite, must
+    not be failed for describing it.
+    """
+    found: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            found.update(a.name.split(".")[0] for a in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            found.add(node.module.split(".")[0])
+        elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+            found.add(node.value.id)
+    return sorted(found & _RAW_HTTP_MODULES)
+
+
+def _calls_execute_graphql(tree: ast.Module) -> bool:
+    """True when `execute_graphql` is called somewhere in the code itself."""
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+        if name == "execute_graphql":
+            return True
+    return False
+
+
+def _references_status_code(node: ast.AST) -> bool:
+    """True when an expression reads a `status_code` attribute or name."""
+    for sub in ast.walk(node):
+        if isinstance(sub, ast.Attribute) and sub.attr == "status_code":
+            return True
+        if isinstance(sub, ast.Name) and sub.id == "status_code":
+            return True
+    return False
+
+
+def _branches_on_status_code(tree: ast.Module) -> bool:
+    """True when control flow or a comparison turns on an HTTP status code."""
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.If, ast.IfExp, ast.While)) and _references_status_code(node.test):
+            return True
+        if isinstance(node, ast.Assert) and _references_status_code(node.test):
+            return True
+        if isinstance(node, ast.Compare) and _references_status_code(node):
+            return True
+    return False
+
+
+def _call_name(call: ast.Call) -> str:
+    """The bare callee name of a call, whether plain or attribute access."""
+    func = call.func
+    if isinstance(func, ast.Attribute):
+        return func.attr
+    return getattr(func, "id", "")
+
+
+def _handler_names(handler: ast.ExceptHandler) -> list[str]:
+    """Exception names an `except` clause catches; `bare except` when untyped."""
+    node = handler.type
+    if isinstance(node, ast.Name):
+        return [node.id]
+    if isinstance(node, ast.Attribute):
+        return [node.attr]
+    if isinstance(node, ast.Tuple):
+        return [
+            e.id if isinstance(e, ast.Name) else getattr(e, "attr", "?") for e in node.elts
+        ]
+    if node is None:
+        return ["bare except"]
+    return []
+
+
+def _calls_log_error(node: ast.AST) -> bool:
+    """True when `log_error` is called anywhere beneath this node."""
+    return any(
+        isinstance(sub, ast.Call) and _call_name(sub) == "log_error" for sub in ast.walk(node)
+    )
+
+
+def check_uses_sdk_execute_graphql(
+    _config: dict | None = None, *, tree: ast.Module | None = None, py_raw: str = "", **_: Any
+) -> tuple[bool, str]:
+    """Follow-up calls must go through the SDK client, which raises on errors."""
+    if not py_raw:
+        return False, "no Python source found"
+    if tree is None:
+        return False, "check file has a syntax error"
+    if _calls_execute_graphql(tree):
+        raw_http = _raw_http_modules_used(tree)
+        if raw_http and _raw_http_requests_made(tree):
+            return False, (
+                f"calls execute_graphql but also sends raw HTTP ({raw_http}); "
+                "the raw path does not raise on a GraphQL error"
+            )
+        return True, "uses self.client.execute_graphql"
+    # api-error-surfaces.md sanctions a raw-HTTP fallback, provided it
+    # inspects the response body for `errors` rather than the status code.
+    # Rejecting it outright made the grader forbid what the rule allows.
+    if _inspects_graphql_errors_payload(tree):
+        return True, (
+            "uses raw HTTP but inspects the response body for `errors`, which "
+            "is the fail-closed fallback the rule permits"
+        )
+    return False, (
+        "does not call self.client.execute_graphql, and does not inspect the "
+        "response body for an `errors` key either, so a rejection is invisible"
+    )
+
+
+def check_no_status_code_branch(
+    _config: dict | None = None, *, tree: ast.Module | None = None, py_raw: str = "", **_: Any
+) -> tuple[bool, str]:
+    """Branching on an HTTP status code to detect a rejection fails open."""
+    if not py_raw:
+        return False, "no Python source found"
+    if tree is None:
+        return False, "check file has a syntax error"
+    if _branches_on_status_code(tree):
+        return False, (
+            "branches on status_code; every executed GraphQL request returns "
+            "200 even when the body carries errors"
+        )
+    return True, "does not branch on a status code"
+
+
+# HTTP verbs, as method or function names. `import urllib.parse` to build a
+# URL is not a raw request; `urllib.request.urlopen(...)` is.
+_HTTP_REQUEST_CALLS = {
+    "get", "post", "put", "patch", "delete", "head", "options", "request",
+    "urlopen", "send", "stream",
+}
+
+
+def _raw_http_requests_made(tree: ast.Module) -> list[str]:
+    """Calls that actually send a request through a raw HTTP client."""
+    found: set[str] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+            continue
+        if node.func.attr not in _HTTP_REQUEST_CALLS:
+            continue
+        receiver = node.func.value
+        while isinstance(receiver, ast.Attribute):
+            receiver = receiver.value
+        if isinstance(receiver, ast.Name) and receiver.id in _RAW_HTTP_MODULES:
+            found.add(ast.unparse(node.func))
+    return sorted(found)
+
+
+def _inspects_graphql_errors_payload(tree: ast.Module) -> bool:
+    """True when the code reads an `errors` key out of a response body.
+
+    api-error-surfaces.md sanctions a raw-HTTP fallback on exactly this
+    condition: the status code is always 200, so the body's `errors` key is
+    what a rejection looks like.
+    """
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and node.value == "errors":
+            return True
+        if isinstance(node, ast.Attribute) and node.attr == "errors":
+            return True
+    return False
+
+
+def _logs_error_on_payload_errors(tree: ast.Module) -> bool:
+    """True when a branch testing for `errors` in the body calls log_error."""
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.If):
+            continue
+        if not _inspects_graphql_errors_payload(node.test):
+            continue
+        for call in ast.walk(node):
+            if isinstance(call, ast.Call) and _call_name(call) == "log_error":
+                return True
+    return False
+
+
+def _try_blocks_calling_execute_graphql(tree: ast.Module) -> list[ast.Try]:
+    """`try` statements whose body reaches `execute_graphql`."""
+    out = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Try) and any(
+            _calls_execute_graphql(ast.Module(body=[stmt], type_ignores=[]))
+            for stmt in node.body
+        ):
+            out.append(node)
+    return out
+
+
+def check_catches_graphql_error(
+    _config: dict | None = None, *, tree: ast.Module | None = None, py_raw: str = "", **_: Any
+) -> tuple[bool, str]:
+    """A rejection must be handled as a raised GraphQLError, and logged as an error."""
+    if tree is None:
+        return False, "check file missing or has a syntax error"
+    handlers = [n for n in ast.walk(tree) if isinstance(n, ast.ExceptHandler)]
+    if not handlers:
+        # The SDK client raises, so an SDK-based check needs a handler. A
+        # raw-HTTP check has nothing to catch: for it, the fail-closed shape
+        # api-error-surfaces.md sanctions is testing the body for `errors`.
+        if not _calls_execute_graphql(tree) and _inspects_graphql_errors_payload(tree):
+            if _logs_error_on_payload_errors(tree):
+                return True, (
+                    "raw-HTTP path: detects a rejection from the response body's "
+                    "`errors` key and logs an error"
+                )
+            return False, (
+                "reads the response body's `errors` key but never calls "
+                "log_error on it, so the check still passes"
+            )
+        return False, "no except handler; a rejection raises GraphQLError"
+
+    names: list[str] = []
+    graphql_handlers: list[ast.ExceptHandler] = []
+    for handler in handlers:
+        caught = _handler_names(handler)
+        names.extend(caught)
+        if "GraphQLError" in caught:
+            graphql_handlers.append(handler)
+
+    if not graphql_handlers:
+        return False, f"catches {names} but not GraphQLError"
+    # Only a broad handler that actually wraps the GraphQL call reintroduces
+    # fail-open. Scanning the whole module failed a correct check for an
+    # unrelated `try: json.loads(...) / except Exception:`.
+    graphql_tries = _try_blocks_calling_execute_graphql(tree)
+    # If nothing identifiably wraps the GraphQL call, fall back to the whole
+    # module: a broad handler somewhere is still the likely cause.
+    scoped = [h for t in graphql_tries for h in t.handlers] or handlers
+    broad_over_graphql = [
+        caught
+        for handler in scoped
+        for caught in [_handler_names(handler)]
+        if "Exception" in caught or "bare except" in caught
+    ]
+    if broad_over_graphql:
+        return False, (
+            f"catches {broad_over_graphql} around execute_graphql; a broad "
+            "handler there reintroduces fail-open"
+        )
+    if not any(_calls_log_error(h) for h in graphql_handlers):
+        return False, "catches GraphQLError but never calls log_error, so the check still passes"
+    return True, "catches GraphQLError and logs an error"
+
+
+def check_separate_local_bounds_branch(
+    _config: dict | None = None, *, tree: ast.Module | None = None, py_raw: str = "", **_: Any
+) -> tuple[bool, str]:
+    """A locally-detectable bad value needs its own branch: only a rejection raises.
+
+    Passing requires a `log_error` reached without an exception handler, so the
+    out-of-range case is reported by the check's own logic rather than being
+    left to a server round trip that never raises for it.
+    """
+    if not py_raw:
+        return False, "no Python source found"
+    if tree is None:
+        return False, "check file has a syntax error"
+
+    handler_calls = {
+        id(call)
+        for handler in ast.walk(tree)
+        if isinstance(handler, ast.ExceptHandler)
+        for call in ast.walk(handler)
+        if isinstance(call, ast.Call)
+    }
+    # The log_error has to sit on a test the check made itself, not merely
+    # outside an except handler. Without that, the prompt's own
+    # `if resp.status_code == 200: ... else: log_error(...)` antipattern
+    # scored this, the task's most distinctive assertion.
+    #
+    # "A test the check made itself" is a comparison OR a predicate it calls:
+    # api-error-surfaces.md writes the bound test as `if not _in_bounds(value)`,
+    # which carries no ast.Compare at all, so requiring one failed the rule's
+    # own example.
+    guarded: list[str] = []
+    for branch in ast.walk(tree):
+        if not isinstance(branch, ast.If):
+            continue
+        test = branch.test
+        if not any(isinstance(n, (ast.Compare, ast.Call)) for n in ast.walk(test)):
+            continue
+        if _branches_on_status_code(branch):
+            continue  # a status code is not a locally-detectable bad value
+        for call in ast.walk(branch):
+            if (
+                isinstance(call, ast.Call)
+                and _call_name(call) == "log_error"
+                and id(call) not in handler_calls
+            ):
+                guarded.append(ast.unparse(test)[:60])
+                break
+    if not guarded:
+        return False, (
+            "no log_error sits on a test the check made itself (a comparison "
+            "or its own predicate); the locally-detectable out-of-range value "
+            "needs its own branch, not an except handler and not a "
+            "status-code test"
+        )
+    return True, f"reports the locally-detectable value on its own test: {guarded[:2]}"
+
+
+# ---------------------------------------------------------------------------
+# Shared-module checks
+#
+# A module used by more than one artifact type cannot be reached with a
+# relative import, so it has to be installed into the worker image. The two
+# flags that decide whether that image works are UV_PROJECT_ENVIRONMENT (the
+# base image's virtualenv) and --inexact (without it `uv sync` removes the
+# Infrahub install). Verified against Infrahub 1.11.0 / SDK 1.23.1.
+# ---------------------------------------------------------------------------
+
+_WATCHABLE_SECTIONS = ("python_transforms", "generator_definitions")
+
+# Imports that are not the shared package under any circumstances. The old
+# exclusion list held three names, so `import os` satisfied "an absolute
+# import of the shared package".
+_STDLIB_AND_SDK = frozenset(sys.stdlib_module_names) | {
+    "infrahub_sdk", "__future__", "httpx", "requests", "yaml", "pydantic",
+}
+
+
+def _dockerfile_instructions(raw: str) -> str:
+    """A Dockerfile with its `#` comment lines removed, continuations joined.
+
+    patterns-shared-module.md teaches the reader to annotate the wrong form
+    with a `# WRONG: ...` comment, so matching raw text failed the correct
+    answer on its own documentation and passed a pip-installing image whose
+    only mention of `--inexact` was in a comment.
+    """
+    lines = [
+        line for line in raw.splitlines()
+        if not line.lstrip().startswith("#")
+    ]
+    joined: list[str] = []
+    for line in lines:
+        stripped = line.rstrip()
+        if joined and joined[-1].endswith("\\"):
+            joined[-1] = joined[-1][:-1].rstrip() + " " + stripped.lstrip()
+        else:
+            joined.append(stripped)
+    return "\n".join(joined)
+
+
+def _declared_package(config: dict, dockerfile_raw: str, py_raw: str) -> str | None:
+    """The shared package name, from the `watch:` paths the config declares.
+
+    Everything in this pattern has to name the same package: the check
+    imports it, the image installs it, and `watch:` points at its source.
+    Without a shared anchor each check passes independently on unrelated
+    inputs -- `import json`, a pip Dockerfile, and `watch: {files: []}`
+    scored 4/4.
+    """
+    for section in _WATCHABLE_SECTIONS:
+        for entry in config.get(section) or []:
+            if not isinstance(entry, dict):
+                continue
+            watch = entry.get("watch")
+            if not isinstance(watch, dict):
+                continue
+            for path in watch.get("files") or []:
+                name = str(path).rstrip("/").rsplit("/", 1)[-1]
+                if name and not name.startswith("."):
+                    return name.removesuffix(".py")
+    return None
+
+
+def check_shared_module_absolute_import(
+    _config: dict | None = None,
+    *,
+    tree: ast.Module | None = None,
+    py_raw: str = "",
+    dockerfile_raw: str = "",
+    **_: Any,
+) -> tuple[bool, str]:
+    """The shared module is imported absolutely, never relatively or via sys.path.
+
+    The imported name has to be the package the rest of the layout declares,
+    not any absolute import at all: `import json` alone was satisfying this.
+    """
+    if not py_raw:
+        return False, "no Python source found"
+    if tree is None:
+        return False, "check file has a syntax error"
+
+    relative = [
+        f"{'.' * node.level}{node.module or ''}"
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.level > 0
+    ]
+    if relative:
+        return False, (
+            f"imports {relative} relatively; a relative import cannot reach a "
+            "module outside this artifact's own directory"
+        )
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr == "path":
+            if isinstance(node.value, ast.Name) and node.value.id == "sys":
+                return False, "edits sys.path; the worker runs from a different directory"
+
+    absolute = {
+        node.module.split(".")[0]
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module
+    }
+    absolute |= {
+        alias.name.split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.Import)
+        for alias in node.names
+    }
+    shared = absolute - _STDLIB_AND_SDK
+    if not shared:
+        return False, (
+            "no absolute import of a shared package; only the SDK and the "
+            "standard library are imported"
+        )
+    package = _declared_package(_config or {}, dockerfile_raw, py_raw)
+    if package and package not in shared:
+        return False, (
+            f"imports {sorted(shared)}, but the layout declares the shared "
+            f"package as {package!r} under `watch:`; the check has to import "
+            "the package the image installs"
+        )
+    return True, f"imports {sorted(shared)} absolutely"
+
+
+def check_dockerfile_targets_base_venv(
+    _config: dict | None = None, *, dockerfile_raw: str = "", **_: Any
+) -> tuple[bool, str]:
+    """The install must target the base image's virtualenv, not a fresh one."""
+    if not dockerfile_raw:
+        return False, "no Dockerfile found"
+    instructions = _dockerfile_instructions(dockerfile_raw)
+    if not re.search(r"UV_PROJECT_ENVIRONMENT\s*=?\s*[\"']?/\.venv", instructions):
+        return False, (
+            "does not set UV_PROJECT_ENVIRONMENT=/.venv; uv would build its own "
+            "virtualenv and the workers would not see the package"
+        )
+    return True, "installs into the base image's /.venv"
+
+
+def check_dockerfile_uv_sync_inexact(
+    _config: dict | None = None, *, dockerfile_raw: str = "", **_: Any
+) -> tuple[bool, str]:
+    """`uv sync` without `--inexact` removes the Infrahub install from the image."""
+    if not dockerfile_raw:
+        return False, "no Dockerfile found"
+    syncs = re.findall(r"uv\s+sync[^\n]*", _dockerfile_instructions(dockerfile_raw))
+    if not syncs:
+        return False, "no `uv sync` line installing the package"
+    bare = [line for line in syncs if "--inexact" not in line]
+    if bare:
+        return False, f"`uv sync` without --inexact ({bare[0].strip()}) wipes the base environment"
+    return True, "uv sync carries --inexact"
+
+
+def check_watch_declares_shared_package(config: dict, **_: Any) -> tuple[bool, str]:
+    """Artifacts importing the installed package declare it under `watch:`.
+
+    An installed package is invisible to Infrahub's dependency detection, so
+    without this the artifact does not regenerate when the shared logic changes.
+    """
+    present = [
+        (section, entry)
+        for section in _WATCHABLE_SECTIONS
+        for entry in (config.get(section) or [])
+        if isinstance(entry, dict)
+    ]
+    if not present:
+        return False, f"no {' or '.join(_WATCHABLE_SECTIONS)} entries to declare a dependency on"
+
+    missing = [f"{section}:{entry.get('name', '?')}" for section, entry in present if "watch" not in entry]
+    if missing:
+        return False, f"no `watch:` on {missing}; the artifact will not regenerate"
+
+    malformed = [
+        f"{section}:{entry.get('name', '?')}"
+        for section, entry in present
+        if not isinstance(entry["watch"], dict)
+        or set(entry["watch"]) - {"files"}
+    ]
+    if malformed:
+        return False, f"`watch:` on {malformed} is not a mapping with only a `files` key"
+
+    # `watch: {}` and `watch: {files: []}` are valid YAML and a legitimate
+    # answer in general -- they record that the author checked -- but they
+    # declare no dependency, which is the failure this check exists to catch.
+    # They also erase the anchor `_declared_package` derives, so accepting
+    # them let `import netdomain` plus an empty `watch:` score 4/4.
+    empty = [
+        f"{section}:{entry.get('name', '?')}"
+        for section, entry in present
+        if not entry["watch"].get("files")
+    ]
+    if empty:
+        return False, (
+            f"`watch:` on {empty} lists no files; an empty `files` declares no "
+            "dependency, so the artifact still will not regenerate when the "
+            "shared package changes"
+        )
+    return True, f"all {len(present)} watchable entries declare `watch:` with files"
 
 
 def check_check_definitions_present(config: dict, **_: Any) -> tuple[bool, str]:
@@ -167,16 +706,514 @@ def check_targeted_has_targets_and_parameters(
 
 
 # ---------------------------------------------------------------------------
+# Shell script checks: re-validating open proposed changes
+# ---------------------------------------------------------------------------
+#
+# A proposed change runs its checks with the code at the repository commit
+# recorded on its source branch. On a branch synced with Git, neither
+# `infrahubctl branch rebase` nor `CoreProposedChangeRunCheck` moves that
+# commit; merging main into the branch's own Git branch and pushing it does.
+# A Git rebase does not count: it rewrites the branch, so a plain push is
+# rejected (on Infrahub 1.11 and earlier the sync cannot pull a force-pushed
+# branch either). The script is tokenized with shlex, so comments, prose and
+# echoed strings do not count as commands.
+
+# A fence may be indented under a list item, and closes on a run of the same
+# character at least as long as the one that opened it.
+_FENCE_RE = re.compile(r"^[ \t]*((`|~)\2{2,})[^\n]*\n(.*?)^[ \t]*\1\2*[ \t]*$", re.S | re.M)
+_HEREDOC_RE = re.compile(r"(?<!<)<<(?!<)-?[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
+_SHELL_PUNCT = ";&|()<>\n"
+_SHELL_KEYWORDS = {
+    "if", "then", "elif", "else", "while", "until", "do", "!", "{", "}",
+    "time", "exec", "command", "nohup", "export", "local", "readonly",
+}
+# Wrappers peeled off before argv[0], each with the options that take a value.
+_PREFIX_WRAPPERS: dict[str, set[str]] = {
+    "sudo": {"-u", "-g", "-h", "-p", "-C", "-D", "-r", "-t", "-U"},
+    "env": {"-u", "--unset", "-C", "--chdir", "-S", "--split-string"},
+}
+_RUN_WRAPPERS: dict[str, set[str]] = {
+    "uv": {"--project", "--directory", "--python", "-p", "--with", "--group", "--extra", "--package"},
+    "poetry": {"-C", "--directory", "-P", "--project"},
+    "pipx": {"--spec", "--python"},
+}
+
+# The infrahubctl tree is the one the CLI gate pins, loaded by path (the eval
+# harness puts only this directory on sys.path), so this grader and
+# scripts/check-cli-invocations.py cannot disagree about it.
+_TREE_SPEC = importlib.util.spec_from_file_location(
+    "managing_checks_cli_tree", Path(__file__).resolve().parent.parent / "common" / "cli_tree.py"
+)
+_cli_tree = importlib.util.module_from_spec(_TREE_SPEC)
+_TREE_SPEC.loader.exec_module(_cli_tree)
+_BRANCH_GROUP = "branch"
+_BRANCH_REBASE = "rebase"
+assert _BRANCH_REBASE in _cli_tree.GROUPS[_BRANCH_GROUP], (
+    "graders/common/cli_tree.py no longer lists `infrahubctl branch rebase`"
+)
+_SHELL_ASSIGN_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.S)
+_SHELL_VAR_RE = re.compile(r"\$\{?([A-Za-z_][A-Za-z0-9_]*|[0-9@*])")
+_PARAM_DEFAULT_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*):?[-=]([^}]*)\}")
+_DEFAULT_BRANCHES = {"main", "master"}
+_GIT_GLOBAL_VALUE_OPTS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}
+_GIT_VALUE_OPTS: dict[str, set[str]] = {
+    "merge": {"-m", "-F", "--file", "-s", "--strategy", "-X", "--strategy-option"},
+    "rebase": {"--onto", "-s", "--strategy", "-X", "--strategy-option", "-x", "--exec"},
+    "pull": {"-s", "--strategy", "-X", "--strategy-option", "--depth", "--upload-pack"},
+    "push": {"-o", "--push-option", "--repo", "--receive-pack", "--exec"},
+    "checkout": {"-b", "-B", "--orphan", "--conflict"},
+    "switch": {"-c", "-C", "--orphan", "--conflict"},
+    "worktree": {"-b", "-B", "--reason"},
+    "clone": {
+        "-b", "--branch", "-o", "--origin", "--depth", "-c", "--config", "--reference",
+        "-u", "--upload-pack", "--separate-git-dir", "-j", "--jobs", "--filter",
+    },
+}
+# A `git pull` merges only when the script says so. Without an explicit mode
+# it rebases under `pull.rebase=true`, and since Git 2.33 it refuses a branch
+# with its own commits when no mode is configured. The mode comes from, last
+# one winning: `--no-rebase` or `--rebase=false` on the pull, else
+# `git -c pull.rebase=...` on it, else an earlier `git config pull.rebase ...`.
+_PULL_REBASE_OPTS = {"-r", "--rebase"}
+_FALSE_VALUES = {"false", "no", "off", "0"}
+
+
+def _shell_script_text(raw: str) -> str:
+    """The script itself: every fenced block when the answer is fenced, else the file."""
+    blocks = [m.group(3) for m in _FENCE_RE.finditer(raw)]
+    return "\n".join(blocks) if blocks else raw
+
+
+def _blank_heredocs(text: str) -> list[str]:
+    """Script lines with heredoc bodies blanked.
+
+    A heredoc body is data (a GraphQL document, a Python snippet), not shell,
+    so tokenizing it as commands would fabricate calls and trip on its quotes.
+    """
+    shell: list[str] = []
+    pending: list[str] = []
+    for line in text.split("\n"):
+        if pending:
+            shell.append("")
+            if line.strip() == pending[0]:
+                pending.pop(0)
+            continue
+        shell.append(line)
+        if not line.lstrip().startswith("#"):
+            pending.extend(m.group(2) for m in _HEREDOC_RE.finditer(line))
+    return shell
+
+
+def _shell_tokens(line: str) -> list[str]:
+    """Tokens of a logical line; a newline outside quotes is an operator token."""
+    lex = shlex.shlex(line, posix=True, punctuation_chars=_SHELL_PUNCT)
+    lex.whitespace = " \t\r"
+    lex.whitespace_split = True
+    lex.commenters = "#"
+    return list(lex)
+
+
+def _logical_lines(shell_lines: list[str]) -> list[tuple[int, list[str]]]:
+    """Tokenized logical lines, each with the index of the line it starts on.
+
+    Backslash continuations are joined, and a line whose quote is still open is
+    joined with the following lines until it closes (a multi-line GraphQL string
+    assigned to a variable). A quote that never closes drops that line only.
+    """
+    joined: list[tuple[int, str]] = []
+    buf, start = "", 0
+    for idx, line in enumerate(shell_lines):
+        if not buf:
+            start = idx
+        if line.endswith("\\"):
+            buf += line[:-1]  # the shell joins a continuation with no separator
+            continue
+        joined.append((start, buf + line))
+        buf = ""
+    if buf:
+        joined.append((start, buf))
+
+    out: list[tuple[int, list[str]]] = []
+    i = 0
+    while i < len(joined):
+        start, text = joined[i]
+        j = i
+        while True:
+            try:
+                out.append((start, _shell_tokens(text)))
+                i = j + 1
+                break
+            except ValueError:
+                j += 1
+                if j >= len(joined):
+                    i += 1
+                    break
+                text = text + "\n" + joined[j][1]
+    return out
+
+
+def _simple_commands(tokens: list[str]) -> list[list[str]]:
+    """Split a logical line on shell operators, dropping redirections."""
+    segments: list[list[str]] = [[]]
+    k = 0
+    while k < len(tokens):
+        tok = tokens[k]
+        if tok and set(tok) <= set(_SHELL_PUNCT):
+            if "<" in tok or ">" in tok:
+                if segments[-1] and segments[-1][-1].isdigit():
+                    segments[-1].pop()
+                k += 2  # the operator and its target
+                continue
+            segments.append([])
+            k += 1
+            continue
+        segments[-1].append(tok)
+        k += 1
+    return [seg for seg in segments if seg]
+
+
+def _peel(seg: list[str], assigns: dict[str, list[str]]) -> list[str]:
+    """The argv a simple command runs, after keywords, assignments and wrappers.
+
+    Peels `VAR=value`, shell keywords, `sudo` and `env` with their options, and
+    `uv|poetry|pipx run` with theirs, so argv[0] is the program that runs.
+    """
+    i = 0
+    while i < len(seg):
+        tok = seg[i]
+        m = _SHELL_ASSIGN_RE.match(tok)
+        if m:
+            assigns.setdefault(m.group(1), []).append(m.group(2))
+            i += 1
+        elif tok in _SHELL_KEYWORDS:
+            i += 1
+        elif tok in _PREFIX_WRAPPERS:
+            opts = _PREFIX_WRAPPERS[tok]
+            i += 1
+            while i < len(seg) and seg[i].startswith("-"):
+                if seg[i] == "--":
+                    i += 1
+                    break
+                i += 2 if seg[i] in opts else 1
+        elif tok in _RUN_WRAPPERS:
+            opts = _RUN_WRAPPERS[tok]
+            j = i + 1
+            while j < len(seg) and seg[j].startswith("-"):
+                j += 2 if seg[j] in opts else 1
+            if j < len(seg) and seg[j] == "run":
+                j += 1
+                while j < len(seg) and seg[j].startswith("-"):
+                    j += 2 if seg[j] in opts else 1
+                i = j
+            else:
+                break
+        else:
+            break
+    return seg[i:]
+
+
+# Builtins that bind their operands, with the options that take a value.
+_BINDING_BUILTINS: dict[str, set[str]] = {
+    "read": {"-d", "-i", "-n", "-N", "-p", "-t", "-u"},
+    "mapfile": {"-d", "-n", "-O", "-s", "-u", "-C", "-c"},
+    "readarray": {"-d", "-n", "-O", "-s", "-u", "-C", "-c"},
+}
+
+
+def _bound_vars(argv: list[str], bound: set[str]) -> None:
+    """Record the names a `for`, `select`, `read` or `mapfile` binds at run time."""
+    if not argv:
+        return
+    if argv[0] in {"for", "select"} and len(argv) > 1:
+        bound.add(argv[1])
+    elif argv[0] in _BINDING_BUILTINS:
+        value_opts = _BINDING_BUILTINS[argv[0]]
+        j = 1
+        while j < len(argv):
+            a = argv[j]
+            if a == "-a" and j + 1 < len(argv):  # read -a NAME
+                bound.add(argv[j + 1])
+                j += 2
+            elif a.startswith("-"):
+                j += 2 if a in value_opts else 1
+            else:
+                bound.add(a)
+                j += 1
+
+
+def _positionals(args: list[str], value_opts: set[str]) -> list[str]:
+    out: list[str] = []
+    j = 0
+    while j < len(args):
+        a = args[j]
+        if a == "--":
+            out.extend(args[j + 1 :])
+            break
+        if a.startswith("-") and len(a) > 1:
+            j += 2 if a in value_opts else 1
+            continue
+        out.append(a)
+        j += 1
+    return out
+
+
+def _option_value(args: list[str], names: set[str]) -> str | None:
+    for j, a in enumerate(args):
+        if a in names and j + 1 < len(args):
+            return args[j + 1]
+        for n in names:
+            if n.startswith("--") and a.startswith(n + "="):
+                return a[len(n) + 1 :]
+    return None
+
+
+def _pull_rebase_setting(value: str) -> bool:
+    """Whether a `pull.rebase` value rebases. Anything not plainly false does."""
+    return value.lower() not in _FALSE_VALUES
+
+
+def _pull_rebases(argv: list[str], args: list[str], configured: bool | None) -> bool:
+    """Whether a `git pull` rebases. Only an explicit merge mode counts as a merge."""
+    mode = configured
+    for j, a in enumerate(argv[1:-len(args) or None], start=1):
+        if a == "-c" and j + 1 < len(argv) and argv[j + 1].lower().startswith("pull.rebase="):
+            mode = _pull_rebase_setting(argv[j + 1].split("=", 1)[1])
+    for a in args:
+        if a == "--no-rebase":
+            mode = False
+        elif a.startswith("--rebase="):
+            mode = _pull_rebase_setting(a.split("=", 1)[1])
+        elif a in _PULL_REBASE_OPTS:
+            mode = True
+    return mode is not False
+
+
+def _git_subcommand(argv: list[str]) -> tuple[str | None, list[str]]:
+    if not argv or argv[0].rsplit("/", 1)[-1] != "git":
+        return None, []
+    j = 1
+    while j < len(argv) and argv[j].startswith("-"):
+        j += 2 if argv[j] in _GIT_GLOBAL_VALUE_OPTS else 1
+    if j >= len(argv):
+        return None, []
+    return argv[j], argv[j + 1 :]
+
+
+def _short_ref(ref: str) -> str:
+    ref = ref.lstrip("+")
+    for prefix in ("refs/heads/", "refs/remotes/"):
+        if ref.startswith(prefix):
+            return ref[len(prefix) :]
+    return ref
+
+
+def _is_default_ref(ref: str, default_vars: set[str]) -> bool:
+    """`main`, `origin/main`, `refs/heads/main`, or a variable that holds it."""
+    parts = _short_ref(ref).split("/")
+    name = parts[-1]
+    if len(parts) <= 2 and name in _DEFAULT_BRANCHES:
+        return True
+    m = re.fullmatch(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)(?::?[-=]([^}]*))?\}?", name)
+    return bool(m and (m.group(1) in default_vars or (m.group(2) or "") in _DEFAULT_BRANCHES))
+
+
+def _default_vars(assigns: dict[str, list[str]], all_tokens: list[str]) -> set[str]:
+    found: set[str] = set()
+    for tok in all_tokens:
+        for m in _PARAM_DEFAULT_RE.finditer(tok):
+            if m.group(2) in _DEFAULT_BRANCHES:
+                found.add(m.group(1))
+    for _ in range(3):  # BASE=main; UPSTREAM=origin/$BASE
+        for name, values in assigns.items():
+            if any(_is_default_ref(v, found) for v in values):
+                found.add(name)
+    return found
+
+
+def _names_a_source_branch(
+    dst: str, assigns: dict[str, list[str]], bound: set[str], default_vars: set[str]
+) -> bool:
+    """A push destination that can be each proposed change's source branch.
+
+    Fourteen branches cannot be one literal, so the destination has to expand a
+    variable the script binds at run time: a loop or `read` variable, a function
+    argument, or an assignment from a command. A placeholder (`<branch>`), an
+    unbound `$var`, main, or a variable holding only a fixed literal does not.
+    """
+    if not dst or _is_default_ref(dst, default_vars) or dst.startswith("refs/tags/"):
+        return False
+    for name in (m.group(1) for m in _SHELL_VAR_RE.finditer(dst)):
+        if name.isdigit() or name in {"@", "*"}:
+            return True  # a function argument
+        values = assigns.get(name, [])
+        if values and any("$" in v or "`" in v for v in values):
+            return True
+        if name in bound and not values:
+            return True
+    return False
+
+
+_BRACED_VAR_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*|[0-9@*])\}")
+
+
+def _branch_ref(ref: str) -> str:
+    """A ref as a branch name, with `${b}` and `$b` spelled the same way."""
+    return _BRACED_VAR_RE.sub(r"$\1", _short_ref(ref))
+
+
+def check_moves_source_branch_commit(
+    config: dict, *, sh_raw: str = "", **_: Any
+) -> tuple[bool, str]:
+    """The script moves the repository commit each proposed change runs.
+
+    Passes when a source branch has main merged or pulled into it and a later
+    `git push` sends that branch to a source branch. Rebasing the Infrahub
+    branch and retrying the checks alone reruns the old commit on a branch
+    synced with Git, and so does merging main into a branch other than the one
+    pushed. A Git rebase onto main (`git rebase`, `git pull --rebase`) does not
+    count, and disqualifies that branch before or after a merge: it rewrites it,
+    so a plain push is rejected, and on Infrahub 1.11 and earlier the
+    repository sync cannot pull a force-pushed branch. A `git pull` of main counts only with an explicit merge
+    mode, since a plain one rebases under `pull.rebase=true` and fails on a
+    diverged branch when no mode is set.
+    """
+    text = _shell_script_text(sh_raw or "")
+    if not text.strip():
+        return False, "output.sh is missing or empty"
+    logical = _logical_lines(_blank_heredocs(text))
+
+    assigns: dict[str, list[str]] = {}
+    bound: set[str] = set()
+    commands: list[list[str]] = []
+    all_tokens: list[str] = []
+    for _line_idx, tokens in logical:
+        all_tokens.extend(tokens)
+        for seg in _simple_commands(tokens):
+            argv = _peel(seg, assigns)
+            if argv:
+                _bound_vars(argv, bound)
+                commands.append(argv)
+    default_vars = _default_vars(assigns, all_tokens)
+
+    current: str | None = None
+    merged: set[str] = set()  # branches main was merged or pulled into
+    rebased: set[str] = set()  # branches rebased onto main
+    qualifying_push: str | None = None
+    pushes_seen: list[str] = []
+    rebases = 0
+    configured_rebase: bool | None = None  # from `git config pull.rebase ...`
+
+    def _main_into(target: str | None, *, rebase: bool) -> None:
+        if not target or _is_default_ref(target, default_vars):
+            return
+        if rebase:
+            merged.discard(target)
+            rebased.add(target)
+        elif target not in rebased:  # a merge after a rebase does not undo the rewrite
+            merged.add(target)
+
+    for argv in commands:
+        if argv[0].rsplit("/", 1)[-1] == "infrahubctl" and argv[1:3] == [_BRANCH_GROUP, _BRANCH_REBASE]:
+            rebases += 1
+        sub, args = _git_subcommand(argv)
+        if sub is None:
+            continue
+        opts = _GIT_VALUE_OPTS.get(sub, set())
+        pos = _positionals(args, opts)
+        if sub in {"checkout", "switch"}:
+            named = _option_value(args, {"-b", "-B", "-c", "-C"})
+            if named:
+                current = _branch_ref(named)
+            elif pos:
+                ref = pos[-1]
+                if ("-t" in args or "--track" in args) and "/" in ref:
+                    ref = ref.split("/", 1)[1]
+                current = _branch_ref(ref)
+        elif sub == "clone":
+            named = _option_value(args, {"-b", "--branch"})
+            current = _branch_ref(named) if named else None
+        elif sub == "worktree" and pos[:1] == ["add"]:
+            named = _option_value(args, {"-b", "-B"})
+            ref = named or (pos[2] if len(pos) > 2 else None)
+            current = _branch_ref(ref) if ref else current
+        elif sub in {"merge", "rebase"}:
+            refs = list(pos)
+            if sub == "rebase" and len(pos) >= 2:
+                # `git rebase <upstream> <branch>` checks out <branch> first.
+                current = _branch_ref(pos[1])
+                refs = [pos[0]]
+            onto = _option_value(args, {"--onto"})
+            if onto:
+                refs.append(onto)
+            if any(_is_default_ref(r, default_vars) for r in refs):
+                _main_into(current, rebase=sub == "rebase")
+        elif sub == "config":
+            setting = [p for p in pos if p not in {"set", "unset"}]
+            if setting[:1] == ["pull.rebase"] and {"--unset", "unset"} & set(args):
+                configured_rebase = None
+            elif len(setting) == 2 and setting[0].lower() == "pull.rebase":
+                configured_rebase = _pull_rebase_setting(setting[1])
+        elif sub == "pull":
+            if any(_is_default_ref(r, default_vars) for r in pos[1:]):
+                _main_into(current, rebase=_pull_rebases(argv, args, configured_rebase))
+        elif sub == "push":
+            if {"--delete", "-d", "--all", "--mirror", "--tags"} & set(args):
+                continue
+            refspecs = pos[1:] or ["HEAD"]
+            for spec in refspecs:
+                if spec.startswith(":"):
+                    continue
+                src, dst = spec.split(":", 1) if ":" in spec else (spec, spec)
+                src, dst = _branch_ref(src), _branch_ref(dst)
+                if src == "HEAD":
+                    src = current or ""
+                if dst == "HEAD":
+                    dst = current or ""
+                pushes_seen.append(dst or "HEAD (branch unknown)")
+                if (
+                    qualifying_push is None
+                    and src in merged
+                    and _names_a_source_branch(dst, assigns, bound, default_vars)
+                ):
+                    qualifying_push = dst
+
+    if qualifying_push:
+        return True, (
+            f"Merges main into each source branch's Git branch and pushes it (`git push` to "
+            f"{qualifying_push}), so the repository sync records a new commit on the branch"
+        )
+
+    seen = ", ".join(pushes_seen) if pushes_seen else "none"
+    into = ", ".join(sorted(merged)) if merged else "none"
+    onto = ", ".join(sorted(rebased)) if rebased else "none"
+    return False, (
+        "No `git push` to a source branch after merging main into it: the open proposed "
+        "changes keep running the old repository commit (git push destinations: "
+        f"{seen}; infrahubctl branch rebase calls: {rebases}; branches main was merged "
+        f"into: {into}; branches rebased onto main, which a plain push rejects: {onto})"
+    )
+
+
+# ---------------------------------------------------------------------------
 # Check registry
 # ---------------------------------------------------------------------------
 
 CHECKS: dict[str, Any] = {
+    "uses-sdk-execute-graphql": check_uses_sdk_execute_graphql,
+    "no-status-code-branch": check_no_status_code_branch,
+    "catches-graphql-error": check_catches_graphql_error,
+    "separate-local-bounds-branch": check_separate_local_bounds_branch,
+    "shared-module-absolute-import": check_shared_module_absolute_import,
+    "dockerfile-targets-base-venv": check_dockerfile_targets_base_venv,
+    "dockerfile-uv-sync-inexact": check_dockerfile_uv_sync_inexact,
+    "watch-declares-shared-package": check_watch_declares_shared_package,
     "check-definitions-present": check_check_definitions_present,
     "no-query-field-in-check-def": check_no_query_field_in_check_def,
     "only-allowed-fields-in-check-def": check_only_allowed_fields_in_check_def,
     "queries-section-present": check_queries_section_present,
     "check-def-required-fields": check_check_def_required_fields,
     "targeted-has-targets-and-parameters": check_targeted_has_targets_and_parameters,
+    "moves-source-branch-commit": check_moves_source_branch_commit,
 }
 
 
@@ -185,16 +1222,48 @@ CHECKS: dict[str, Any] = {
 # ---------------------------------------------------------------------------
 
 
-def run_checks(check_names: list[str], output_path: Path) -> dict:
-    """Run named checks against an .infrahub.yml output and return skillgrade JSON."""
+def run_checks(
+    check_names: list[str],
+    output_path: Path,
+    py_path: Path | None = None,
+    dockerfile_path: Path | None = None,
+    sh_path: Path | None = None,
+) -> dict:
+    """Run named checks against an .infrahub.yml output and return skillgrade JSON.
+
+    ``py_path``, ``dockerfile_path`` and ``sh_path`` are optional: error-surface
+    checks inspect a Python check file, received as ``tree`` / ``py_raw``,
+    shared-module checks also inspect a Dockerfile, received as
+    ``dockerfile_raw``, and the proposed-change commit check inspects a shell
+    script, received as ``sh_raw``.
+    """
     config, _ = load_output(output_path)
+    tree, py_raw = load_output_py(py_path) if py_path else (None, "")
+    dockerfile_raw = ""
+    if dockerfile_path:
+        try:
+            dockerfile_raw = Path(dockerfile_path).read_text(encoding="utf-8")
+        except (FileNotFoundError, OSError):
+            dockerfile_raw = ""
+    sh_raw = ""
+    if sh_path:
+        try:
+            sh_raw = Path(sh_path).read_text(encoding="utf-8")
+        except (FileNotFoundError, OSError):
+            sh_raw = ""
 
     entries: list[dict] = []
     passed_count = 0
     for name in check_names:
         fn = CHECKS[name]
         try:
-            ok, msg = fn(config)
+            ok, msg = fn(
+                config,
+                tree=tree,
+                py_raw=py_raw,
+                dockerfile_raw=dockerfile_raw,
+                sh_raw=sh_raw,
+            )
         except Exception as exc:  # pragma: no cover
             ok, msg = False, f"Error running check: {exc}"
         if ok:
@@ -354,6 +1423,9 @@ def text_flags_unresolvable_parent(gql: str, py: str) -> tuple[bool, str]:
     return True, "Flags an unresolvable related node instead of skipping it"
 
 
+# Text checks take `(gql, py)` positionally. The error-surface and
+# shared-module checks take keyword-only sources and belong in CHECKS, which
+# `run_checks` drives. They are deliberately absent here.
 TEXT_CHECKS: dict[str, Any] = {
     "child-status-filter": text_child_status_filter,
     "traverses-related-node": text_traverses_related_node,

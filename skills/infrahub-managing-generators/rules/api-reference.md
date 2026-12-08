@@ -24,7 +24,9 @@ never get cleaned up on re-runs and accumulate as
 orphans. `convert_query_response=True` is what
 populates `self.nodes` with SDK objects — without
 it, code that iterates `self.nodes` silently sees an
-empty list and the generator produces nothing.
+empty list and the generator saves nothing, which from
+infrahub-sdk 1.24.0 deletes the previous run's output
+([tracking-idempotent.md](tracking-idempotent.md#a-run-that-saves-nothing-deletes-the-previous-output)).
 Overriding anything other than `generate()` (for
 example, replacing `run()`) bypasses the tracking
 context entirely and disables idempotent cleanup.
@@ -35,7 +37,7 @@ context entirely and disables idempotent cleanup.
 | --- | --- | --- | --- |
 | `query` | `str` | required | GraphQL query name |
 | `client` | Client | required | SDK client |
-| `branch` | `str` | `""` | Branch name (auto-detected from git) |
+| `branch` | `str` | `""` | Branch name. infrahub-sdk 1.24.0 and later (Infrahub 1.12 and later): the branch passed with `--branch`, otherwise `INFRAHUB_DEFAULT_BRANCH` (`main` unless set); `INFRAHUB_DEFAULT_BRANCH_FROM_GIT=true` restores the Git lookup. Before 1.24.0: the current Git branch |
 | `root_directory` | `str` | `""` | Repo root path |
 | `params` | `dict` | `None` | Query parameters |
 | `convert_query_response` | `bool` | `False` | Convert response to InfrahubNode objects |

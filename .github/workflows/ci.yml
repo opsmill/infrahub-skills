@@ -19,10 +19,11 @@ jobs:
       markdown: ${{ steps.changes.outputs.markdown_all }}
       yaml: ${{ steps.changes.outputs.yaml_all }}
       skills: ${{ steps.changes.outputs.skills_all }}
+      cli: ${{ steps.changes.outputs.cli_invocations_all }}
       documentation: ${{ steps.changes.outputs.documentation_all }}
       tests: ${{ steps.changes.outputs.tests_all }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - uses: opsmill/paths-filter@v3.0.2
         id: changes
         with:
@@ -36,8 +37,8 @@ jobs:
     if: needs.files-changed.outputs.markdown == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
       - run: uv run rumdl check .
 
   # ---------------------------------------------------------------------------
@@ -48,9 +49,28 @@ jobs:
     if: needs.files-changed.outputs.yaml == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - run: pip install yamllint
       - run: yamllint -c .yamllint.yml .
+
+  # ---------------------------------------------------------------------------
+  # Lint Python files
+  #
+  # Reuses the `tests` filter deliberately: it already resolves to every
+  # `**/*.py`, `pyproject.toml`, `uv.lock` and `ci.yml` change, which is
+  # exactly the trigger set a Python lint job wants.
+  #
+  # The rule set is pinned in `pyproject.toml` rather than inherited from
+  # whichever ruff resolves, so this gate cannot widen on a version bump.
+  # ---------------------------------------------------------------------------
+  python-lint:
+    needs: files-changed
+    if: needs.files-changed.outputs.tests == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - run: uv run ruff check .
 
   # ---------------------------------------------------------------------------
   # Run the Python test suite — grader libraries and the bundled skill scripts
@@ -69,14 +89,30 @@ jobs:
       matrix:
         python-version: ["3.10", "3.13"]
     steps:
-      - uses: actions/checkout@v6
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
           python-version: ${{ matrix.python-version }}
       # The test deps sit in an opt-in `test` group, kept out of `dev` so the
       # lint jobs above do not install the SDK's dependency tree.
       - run: uv run --group test pytest
+
+  # ---------------------------------------------------------------------------
+  # Verify every infrahubctl command printed in the repo exists
+  # ---------------------------------------------------------------------------
+  cli-invocations:
+    needs: files-changed
+    if: needs.files-changed.outputs.cli == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: python scripts/check-cli-invocations.py
+      - name: Verify routing symlinks resolve
+        run: python scripts/check-symlinks.py
 
   # ---------------------------------------------------------------------------
   # Build documentation (Docusaurus)
@@ -86,12 +122,19 @@ jobs:
     if: needs.files-changed.outputs.documentation == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: "20"
           cache: npm
           cache-dependency-path: docs/package-lock.json
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: python scripts/check-docs-sidebar.py
+      - run: python scripts/check-docs-skill-names.py
+      - run: python scripts/check-skill-registration.py
+      - run: python scripts/check-cli-invocations.py
       - run: npm ci
         working-directory: docs
       - run: npm run build
@@ -105,8 +148,8 @@ jobs:
     if: needs.files-changed.outputs.yaml == 'true' || needs.files-changed.outputs.skills == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
       - name: Install PyYAML
@@ -123,10 +166,28 @@ jobs:
           fi
 
   # ---------------------------------------------------------------------------
-  # Run skill evaluations (reusable workflow)
+  # Skill evaluations — not run per PR, because the suite bills a real API key.
+  #
+  # The `smoke` preset used to run on any PR touching skills/. It is now
+  # dispatch-only: run `skill-evals.yml` manually with `preset: smoke` when a
+  # change needs it. The full `regression` suite still runs on a schedule
+  # (skill-evals-scheduled.yml); the release PR below runs `smoke`.
   # ---------------------------------------------------------------------------
-  # skill-evals:
-  #   needs: files-changed
-  #   if: needs.files-changed.outputs.skills == 'true'
-  #   uses: ./.github/workflows/skill-evals.yml
-  #   secrets: inherit
+
+  # ---------------------------------------------------------------------------
+  # Release gate: the smoke suite must pass before a release can be merged.
+  # Smoke, not regression, to keep the per-release API cost down — the weekly
+  # scheduled run carries the full regression suite. An admin reviews these
+  # results alongside the assembled changelog.
+  #
+  # Temporarily relaxed while the gate is non-blocking: 3 trials instead of
+  # smoke's 5, and a 50% pass threshold instead of eval.yaml's 80%.
+  # ---------------------------------------------------------------------------
+  skill-evals-release:
+    if: startsWith(github.head_ref, 'release/')
+    uses: ./.github/workflows/skill-evals.yml
+    secrets: inherit
+    with:
+      preset: smoke
+      trials: "3"
+      threshold: "0.5"

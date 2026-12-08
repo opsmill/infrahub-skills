@@ -1,19 +1,52 @@
 ---
-title: Installation & Setup
-sidebar_position: 2
+title: Installation and setup
 ---
 
 import Tabs from '@theme/Tabs';
 import TabItem from '@theme/TabItem';
 
-Infrahub Skills can be installed into any AI tool that supports skills or custom context files. Installation takes one command for most setups — install into a specific Infrahub repository to work in that project, or install globally to use the skills across all your projects.
+Infrahub Skills can be installed into any AI tool that supports skills or custom context files. Installation takes one command for most setups: install into a specific Infrahub repository to work in that project, or install globally to use the skills across all your projects.
 
 ## Prerequisites
 
-- **AI coding assistant** — any tool that supports the Agent Skills format or reads custom context files: Claude Code, GitHub Copilot, Cursor, Windsurf, Amp, Cline, Codex, and others
-- **Infrahub instance** — version 1.7 or later (earlier versions may work but are not tested). See the [Infrahub installation docs](https://docs.infrahub.app/) for setup instructions
-- **infrahubctl** — required for loading generated schemas, objects, and running generators. See the [infrahubctl docs](https://docs.infrahub.app/infrahubctl)
-- **Infrahub MCP server** (optional) — required only for the [Data Analyzer](./skills-reference/analyzing-data.mdx) skill, beneficial but not required for other skills. See the [MCP server docs](https://docs.infrahub.app/mcp)
+- **AI coding assistant**: any tool that supports the Agent Skills format or reads custom context files: Claude Code, GitHub Copilot, Cursor, Windsurf, Amp, Cline, Codex, and others
+- **Infrahub instance**: version 1.7 or later (earlier versions may work but are not tested). See the [Infrahub installation docs](https://docs.infrahub.app/) for setup instructions
+- **infrahubctl**: required for loading generated schemas, objects, and running generators. See the [infrahubctl docs](https://docs.infrahub.app/infrahubctl)
+- **Infrahub MCP server** (optional): required only for the [Data Analyzer](./skills-reference/analyzing-data.mdx) skill, beneficial but not required for other skills. See the [MCP server docs](https://docs.infrahub.app/mcp)
+
+### One `.infrahub.yml` section needs a newer Infrahub {#graphql-fragments-version}
+
+Most of `.infrahub.yml` works across every version above. One section does not:
+`graphql_fragments`, which lets several queries share the same GraphQL selection by name
+instead of repeating it. It requires Infrahub 1.9.0, which in turn requires infrahub-sdk
+1.20.0.
+
+The config model rejects unknown keys, so an older Infrahub does not skip the section.
+It rejects the whole `.infrahub.yml` file. Check your target version before adding
+`graphql_fragments` to a repository that runs an older release.
+
+## Supported AI tools
+
+| AI Tool | Installation Method | Auto-detection | Direct Skill Invocation |
+| --------- | ------------------- | ---------------- | ------------------------ |
+| Claude Code (plugin) | `/plugin install infrahub@opsmill` | Yes (skill descriptions) | Yes (`/infrahub:managing-schemas`, etc.) |
+| Claude Code (npx) | `npx skills add` | Yes (skill descriptions) | Yes |
+| GitHub Copilot | `npx skills add` | No, passive only | No, passive only |
+| Cursor | `npx skills add` | No, passive only | No, passive only |
+| Windsurf | `npx skills add` | No, passive only | No, passive only |
+| Amp | `npx skills add` | No, passive only | No, passive only |
+| Cline | `npx skills add` | No, passive only | No, passive only |
+| Codex | `npx skills add` | No, passive only | No, passive only |
+
+**Auto-detection** means Claude Code reads each skill's description and
+loads the skill whose description matches your request, without you
+naming it. This works for both the plugin and the npx install.
+
+**Direct skill invocation** means calling a skill by name, for example
+`/infrahub:managing-schemas`. Available where the agent supports
+plugins. Every other tool is passive: it reads skill content as context
+when the request is relevant. For those, describe what you want and the
+AI applies the right skill.
 
 ## Installation
 
@@ -38,7 +71,7 @@ Install from the Claude Code plugin marketplace for a global installation that w
 /plugin install infrahub@opsmill
 ```
 
-The plugin auto-detects Infrahub projects on session start by looking for `.infrahub.yml`, `infrahub.toml`, or schema file markers in the project directory.
+Claude Code chooses a skill from its description when your request matches it. See [Claude Code (plugin)](#claude-code-plugin) for a `CLAUDE.md` section that makes it read the right skill before editing a file by path.
 
 </TabItem>
 <TabItem value="manual" label="Manual Copy">
@@ -52,7 +85,7 @@ rm -rf infrahub-skills
 ```
 
 :::warning
-Always include `skills/infrahub-common/` — it contains shared references that all skills depend on. Omitting it will cause skills to produce incomplete or incorrect output.
+Always include `skills/infrahub-common/`. It contains shared references that all skills depend on. Omitting it will cause skills to produce incomplete or incorrect output.
 :::
 
 </TabItem>
@@ -102,7 +135,41 @@ Each skill's SKILL.md file describes when and how to use it.
 
 ### Claude Code (plugin)
 
-No additional configuration required after plugin install. The session hook fires on project open and provides context about available skills automatically.
+Skills load without configuration: Claude Code chooses a skill from its description when your request matches it.
+
+A request such as "fix the failing test in `generators/create_dc.py`" names a file, not a task, so the matching skill may not load. To make Claude Code read the right skill before it edits a file, add this section to the `CLAUDE.md` at the root of your Infrahub repository:
+
+```markdown
+## Infrahub skills
+
+Before editing a file in these paths, read the matching skill from the
+infrahub plugin. Each rule named here is a file in the `rules/` directory
+of that skill, next to its `SKILL.md`:
+
+- `generators/**/*.py` or `generators/**/*.gql`: `infrahub-managing-generators`,
+  including `rules/python-relationship-references.md` and
+  `rules/python-multi-peer-add.md`
+- `transforms/**/*.py` or `templates/**/*.j2`: `infrahub-managing-transforms`,
+  including `rules/artifacts-async-regen-polling.md` before writing code
+  that calls `/api/artifact/generate`
+- `checks/**/*.py`: `infrahub-managing-checks`
+- `queries/**/*.gql`: find which transform, check or generator uses the
+  query, from its `.infrahub.yml` entry or the `query` attribute of its
+  Python class, then read `infrahub-managing-transforms` (including
+  `rules/queries-union-fragments.md`), `infrahub-managing-checks` or
+  `infrahub-managing-generators`
+- Any YAML file with `apiVersion: infrahub.app/v1` and `kind: Object`,
+  usually under `objects/` or `data/`: `infrahub-managing-objects`
+- `menus/**/*.{yml,yaml}`, or any file with `kind: Menu`: `infrahub-managing-menus`
+- Any `.gql` file: also `rules/deployment-gql-dry-run.md` in the
+  `infrahub-common` skill
+
+Before running any `infrahubctl` command, detect the project's Python
+environment as `rules/connectivity-python-environment.md` in the
+`infrahub-common` skill describes.
+```
+
+These path rules matter most for generators and transforms. Code written from the patterns already in a repository can pass its unit tests and still fail against a live Infrahub server, and the skills hold the rules that prevent that.
 
 ## MCP server setup (Data Analyzer skill)
 
@@ -116,15 +183,15 @@ Without MCP, the AI can still query Infrahub data by constructing GraphQL API ca
 
 ## Verifying the installation
 
-1. **Check the files are present** — confirm that `skills/*/SKILL.md` files exist in your project directory (or globally, depending on your install method).
+1. **Check the files are present**: confirm that `skills/*/SKILL.md` files exist in your project directory (or globally, depending on your install method).
 
-2. **Test skill activation** — open the project in your AI tool and ask:
+2. **Test skill activation**: open the project in your AI tool and ask:
 
    > What Infrahub skills do you have available?
 
    The AI should list the installed skills.
 
-3. **Test skill output** — ask the AI to create a simple schema:
+3. **Test skill output**: ask the AI to create a small schema:
 
    > Create a Device node with a name and status attribute.
 

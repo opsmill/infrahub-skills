@@ -279,7 +279,9 @@ Deployment: Infrahub <version> (<edition>),
 - Cascade: <downstream effects with paths>
 - Known issue: <matched issue URL + state; when it
   names a fix version, the comparison against the
-  running version — or "no match (queries: ...)">
+  running version — or "no match"; either way, each
+  `gh search issues --repo opsmill/infrahub "..."`
+  line tried>
 - Open questions: <what this bundle cannot answer;
   whether the symptom reproduces on demand and when
   it last did; which `infrahub-collect create` flags
@@ -293,6 +295,6 @@ risk), HIGH (feature broken, crash loop), MEDIUM
 
 ## Docs
 
-- [Collect a diagnostic bundle](https://docs.infrahub.app/backup/guides/collect-troubleshooting-bundle)
+- [Collect a diagnostic bundle](https://docs.infrahub.app/backup/collect/create)
 - [Infrahub architecture](https://docs.infrahub.app/overview/architecture)
 - [opsmill/infrahub issues](https://github.com/opsmill/infrahub/issues)

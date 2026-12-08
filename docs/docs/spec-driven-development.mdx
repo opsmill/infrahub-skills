@@ -1,11 +1,10 @@
 ---
 title: Spec-Driven Development
-sidebar_position: 4
 ---
 
-Spec-Driven Development (SDD) is a structured planning mode for complex or multi-part Infrahub builds. Instead of generating files immediately, the AI reasons through requirements with you first — capturing what needs to be built, validating the approach against Infrahub conventions, breaking the work into discrete tasks, and only generating once the plan is approved.
+Spec-Driven Development (SDD) is a structured planning mode for complex or multi-part Infrahub builds. Instead of generating files immediately, the AI reasons through requirements with you first: capturing what needs to be built, validating the approach against Infrahub conventions, breaking the work into discrete tasks, and only generating once the plan is approved.
 
-The key benefit: structural mistakes — wrong relationship cardinality, missing `allow_upsert`, incorrect generic usage — are caught before any file is produced.
+The key benefit: structural mistakes (wrong relationship cardinality, missing `allow_upsert`, incorrect generic usage) are caught before any file is produced.
 
 ## When to use SDD vs. direct mode
 
@@ -23,23 +22,37 @@ The key benefit: structural mistakes — wrong relationship cardinality, missing
 
 Describe the feature or requirement in plain language. The AI captures requirements, asks clarifying questions about scope, Infrahub version, existing schema context, and dependencies. The goal is a complete picture of what needs to be built before any planning starts.
 
+When you do not yet know what to model, or the work spans several domains, use the [Model Designer](./skills-reference/designing-models.mdx) to work through the business, the service and the data. Its design brief splits the work into ordered features, gives each one a handoff that names the brief and the feature, and draws the build order as a plan map you can review at a glance. Before you specify, review the brief with the people it affects, such as management, the service owner and the teams it names as owners: it states the value the design serves, how the service will be ordered and delivered, and who owns which data (see [Discussing the brief inside your organization](./skills-reference/designing-models.mdx#discussing-the-brief-inside-your-organization-before-you-build)). Then use the F1 handoff as the input to this workflow's Specify step, and continue in dependency order.
+
+#### Starting from a design brief
+
+With spec-kit, each feature's `Handoff` cell becomes the input to `/speckit.specify`. Taking the brief from the [L3VPN example](./skills-reference/designing-models.mdx#example-an-l3vpn-service), you specify F1 first:
+
+```text
+/speckit.specify Design and implement the L3Vpn and VpnSite model, then populate it from the customer export, as designed in F1 of docs/designs/l3vpn-service/design-brief.md.
+```
+
+The handoff names the brief, so the spec draws on its data model sketch, decisions and open items rather than on the one sentence. When F1 is built, specify F2 the same way with its own handoff. Follow the `Depends on` column for the order: a feature runs only after the features it names. In a spec-kit repository, the brief's Next steps section lists these `/speckit.specify` steps in order for you. When an open item is answered after a feature is specified, run the Model Designer again with the answer: it adds a step to re-specify that feature (see [Coming back with an answer](./skills-reference/designing-models.mdx#coming-back-with-an-answer)).
+
+`/speckit.specify` does not offer the Model Designer by itself. Run the Model Designer first when the design is not settled, then paste the handoffs one at a time.
+
 ### 2. Plan
 
 The AI produces an implementation plan. For each component to be built (schema nodes, generators, checks, transforms), it identifies which skill to use, what the inputs and outputs are, and what dependencies exist between steps. The plan is validated against Infrahub skill rules before it's presented.
 
 ### 3. Review
 
-You review the plan. This is the key checkpoint — adjust the approach, correct assumptions, or request changes before any file is generated. The AI explains its reasoning for each decision so you can evaluate whether the approach is correct.
+You review the plan. This is the key checkpoint: adjust the approach, correct assumptions, or request changes before any file is generated. The AI explains its reasoning for each decision so you can evaluate whether the approach is correct.
 
 ### 4. Implement
 
-Once approved, the AI executes each task using the correct Infrahub skill. Tasks run sequentially where dependencies exist, or in parallel where they don't — the AI manages the dependency tree.
+Once approved, the AI executes each task using the correct Infrahub skill. Tasks run sequentially where dependencies exist, or in parallel where they don't. The AI manages the dependency tree.
 
 ## Working with the plan
 
-- **Interrogate** — ask why a specific decision was made, request alternatives, or ask what would change if a requirement changed
-- **Adjust** — describe what's wrong or what you want differently; the AI updates the plan before proceeding
-- **Approve** — explicitly confirm the plan is correct. The AI does not proceed without confirmation
+- **Interrogate**: ask why a specific decision was made, request alternatives, or ask what would change if a requirement changed
+- **Adjust**: describe what's wrong or what you want differently; the AI updates the plan before proceeding
+- **Approve**: explicitly confirm the plan is correct. The AI does not proceed without confirmation
 
 ## Sequential vs. parallel execution
 
@@ -47,186 +60,9 @@ Simple builds execute sequentially: schema first, then objects, then checks. Com
 
 ## Compatible SDD frameworks
 
-SDD works with any framework that supports a spec, plan, task, and implement workflow. The [infrahub-template](https://github.com/opsmill/infrahub-template) repository includes a pre-configured SDD setup using Spec Kit as a starting point.
+SDD works with any framework that supports a spec, plan, task, and implement workflow. The [infrahub-template](https://github.com/opsmill/infrahub-template) repository scaffolds an Infrahub project and documents the Spec Kit setup it expects, which is the quickest starting point.
 
-## Example walkthrough: VLAN management domain
+## Where to go next
 
-This example uses [Spec Kit](https://github.com/github/spec-kit) to design a VLAN management domain from scratch — schema, object data, and a validation check. Any SDD framework that follows a spec, plan, task, and implement workflow produces a similar result.
-
-### Setup
-
-```bash
-# Initialize Spec Kit in your Infrahub project
-specify init . --ai claude
-```
-
-This creates `.speckit/` config and installs slash commands into `.claude/commands/`.
-
-### Step 1: Specify
-
-Run `/speckit.specify` and describe the feature:
-
-> I need a VLAN management domain for our data center network. We need to track VLANs with their numeric ID, name, operational status, and role. VLANs should be grouped into VLAN Groups. We also need a validation check that ensures no two VLANs in the same group share the same VLAN ID.
-
-Spec Kit produces `spec.md` capturing the requirements — two schema nodes (VLAN, VLANGroup), a grouping relationship, a uniqueness check, and the attributes for each.
-
-### Step 2: Plan
-
-Run `/speckit.plan`. The AI reads `spec.md` and the Infrahub skills to produce `plan.md`:
-
-> **Plan Summary**
->
-> 1. **Schema** (Schema Manager) — Define `IpamVLAN` and `IpamVLANGroup` nodes in the `Ipam` namespace.
->    - `IpamVLAN`: attributes `name` (Text), `vlan_id` (Number), `status` (Dropdown), `role` (Text, optional). Relationship to `IpamVLANGroup` (many-to-one).
->    - `IpamVLANGroup`: attribute `name` (Text). Relationship back to `IpamVLAN` (one-to-many).
->    - Both nodes get `human_friendly_id` and `display_label`.
->    - Uniqueness constraint on VLAN: `[vlan_id__value, group]`.
-> 2. **Object data** (Object Manager) — Seed two VLAN groups and sample VLANs.
-> 3. **Validation check** (Check Manager) — Python check querying VLANs per group, flagging duplicates. Register in `.infrahub.yml`.
->
-> **Dependencies:** Schema must be loaded before objects. Check depends on schema being present.
-
-The plan is validated against Infrahub skills — the AI catches that `status` should be `kind: Dropdown` (not Text), that `vlan_id` is used instead of `id` (attribute names must be 3+ characters), and that the relationship between VLAN and VLANGroup needs matching identifiers on both sides.
-
-### Step 3: Review
-
-You review `plan.md` and adjust:
-
-> Looks good, but add `description` as an optional Text attribute on both nodes. And use "provisioned" instead of "provisioning" for the status choice.
-
-The AI updates the plan.
-
-### Step 4: Tasks
-
-Run `/speckit.tasks`. The AI breaks the plan into discrete steps in `tasks.md`:
-
-> - [ ] Task 1: Create `schemas/vlan_management.yml` with IpamVLAN and IpamVLANGroup nodes
-> - [ ] Task 2: Create `data/vlan_groups.yml` with two seed groups
-> - [ ] Task 3: Create `data/vlans.yml` with sample VLANs assigned to groups
-> - [ ] Task 4: Create `checks/check_vlan_id_uniqueness/` with Python check class and GraphQL query
-> - [ ] Task 5: Register the check in `.infrahub.yml`
-> - [ ] Task 6: Validate schema with `infrahubctl schema check`
-
-### Step 5: Implement
-
-Run `/speckit.implement`. The AI executes each task using the appropriate Infrahub skill.
-
-**Task 1 output** — `schemas/vlan_management.yml` (via Schema Manager):
-
-```yaml
-version: "1.0"
-nodes:
-  - name: VLAN
-    namespace: Ipam
-    label: "VLAN"
-    icon: "mdi:lan-pending"
-    human_friendly_id:
-      - "name__value"
-    display_label: "{{ name__value }}"
-    uniqueness_constraints:
-      - ["vlan_id__value", "group"]
-    attributes:
-      - name: name
-        kind: Text
-        order_weight: 1000
-      - name: vlan_id
-        kind: Number
-        order_weight: 1100
-      - name: status
-        kind: Dropdown
-        order_weight: 1200
-        choices:
-          - name: active
-            label: Active
-            color: "#7fbf7f"
-          - name: provisioned
-            label: Provisioned
-            color: "#ffff7f"
-          - name: maintenance
-            label: Maintenance
-            color: "#ffd27f"
-          - name: decommissioning
-            label: Decommissioning
-            color: "#bf7f7f"
-      - name: role
-        kind: Text
-        optional: true
-        order_weight: 1300
-      - name: description
-        kind: Text
-        optional: true
-        order_weight: 1400
-    relationships:
-      - name: group
-        peer: IpamVLANGroup
-        kind: Attribute
-        cardinality: one
-        optional: false
-        identifier: "group__vlans"
-
-  - name: VLANGroup
-    namespace: Ipam
-    label: "VLAN Group"
-    icon: "mdi:folder-network"
-    human_friendly_id:
-      - "name__value"
-    display_label: "{{ name__value }}"
-    attributes:
-      - name: name
-        kind: Text
-        order_weight: 1000
-      - name: description
-        kind: Text
-        optional: true
-        order_weight: 1100
-    relationships:
-      - name: vlans
-        peer: IpamVLAN
-        kind: Attribute
-        cardinality: many
-        identifier: "group__vlans"
-```
-
-**Task 4 output** — `checks/check_vlan_id_uniqueness/check.py` (via Check Manager):
-
-```python
-from infrahub_sdk.checks import InfrahubCheck
-
-
-class CheckVlanIdUniqueness(InfrahubCheck):
-    query = "check_vlan_id_uniqueness"
-
-    def validate(self, data):
-        vlans = data["IpamVLAN"]["edges"]
-        groups = {}
-        for vlan in vlans:
-            node = vlan["node"]
-            group_name = node["group"]["node"]["display_label"]
-            vlan_id = node["vlan_id"]["value"]
-            key = (group_name, vlan_id)
-            if key in groups:
-                self.log_error(
-                    message=f"Duplicate VLAN ID {vlan_id} in group {group_name}"
-                )
-            groups[key] = node["display_label"]
-```
-
-**Task 5 output** — registration added to `.infrahub.yml`:
-
-```yaml
-check_definitions:
-  - name: check_vlan_id_uniqueness
-    class_name: CheckVlanIdUniqueness
-    file_path: checks/check_vlan_id_uniqueness/check.py
-    query: check_vlan_id_uniqueness
-```
-
-### Result
-
-From a single natural-language description, the SDD workflow produced:
-
-- A schema with correct naming, Dropdown status, matching relationship identifiers, and uniqueness constraints
-- Seed data files with proper references
-- A working validation check registered in `.infrahub.yml`
-
-Each artifact follows Infrahub best practices because the AI applied the relevant skill at each step — not because the user knew the conventions upfront.
+- **Set up the Infrahub routing extension for Spec Kit**, so the `after_implement` hook detects skill-guidance gaps automatically: [Spec Kit integration](./spec-kit-integration.mdx).
+- **See the workflow end to end**, from a plain-language request to a loaded schema, object data, and a passing check: [Walkthrough: VLAN management](./sdd-walkthrough-vlan.mdx).

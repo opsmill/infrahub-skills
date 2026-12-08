@@ -8,14 +8,8 @@ description: >-
   TRIGGER when: user wants to report a bug, file an issue, request a feature, open a ticket, or escalate a problem
   in any opsmill/infrahub-* project (SDK, Ansible, VS Code, MCP, Helm, schema-library, sync, backup, nornir, skills).
   DO NOT TRIGGER when: the user wants to fix the bug themselves locally, write a test, or debug code without filing.
-allowed-tools:
-  - Read
-  - Bash
-  - Grep
-  - Glob
-  - WebFetch
 metadata:
-  version: 1.2.8
+  version: 1.4.0
   author: OpsMill
 ---
 
@@ -198,7 +192,7 @@ Always search both bugs and features. Use the first
 available method:
 
 1. **`gh` CLI** — `gh search issues --repo <owner/repo>
-   --state all "<keywords>"`. Pull keywords from the
+   "<keywords>"`. Pull keywords from the
    user's description plus any error message strings.
    Run a second pass with synonyms if the first
    returns nothing.
@@ -244,7 +238,7 @@ For features, skip this step. For bugs, collect
   component.
 
 That's it. **Do not** collect file paths, project
-structure, logs verbatim, env dumps, `docker
+structure, logs verbatim, environment variable dumps, `docker
 compose ps` output, or anything that could leak
 internal state. The
 [environment-info-sanitization rule](rules/environment-info-sanitization.md)
@@ -255,8 +249,8 @@ Where to find versions:
 
 | Component | Command |
 | --------- | ------- |
-| Infrahub server | `infrahubctl --version`, or check `image:` tag in compose file |
-| Python SDK | `pip show infrahub-sdk` |
+| Infrahub server | `infrahubctl info` (`Infrahub Version` line), or check `image:` tag in compose file |
+| Python SDK | `infrahubctl info` (`SDK Version` line), or `pip show infrahub-sdk` |
 | Ansible collection | `ansible-galaxy collection list opsmill.infrahub` |
 | Nornir plugin | `pip show nornir-infrahub` |
 | Helm chart | `helm list -n <namespace>` |

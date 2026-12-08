@@ -3,16 +3,11 @@ name: infrahub-importing-data
 description: >-
   Converts CSV/TSV inputs into Infrahub object YAML and loads them onto a fresh branch.
   Handles a single file, a folder of files, an explicit list of paths, and one-big-denormalized-sheet exports.
-  TRIGGER when: importing CSV, loading CSV/TSV into Infrahub, ingesting spreadsheet data, converting CSV to Infrahub objects, splitting a denormalized CSV across multiple kinds.
-  DO NOT TRIGGER when: running `infrahubctl import load` against an LDJSON dump (different format and tool), designing or modifying schemas (this skill is read-only against the schema and fails closed on unmapped columns), exporting data from Infrahub (use `infrahubctl object get -o csv` for single-kind export), or ingesting JSON/XLSX (v1 is CSV+TSV only).
-allowed-tools:
-  - Read
-  - Write
-  - Edit
-  - Bash
+  TRIGGER when: importing CSV, loading CSV/TSV into Infrahub, ingesting spreadsheet data, converting CSV to Infrahub objects, splitting a denormalized CSV across multiple kinds, re-running an import after changing a column mapping, debugging why a row fails to convert or load.
+  DO NOT TRIGGER when: running `infrahubctl load` against an LDJSON dump (different format and tool), designing or modifying schemas (this skill is read-only against the schema and fails closed on unmapped columns), exporting data from Infrahub (use `infrahubctl object get -o csv` for single-kind export), or ingesting JSON/XLSX (v1 is CSV+TSV only).
 argument-hint: "[csv-file-or-folder] [more-paths...]"
 metadata:
-  version: 1.2.8
+  version: 1.4.0
   author: OpsMill
 ---
 
@@ -38,17 +33,18 @@ default branch.
 
 ## Project Context
 
-Existing schema files:
-!`find . -name "*.yml" -path "*/schemas/*" -o -name "*schema*" -name "*.yml" 2>/dev/null | head -10`
+Before converting anything, look at the project with
+read-only tools. List at most 10 matches per search, so a
+large tree does not fill the context:
 
-Existing object files:
-!`find . -name "*.yml" -path "*/objects/*" 2>/dev/null | head -10`
-
-`.infrahub.yml` if present:
-!`find . -maxdepth 2 -name ".infrahub.yml" 2>/dev/null | head -1`
-
-Candidate CSV/TSV inputs in the working tree:
-!`find . -maxdepth 3 \( -name "*.csv" -o -name "*.tsv" \) 2>/dev/null | head -10`
+- Find the existing schema files: `.yml` or `.yaml` files under a
+  `schemas/` directory, or with `schema` in the name.
+- Find the existing object files: `.yml` files under an
+  `objects/` directory.
+- Check for `.infrahub.yml` up to two directory levels
+  deep.
+- Find candidate `.csv` and `.tsv` inputs up to three
+  directory levels deep.
 
 If invoked with arguments (e.g.,
 `/infrahub:importing-data inventory.csv`), treat the
@@ -77,10 +73,11 @@ remaining arguments as additional paths to include.
 ## When NOT to Use
 
 - The input is an LDJSON dump from `infrahubctl
-  export dump`. Use `infrahubctl import load`; it
-  reads a different format and is the wrong tool
-  for CSV. The skills disambiguate so you don't
-  conflate them.
+  dump`. Use `infrahubctl load`; it reads a
+  different format and is the wrong tool for CSV.
+  Both are top-level commands; there is no
+  `import` or `export` command group. The skills
+  disambiguate so you don't conflate them.
 - The user needs schema changes. This skill is
   read-only against the schema. Hand off to
   `infrahub-managing-schemas`.

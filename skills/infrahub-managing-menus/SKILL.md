@@ -1,17 +1,12 @@
 ---
 name: infrahub-managing-menus
 description: >-
-  Creates Infrahub custom navigation menus for the web UI sidebar, organizing node types into logical groups.
-  TRIGGER when: designing sidebar menus, grouping node types in UI, customizing Infrahub web interface navigation.
-  DO NOT TRIGGER when: designing schemas, writing checks or transforms, populating data objects.
-allowed-tools:
-  - Read
-  - Write
-  - Edit
-  - Bash
+  Creates, modifies and debugs Infrahub custom navigation menus for the web UI sidebar, organizing node types into logical groups.
+  TRIGGER when: designing sidebar menus, grouping node types in UI, customizing Infrahub web interface navigation, modifying or extending an existing menu, changing the order, nesting, or icons inside a menu file, debugging why a menu item does not appear or lands in the wrong group, editing a YAML file under `menus/` or any file with `kind: Menu`.
+  DO NOT TRIGGER when: designing or modifying schemas, including setting menu_placement, icon, or order_weight on a schema node (use infrahub-managing-schemas), writing checks or transforms, populating data objects.
 argument-hint: "[menu-structure-description]"
 metadata:
-  version: 1.2.8
+  version: 1.4.0
   author: OpsMill
 ---
 
@@ -26,11 +21,23 @@ hierarchy.
 
 ## Project Context
 
-Existing menu files:
-!`find . -name "*.yml" -path "*/menus/*" 2>/dev/null | head -10`
+Before writing a menu, look at the project with
+read-only tools:
 
-Schema files (to identify available node types):
-!`find . -name "*.yml" -path "*/schemas/*" -o -name "*schema*" -name "*.yml" 2>/dev/null | head -10`
+- Find the existing menu files: `.yml` or `.yaml` files
+  under a `menus/` directory.
+- Find the schema files, to learn which node kinds are
+  available: `.yml` or `.yaml` files under a `schemas/`
+  directory,
+  or with `schema` in the name.
+
+These steps contact the Infrahub server, so they come
+after the read-only look at the project:
+
+- Before running any `infrahubctl` command, detect the
+  project's Python environment as
+  [../infrahub-common/rules/connectivity-python-environment.md](../infrahub-common/rules/connectivity-python-environment.md)
+  describes.
 
 ## When to Use
 
@@ -42,6 +49,12 @@ Schema files (to identify available node types):
   with nested children
 - Configuring schema nodes to use custom menus
   instead of auto-generated ones
+- Reordering, renaming, or regrouping an existing
+  menu file
+- Debugging why a menu item does not appear, or
+  lands in the wrong group
+- Editing a YAML file under `menus/`, or any file
+  with `kind: Menu`
 
 ## Rule Categories
 
@@ -59,6 +72,13 @@ Schema files (to identify available node types):
 A custom menu doesn't replace the auto-menu — it
 augments it. Schemas need cooperating settings to
 avoid duplicates and stay UI-stable.
+
+Duplicates come from two places, and only one of them
+is the schema's. Nodes the auto-menu also emits are
+settled below with `include_in_menu: false`; sections
+Infrahub itself ships are settled in the menu file
+with `parent:`, covered in
+[rules/hierarchy-nesting.md](./rules/hierarchy-nesting.md).
 
 | If the menu item... | The schema must... | See |
 | ------------------- | ------------------ | --- |
@@ -97,14 +117,21 @@ Follow these steps when creating a menu:
 1. **Gather requirements** — Ask what schema nodes
    exist, how they should be grouped, and whether
    the user wants flat or hierarchical navigation.
+
 2. **Read relevant rules** — Read `rules/format-structure.md`
    for the required YAML structure, `rules/item-properties.md`
-   for item fields, and `rules/hierarchy-nesting.md`
-   if nesting is needed. Read `rules/icons-reference.md`
-   to pick appropriate MDI icons.
+   for item fields, and `rules/icons-reference.md`
+   to pick appropriate MDI icons. Read
+   `rules/hierarchy-nesting.md` before placing any item,
+   flat menus included: Infrahub already ships IPAM,
+   Object Management, Branches and others, and anything
+   belonging in one of those attaches with `parent:`
+   rather than being declared again.
+
 3. **Generate the menu YAML** — Start with the
    `$schema` comment and `apiVersion`/`kind`/`spec`
    structure. Apply rules from step 2.
+
 4. **Add registration and schema guidance** — Every
    menu file output must include:
    - A YAML comment block showing how to register

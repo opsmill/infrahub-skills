@@ -3,16 +3,12 @@ name: infrahub-auditing-repo
 description: >-
   Audits an Infrahub repository against best practices and rules, producing a structured compliance report.
   TRIGGER when: reviewing repo for compliance, onboarding to existing project, pre-deployment validation, catching issues.
-  DO NOT TRIGGER when: creating schemas, writing checks/generators, querying live data, populating objects.
+  DO NOT TRIGGER when: creating schemas, writing checks/generators, querying live data, populating objects, planning an Infrahub version upgrade (use infrahub-planning-upgrades).
+  ALWAYS pass the user's request verbatim as args, with any scope, path, or focus they named. This skill runs in a forked context and cannot see the parent conversation.
 context: fork
-allowed-tools:
-  - Read
-  - Bash
-  - Grep
-  - Glob
 argument-hint: "[focus-area]"
 metadata:
-  version: 1.2.8
+  version: 1.4.0
   author: OpsMill
 ---
 
@@ -26,13 +22,32 @@ plugin. Produces a structured report covering schemas,
 objects, checks, generators, transforms, menus,
 `.infrahub.yml` configuration, and deployment readiness.
 
+**The audit is read-only.** The one file it writes is
+its own report, `AUDIT_REPORT.md`. Nothing else in the
+working tree or the index is touched, and no
+destructive git command is run against them, including
+to undo the audit's own side effect. An audit is most
+useful on a tree that holds uncommitted work, which is
+exactly the tree where a write cannot be undone.
+
+[rules/audit-is-read-only.md](./rules/audit-is-read-only.md)
+holds the canonical lists: which git commands are
+forbidden and which read another revision without
+touching the tree. Read it, and Phase 0 of the
+procedure, before Phase 1. The `Bash` tool is granted
+for read-only inspection, not for changing state;
+`Write` is granted for the report file only.
+
 ## Project Context
 
-Project structure:
-!`find . -maxdepth 2 -type f \( -name "*.yml" -o -name "*.yaml" -o -name "*.py" -o -name "*.gql" -o -name "*.j2" \) 2>/dev/null | head -40`
+Before auditing, look at the project with read-only
+tools:
 
-Infrahub config:
-!`cat .infrahub.yml 2>/dev/null || echo "No .infrahub.yml found"`
+- List the `.yml`, `.yaml`, `.py`, `.gql`, and `.j2`
+  files in the project root and the directories directly
+  below it, at most 40 paths.
+- Read `.infrahub.yml` if it exists. If it does not,
+  note that in the report.
 
 ## When to Use
 
@@ -59,17 +74,39 @@ When invoked, the auditor:
 
 The phased procedure that ties these steps together
 lives in [audit-procedure.md](./audit-procedure.md) —
-read that file when running an audit. It defines the
-nine phases (project structure → schema → objects →
-Python components → cross-references → registration →
-best practices → deployment → YAGNI / cost-to-fix)
-and the per-finding severity levels used in the final
-report.
+read that file when running an audit. It opens with
+Phase 0, the read-only constraint every other phase
+runs under, then defines the nine phases (project
+structure → schema → objects → Python components →
+cross-references → registration → best practices →
+deployment → YAGNI / cost-to-fix) and the per-finding
+severity levels used in the final report.
+
+Before emitting the first finding, read
+[rules/audit-cites-all-reference-sites.md](./rules/audit-cites-all-reference-sites.md)
+and
+[rules/audit-verifies-proposed-syntax.md](./rules/audit-verifies-proposed-syntax.md).
+A finding states how it was verified, or says in
+`verified_against` that it could not be — never by
+lowering its severity, which belongs to the rule. It
+enumerates every reference site it wants changed, and it
+resolves any filter, field or config key it proposes
+against the version under audit rather than against the
+published docs. Both apply to every phase, and both add
+a field to the finding shape.
+
+When Phase 7 reaches `.infrahub.yml`, read
+[rules/practices-watch-dependencies.md](./rules/practices-watch-dependencies.md)
+before judging a `watch` block: a missing key, an
+incomplete list, and an entry naming an untracked file
+each fail silently, and the key has to be confirmed
+against the version under audit before it is proposed.
 
 ## Audit Categories
 
 | Priority | Category | What It Checks |
 | -------- | -------- | -------------- |
+| CRITICAL | Conduct | The audit writes nothing but its report, and every finding discloses the evidence behind it; constrains the auditor, not the repo |
 | CRITICAL | Project Structure | `.infrahub.yml` exists, paths valid |
 | CRITICAL | Schema Validation | Naming, relationships, deprecated fields |
 | CRITICAL | Object Validation | YAML structure, value types, refs |
@@ -77,7 +114,7 @@ report.
 | HIGH | Cross-References | Query names match, target groups |
 | HIGH | Relationships | Bidirectional IDs, cardinality |
 | HIGH | Registration | All files registered, no orphans |
-| MEDIUM | Best Practices | human_friendly_id, display_label |
+| MEDIUM | Best Practices | human_friendly_id, display_label, `watch` deps |
 | MEDIUM–LOW | YAGNI / Cost-to-Fix | Python doing what schema, GraphQL, Jinja2, or built-in IPAM/VLAN can do; denormalized data; un-extracted duplicate shapes; a whole domain hand-rolled when the marketplace ships it. Severity tracks the cost-to-fix ladder: steps 1–3 MEDIUM, steps 4–7 LOW |
 | MEDIUM | Deployment | Git status, bootstrap placement |
 | LOW | Patterns & Style | Code organization, naming |
@@ -102,6 +139,9 @@ The report is written to `AUDIT_REPORT.md` in the project root with this structu
 
 - Total findings: N
 - Critical: N | High: N | Medium: N | Low: N | Info: N
+- Working tree at audit time: clean | N uncommitted files
+- Tree modified by this audit: no | yes, listing paths
+  (the report file itself does not count)
 
 ## Project Structure
 
@@ -148,6 +188,12 @@ suggested replacement (schema feature, GraphQL query,
 Jinja2 template, `Builtin*`/`Ipam*` inheritance, or
 inverse relationship declaration).
 
+A finding also renders the evidence it carries: a
+**Sites** line listing every reference the fix must
+touch, a **Verified against** line naming what the
+proposed syntax was resolved against, and, on a
+generic-extraction finding, a **Feasibility** verdict.
+
 ...
 ```
 
@@ -177,8 +223,8 @@ The auditor checks rules from all skills:
 ## Rules and Procedure
 
 - [audit-procedure.md](./audit-procedure.md) — the
-  nine-phase walkthrough that drives every audit
-  run
+  Phase 0 constraint and nine-phase walkthrough
+  that drive every audit run
 - [rules/](./rules/) — detailed audit rule
   definitions referenced from the phases
 - [examples.md](./examples.md) — sample audit
