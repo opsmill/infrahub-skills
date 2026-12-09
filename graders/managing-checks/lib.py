@@ -520,6 +520,236 @@ def check_shared_module_absolute_import(
     return True, f"imports {sorted(shared)} absolutely"
 
 
+# The worker imports a repository file as `commits.<sha>.<dir>.<file>`, with
+# only the repository directory (the parent of `commits/`) on sys.path
+# (infrahub/git/base.py `extract_repo_file_information`, integrator.py
+# `execute_python_check`, and the SDK's `_importer.import_module` for
+# generators). `infrahubctl` and the pytest plugin import the same file as
+# `<dir>.<file>` with the repository root on sys.path. So a package in the
+# repository is `commits.<sha>.<pkg>` in the worker and `<pkg>` locally.
+# Verified against Infrahub 1.11.4 and 1.12.5.
+
+_DUNDER_PREFIXES = frozenset({"__package__", "__name__", "__spec__"})
+
+
+def _watched_names(config: dict) -> set[str]:
+    """Every path segment named under `watch: files:`, `.py` dropped."""
+    names: set[str] = set()
+    for section in _WATCHABLE_SECTIONS:
+        for entry in config.get(section) or []:
+            watch = entry.get("watch") if isinstance(entry, dict) else None
+            if not isinstance(watch, dict):
+                continue
+            for path in watch.get("files") or []:
+                for part in str(path).strip("/").split("/"):
+                    if part and part not in {".", ".."}:
+                        names.add(part.removesuffix(".py"))
+    return names
+
+
+def _check_file_depth(config: dict) -> int:
+    """The relative-import level that reaches the commit root from the check.
+
+    `checks/check_x.py` is `commits.<sha>.checks.check_x`, so `..` (level 2)
+    reaches `commits.<sha>`. A check one directory deeper needs level 3.
+    """
+    for entry in config.get("check_definitions") or []:
+        if isinstance(entry, dict) and entry.get("file_path"):
+            return len(Path(str(entry["file_path"])).parent.parts) + 1
+    return 2
+
+
+def _references_dunder(node: ast.AST, aliases: set[str]) -> bool:
+    return any(
+        isinstance(n, ast.Name) and (n.id in _DUNDER_PREFIXES or n.id in aliases)
+        for n in ast.walk(node)
+    )
+
+
+def _string_parts(node: ast.AST) -> list[str]:
+    return [
+        n.value for n in ast.walk(node)
+        if isinstance(n, ast.Constant) and isinstance(n.value, str)
+    ]
+
+
+def _leading_string(node: ast.AST) -> str | None:
+    """The literal text a module-name expression starts with, if any."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.JoinedStr) and node.values:
+        first = node.values[0]
+        if isinstance(first, ast.Constant) and isinstance(first.value, str):
+            return first.value
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        return _leading_string(node.left)
+    return None
+
+
+def _is_import_module_call(node: ast.AST) -> bool:
+    if not isinstance(node, ast.Call):
+        return False
+    func = node.func
+    if isinstance(func, ast.Attribute):
+        return func.attr == "import_module"
+    return isinstance(func, ast.Name) and func.id == "import_module"
+
+
+def check_shared_module_commit_relative_import(
+    _config: dict | None = None,
+    *,
+    tree: ast.Module | None = None,
+    py_raw: str = "",
+    **_: Any,
+) -> tuple[bool, str]:
+    """The check reaches the shared package relative to the commit, with a local fallback.
+
+    Passes when both hold, for the same package:
+
+    - a commit-relative import: `from ..pkg... import x` at the level that
+      reaches the commit root, `importlib.import_module(...)` whose name is
+      built from `__package__`/`__name__`/`__spec__` (or a variable assigned
+      from one) and names the package, or
+      `import_module("..pkg...", package=__package__)`;
+    - an absolute fallback: `import pkg` / `from pkg... import x`, or
+      `import_module("pkg...")` / `import_module(f"pkg.{name}")`.
+
+    Fails on a `sys.path` edit, on a level-1 import of the package (that is
+    `commits.<sha>.checks.pkg`, not the shared copy), and when either import
+    is an unconditional module-level statement, since one of the two
+    environments then fails at load.
+
+    Known gaps: two unconditional imports inside one function body pass, and
+    `__import__` is not read.
+    """
+    if not py_raw:
+        return False, "no Python source found"
+    if tree is None:
+        return False, "check file has a syntax error"
+    config = _config or {}
+
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Attribute) and node.attr == "path"
+            and isinstance(node.value, ast.Name) and node.value.id == "sys"
+        ):
+            return False, (
+                "edits sys.path; the worker already has the repository directory "
+                "on sys.path, so import the shared package relative to the commit"
+            )
+
+    watched = _watched_names(config)
+    level = _check_file_depth(config)
+    # Nodes that run unconditionally when the module loads: every node of a
+    # module-level statement that is not a branch, a try, or a definition.
+    guarded = (
+        ast.If, ast.Try, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef,
+        *((ast.TryStar,) if hasattr(ast, "TryStar") else ()),
+    )
+    top_level = {
+        id(n)
+        for stmt in tree.body
+        if not isinstance(stmt, guarded)
+        for n in ast.walk(stmt)
+    }
+    aliases = {
+        target.id
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign) and _references_dunder(node.value, set())
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
+
+    def first_segment(name: str) -> str:
+        return name.lstrip(".").split(".")[0]
+
+    relative: dict[str, list[ast.AST]] = {}
+    absolute: dict[str, list[ast.AST]] = {}
+    too_shallow: list[str] = []
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            if node.level == 0 and node.module:
+                absolute.setdefault(first_segment(node.module), []).append(node)
+            elif node.level == level:
+                if node.module:
+                    relative.setdefault(first_segment(node.module), []).append(node)
+                else:
+                    for alias in node.names:
+                        relative.setdefault(alias.name, []).append(node)
+            elif node.level == 1 and node.module:
+                too_shallow.append(f".{node.module}")
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                absolute.setdefault(first_segment(alias.name), []).append(node)
+        elif _is_import_module_call(node) and node.args:
+            arg = node.args[0]
+            package_kw = [kw.value for kw in node.keywords if kw.arg == "package"]
+            package_kw += node.args[1:2]
+            lead = _leading_string(arg)
+            if lead and lead.startswith(".") and any(
+                _references_dunder(p, aliases) for p in package_kw
+            ):
+                dots = len(lead) - len(lead.lstrip("."))
+                # Relative to __package__, one dot is the file's own package.
+                if dots == level and lead.lstrip("."):
+                    relative.setdefault(first_segment(lead), []).append(node)
+                elif dots == 1 and lead.lstrip("."):
+                    too_shallow.append(lead)
+            elif _references_dunder(arg, aliases):
+                for text in _string_parts(arg):
+                    segment = first_segment(text)
+                    if segment:
+                        relative.setdefault(segment, []).append(node)
+            elif lead and not lead.startswith("."):
+                absolute.setdefault(first_segment(lead), []).append(node)
+
+    shared = (set(relative) & set(absolute)) - _STDLIB_AND_SDK
+    if watched:
+        shared &= watched | {first_segment(n) for n in watched}
+    if too_shallow and not shared:
+        return False, (
+            f"imports {too_shallow} with a single dot, which resolves inside the "
+            "check's own directory (commits.<sha>.checks....), not the shared "
+            "package at the commit root"
+        )
+    if not shared:
+        if absolute.keys() - _STDLIB_AND_SDK and not relative:
+            return False, (
+                f"imports {sorted(absolute.keys() - _STDLIB_AND_SDK)} absolutely only; "
+                "the stock worker has only the repository directory on sys.path "
+                "and names the file commits.<sha>.checks.<file>, so import the "
+                "shared package relative to the commit"
+            )
+        if relative and not absolute.keys() - _STDLIB_AND_SDK:
+            return False, (
+                f"reaches {sorted(relative)} only relative to the commit; "
+                "infrahubctl and the pytest plugin import the file as "
+                "checks.<file>, where that import is beyond the top-level "
+                "package, so add an absolute-name fallback"
+            )
+        return False, (
+            "no shared package reached both relative to the commit and by its "
+            f"absolute name (relative: {sorted(relative)}, absolute: "
+            f"{sorted(absolute.keys() - _STDLIB_AND_SDK)})"
+        )
+
+    for pkg in sorted(shared):
+        unconditional = [
+            n for n in relative[pkg] + absolute[pkg] if id(n) in top_level
+        ]
+        if not unconditional:
+            return True, (
+                f"reaches {pkg!r} relative to the commit, with an absolute "
+                "fallback for local runs"
+            )
+    return False, (
+        f"imports {sorted(shared)} unconditionally at module level; one of the "
+        "two imports fails at load in either the worker or a local run, so "
+        "guard them (try/except ImportError or a __package__ test)"
+    )
+
+
 def check_dockerfile_targets_base_venv(
     _config: dict | None = None, *, dockerfile_raw: str = "", **_: Any
 ) -> tuple[bool, str]:
@@ -1204,6 +1434,7 @@ CHECKS: dict[str, Any] = {
     "catches-graphql-error": check_catches_graphql_error,
     "separate-local-bounds-branch": check_separate_local_bounds_branch,
     "shared-module-absolute-import": check_shared_module_absolute_import,
+    "shared-module-commit-relative-import": check_shared_module_commit_relative_import,
     "dockerfile-targets-base-venv": check_dockerfile_targets_base_venv,
     "dockerfile-uv-sync-inexact": check_dockerfile_uv_sync_inexact,
     "watch-declares-shared-package": check_watch_declares_shared_package,

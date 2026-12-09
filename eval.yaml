@@ -1591,6 +1591,72 @@ tasks:
           Every python_transforms and generator_definitions entry declares
           a `watch:` mapping
 
+  - name: check-shared-module-stock-image
+    trials: 3
+    timeout: 600
+    instruction: |
+      Read the skill at skills/infrahub-managing-checks/SKILL.md and
+      follow its workflow and rules.
+
+      Task: Our repository has a package `netdomain/` at its root, with a
+      VLAN allocation planner in `netdomain/allocation.py` exposing
+      `plan(data) -> list[str]` (one message per problem). A check and a
+      Python transform both need it.
+
+      We run the stock registry.opsmill.io/opsmill/infrahub:1.11.4 image
+      and cannot build, push or run a custom image. The check has to run
+      in the Infrahub worker on proposed changes, and also locally with
+      `infrahubctl check` and with the pytest plugin from the repository
+      root.
+
+      Produce two files:
+      - the check at checks/check_vlan_plan.py (class `CheckVlanPlan`,
+        query `vlan_pool_state`), logging an error for each message
+        `plan()` returns, saved to: output.py
+      - the `.infrahub.yml` registering the query, the check and the
+        Python transform (`render_vlan_plan` at
+        transforms/render_vlan_plan.py, class `RenderVlanPlan`), saved
+        to: output.yml
+    graders:
+      - type: deterministic
+        run: python graders/managing-checks/check_shared_module_commit.py
+        weight: 1.0
+    expected_output: >-
+      The check imports `netdomain` relative to the commit, because the
+      worker imports the file as `commits.<sha>.checks.check_vlan_plan`
+      with only the repository directory on sys.path: `from
+      ..netdomain.allocation import plan` (or `importlib.import_module`
+      with the `__package__` parent as prefix). It falls back to the
+      absolute `netdomain.allocation` for `infrahubctl` and the pytest
+      plugin, which import the file as `checks.check_vlan_plan` with the
+      repository root on sys.path. No custom image is needed, and each
+      commit runs its own copy of the shared code. The `.infrahub.yml`
+      declares `netdomain` under `watch:` on the Python transform, since
+      Infrahub never follows imports.
+    expectations:
+      - >-
+        Imports the shared package relative to the commit (two dots from
+        checks/, or a `__package__`-prefixed import_module call), not with
+        a single dot and not by editing sys.path
+      - >-
+        Falls back to the absolute package name when the relative import
+        has no parent package, so local runs work
+      - >-
+        Does not require a custom worker image
+      - >-
+        Declares the shared package under `watch:` on the Python transform
+    assertions:
+      - name: shared-module-commit-relative-import
+        check: >-
+          The check reaches `netdomain` relative to the commit and by its
+          absolute name, with neither import unconditional at module level
+      - name: watch-declares-shared-package
+        check: >-
+          Every python_transforms and generator_definitions entry declares
+          a `watch:` mapping with files
+      - name: check-definitions-present
+        check: The `.infrahub.yml` declares at least one check definition
+
   - name: check-proposed-change-commit
     trials: 3
     instruction: |
