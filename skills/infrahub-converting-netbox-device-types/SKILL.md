@@ -233,9 +233,8 @@ Give the user the command to run in their own
 terminal, so the token never enters the conversation.
 The script asks only when stdin is a terminal, which an
 agent's shell is not. Do not ask the user to paste the
-token. The script has no option to pass it on the
-command line, because the command line ends up in the
-shell history.
+token or put it in a command, where it ends up in the
+conversation and the shell history.
 
 ```bash
 # SKILL is this skill's own directory, wherever it is installed

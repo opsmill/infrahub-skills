@@ -75,7 +75,7 @@ A Markdown coverage report names everything the profile could not map. It is wri
 
 When the device types live in your own instance rather than in the published library, a second bundled script fetches them and writes the same file format, so the two steps chain without a conversion in between. It needs [pynetbox](https://github.com/netbox-community/pynetbox) 7.0 or later, [PyYAML](https://pyyaml.org/wiki/PyYAMLDocumentation), and a read-only API token. Install pynetbox and PyYAML the way your Python environment's package manager documents.
 
-Run the export in your own terminal. The script asks for the API token at the keyboard, so the token stays out of your shell history and out of the conversation with the AI assistant.
+Run the export in your own terminal. The script asks for the API token at the keyboard, so the token stays out of your shell history and out of the conversation with the AI assistant. For a run with no terminal, such as cron or CI, pipe the token in with `--token-stdin`, for example `--token-stdin < ~/.netbox-token`.
 
 ```bash
 SKILL=/path/to/infrahub-converting-netbox-device-types

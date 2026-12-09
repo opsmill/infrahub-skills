@@ -7,6 +7,7 @@ related objects as nested documents, and unset fields as ``null``.
 """
 
 import importlib.util
+import io
 import sys
 from pathlib import Path
 
@@ -48,7 +49,7 @@ uses_legacy_port_shape = _mod.uses_legacy_port_shape
 
 @pytest.fixture
 def typed_token(monkeypatch):
-    """Stand in for the user typing a token at the prompt, now the only way in."""
+    """Stand in for the user typing a token at the prompt."""
     monkeypatch.setattr(_mod, "prompt_for_token", lambda: "t")
 
 
@@ -827,23 +828,94 @@ def test_cli_ignores_a_token_in_the_environment(tmp_path, monkeypatch, capsys):
     assert "No API token" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize(
-    "token_args", [["--token", "sentinel-token"], ["--token=sentinel-token"]]
-)
-def test_cli_has_no_token_option(tmp_path, capsys, token_args):
-    """A token on the command line lands in shell history and in the
-    conversation of an agent that writes the command, so there is no flag.
-    Rejecting it must not print the value either, or an old invocation would
-    copy the token into a job log."""
-    with pytest.raises(SystemExit) as exc:
-        _mod.build_parser().parse_args(
-            ["--url", "https://x", *token_args, "--output-dir", str(tmp_path)]
-        )
+def _record_token(monkeypatch) -> dict:
+    """Swap in a NetBoxSource that records the token it was given, then stops."""
+    seen: dict = {}
 
-    assert exc.value.code == 2
+    def recording_source(url, token, **kwargs):
+        seen["token"] = token
+        raise _mod.ExportError("stop after recording the token")
+
+    monkeypatch.setattr(_mod, "NetBoxSource", recording_source)
+    return seen
+
+
+def test_token_stdin_reads_a_piped_token(tmp_path, monkeypatch):
+    """A run with no terminal, such as cron or CI, pipes the token in."""
+    seen = _record_token(monkeypatch)
+    monkeypatch.setattr(_mod.sys, "stdin", io.StringIO(" piped \nsecond line\n"))
+
+    code = main(
+        ["--url", "https://nb.example.com", "--token-stdin", "--output-dir", str(tmp_path)]
+    )
+
+    assert code == 1
+    assert seen["token"] == "piped"
+
+
+def test_token_stdin_refuses_a_terminal(tmp_path, monkeypatch, capsys):
+    """At a terminal the token would be typed with echo on, so the run stops."""
+    seen = _record_token(monkeypatch)
+    monkeypatch.setattr(_mod.sys.stdin, "isatty", lambda: True)
+
+    code = main(
+        ["--url", "https://nb.example.com", "--token-stdin", "--output-dir", str(tmp_path)]
+    )
+
+    assert code == 1
+    assert "stdin is a terminal" in capsys.readouterr().err
+    assert seen == {}
+
+
+def test_token_stdin_with_nothing_piped_stops(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(_mod.sys, "stdin", io.StringIO(""))
+
+    code = main(
+        ["--url", "https://nb.example.com", "--token-stdin", "--output-dir", str(tmp_path)]
+    )
+
+    assert code == 1
+    assert "No API token" in capsys.readouterr().err
+
+
+def test_token_and_token_stdin_together_are_refused(tmp_path, monkeypatch, capsys):
+    seen = _record_token(monkeypatch)
+    monkeypatch.setattr(_mod.sys, "stdin", io.StringIO("piped\n"))
+
+    code = main(
+        [
+            "--url", "https://nb.example.com",
+            "--token", "t", "--token-stdin",
+            "--output-dir", str(tmp_path),
+        ]
+    )
+
+    assert code == 1
+    assert "not both" in capsys.readouterr().err
+    assert seen == {}
+
+
+def test_deprecated_token_option_still_works_and_warns(tmp_path, monkeypatch, capsys):
+    """Existing scripted runs keep working for now, told what to switch to."""
+    seen = _record_token(monkeypatch)
+
+    code = main(["--url", "https://nb.example.com", "--token", "t", "--output-dir", str(tmp_path)])
+
+    assert code == 1
+    assert seen["token"] == "t"
     err = capsys.readouterr().err
-    assert "unrecognized arguments" in err
-    assert "sentinel-token" not in err
+    assert "--token is deprecated" in err
+    assert "--token-stdin" in err
+
+
+def test_help_offers_token_stdin_and_hides_token(capsys):
+    """The help text is what an agent reads, so it names only the safe option."""
+    with pytest.raises(SystemExit):
+        _mod.build_parser().parse_args(["--help"])
+
+    out = capsys.readouterr().out
+    assert "--token-stdin" in out
+    assert "--token " not in out and "--token\n" not in out
 
 
 def test_prompt_for_token_asks_at_a_terminal(monkeypatch):

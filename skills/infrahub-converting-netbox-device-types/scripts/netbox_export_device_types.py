@@ -66,6 +66,10 @@ Usage
         --url https://netbox.example.com \\
         --output-dir ./device-types
 
+    # no terminal (cron, CI): pipe the token in
+    python netbox_export_device_types.py --url ... --token-stdin \\
+        --output-dir ./device-types < ~/.netbox-token
+
     # only types with at least one device or module, usually what you want
     python netbox_export_device_types.py --url ... --in-use --output-dir ./device-types
 
@@ -94,7 +98,7 @@ import urllib.parse
 import warnings
 from collections.abc import Iterable, Iterator
 from pathlib import Path
-from typing import Any, NoReturn, Protocol
+from typing import Any, Protocol
 
 try:
     import yaml
@@ -1534,32 +1538,56 @@ def write_report(out_dir: Path, notes: list[str]) -> Path:
     return path
 
 
-class _ArgumentParser(argparse.ArgumentParser):
-    """An argument parser that does not repeat unrecognized arguments.
+def read_token(args: argparse.Namespace) -> str:
+    """Get the API token the way the command line asks for.
 
-    argparse names every argument it does not recognize, so a token passed the
-    way older versions of this script accepted it would be printed to stderr,
-    and from there into a job log or an agent's conversation.
+    ``--token-stdin`` reads it from a pipe, for a run with no terminal.
+    ``--token`` still works but is deprecated, because the token then sits in
+    the shell history. With neither, the user is asked at the keyboard.
+
+    Raises:
+        ExportError: When both options are given, or when ``--token-stdin``
+            is given but stdin is a terminal, where the token would be typed
+            with echo on.
     """
-
-    def error(self, message: str) -> NoReturn:
-        if message.startswith("unrecognized arguments"):
-            message = (
-                "unrecognized arguments (not shown, as they may hold a "
-                "credential). The API token cannot be given on the command "
-                "line: run the script in a terminal to be asked for it."
+    if args.token_stdin and args.token:
+        raise ExportError("Give the token with --token-stdin or --token, not both.")
+    if args.token_stdin:
+        if sys.stdin.isatty():
+            raise ExportError(
+                "--token-stdin reads a token piped into the script, but stdin "
+                "is a terminal. Leave the option out to be asked for the token."
             )
-        super().error(message)
+        return sys.stdin.readline().strip()
+    if args.token:
+        print(
+            "warning: --token is deprecated and will be removed, because the "
+            "token ends up in the shell history. Use --token-stdin, or leave "
+            "both out to be asked for the token.",
+            file=sys.stderr,
+        )
+        return args.token
+    return prompt_for_token()
 
 
 def build_parser() -> argparse.ArgumentParser:
     """Build the command-line argument parser."""
-    parser = _ArgumentParser(
+    parser = argparse.ArgumentParser(
         prog="netbox_export_device_types.py",
         description="Export device and module types from a live NetBox into "
         "devicetype-library YAML, ready for netbox_to_infrahub_templates.py.",
     )
     parser.add_argument("--url", required=True, help="Base URL of the NetBox instance.")
+    parser.add_argument(
+        "--token-stdin",
+        action="store_true",
+        help="Read the API token from the first line of stdin, for a run with no "
+        "terminal, such as `--token-stdin < ~/.netbox-token`. Without it, the "
+        "script asks for the token at the keyboard.",
+    )
+    # Deprecated: a token on the command line lands in the shell history and
+    # in the conversation of an agent that writes the command.
+    parser.add_argument("--token", default="", help=argparse.SUPPRESS)
     parser.add_argument(
         "--output-dir", required=True, type=Path, help="Directory to write into."
     )
@@ -1625,10 +1653,11 @@ def main(argv: list[str] | None = None) -> int:
     """
     args = build_parser().parse_args(argv)
     try:
-        token = prompt_for_token()
+        token = read_token(args)
         if not token:
             raise ExportError(
-                "No API token. Run the script in a terminal to be asked for it."
+                "No API token. Run the script in a terminal to be asked for it, "
+                "or pipe it in with --token-stdin."
             )
         if urllib.parse.urlparse(args.url).scheme not in ("http", "https"):
             raise ExportError(f"--url must be an http(s) URL, got {args.url!r}")
