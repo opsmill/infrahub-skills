@@ -1583,7 +1583,8 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Read the API token from the first line of stdin, for a run with no "
         "terminal, such as `--token-stdin < ~/.netbox-token`. Without it, the "
-        "script asks for the token at the keyboard.",
+        "script asks for the token at the keyboard when stdin is a terminal, "
+        "and stops when it is not.",
     )
     # Deprecated: a token on the command line lands in the shell history and
     # in the conversation of an agent that writes the command.
