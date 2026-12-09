@@ -9,7 +9,7 @@ benchmark reports (JSON + Markdown).
 Usage:
     python scripts/run_evals.py
     python scripts/run_evals.py --eval-file evaluations/managing-schemas.json
-    python scripts/run_evals.py --output-dir eval-results --model claude-sonnet-4-6
+    python scripts/run_evals.py --output-dir eval-results --model claude-sonnet-5-5
 """
 
 import argparse
