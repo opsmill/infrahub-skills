@@ -227,10 +227,18 @@ later, NetBox's Python client, and
 in the Python environment that runs it. Install both
 the way that environment's package manager documents.
 
+The script asks for a read-only NetBox API token at the
+keyboard and does not read one from the environment.
+Give the user the command to run in their own
+terminal, so the token never enters the conversation.
+The script asks only when stdin is a terminal, which an
+agent's shell is not. Do not ask the user to
+paste the token, and do not pass it with `--token`,
+which puts it in the shell history.
+
 ```bash
 # SKILL is this skill's own directory, wherever it is installed
 SKILL=/path/to/infrahub-converting-netbox-device-types
-export NETBOX_TOKEN=...
 python "$SKILL/scripts/netbox_export_device_types.py" \
   --url https://netbox.example.com \
   --in-use \
@@ -259,9 +267,16 @@ fields NetBox holds that the library format cannot
 carry, fields NetBox left unset that the library format
 requires, endpoints absent from that NetBox version,
 file names that collided after sanitising, and a NetBox
-older than the 4.5 front-port shape. Read that list
-before converting, the same way you read the conversion
-coverage report before loading.
+older than the 4.5 front-port shape. The script prints
+that list in the user's terminal, which you do not see.
+When it writes any files, it also writes the list to
+`export-report.md` in the output directory, replacing
+the previous report. Read that file before converting,
+the same way you read the conversion coverage report
+before loading. A run that writes no files, because it
+failed or matched nothing, leaves any earlier report in
+place: ask the user what the run printed instead of
+reading that report.
 
 This is a one-way snapshot into files, not a sync.
 Continuous replication is

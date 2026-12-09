@@ -61,7 +61,7 @@ Usage
 -----
 ::
 
-    export NETBOX_TOKEN=...
+    # asks for the API token at the keyboard, so run it in a terminal
     python netbox_export_device_types.py \\
         --url https://netbox.example.com \\
         --output-dir ./device-types
@@ -86,11 +86,12 @@ Exit codes
 from __future__ import annotations
 
 import argparse
-import os
+import getpass
 import shutil
 import sys
 import tempfile
 import urllib.parse
+import warnings
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any, Protocol
@@ -539,8 +540,8 @@ class NetBoxSource:
         rejected = status in (401, 403) if status is not None else "Invalid token" in text
         if rejected:
             return (
-                f"NetBox rejected the token. Check --token / NETBOX_TOKEN, and that "
-                f"it grants read access to {endpoint.split('.', 1)[0]}."
+                f"NetBox rejected the token. Check that it is valid and "
+                f"grants read access to {endpoint.split('.', 1)[0]}."
             )
         if self._is_missing_endpoint(exc):
             # Reached only before anything has answered, so the endpoint being
@@ -1468,6 +1469,71 @@ def export_tree(
 # --------------------------------------------------------------------------
 
 
+def prompt_for_token() -> str:
+    """Ask for the API token at the keyboard without echoing it.
+
+    The token is read here rather than from an environment variable, so it
+    never sits in the shell's environment, its history, or the conversation
+    of an agent that runs the script.
+
+    Returns:
+        The token, or an empty string when stdin is not a terminal, since
+        there is then no one to ask, or when the user ends the input with
+        Ctrl-D.
+
+    Raises:
+        ExportError: When the terminal cannot hide what is typed. ``getpass``
+            only warns about that and then reads with echo on, which would
+            show the token on screen, so the warning stops the run before
+            anything is read.
+    """
+    if not sys.stdin.isatty():
+        return ""
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", getpass.GetPassWarning)
+        try:
+            return getpass.getpass("NetBox API token: ").strip()
+        except getpass.GetPassWarning as exc:
+            raise ExportError(
+                "This terminal cannot hide the token as you type it, so the "
+                "script did not ask for it. Run it in another terminal."
+            ) from exc
+        except EOFError:
+            return ""
+
+
+#: The report's file name inside ``--output-dir``. It sits beside the
+#: library subtrees, not inside one, so a later export does not sweep it
+#: away as a stale definition and the converter never reads it as one.
+REPORT_NAME = "export-report.md"
+
+
+def write_report(out_dir: Path, notes: list[str]) -> Path:
+    """Write the notes to a report file in the output directory.
+
+    The user runs the export in their own terminal, so what it prints there
+    never reaches an agent. The file does, and it is rewritten on every run
+    so an earlier run's notes are never read as this one's.
+
+    Args:
+        out_dir: The directory the caller asked for.
+        notes: What did not come across cleanly.
+
+    Returns:
+        The path of the report.
+    """
+    out_dir.mkdir(parents=True, exist_ok=True)
+    lines = ["# NetBox export report", ""]
+    if notes:
+        lines += ["Not carried into the library format:", ""]
+        lines += [f"- {note}" for note in notes]
+    else:
+        lines.append("Nothing was reported as not carried into the library format.")
+    path = out_dir / REPORT_NAME
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the command-line argument parser."""
     parser = argparse.ArgumentParser(
@@ -1478,8 +1544,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--url", required=True, help="Base URL of the NetBox instance.")
     parser.add_argument(
         "--token",
-        default=os.environ.get("NETBOX_TOKEN", ""),
-        help="API token. Defaults to $NETBOX_TOKEN.",
+        default="",
+        help="API token. Leave it out to be asked for it at the keyboard, which "
+        "keeps it out of shell history and out of any agent's conversation.",
     )
     parser.add_argument(
         "--output-dir", required=True, type=Path, help="Directory to write into."
@@ -1546,13 +1613,17 @@ def main(argv: list[str] | None = None) -> int:
     """
     args = build_parser().parse_args(argv)
     try:
-        if not args.token:
-            raise ExportError("No API token. Pass --token or set NETBOX_TOKEN.")
+        token = args.token or prompt_for_token()
+        if not token:
+            raise ExportError(
+                "No API token. Run the script in a terminal to be asked for it, "
+                "or pass --token."
+            )
         if urllib.parse.urlparse(args.url).scheme not in ("http", "https"):
             raise ExportError(f"--url must be an http(s) URL, got {args.url!r}")
 
         source = NetBoxSource(
-            args.url, args.token, verify=not args.insecure, timeout=args.timeout
+            args.url, token, verify=not args.insecure, timeout=args.timeout
         )
         written, notes = export_tree(
             source,
@@ -1568,7 +1639,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
-    # Print the notes before deciding the exit code: an empty export is
+    # Report the notes before deciding the exit code: an empty export is
     # exactly when the reader most needs to know what was skipped and why.
     if notes:
         print("\nNot carried into the library format:", file=sys.stderr)
@@ -1578,6 +1649,11 @@ def main(argv: list[str] | None = None) -> int:
     if not written:
         print("\nNo device types matched the given filters.", file=sys.stderr)
         return 2
+
+    # Only after something was written: a run that matches nothing changes
+    # nothing in the output directory, and that includes the report.
+    report = write_report(args.output_dir, notes)
+    print(f"\nReport written to {report}", file=sys.stderr)
 
     for path in written:
         print(path)
