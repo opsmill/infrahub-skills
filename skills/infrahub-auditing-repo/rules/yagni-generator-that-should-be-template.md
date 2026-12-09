@@ -24,7 +24,7 @@ layer.
 ## Why it matters
 
 Generators are Python that runs in the pipeline: they need a
-`generator_definition`, a GraphQL query, a `CoreArtifactTarget`
+`generator_definition`, a GraphQL query, a target
 group, a `watch` list kept accurate against their imports, and
 Python maintenance. An Object Template is data, registered under
 `objects:` — it has no dependency closure, so none of the

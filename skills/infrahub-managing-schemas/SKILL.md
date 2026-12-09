@@ -95,7 +95,6 @@ those features require:
 | If the node will... | Add to the schema | See |
 | ------------------- | ----------------- | --- |
 | Be the target of an artifact (group member referenced by an `artifact_definition`) | `inherit_from: [..., CoreArtifactTarget]` on the concrete node | [rules/extension-artifact-target.md](./rules/extension-artifact-target.md) |
-| Be the target of a generator (group member referenced by a `generator_definition`) | `inherit_from: [..., CoreArtifactTarget]` on the concrete node | [rules/extension-artifact-target.md](./rules/extension-artifact-target.md) |
 | Appear in a custom sidebar menu | `include_in_menu: false` so the auto-menu doesn't duplicate the manual entry | [../infrahub-managing-menus/rules/schema-integration.md](../infrahub-managing-menus/rules/schema-integration.md) |
 | Be cloneable as an object template (node + its component children) | `generate_template: true` | [rules/extension-object-template.md](./rules/extension-object-template.md) |
 | Provide shared default values across many instances | `generate_profile: true` (+ Profile instances) | [rules/extension-object-profile.md](./rules/extension-object-profile.md) |
@@ -196,7 +195,7 @@ Follow these steps when creating or modifying a schema:
    [rules/generic-membership-is-a-published-interface.md](./rules/generic-membership-is-a-published-interface.md).
 5. **Audit downstream consumers** — Walk the table in
    "Designing for Downstream Consumers" above. If any
-   node will become an artifact or generator target, add
+   node will become an artifact target, add
    `CoreArtifactTarget` to its `inherit_from` now, per
    [rules/extension-artifact-target.md](./rules/extension-artifact-target.md).
    Adding it later forces a schema migration on loaded data.
