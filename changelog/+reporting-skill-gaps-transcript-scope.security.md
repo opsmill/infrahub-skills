@@ -1,0 +1,1 @@
+infrahub-reporting-skill-gaps now reads a past session log only at the path the user gives, and no longer searches every project's session logs under `~/.claude/projects/`. This addresses Snyk finding E004 on the skill.

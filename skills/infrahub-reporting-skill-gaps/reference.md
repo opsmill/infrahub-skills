@@ -31,36 +31,24 @@ sessions.
 
 ## Transcript discovery
 
-Where session logs live is specific to the assistant
-running this skill, and no format among them is a public
-API. So do not derive a path from an assumed layout.
-Instead, in this order:
-
 1. Use the current conversation. It needs no discovery
    and is the source for nearly every report.
 
-2. If the user points at a past session, ask them for
-   the file or directory unless you already know where
-   your own runtime writes session logs.
+2. Read a past session log only at the path the user
+   gives. If they mention a past session without a
+   path, ask them for it. Do not build a path from
+   where you expect your runtime to store session
+   logs, and do not search other projects' or other
+   sessions' logs to find it.
 
-3. If you do know, search across all of that
-   directory's project folders rather than one derived
-   path: a single repo spread over worktrees or clones
-   produces many folders, and a term from the friction
-   is the cheaper key. On Claude Code, for example, the
-   logs are line-delimited JSON under
-   `~/.claude/projects/`:
+3. If the user gives a directory, list the file names
+   in that directory only. Confirm the exact file with
+   the user before reading it.
 
-   ```bash
-   grep -rl "<term from the friction>" ~/.claude/projects/*/*.jsonl 2>/dev/null | head
-   ```
-
-If a log cannot be found or parsed, skip it, fall back
-to the current conversation, and say so to the user
-plainly. Do not guess at a schema that may no longer
-apply. A missing transcript is never a reason to stop:
-this step is a convenience for finding a session the
-user already remembers.
+If the log is missing or cannot be parsed, tell the
+user and continue with the current conversation. Do
+not guess at a log format that may no longer apply. A
+missing log is never a reason to stop the report.
 
 Friction shows up in a session log as:
 

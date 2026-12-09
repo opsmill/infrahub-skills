@@ -54,7 +54,7 @@ That offer can also arrive on its own. With the [infrahub-speckit](https://githu
 
 ## How it spots the friction
 
-The current conversation is always the first and usually the only source. A past session's transcript under `~/.claude/projects/` is read only when you point at one, and its absence never blocks a report.
+The current conversation is always the first and usually the only source. To use a past session, give the path to its transcript. If you give a directory, you confirm which file the agent reads. The agent does not search other projects' or other sessions' logs, and a missing transcript never blocks a report.
 
 Three things count as friction:
 
