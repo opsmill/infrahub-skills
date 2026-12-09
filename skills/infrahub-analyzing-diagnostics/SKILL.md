@@ -11,8 +11,10 @@ description: >-
   known issue.
   DO NOT TRIGGER when: no bundle exists yet — collect one first
   (use infrahub-collecting-diagnostics), filing the issue itself
-  (use infrahub-reporting-issues), or querying live data
-  (use infrahub-analyzing-data).
+  (use infrahub-reporting-issues), querying live data
+  (use infrahub-analyzing-data), or finding a slow component from
+  live metrics, traces and logs through a Grafana MCP server
+  (use infrahub-diagnosing-performance).
 metadata:
   version: 1.4.0
   author: OpsMill
@@ -60,6 +62,10 @@ Do not trigger when:
   (use `infrahub-reporting-issues`)
 - The user is asking operational questions about
   live data (use `infrahub-analyzing-data`)
+- The user wants to know which component of a running
+  instance is slow, from its live metrics, traces and
+  logs through a Grafana MCP server (use
+  `infrahub-diagnosing-performance`)
 
 ## Workflow
 
