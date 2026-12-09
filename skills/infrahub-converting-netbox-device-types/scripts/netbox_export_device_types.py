@@ -94,7 +94,7 @@ import urllib.parse
 import warnings
 from collections.abc import Iterable, Iterator
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, NoReturn, Protocol
 
 try:
     import yaml
@@ -1534,20 +1534,32 @@ def write_report(out_dir: Path, notes: list[str]) -> Path:
     return path
 
 
+class _ArgumentParser(argparse.ArgumentParser):
+    """An argument parser that does not repeat unrecognized arguments.
+
+    argparse names every argument it does not recognize, so a token passed the
+    way older versions of this script accepted it would be printed to stderr,
+    and from there into a job log or an agent's conversation.
+    """
+
+    def error(self, message: str) -> NoReturn:
+        if message.startswith("unrecognized arguments"):
+            message = (
+                "unrecognized arguments (not shown, as they may hold a "
+                "credential). The API token cannot be given on the command "
+                "line: run the script in a terminal to be asked for it."
+            )
+        super().error(message)
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the command-line argument parser."""
-    parser = argparse.ArgumentParser(
+    parser = _ArgumentParser(
         prog="netbox_export_device_types.py",
         description="Export device and module types from a live NetBox into "
         "devicetype-library YAML, ready for netbox_to_infrahub_templates.py.",
     )
     parser.add_argument("--url", required=True, help="Base URL of the NetBox instance.")
-    parser.add_argument(
-        "--token",
-        default="",
-        help="API token. Leave it out to be asked for it at the keyboard, which "
-        "keeps it out of shell history and out of any agent's conversation.",
-    )
     parser.add_argument(
         "--output-dir", required=True, type=Path, help="Directory to write into."
     )
@@ -1613,11 +1625,10 @@ def main(argv: list[str] | None = None) -> int:
     """
     args = build_parser().parse_args(argv)
     try:
-        token = args.token or prompt_for_token()
+        token = prompt_for_token()
         if not token:
             raise ExportError(
-                "No API token. Run the script in a terminal to be asked for it, "
-                "or pass --token."
+                "No API token. Run the script in a terminal to be asked for it."
             )
         if urllib.parse.urlparse(args.url).scheme not in ("http", "https"):
             raise ExportError(f"--url must be an http(s) URL, got {args.url!r}")

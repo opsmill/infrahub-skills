@@ -46,6 +46,12 @@ unwrap = _mod.unwrap
 uses_legacy_port_shape = _mod.uses_legacy_port_shape
 
 
+@pytest.fixture
+def typed_token(monkeypatch):
+    """Stand in for the user typing a token at the prompt, now the only way in."""
+    monkeypatch.setattr(_mod, "prompt_for_token", lambda: "t")
+
+
 # ---------------------------------------------------------------------------
 # Fixtures shaped like real NetBox responses
 # ---------------------------------------------------------------------------
@@ -775,7 +781,7 @@ def test_exported_files_reload_as_the_library_format(tmp_path, tables):
 
 
 def test_cli_requires_a_token(tmp_path, monkeypatch, capsys):
-    """With no --token and no terminal to ask at, the run stops."""
+    """With no terminal to ask at, the run stops."""
     monkeypatch.setattr(_mod.sys.stdin, "isatty", lambda: False)
 
     code = main(["--url", "https://nb.example.com", "--output-dir", str(tmp_path)])
@@ -785,7 +791,7 @@ def test_cli_requires_a_token(tmp_path, monkeypatch, capsys):
 
 
 def test_the_typed_token_reaches_netbox(tmp_path, monkeypatch):
-    """Passing args.token instead would send an empty token on every prompted run."""
+    """The token typed at the prompt is the one sent to NetBox."""
     seen: dict = {}
 
     def recording_source(url, token, **kwargs):
@@ -802,24 +808,42 @@ def test_the_typed_token_reaches_netbox(tmp_path, monkeypatch):
     assert seen["token"] == "typed"
 
 
-def test_cli_rejects_a_non_http_url(tmp_path):
-    code = main(
-        ["--url", "file:///etc/passwd", "--token", "x", "--output-dir", str(tmp_path)]
-    )
+def test_cli_rejects_a_non_http_url(tmp_path, typed_token, capsys):
+    code = main(["--url", "file:///etc/passwd", "--output-dir", str(tmp_path)])
 
     assert code == 1
+    assert "must be an http(s) URL" in capsys.readouterr().err
 
 
-def test_cli_ignores_a_token_in_the_environment(tmp_path, monkeypatch):
+def test_cli_ignores_a_token_in_the_environment(tmp_path, monkeypatch, capsys):
     """The Claude plugin directory refuses a script that reads a credential
     from the user's environment, so the old NETBOX_TOKEN default is gone."""
     monkeypatch.setenv("NETBOX_TOKEN", "from-env")
+    monkeypatch.setattr(_mod.sys.stdin, "isatty", lambda: False)
 
-    args = _mod.build_parser().parse_args(
-        ["--url", "https://x", "--output-dir", str(tmp_path)]
-    )
+    code = main(["--url", "https://nb.example.com", "--output-dir", str(tmp_path)])
 
-    assert args.token == ""
+    assert code == 1
+    assert "No API token" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "token_args", [["--token", "sentinel-token"], ["--token=sentinel-token"]]
+)
+def test_cli_has_no_token_option(tmp_path, capsys, token_args):
+    """A token on the command line lands in shell history and in the
+    conversation of an agent that writes the command, so there is no flag.
+    Rejecting it must not print the value either, or an old invocation would
+    copy the token into a job log."""
+    with pytest.raises(SystemExit) as exc:
+        _mod.build_parser().parse_args(
+            ["--url", "https://x", *token_args, "--output-dir", str(tmp_path)]
+        )
+
+    assert exc.value.code == 2
+    err = capsys.readouterr().err
+    assert "unrecognized arguments" in err
+    assert "sentinel-token" not in err
 
 
 def test_prompt_for_token_asks_at_a_terminal(monkeypatch):
@@ -1408,20 +1432,20 @@ def test_slug_is_not_sent_to_the_module_type_query(tmp_path):
     assert "slug" in device_call
 
 
-def test_notes_are_printed_even_when_nothing_was_written(tmp_path, capsys, monkeypatch):
+def test_notes_are_printed_even_when_nothing_was_written(tmp_path, typed_token, capsys, monkeypatch):
     """An empty export is exactly when the reader needs the diagnostics."""
     monkeypatch.setattr(
         _mod, "export", lambda *a, **k: ([], ["dcim.widget_templates — endpoint absent"])
     )
     monkeypatch.setattr(_mod, "NetBoxSource", lambda *a, **k: object())
 
-    code = main(["--url", "https://nb", "--token", "t", "--output-dir", str(tmp_path)])
+    code = main(["--url", "https://nb", "--output-dir", str(tmp_path)])
 
     assert code == 2
     assert "endpoint absent" in capsys.readouterr().err
 
 
-def test_notes_are_written_to_a_report_in_the_output_dir(tmp_path, monkeypatch):
+def test_notes_are_written_to_a_report_in_the_output_dir(tmp_path, typed_token, monkeypatch):
     """The user runs the export in their own terminal, so stderr never reaches
     the agent; the report file in --output-dir does."""
     written = tmp_path / "device-types" / "Acme" / "x.yaml"
@@ -1432,33 +1456,33 @@ def test_notes_are_written_to_a_report_in_the_output_dir(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(_mod, "NetBoxSource", lambda *a, **k: object())
 
-    code = main(["--url", "https://nb", "--token", "t", "--output-dir", str(tmp_path)])
+    code = main(["--url", "https://nb", "--output-dir", str(tmp_path)])
 
     assert code == 0
     report = (tmp_path / _mod.REPORT_NAME).read_text()
     assert "AP7901: power-ports: 1 of 1 unset 'type'" in report
 
 
-def test_a_clean_export_overwrites_an_earlier_report(tmp_path, monkeypatch):
+def test_a_clean_export_overwrites_an_earlier_report(tmp_path, typed_token, monkeypatch):
     """An earlier run's notes must not be read as this run's."""
     (tmp_path / _mod.REPORT_NAME).write_text("- stale note\n")
     written = tmp_path / "device-types" / "Acme" / "x.yaml"
     monkeypatch.setattr(_mod, "export_tree", lambda *a, **k: ([written], []))
     monkeypatch.setattr(_mod, "NetBoxSource", lambda *a, **k: object())
 
-    assert main(["--url", "https://nb", "--token", "t", "--output-dir", str(tmp_path)]) == 0
+    assert main(["--url", "https://nb", "--output-dir", str(tmp_path)]) == 0
 
     report = (tmp_path / _mod.REPORT_NAME).read_text()
     assert "stale note" not in report
     assert "Nothing was reported" in report
 
 
-def test_an_export_that_matches_nothing_writes_no_report(tmp_path, monkeypatch):
+def test_an_export_that_matches_nothing_writes_no_report(tmp_path, typed_token, monkeypatch):
     """A run that matches nothing changes nothing in the output directory."""
     monkeypatch.setattr(_mod, "export", lambda *a, **k: ([], ["a note"]))
     monkeypatch.setattr(_mod, "NetBoxSource", lambda *a, **k: object())
 
-    assert main(["--url", "https://nb", "--token", "t", "--output-dir", str(tmp_path)]) == 2
+    assert main(["--url", "https://nb", "--output-dir", str(tmp_path)]) == 2
     assert not (tmp_path / _mod.REPORT_NAME).exists()
 
 
@@ -1607,7 +1631,7 @@ def test_a_non_default_value_with_no_library_field_is_still_reported():
     assert "module-bays" in lost and "enabled" in lost
 
 
-def test_an_unknown_manufacturer_is_named_and_exits_2(tmp_path, capsys):
+def test_an_unknown_manufacturer_is_named_and_exits_2(tmp_path, typed_token, capsys):
     """reference.md documents exit 2 for "nothing matched"; this exited 1 with a raw 400.
 
     NetBox validates a filter value against its choices and answers 400 with
@@ -1634,7 +1658,6 @@ def test_an_unknown_manufacturer_is_named_and_exits_2(tmp_path, capsys):
         code = main(
             [
                 "--url", f"http://127.0.0.1:{server.server_port}",
-                "--token", "t",
                 "--manufacturer", "nope",
                 "--output-dir", str(tmp_path),
             ]
