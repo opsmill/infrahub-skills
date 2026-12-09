@@ -18,7 +18,7 @@ on:
         description: "LLM-rubric grader model ID"
         required: false
         type: string
-        default: "claude-haiku-4-5"
+        default: "claude-haiku-5-5"
       parallel:
         description: "Concurrent trials per skill job"
         required: false
@@ -52,7 +52,7 @@ on:
       grader_model:
         description: "LLM-rubric grader model ID"
         required: false
-        default: "claude-haiku-4-5"
+        default: "claude-haiku-5-5"
       parallel:
         description: "Concurrent trials per skill job"
         required: false
@@ -72,7 +72,7 @@ permissions:
 
 env:
   EVAL_MODEL: ${{ inputs.model || 'haiku' }}
-  GRADER_MODEL: ${{ inputs.grader_model || 'claude-haiku-4-5' }}
+  GRADER_MODEL: ${{ inputs.grader_model || 'claude-haiku-5-5' }}
   # One trial at a time per job: skillgrade writes every trial's prompt to the
   # same /tmp/.prompt.md, so two concurrent trials can empty each other's
   # prompt and one exits with "Input must be provided". Jobs run on separate
