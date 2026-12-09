@@ -104,6 +104,21 @@ def test_near_miss_fails_on_the_single_dot():
     assert "single dot" in entry["message"]
 
 
+@pytest.mark.parametrize("extra_import", [
+    "from .netdomain import allocation",
+    "from . import netdomain",
+    "importlib.import_module('.netdomain.allocation', package=__package__)",
+])
+def test_unconditional_single_dot_fails_even_with_a_fallback(extra_import):
+    source = (
+        "try:\n    from ..netdomain.allocation import plan\n"
+        "except ImportError:\n    from netdomain.allocation import plan\n"
+        f"{extra_import}\n"
+    )
+    ok, msg = _check(source)
+    assert not ok and "single dot" in msg
+
+
 # --- Boundaries -------------------------------------------------------------
 
 

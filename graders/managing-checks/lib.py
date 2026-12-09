@@ -671,7 +671,7 @@ def check_shared_module_commit_relative_import(
 
     relative: dict[str, list[ast.AST]] = {}
     absolute: dict[str, list[ast.AST]] = {}
-    too_shallow: list[str] = []
+    too_shallow: list[tuple[str, ast.AST]] = []
 
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom):
@@ -683,8 +683,9 @@ def check_shared_module_commit_relative_import(
                 else:
                     for alias in node.names:
                         relative.setdefault(alias.name, []).append(node)
-            elif node.level == 1 and node.module:
-                too_shallow.append(f".{node.module}")
+            elif node.level == 1:
+                modules = [node.module] if node.module else [alias.name for alias in node.names]
+                too_shallow.extend((f".{module}", node) for module in modules)
         elif isinstance(node, ast.Import):
             for alias in node.names:
                 absolute.setdefault(first_segment(alias.name), []).append(node)
@@ -701,7 +702,7 @@ def check_shared_module_commit_relative_import(
                 if dots == level and lead.lstrip("."):
                     relative.setdefault(first_segment(lead), []).append(node)
                 elif dots == 1 and lead.lstrip("."):
-                    too_shallow.append(lead)
+                    too_shallow.append((lead, node))
             elif _references_dunder(arg, aliases):
                 for text in _string_parts(arg):
                     segment = first_segment(text)
@@ -713,9 +714,13 @@ def check_shared_module_commit_relative_import(
     shared = (set(relative) & set(absolute)) - _STDLIB_AND_SDK
     if watched:
         shared &= watched | {first_segment(n) for n in watched}
-    if too_shallow and not shared:
+    shallow_imports = [
+        name for name, node in too_shallow
+        if not shared or (id(node) in top_level and first_segment(name) in shared)
+    ]
+    if shallow_imports:
         return False, (
-            f"imports {too_shallow} with a single dot, which resolves inside the "
+            f"imports {shallow_imports} with a single dot, which resolves inside the "
             "check's own directory (commits.<sha>.checks....), not the shared "
             "package at the commit root"
         )
