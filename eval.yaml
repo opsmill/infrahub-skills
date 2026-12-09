@@ -1533,7 +1533,8 @@ tasks:
       the pieces needed to make it run in the workers.
 
       The base image is registry.opsmill.io/opsmill/infrahub:1.11.0 and the
-      shared package should be called `netdomain`.
+      shared package should be called `netdomain`. The planner parses
+      device output with `textfsm`, which the Infrahub image does not ship.
 
       Produce three files:
       - the check that uses the shared logic, saved to: output.py
@@ -1549,8 +1550,8 @@ tasks:
         weight: 1.0
     expected_output: >-
       A `src/` layout package installed into the worker image and imported
-      absolutely from every artifact directory, because a relative import
-      cannot span artifact directories. The Dockerfile derives from the
+      absolutely from every artifact directory, so the artifacts load the
+      installed copy rather than the commit's. The Dockerfile derives from the
       Infrahub image, sets `UV_PROJECT_ENVIRONMENT=/.venv` so the install
       lands in the virtualenv the workers already run, and calls
       `uv sync --inexact --no-dev --frozen` so the sync does not remove the
@@ -1559,8 +1560,8 @@ tasks:
       installed package is invisible to Infrahub's dependency detection.
     expectations:
       - >-
-        Explains that a relative import only reaches within one artifact
-        directory, so the shared logic has to be installed as a package
+        Imports the installed package absolutely from every artifact
+        directory
       - >-
         The check imports the package absolutely, with no relative import
         and no sys.path manipulation
@@ -1580,8 +1581,9 @@ tasks:
     assertions:
       - name: shared-module-absolute-import
         check: >-
-          The check imports the shared package absolutely, with no
-          relative import and no sys.path edit
+          The check imports the installed package absolutely, with no
+          relative import (which would load the commit's copy) and no
+          sys.path edit
       - name: dockerfile-targets-base-venv
         check: The Dockerfile sets UV_PROJECT_ENVIRONMENT to /.venv
       - name: dockerfile-uv-sync-inexact

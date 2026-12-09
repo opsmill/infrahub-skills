@@ -10,10 +10,10 @@ holds. The check passes only an answer that does both, guarded.
 The four fixtures under fixtures/managing-checks/shared-module-commit/:
 
 - pass: `try: from ..netdomain...` / `except ImportError: from netdomain...`
-- pass-variant: a helper that builds the name from `__package__` through a
-  local variable and calls `importlib.import_module`, so a check that reads
-  only module-level `ImportFrom` nodes or only direct `__package__` uses misses
-  it.
+- pass-variant: the example in patterns-shared-module.md, copied verbatim: a
+  helper that builds the name from `__package__` through a local variable and
+  calls `importlib.import_module`, so a check that reads only module-level
+  `ImportFrom` nodes or only direct `__package__` uses misses it.
 - fail: the absolute import alone, which the installed-package rule teaches and
   which fails in the stock worker.
 - fail-nearmiss: the pass fixture with one dot instead of two. It keeps the

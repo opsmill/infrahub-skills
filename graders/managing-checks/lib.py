@@ -399,11 +399,14 @@ def check_separate_local_bounds_branch(
 # ---------------------------------------------------------------------------
 # Shared-module checks
 #
-# A module used by more than one artifact type cannot be reached with a
-# relative import, so it has to be installed into the worker image. The two
-# flags that decide whether that image works are UV_PROJECT_ENVIRONMENT (the
-# base image's virtualenv) and --inexact (without it `uv sync` removes the
-# Infrahub install). Verified against Infrahub 1.11.0 / SDK 1.23.1.
+# The check-shared-module task asks for the custom-image pattern: the shared
+# package is installed into the worker image and imported absolutely, since a
+# relative import would load the commit's copy instead of the installed one.
+# The two flags that decide whether that image works are
+# UV_PROJECT_ENVIRONMENT (the base image's virtualenv) and --inexact (without
+# it `uv sync` removes the Infrahub install). Verified against Infrahub
+# 1.11.0 / SDK 1.23.1. The stock-image pattern, a package imported relative to
+# the commit, is graded by check_shared_module_commit_relative_import below.
 # ---------------------------------------------------------------------------
 
 _WATCHABLE_SECTIONS = ("python_transforms", "generator_definitions")
@@ -469,7 +472,7 @@ def check_shared_module_absolute_import(
     dockerfile_raw: str = "",
     **_: Any,
 ) -> tuple[bool, str]:
-    """The shared module is imported absolutely, never relatively or via sys.path.
+    """In the custom-image pattern, the installed package is imported absolutely.
 
     The imported name has to be the package the rest of the layout declares,
     not any absolute import at all: `import json` alone was satisfying this.
@@ -486,14 +489,17 @@ def check_shared_module_absolute_import(
     ]
     if relative:
         return False, (
-            f"imports {relative} relatively; a relative import cannot reach a "
-            "module outside this artifact's own directory"
+            f"imports {relative} relatively; in the custom-image pattern a "
+            "relative import loads the commit's copy, not the installed package"
         )
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute) and node.attr == "path":
             if isinstance(node.value, ast.Name) and node.value.id == "sys":
-                return False, "edits sys.path; the worker runs from a different directory"
+                return False, (
+                    "edits sys.path; the installed package is already importable "
+                    "from the image's virtualenv"
+                )
 
     absolute = {
         node.module.split(".")[0]

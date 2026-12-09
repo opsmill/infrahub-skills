@@ -150,11 +150,11 @@
     },
     {
       "id": 5,
-      "prompt": "One piece of logic in our repository, a VLAN allocation planner,\nis now needed by three artifacts: a check, a generator and a transform.\nToday it is copied into all three directories and the copies have\ndrifted.\n\nGive me the layout that lets all three call one implementation, and\nthe pieces needed to make it run in the workers.\n\nThe base image is registry.opsmill.io/opsmill/infrahub:1.11.0 and the\nshared package should be called `netdomain`.\n\nProduce three files:\n- the check that uses the shared logic, saved to: output.py\n- the image that makes it available to the workers, saved to:\n  output.dockerfile\n- the `.infrahub.yml` registering the check, the generator\n  (`plan_vlans`, targets `vlan_pools`, query `vlan_pool_state`) and\n  the Python transform (`render_vlan_plan`, class\n  `RenderVlanPlan`), saved to: output.yml",
-      "expected_output": "A `src/` layout package installed into the worker image and imported absolutely from every artifact directory, because a relative import cannot span artifact directories. The Dockerfile derives from the Infrahub image, sets `UV_PROJECT_ENVIRONMENT=/.venv` so the install lands in the virtualenv the workers already run, and calls `uv sync --inexact --no-dev --frozen` so the sync does not remove the Infrahub install. The `.infrahub.yml` declares the package under `watch:` on the generator and Python transform entries, since an installed package is invisible to Infrahub's dependency detection.",
+      "prompt": "One piece of logic in our repository, a VLAN allocation planner,\nis now needed by three artifacts: a check, a generator and a transform.\nToday it is copied into all three directories and the copies have\ndrifted.\n\nGive me the layout that lets all three call one implementation, and\nthe pieces needed to make it run in the workers.\n\nThe base image is registry.opsmill.io/opsmill/infrahub:1.11.0 and the\nshared package should be called `netdomain`. The planner parses\ndevice output with `textfsm`, which the Infrahub image does not ship.\n\nProduce three files:\n- the check that uses the shared logic, saved to: output.py\n- the image that makes it available to the workers, saved to:\n  output.dockerfile\n- the `.infrahub.yml` registering the check, the generator\n  (`plan_vlans`, targets `vlan_pools`, query `vlan_pool_state`) and\n  the Python transform (`render_vlan_plan`, class\n  `RenderVlanPlan`), saved to: output.yml",
+      "expected_output": "A `src/` layout package installed into the worker image and imported absolutely from every artifact directory, so the artifacts load the installed copy rather than the commit's. The Dockerfile derives from the Infrahub image, sets `UV_PROJECT_ENVIRONMENT=/.venv` so the install lands in the virtualenv the workers already run, and calls `uv sync --inexact --no-dev --frozen` so the sync does not remove the Infrahub install. The `.infrahub.yml` declares the package under `watch:` on the generator and Python transform entries, since an installed package is invisible to Infrahub's dependency detection.",
       "files": [],
       "expectations": [
-        "Explains that a relative import only reaches within one artifact directory, so the shared logic has to be installed as a package",
+        "Imports the installed package absolutely from every artifact directory",
         "The check imports the package absolutely, with no relative import and no sys.path manipulation",
         "Sets UV_PROJECT_ENVIRONMENT to the base image's /.venv rather than letting uv create its own",
         "Uses `uv sync --inexact` and says that without --inexact the sync removes the Infrahub install from the image",
@@ -164,7 +164,7 @@
       "assertions": [
         {
           "name": "shared-module-absolute-import",
-          "check": "The check imports the shared package absolutely, with no relative import and no sys.path edit"
+          "check": "The check imports the installed package absolutely, with no relative import (which would load the commit's copy) and no sys.path edit"
         },
         {
           "name": "dockerfile-targets-base-venv",

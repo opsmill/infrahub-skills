@@ -1,43 +1,130 @@
 ---
 title: Sharing One Module Across Checks, Generators and Transforms
 impact: HIGH
-tags: patterns, shared-module, packaging, docker, uv, imports
+tags: patterns, shared-module, imports, packaging, docker, uv
 ---
 
 ## Sharing One Module Across Checks, Generators and Transforms
 
 Impact: HIGH
 
-A relative import works only inside one artifact
-directory. A module used by more than one artifact type
-has to be **installed**, not imported relatively, which
-means a package plus a custom worker image.
+A package that lives in the repository can be shared by
+checks, generators and Python transforms with no custom
+image. Import it **relative to the commit**, with a
+fallback to its absolute name for local runs. Installing
+it into a custom worker image is the alternative, for
+when the shared code needs something the stock image
+does not have.
 
 ### Why it matters
 
 [patterns-common.md](patterns-common.md) shows
-`from .common import get_data`, which is correct and
-reaches only within `checks/`. The moment a generator or
-a transform needs the same logic, that import stops
-working: a relative import cannot span directories, and
-the worker runs from a different working directory than
-your shell, so `..` and `sys.path` edits work locally
-and fail in production.
+`from .common import get_data`, which reaches only within
+`checks/`. A generator or a transform that needs the same
+logic has to reach the package another way, and the
+worker and your shell load the file under different
+names:
 
-Getting it wrong is not a loud failure. The three `uv`
-flags below each produce a different confusing symptom:
-without `UV_PROJECT_ENVIRONMENT=/.venv` the workers
-never see the package; without `--inexact`, `uv sync`
-removes the Infrahub install from the image; without
-`--no-dev` a second SDK resolves alongside the first.
-None of them says "your shared module is not
-installed".
+| Where it runs | Module name of `checks/check_x.py` | On `sys.path` |
+| ------------- | ---------------------------------- | ------------- |
+| Infrahub worker | `commits.<sha>.checks.check_x` | the repository directory that holds `commits/` |
+| `infrahubctl check`, `infrahubctl transform`, `infrahubctl generator`, the pytest plugin | `checks.check_x` | the repository root (current directory) |
 
-### The pattern
+Generators load the same way, as
+`commits.<sha>.generators.<file>`. So a package
+`netdomain/` at the repository root is
+`commits.<sha>.netdomain` in the worker and `netdomain`
+locally:
+
+- `from ..netdomain import x` works in the worker and
+  fails locally with "attempted relative import beyond
+  top-level package".
+- `from netdomain import x` works locally and fails in
+  the stock worker with `ModuleNotFoundError`, because
+  the commit's checkout is not on `sys.path`.
+- `sys.path` edits are not needed, and they make the
+  import depend on the process's working directory.
+
+Each commit has its own module name, so the worker runs
+the copy of the shared code from the same commit as the
+check.
+
+Getting it wrong is not a loud failure. The check passes
+`infrahubctl check` and the unit tests, then fails in
+the proposed change pipeline with an import error that
+reads like a bug in that check.
+
+### The pattern: import relative to the commit
+
+```text
+project/
+  netdomain/
+    __init__.py
+    allocation.py             # the shared logic
+    pools.py                  # from .pools import ... inside the package
+  checks/
+    check_allocation.py
+  generators/
+    build_services.py
+  transforms/
+    render_service.py
+```
+
+```python
+# checks/check_allocation.py
+import importlib
+
+from infrahub_sdk.checks import InfrahubCheck
+
+
+def _shared(module: str):
+    """Import netdomain.<module> from this commit in the worker, by name locally."""
+    commit = __package__.rpartition(".")[0] if __package__ else ""
+    if commit:  # worker: __package__ is commits.<sha>.checks
+        return importlib.import_module(f"{commit}.netdomain.{module}")
+    return importlib.import_module(f"netdomain.{module}")
+
+
+plan = _shared("allocation").plan
+```
+
+A `try`/`except ImportError` around
+`from ..netdomain.allocation import plan` with
+`from netdomain.allocation import plan` as the fallback
+also works. The `__package__` test is preferred because
+an `ImportError` raised inside the shared package then
+surfaces as itself, not as a failed fallback.
+
+Two constraints:
+
+- **Keep the package at the repository root**, so the
+  same name resolves in both places. Under `src/` the
+  worker name becomes `commits.<sha>.src.netdomain` and
+  the local name needs an install.
+- **Inside the package, import relatively**
+  (`from .pools import ...`). An absolute
+  `from netdomain.pools import ...` fails in the worker
+  for the same reason as above.
+
+A file one directory deeper (`checks/vlan/check_x.py`)
+needs one more dot, or one more `rpartition`, to reach
+the commit.
+
+### The alternative: install the package in a custom image
+
+Use this when the shared code needs a third-party
+dependency or a compiled extension that the stock image
+does not ship. It has one trade-off the commit-relative
+import does not: the package is fixed when the image is
+built, so a commit that changes the shared code changes
+nothing in the worker until the image is rebuilt and
+redeployed.
 
 A `src/` layout package in the repository, installed
 into the worker image that executes the artifacts, and
-imported **absolutely** from every artifact directory.
+imported **absolutely** from every artifact directory. A
+relative import here would load the commit's copy
+instead of the installed one.
 
 ```text
 project/
@@ -59,10 +146,18 @@ project/
 # checks/check_allocation.py
 from infrahub_sdk.checks import InfrahubCheck
 
-from mydomain.allocation import plan   # absolute, not relative
+from mydomain.allocation import plan   # absolute: the installed copy
 ```
 
-### The image
+The three `uv` flags below each produce a different
+confusing symptom when they are missing: without
+`UV_PROJECT_ENVIRONMENT=/.venv` the workers never see
+the package; without `--inexact`, `uv sync` removes the
+Infrahub install from the image; without `--no-dev` a
+second SDK resolves alongside the first. None of them
+says "your shared module is not installed".
+
+#### The image
 
 ```dockerfile
 FROM registry.opsmill.io/opsmill/infrahub:1.11.0
@@ -90,7 +185,7 @@ Three flags, and each one matters:
 deliberately, so a downstream image can install into
 `/.venv` without adding a toolchain.
 
-### Two constraints on the package itself
+#### Two constraints on the installed package
 
 **The base image's Python version bounds yours.** The
 image ships a newer interpreter than a project might
@@ -109,7 +204,7 @@ without a wheel for that platform, will not build. Keep
 the shared module pure Python, or add the toolchain
 yourself and accept the image size.
 
-### Guard against losing the package
+#### Guard against losing the package
 
 If the image is rebuilt without the package, the failure
 is an `ImportError` deep inside whichever artifact ran
@@ -149,13 +244,15 @@ proposed change.
 
 ### Declare the shared package as a dependency
 
-An installed package is invisible to Infrahub's
-dependency detection, so a transform or generator that
-imports it will not regenerate when it changes. Declare
-it under `watch:` on every `python_transforms` and
-`generator_definitions` entry that imports it. Paths are
-relative to the repository root, so point at the package
-source.
+Infrahub never follows imports, relative or absolute, so
+a transform or generator that imports the shared package
+will not regenerate when it changes. Declare it under
+`watch:` on every `python_transforms` and
+`generator_definitions` entry that imports it, in both
+patterns. Paths are relative to the repository root, so
+point at the package source: `netdomain` for the
+commit-relative pattern, `src/mydomain` for the
+installed one.
 
 **`watch:` requires SDK 1.23.0 or later.** The config
 models use `extra="forbid"`, so on 1.22.x the same file
@@ -192,23 +289,35 @@ the minimum SDK version. Read it before writing one.
 
 ### When not to do this
 
-The image is real overhead: a build, a registry, and a
-version to keep in step with the Infrahub release. Skip
-it when only one artifact type needs the logic — then a
-relative import inside that directory is correct and
+Skip the shared package when only one artifact type needs
+the logic. A relative import inside that directory, as in
+[patterns-common.md](patterns-common.md), is correct and
 sufficient. Reach for the package on the *second*
-consumer, not in anticipation of one.
+consumer, not in anticipation of one. Then start with the
+commit-relative import, and build an image only when the
+shared code needs something the stock image does not
+ship.
 
 ### Common mistakes
 
-- Trying to reach across directories with `..` or
-  `sys.path` edits. It works locally and fails in the
-  worker, which has a different working directory.
-- Omitting `--inexact` and destroying the base
-  environment.
-- Creating a fresh virtualenv instead of targeting
-  `/.venv`.
-- Shipping dev dependencies and resolving a second SDK.
+- An absolute `from netdomain import ...` in a check or
+  transform on the stock image. It passes locally and
+  fails in the worker, which has only the repository
+  directory on `sys.path`.
+- A bare `from ..netdomain import ...` with no fallback.
+  It works in the worker and fails in `infrahubctl` and
+  the pytest plugin.
+- A single dot, `from .netdomain import ...`, which looks
+  inside the check's own directory.
+- Editing `sys.path` instead of importing relative to
+  the commit.
+- In the image pattern: omitting `--inexact` and
+  destroying the base environment, creating a fresh
+  virtualenv instead of targeting `/.venv`, or shipping
+  dev dependencies and resolving a second SDK.
+- Expecting a commit that changes an installed package
+  to change what the worker runs before the image is
+  rebuilt.
 - Assuming an unchanged shared module means unchanged
   artifacts, without a `watch:` declaration.
 
