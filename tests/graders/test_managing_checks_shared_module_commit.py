@@ -212,6 +212,24 @@ def test_relative_import_module_with_package_argument_passes():
     assert ok, msg
 
 
+@pytest.mark.parametrize(("prefix", "name", "expected"), [
+    ("__package__", 'f"{prefix}.netdomain.allocation"', False),
+    ("__name__.rpartition('.')[0]", 'f"{prefix}.netdomain.allocation"', False),
+    ("__package__.rpartition('.')[0]", 'f"{prefix}.netdomain.allocation"', True),
+    ("__name__.rsplit('.', 2)[0]", 'prefix + ".netdomain.allocation"', True),
+])
+def test_computed_import_prefix_must_reach_the_commit(prefix, name, expected):
+    source = (
+        f"prefix = {prefix}\n"
+        "if prefix:\n"
+        f"    allocation = importlib.import_module({name})\n"
+        "else:\n"
+        "    allocation = importlib.import_module('netdomain.allocation')\n"
+    )
+    ok, msg = _check(source)
+    assert ok == expected, msg
+
+
 def test_a_comment_or_string_does_not_supply_the_relative_import():
     src = (
         "# from ..netdomain.allocation import plan\n"

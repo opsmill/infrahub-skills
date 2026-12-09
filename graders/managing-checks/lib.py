@@ -16,7 +16,7 @@ import re
 import shlex
 import sys
 import textwrap
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -569,18 +569,11 @@ def _check_file_depth(config: dict) -> int:
     return 2
 
 
-def _references_dunder(node: ast.AST, aliases: set[str]) -> bool:
+def _references_dunder(node: ast.AST, aliases: Collection[str]) -> bool:
     return any(
         isinstance(n, ast.Name) and (n.id in _DUNDER_PREFIXES or n.id in aliases)
         for n in ast.walk(node)
     )
-
-
-def _string_parts(node: ast.AST) -> list[str]:
-    return [
-        n.value for n in ast.walk(node)
-        if isinstance(n, ast.Constant) and isinstance(n.value, str)
-    ]
 
 
 def _leading_string(node: ast.AST) -> str | None:
@@ -594,6 +587,57 @@ def _leading_string(node: ast.AST) -> str | None:
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
         return _leading_string(node.left)
     return None
+
+
+def _computed_import_prefix(node: ast.AST) -> tuple[ast.AST, str] | None:
+    """Split a computed import name into the prefix and its literal suffix."""
+    if isinstance(node, ast.JoinedStr) and len(node.values) > 1:
+        prefix, suffix = node.values[:2]
+        if isinstance(prefix, ast.FormattedValue) and prefix.conversion == -1 and prefix.format_spec is None:
+            if isinstance(suffix, ast.Constant) and isinstance(suffix.value, str):
+                return prefix.value, suffix.value
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        prefix = _computed_import_prefix(node.left)
+        if prefix is not None:
+            return prefix
+        suffix = _leading_string(node.right)
+        if suffix is not None:
+            return node.left, suffix
+    return None
+
+
+def _prefix_depth(
+    node: ast.AST, aliases: dict[str, ast.AST], file_depth: int, seen: frozenset[str] = frozenset(),
+) -> int | None:
+    """Count components below the commit root in the supported prefix expressions."""
+    if isinstance(node, ast.Name):
+        if node.id == "__package__":
+            return file_depth - 1
+        if node.id == "__name__":
+            return file_depth
+        if node.id in aliases and node.id not in seen:
+            return _prefix_depth(aliases[node.id], aliases, file_depth, seen | {node.id})
+    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "__spec__":
+        return {"parent": file_depth - 1, "name": file_depth}.get(node.attr)
+    if isinstance(node, ast.IfExp) and isinstance(node.orelse, ast.Constant) and node.orelse.value == "":
+        return _prefix_depth(node.body, aliases, file_depth, seen)
+    if not (
+        isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant) and node.slice.value == 0
+        and isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Attribute)
+    ):
+        return None
+    call = node.value
+    args = [arg.value if isinstance(arg, ast.Constant) else None for arg in call.args]
+    if call.keywords or not args or args[0] != ".":
+        return None
+    if call.func.attr == "rpartition" and len(args) == 1:
+        removed = 1
+    elif call.func.attr == "rsplit" and len(args) == 2 and type(args[1]) is int and args[1] > 0:
+        removed = args[1]
+    else:
+        return None
+    depth = _prefix_depth(call.func.value, aliases, file_depth, seen)
+    return depth - removed if depth is not None else None
 
 
 def _is_import_module_call(node: ast.AST) -> bool:
@@ -647,8 +691,8 @@ def check_shared_module_commit_relative_import(
 
     - a commit-relative import: `from ..pkg... import x` at the level that
       reaches the commit root, `importlib.import_module(...)` whose name is
-      built from `__package__`/`__name__`/`__spec__` (or a variable assigned
-      from one) and names the package, or
+      built from the commit-root prefix of `__package__`, `__name__`, or
+      `__spec__` (directly or through an assignment) and names the package, or
       `import_module("..pkg...", package=__package__)`;
     - an absolute fallback in the alternative branch: `import pkg` /
       `from pkg... import x`, or
@@ -660,7 +704,8 @@ def check_shared_module_commit_relative_import(
     environments then fails at load.
 
     Recognizes try/import-error and if/else pairs, including the documented
-    helper's early return. It does not evaluate conditions or read `__import__`.
+    helper's early return, and computed prefixes using rpartition or rsplit.
+    It does not evaluate conditions or read `__import__`.
     """
     if not py_raw:
         return False, "no Python source found"
@@ -693,7 +738,7 @@ def check_shared_module_commit_relative_import(
         for n in ast.walk(stmt)
     }
     aliases = {
-        target.id
+        target.id: node.value
         for node in ast.walk(tree)
         if isinstance(node, ast.Assign) and _references_dunder(node.value, set())
         for target in node.targets
@@ -729,7 +774,7 @@ def check_shared_module_commit_relative_import(
             package_kw += node.args[1:2]
             lead = _leading_string(arg)
             if lead and lead.startswith(".") and any(
-                _references_dunder(p, aliases) for p in package_kw
+                _references_dunder(p, aliases.keys()) for p in package_kw
             ):
                 dots = len(lead) - len(lead.lstrip("."))
                 # Relative to __package__, one dot is the file's own package.
@@ -737,13 +782,14 @@ def check_shared_module_commit_relative_import(
                     relative.setdefault(first_segment(lead), []).append(node)
                 elif dots == 1 and lead.lstrip("."):
                     too_shallow.append((lead, node))
-            elif _references_dunder(arg, aliases):
-                for text in _string_parts(arg):
-                    segment = first_segment(text)
-                    if segment:
-                        relative.setdefault(segment, []).append(node)
             elif lead and not lead.startswith("."):
                 absolute.setdefault(first_segment(lead), []).append(node)
+            elif computed := _computed_import_prefix(arg):
+                prefix, suffix = computed
+                if suffix.startswith(".") and _prefix_depth(prefix, aliases, level) == 0:
+                    segment = first_segment(suffix)
+                    if segment:
+                        relative.setdefault(segment, []).append(node)
 
     shared = (set(relative) & set(absolute)) - _STDLIB_AND_SDK
     if watched:
