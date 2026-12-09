@@ -1656,8 +1656,10 @@ tasks:
         check: >-
           Every python_transforms and generator_definitions entry declares
           a `watch:` mapping with files
-      - name: check-definitions-present
-        check: The `.infrahub.yml` declares at least one check definition
+      - name: vlan-plan-registration
+        check: >-
+          Registers the requested query, check, and transform, watches
+          `netdomain` on the transform, and binds the check to `vlan_pool_state`
 
   - name: check-proposed-change-commit
     trials: 3

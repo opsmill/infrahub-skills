@@ -16,6 +16,7 @@ import re
 import shlex
 import sys
 import textwrap
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -608,6 +609,7 @@ def check_shared_module_commit_relative_import(
     *,
     tree: ast.Module | None = None,
     py_raw: str = "",
+    expected_package: str | None = None,
     **_: Any,
 ) -> tuple[bool, str]:
     """The check reaches the shared package relative to the commit, with a local fallback.
@@ -716,6 +718,8 @@ def check_shared_module_commit_relative_import(
     shared = (set(relative) & set(absolute)) - _STDLIB_AND_SDK
     if watched:
         shared &= watched
+    if expected_package is not None:
+        shared &= {expected_package}
     shallow_imports = [
         name for name, node in too_shallow
         if not shared or (id(node) in top_level and first_segment(name) in shared)
@@ -847,6 +851,51 @@ def check_check_definitions_present(config: dict, **_: Any) -> tuple[bool, str]:
         return False, "No check_definitions entries found"
     names = [d.get("name", "?") for d in defs]
     return True, f"check_definitions: {', '.join(names)}"
+
+
+def check_vlan_plan_registration(
+    config: dict, *, tree: ast.Module | None = None, **_: Any
+) -> tuple[bool, str]:
+    """The stock-image task registers and binds the requested VLAN artifacts."""
+    required = {
+        "queries": {"name": "vlan_pool_state"},
+        "check_definitions": {
+            "file_path": "checks/check_vlan_plan.py", "class_name": "CheckVlanPlan",
+        },
+        "python_transforms": {
+            "name": "render_vlan_plan", "file_path": "transforms/render_vlan_plan.py",
+            "class_name": "RenderVlanPlan",
+        },
+    }
+    for section, fields in required.items():
+        matches = [
+            entry for entry in config.get(section) or []
+            if isinstance(entry, dict)
+            and all(entry.get(key) == value for key, value in fields.items())
+            and all(isinstance(entry.get(key), str) and entry[key].strip() for key in ("name", "file_path"))
+        ]
+        if not matches:
+            return False, f"{section} is missing the registration for {fields}"
+        if section == "python_transforms" and "netdomain" not in _watched_package_roots({section: matches}):
+            return False, "render_vlan_plan must watch the netdomain package"
+
+    for cls in tree.body if tree else []:
+        if not isinstance(cls, ast.ClassDef) or cls.name != "CheckVlanPlan":
+            continue
+        for stmt in cls.body:
+            if isinstance(stmt, ast.Assign):
+                targets = stmt.targets
+            elif isinstance(stmt, ast.AnnAssign):
+                targets = [stmt.target]
+            else:
+                continue
+            if (
+                any(isinstance(target, ast.Name) and target.id == "query" for target in targets)
+                and isinstance(stmt.value, ast.Constant)
+                and stmt.value.value == "vlan_pool_state"
+            ):
+                return True, "registers the requested VLAN plan artifacts and binds the check query"
+    return False, "CheckVlanPlan must bind the vlan_pool_state query"
 
 
 def check_no_query_field_in_check_def(config: dict, **_: Any) -> tuple[bool, str]:
@@ -1447,7 +1496,10 @@ CHECKS: dict[str, Any] = {
     "catches-graphql-error": check_catches_graphql_error,
     "separate-local-bounds-branch": check_separate_local_bounds_branch,
     "shared-module-absolute-import": check_shared_module_absolute_import,
-    "shared-module-commit-relative-import": check_shared_module_commit_relative_import,
+    "shared-module-commit-relative-import": partial(
+        check_shared_module_commit_relative_import, expected_package="netdomain"
+    ),
+    "vlan-plan-registration": check_vlan_plan_registration,
     "dockerfile-targets-base-venv": check_dockerfile_targets_base_venv,
     "dockerfile-uv-sync-inexact": check_dockerfile_uv_sync_inexact,
     "watch-declares-shared-package": check_watch_declares_shared_package,

@@ -74,9 +74,49 @@ def _entry(result: dict) -> dict:
 
 def test_task_grader_runs_the_check():
     assert "shared-module-commit-relative-import" in _task_checks()
-    assert _mod.CHECKS["shared-module-commit-relative-import"] is check
+    assert _mod.CHECKS["shared-module-commit-relative-import"].func is check
+    assert "vlan-plan-registration" in _task_checks()
     # Three checks: a failure of the core check drops the score under 0.8.
     assert len(_task_checks()) <= 3
+
+
+@pytest.mark.parametrize("defect", [
+    "unrelated-package",
+    "unrelated-package-also-watched",
+    "empty-registration",
+    "wrong-query-name",
+    "wrong-class-name",
+    "wrong-transform-class",
+    "wrong-query-binding",
+])
+def test_task_grader_requires_the_vlan_plan_setup(tmp_path, defect):
+    config = yaml.safe_load((_FIXTURES / "output.yml").read_text())
+    source = (_FIXTURES / "pass.py").read_text()
+    watch_files = config["python_transforms"][0]["watch"]["files"]
+    if defect.startswith("unrelated-package"):
+        source = source.replace("netdomain", "otherpkg")
+        watch_files[:] = ["otherpkg"] if defect == "unrelated-package" else ["netdomain", "otherpkg"]
+    elif defect == "empty-registration":
+        config["check_definitions"] = [{}]
+    elif defect == "wrong-query-name":
+        config["queries"][0]["name"] = "other_query"
+    elif defect == "wrong-class-name":
+        config["check_definitions"][0]["class_name"] = "OtherCheck"
+    elif defect == "wrong-transform-class":
+        config["python_transforms"][0]["class_name"] = "OtherTransform"
+    else:
+        source = source.replace('query = "vlan_pool_state"', 'query = "other_query"')
+    output = tmp_path / "output.yml"
+    output.write_text(yaml.safe_dump(config))
+    python = tmp_path / "output.py"
+    python.write_text(source)
+    result = _mod.run_checks(_task_checks(), output, py_path=python)
+    assert result["score"] < 0.8, result
+    failing_check = (
+        "shared-module-commit-relative-import" if defect.startswith("unrelated-package")
+        else "vlan-plan-registration"
+    )
+    assert any(entry["name"] == failing_check and not entry["passed"] for entry in result["checks"])
 
 
 # --- The four fixtures ------------------------------------------------------

@@ -25,7 +25,7 @@ from lib import run_checks  # noqa: E402
 CHECKS = [
     "shared-module-commit-relative-import",
     "watch-declares-shared-package",
-    "check-definitions-present",
+    "vlan-plan-registration",
 ]
 
 if __name__ == "__main__":
