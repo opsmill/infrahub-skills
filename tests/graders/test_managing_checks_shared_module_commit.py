@@ -200,5 +200,16 @@ def test_the_package_has_to_be_the_watched_one():
     assert not ok
 
 
+@pytest.mark.parametrize(("package", "expected"), [("allocation", False), ("netdomain", True)])
+def test_watch_file_path_identifies_the_root_package(package, expected):
+    config = {"python_transforms": [{"watch": {"files": ["./netdomain/allocation.py"]}}]}
+    src = (
+        f"try:\n    from ..{package} import plan\n"
+        f"except ImportError:\n    from {package} import plan\n"
+    )
+    ok, msg = _check(src, config)
+    assert ok == expected, msg
+
+
 def test_no_source_fails_closed():
     assert not check(CONFIG, tree=None, py_raw="")[0]

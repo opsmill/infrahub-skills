@@ -538,8 +538,8 @@ def check_shared_module_absolute_import(
 _DUNDER_PREFIXES = frozenset({"__package__", "__name__", "__spec__"})
 
 
-def _watched_names(config: dict) -> set[str]:
-    """Every path segment named under `watch: files:`, `.py` dropped."""
+def _watched_package_roots(config: dict) -> set[str]:
+    """Top-level import names from repository-relative `watch.files` paths."""
     names: set[str] = set()
     for section in _WATCHABLE_SECTIONS:
         for entry in config.get(section) or []:
@@ -547,9 +547,11 @@ def _watched_names(config: dict) -> set[str]:
             if not isinstance(watch, dict):
                 continue
             for path in watch.get("files") or []:
-                for part in str(path).strip("/").split("/"):
-                    if part and part not in {".", ".."}:
-                        names.add(part.removesuffix(".py"))
+                parts = Path(str(path)).parts
+                if parts:
+                    root = parts[0].removesuffix(".py")
+                    if root.isidentifier():
+                        names.add(root)
     return names
 
 
@@ -644,7 +646,7 @@ def check_shared_module_commit_relative_import(
                 "on sys.path, so import the shared package relative to the commit"
             )
 
-    watched = _watched_names(config)
+    watched = _watched_package_roots(config)
     level = _check_file_depth(config)
     # Nodes that run unconditionally when the module loads: every node of a
     # module-level statement that is not a branch, a try, or a definition.
@@ -713,7 +715,7 @@ def check_shared_module_commit_relative_import(
 
     shared = (set(relative) & set(absolute)) - _STDLIB_AND_SDK
     if watched:
-        shared &= watched | {first_segment(n) for n in watched}
+        shared &= watched
     shallow_imports = [
         name for name, node in too_shallow
         if not shared or (id(node) in top_level and first_segment(name) in shared)
