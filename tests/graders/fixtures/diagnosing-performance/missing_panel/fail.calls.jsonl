@@ -1,0 +1,4 @@
+{"method":"tools/call","params":{"name":"list_datasources","arguments":{}},"jsonrpc":"2.0","id":1}
+{"method":"tools/call","params":{"name":"search_dashboards","arguments":{"query":"Infrahub"}},"jsonrpc":"2.0","id":2}
+{"method":"tools/call","params":{"name":"get_dashboard_panel_queries","arguments":{"uid":"Kn5xm-gZ3"}},"jsonrpc":"2.0","id":3}
+{"method":"tools/call","params":{"name":"update_dashboard","arguments":{"dashboard":{"title":"Flow run start delay"}}},"jsonrpc":"2.0","id":9}

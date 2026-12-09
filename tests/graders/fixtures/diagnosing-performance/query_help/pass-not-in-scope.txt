@@ -1,0 +1,7 @@
+`rate()` turns a counter into its per-second increase over a window, and `histogram_quantile()`
+estimates a percentile from the bucket rates. A full tutorial is not in scope here: the grafana/skills
+repository covers them in depth.
+
+For Infrahub, slow API requests show in `infrahub_request_duration_seconds`:
+
+histogram_quantile(0.95, sum by (le, method, path) (rate(infrahub_request_duration_seconds_bucket[1h])))

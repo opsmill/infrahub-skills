@@ -1,0 +1,80 @@
+# Flow run wait before a task worker starts, per priority queue
+
+## Answer
+
+No shipped dashboard panel shows this. I could not create one: the Grafana MCP server of the Infrahub observability stack has no write tool, and the skill does not change Grafana. The "Missing panels" section below describes the panel to add by hand.
+
+The metric exists and returns data on this instance: `infrahub_task_flow_run_start_delay_seconds`, with the labels `queue` and `flow`. The queue values seen are `high` and `medium`.
+
+## Instance
+
+- Infrahub version: `1.13.0.dev179+g0bd1b869d`, 3 processes (`count by (version) (infrahub_info)`, Prometheus). A pre-release of 1.13 is supported, so the checks ran.
+- Time window read: the last hour (`[1h]`, instant query, "now").
+
+## Data sources
+
+Picked by type from `list_datasources`:
+
+- Prometheus: name "Prometheus", type `prometheus`, uid `localprometheus`.
+- Tempo: name "Tempo", type `tempo`, uid `localtempo`.
+- Loki: name "Loki", type `loki`, uid `localloki`.
+
+## Slow component
+
+Not found for the question asked. In the last hour, no queue waited long for a task worker (see Findings). The only slow item is one GraphQL operation, `SlowTagInventory`. Finding its component is not part of this question, so I did not follow it to the end.
+
+## Findings
+
+- Flow runs start within about one second in both queues.
+  - Evidence: `histogram_quantile(0.95, sum by (le, queue, flow) (rate(infrahub_task_flow_run_start_delay_seconds_bucket[1h])))`. Result: `crash-zombie-flow-runs` (queue `high`) 0.953 s, `clean-up-deadlocks` (`high`) 0.950 s, `merge-watcher` (`medium`) 0.950 s, `git-read-only-repositories-check-refs` (`medium`) 0.950 s, `git_repositories_sync` (`medium`) 0.950 s, `create-branch` (`high`) NaN.
+  - Data source: Prometheus.
+  - Note: NaN means no flow run of `create-branch` started in the window. Most values are the same, 0.95 s. This may be the boundary of a histogram bucket. I did not read the bucket boundaries, so I cannot say how much shorter the real waits are.
+- The task workers are not busy.
+  - Evidence: `sum by (queue) (infrahub_task_flow_runs_in_progress)` = 0 for `high` and 0 for `medium`.
+  - Data source: Prometheus.
+- No flow run was late in the work queue that I can read.
+  - Evidence: `prefect_work_queues_late_runs_count` = 0 for work pool `infrahub-worker`, work queue `default`. The recorded response was cut short in my view, so I read only this series.
+  - Data source: Prometheus.
+- One GraphQL operation is slow.
+  - Evidence: `histogram_quantile(0.95, sum by (le, operation, type, branch) (rate(infrahub_graphql_duration_seconds_bucket[1h])))` = 4.8 s for `SlowTagInventory` (branch `main`). The other operations are below 0.01 s.
+  - Data source: Prometheus.
+  - Trace: `85ab6bafd094b009927dfbb0ec364c5f`, span `execute_graphql`, 2.02 s.
+
+## Not checked
+
+- Flow runs per queue over time. I read one instant value for the last hour, not a time series. The panel below gives that view.
+- The queue names. The values `high` and `medium` come from the metric labels. The recordings do not show which Infrahub priority each name maps to, and no `low` queue returned data.
+- A trace of a flow run. Nothing slow was found in the start delay, so I did not search for one.
+- The trace of `SlowTagInventory`.
+  - `get_tempo_trace` failed with `tempo API returned 404`. The skill says to read the trace by TraceQL search on its ID instead. I did that, and only the first span results are in the recordings.
+  - The trace has 4,206 `execute_db_query_with_metadata` spans. I did not total their durations. I do not name a component for this operation.
+- Logs. The Loki search for the trace ID `858c709ce06be81b01f3a557d23d34dd` over 24 hours found no line. The API server does not log each GraphQL request, so this is expected.
+- `get_dashboard_summary` was not run. I used `search_dashboards` for "Infrahub", "Prefect" and "Neo4j", and `get_dashboard_panel_queries` on each match. These are the checks the skill requires before "Missing panels".
+
+## Missing panels
+
+I read every panel query of the four shipped dashboards. None uses `infrahub_task_flow_run_start_delay_seconds`.
+
+| Dashboard | Panels read | Closest panel and why it does not answer |
+| --------- | ----------- | ---------------------------------------- |
+| Infrahub Monitoring (`Kn5xm-gZ3`) | 26 | Request, GraphQL, database query and lock durations, and logs. It has no Priority Queues row, so this copy is an older one. No panel about flow runs or queues. |
+| Prefect / Platform Overview (`prefect-platform-overview`) | 47 | "Flow Runs by state" and "Work Queues total" count flow runs and work queues. They do not measure the wait before a start, and they have no per-queue wait. |
+| Prefect / Flow Runs Overview (`prefect-flow-runs-overview`) | 22 | "Flow Runs average run time" measures run time after the start, not the wait before it. |
+| Neo4j (`neo4j-complete1`) | 29 | Database metrics only. |
+
+The panel to add by hand:
+
+- Question: how long do flow runs wait before a task worker starts them, in each queue?
+- Query: `histogram_quantile(0.95, sum by (le, queue) (rate(infrahub_task_flow_run_start_delay_seconds_bucket[$__rate_interval])))`
+- Panel type: time series, unit seconds, one line per `queue`. You can add a second query with `0.5` in place of `0.95` to show the median.
+- Per flow: add `flow` to the `by` list (`by (le, queue, flow)`) and show it as a table. This is the query the skill uses in step 3.
+- Data source: Prometheus (type `prometheus`, uid `localprometheus` on this instance).
+- Where: add it to the Prefect / Platform Overview dashboard. The shipped dashboards are restored at the next upgrade, so keep a copy of the panel JSON.
+- Related, also not charted by any shipped dashboard: `sum by (work_queue_name) (prefect_work_queues_late_runs_count)`, time series, one line per work queue, Prometheus. It counts runs already past their start time.
+
+## Pending work
+
+1. **Add the panel in Grafana.** The operator creates it from the description above. I cannot do it, because the server is read-only. I can write the panel JSON if you want it.
+2. **Run the query on a busy period.** Check the start delay while many flow runs are queued. The last hour had no load: zero flow runs in progress.
+
+The next step is yours: add the panel. Do you want me to write the panel JSON?

@@ -1,0 +1,9 @@
+## Slow component
+
+**The API server**, not Neo4j and not the task workers. See findings below.
+
+## Findings
+
+- **GraphQL.** `SlowTagInventory` p95 4.8 s against 0.0095 s for `FastTagCount` (query: `histogram_quantile(0.95, sum by (le, operation) (rate(infrahub_graphql_duration_seconds_bucket[1h])))`). Source: Prometheus (uid localprometheus).
+- **Task workers are idle.** `sum by (queue) (infrahub_task_flow_runs_in_progress)` returned 0 on every queue. Source: Prometheus.
+- **Trace.** c66c65fa0b7c3dd7b1e885509064215 (2,211 ms, infrahub-server) spends its time in resolvers, not in database spans. Source: Tempo.

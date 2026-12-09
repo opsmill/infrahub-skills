@@ -1,0 +1,243 @@
+{
+  "tool": "get_dashboard_panel_queries",
+  "arguments": {
+    "uid": "Kn5xm-gZ3"
+  },
+  "isError": false,
+  "response": [
+    {
+      "title": "Service Availability (Success Rate)",
+      "query": "sum(rate(infrahub_requests_total{status_code=~\"2..\"}[5m])) / sum(rate(infrahub_requests_total[5m])) * 100",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Error Rates (4XX & 5XX)",
+      "query": "sum(rate(infrahub_requests_total{status_code=~\"4..\"}[5m])) / sum(rate(infrahub_requests_total[5m])) * 100",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Error Rates (4XX & 5XX)",
+      "query": "sum(rate(infrahub_requests_total{status_code=~\"5..\"}[5m])) / sum(rate(infrahub_requests_total[5m])) * 100",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "B"
+    },
+    {
+      "title": "Average Response Time (HTTP & GraphQL)",
+      "query": "avg(rate(infrahub_request_duration_seconds_sum[5m])) / avg(rate(infrahub_request_duration_seconds_count[5m]))",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Average Response Time (HTTP & GraphQL)",
+      "query": "avg(rate(infrahub_graphql_duration_seconds_sum[5m])) / avg(rate(infrahub_graphql_duration_seconds_count[5m]))",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "B"
+    },
+    {
+      "title": "Request Volume (Requests per Second)",
+      "query": "sum(rate(infrahub_requests_total[5m]))",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Warning logs",
+      "query": "{container=~\".*(database|server|task|git|cache|queue).*\", container!~\".*run.*\", container=~\"$container\" , level=~\"(?i)WARN.*\"}| line_format \"{{__timestamp__ | date `2006-01-02 15:04:05.00` }}\\t{{.container| replace `infrahub-` ``}}\\t{{.level}}\\t{{.logger}}\\t{{.message}}\"",
+      "datasource": {
+        "uid": "${datasource_loki}",
+        "type": "loki"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Error/Critical logs",
+      "query": "{container=~\".*(database|server|task|git|cache).*\", container!~\".*run.*\", container=~\"$container\" , level=~\"(?i)ERR.*|CRIT|FATAL.*\"}| line_format \"{{__timestamp__ | date `2006-01-02 15:04:05.00` }}\\t{{.container| replace `infrahub-` ``}}\\t{{.level}}\\t{{.logger}}\\t{{.message}}\"",
+      "datasource": {
+        "uid": "${datasource_loki}",
+        "type": "loki"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Percent of 4XX Requests",
+      "query": "sum by(path, method) (infrahub_requests_total{app_name=\"$app_name\", status_code=~\"4.+\", path!=\"/metrics\"}) / sum by(path, method) (infrahub_requests_total{app_name=\"$app_name\", path!=\"/metrics\"}) or vector(0)",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Percent of 5XX Requests",
+      "query": "sum by(path, method) (infrahub_requests_total{app_name=\"$app_name\", status_code=~\"5.+\", path!=\"/metrics\"}) / sum by(path, method) (infrahub_requests_total{app_name=\"$app_name\", path!=\"/metrics\"}) or vector(0)",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "HTTP Request Duration ($percentile)",
+      "query": "histogram_quantile($percentile, sum(rate(infrahub_request_duration_seconds_bucket[1m])) by (le, method, path, status_code))",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Request Per Sec",
+      "query": "rate(infrahub_requests_total{app_name=\"$app_name\"}[$__rate_interval])",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Requests In Progress",
+      "query": "infrahub_requests_in_progress{app_name=\"$app_name\"}",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "GraphQL Query Duration ($percentile percentile)",
+      "query": "histogram_quantile($percentile, sum(rate(infrahub_graphql_duration_seconds_bucket[1m])) by (le, branch, name, operation, query_id, type))",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "DB Query Execution Time ($percentile)",
+      "query": "histogram_quantile($percentile, sum(rate(infrahub_db_query_execution_seconds_bucket[1m])) by (le, query, type))",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Number Slow Queries (>0.5s)",
+      "query": "increase(infrahub_db_query_execution_seconds_count[5m]) - ignoring(le) increase(infrahub_db_query_execution_seconds_bucket{le=\"0.5\"}[5m]) > 0",
+      "datasource": {
+        "uid": "localprometheus",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Lock Reserved Duration ($percentile)",
+      "query": "histogram_quantile($percentile, sum(rate(infrahub_lock_reserved_duration_seconds_bucket[1m])) by (le, lock, type))",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Lock Acquire Time ($percentile)",
+      "query": "histogram_quantile($percentile, sum(rate(infrahub_lock_acquire_seconds_bucket[1m])) by (le, lock, type))",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "GraphQL Response Size ($percentile)",
+      "query": "histogram_quantile($percentile, sum(rate(infrahub_graphql_response_size_bytes_bucket[1m])) by (le, branch, name, operation, query_id, type))",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "GraphQL Query Objects ($percentile)",
+      "query": "histogram_quantile($percentile, sum(rate(infrahub_graphql_query_objects_bucket[1m])) by (le, branch, name, operation, query_id, type))",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "GraphQL Schema Generation Time ($percentile)",
+      "query": "histogram_quantile($percentile, sum(rate(infrahub_graphql_generate_schema_bucket[1m])) by (le, branch))",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "GraphQL Query Height ($percentile)",
+      "query": "histogram_quantile($percentile, sum(rate(infrahub_graphql_query_height_bucket[1m])) by (le, branch, name, operation, query_id, type))",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "GraphQL Query Depth ($percentile)",
+      "query": "histogram_quantile($percentile, sum(rate(infrahub_graphql_query_depth_bucket[1m])) by (le, branch, name, operation, query_id, type))",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "GraphQL Top Level Queries ($percentile)",
+      "query": "histogram_quantile($percentile, sum(rate(infrahub_graphql_top_level_queries_bucket[1m])) by (le, branch, name, operation, query_id, type))",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Logs Type Rate  (per Container and Level)",
+      "query": "sum by (container, level) (rate({container=~\".*(queue|database|server|git|task|cache).*\", container!~\".*run.*\", container=~\"$container\"} | label_format container=`{{.container| replace \"infrahub-\" \"\"}}`| label_format level=`{{.level|lower}}` | level != \"\" [1m]))",
+      "datasource": {
+        "uid": "${datasource_loki}",
+        "type": "loki"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Logs",
+      "query": "{container=~\".*(queue|database|server|git|task|cache).*\", container!~\".*run.*\", container=~\"$container\"} | line_format \"{{__timestamp__ | date `2006-01-02 15:04:05.00` }}\\t{{.container| replace `infrahub-` ``}}\\t{{.level}}\\t{{.logger}}\\t{{.message}}\"",
+      "datasource": {
+        "uid": "${datasource_loki}",
+        "type": "loki"
+      },
+      "refId": "A"
+    }
+  ]
+}

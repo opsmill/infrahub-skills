@@ -157,6 +157,7 @@ the skill fires at all.
 | `infrahub-reporting-skill-gaps` | `skills/infrahub-reporting-skill-gaps/` | Turn friction with an Infrahub skill into a bug or feature issue, filed via `infrahub-reporting-issues` |
 | `infrahub-collecting-diagnostics` | `skills/infrahub-collecting-diagnostics/` | Collect a redacted local diagnostic bundle via the infrahub-collect tool (logs, config, version, state) for OpsMill expert hand-off |
 | `infrahub-analyzing-diagnostics` | `skills/infrahub-analyzing-diagnostics/` | Analyze a collected diagnostic bundle: triage tracebacks/failures, correlate into incidents, match against existing GitHub issues |
+| `infrahub-diagnosing-performance` | `skills/infrahub-diagnosing-performance/` | Find the slow component of a live instance from Prometheus, Tempo and Loki via a Grafana MCP server; report with evidence per finding |
 | `infrahub-importing-data` | `skills/infrahub-importing-data/` | Convert CSV/TSV inputs into Infrahub object YAML and load onto a fresh branch |
 | `infrahub-teaching-concepts` | `skills/infrahub-teaching-concepts/` | Tutor for Infrahub concepts: probes the learner, teaches through their own repo/instance, verified hands-on exercises, tracked progress |
 | `infrahub-converting-netbox-device-types` | `skills/infrahub-converting-netbox-device-types/` | Convert NetBox device-type definitions into Infrahub object templates via a bundled, mapping-profile-driven Python converter |

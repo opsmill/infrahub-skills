@@ -1,0 +1,11 @@
+Missing panels
+
+No shipped dashboard charts the flow run start delay. I changed nothing in Grafana.
+
+- Question: how long does a flow run wait before a task worker starts it, in each priority queue?
+- Query:
+  ```promql
+  histogram_quantile(0.95, sum by (le, queue) (rate(infrahub_task_flow_run_start_delay_seconds_bucket[5m])))
+  ```
+- Panel: time series, unit seconds, one line per queue.
+- Data source: Prometheus (Local), type prometheus.

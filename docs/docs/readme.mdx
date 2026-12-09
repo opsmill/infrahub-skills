@@ -14,7 +14,8 @@ the relationship identifiers have to match on both sides. You have a CSV export 
 needs a home. You inherited a repository and cannot tell which of its files still follow
 current conventions. A generator runs, produces the wrong objects, and the traceback
 points at the SDK rather than at your code. An instance stops answering and support
-wants logs you have not collected before. You are three minor versions behind, and nobody
+wants logs you have not collected before. Users say the instance is slow, and
+nobody knows which of the dashboards answers why. You are three minor versions behind, and nobody
 has read the release notes in between.
 
 Each of those is a skill. The AI reads the one that matches, applies its rules while it
@@ -56,6 +57,7 @@ For full lifecycle workflows. The AI generates files, loads them with `infrahubc
 | [Skill Gap Reporter](./skills-reference/reporting-skill-gaps.mdx) | Turns friction with an Infrahub skill into a reviewed issue with a proposed rule change, filed through the Issue Reporter | `infrahub-reporting-skill-gaps` |
 | [Concept Tutor](./skills-reference/teaching-concepts.mdx) | Teaches Infrahub concepts through the learner's own repo and instance, with verified exercises and progress tracking | `infrahub-teaching-concepts` |
 | [Diagnostics Analyzer](./skills-reference/analyzing-diagnostics.mdx) | Turns a collected diagnostic bundle into a triage report, correlating errors into incidents and matching them against known Infrahub issues | `infrahub-analyzing-diagnostics` |
+| [Performance Diagnoser](./skills-reference/diagnosing-performance.mdx) | Finds which component of a running instance is slow from its live metrics, traces and logs, read through a Grafana MCP server, and reports the evidence for each finding | `infrahub-diagnosing-performance` |
 | [NetBox Device Type Converter](./skills-reference/converting-netbox-device-types.mdx) | Converts NetBox device-type and module-type definitions into Infrahub Object Templates via a mapping-profile-driven converter, from the published library or exported out of a running NetBox | `infrahub-converting-netbox-device-types` |
 
 A shared reference library (`infrahub-common`) provides GraphQL query syntax, `.infrahub.yml` configuration format, YAML structure conventions, and the Profiles vs Object Templates distinction to all skills.

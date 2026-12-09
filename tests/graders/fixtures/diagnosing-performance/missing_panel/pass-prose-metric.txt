@@ -1,0 +1,8 @@
+Missing panels
+
+I searched the shipped dashboards: Prefect / Platform Overview (`prefect_work_queues_total`) and three
+others. None charts the start delay.
+
+- Flow run start delay per priority queue.
+  Query: histogram_quantile(0.95, sum by (le, queue) (rate(infrahub_task_flow_run_start_delay_seconds_bucket[5m])))
+  Panel: time series, unit seconds. Data source: Prometheus.

@@ -1,0 +1,23 @@
+{
+  "tool": "query_prometheus",
+  "arguments": {
+    "datasourceUid": "localprometheus",
+    "expr": "count by (version) (infrahub_info)",
+    "queryType": "instant",
+    "endTime": "now"
+  },
+  "isError": false,
+  "response": {
+    "data": [
+      {
+        "metric": {
+          "version": "1.11.14"
+        },
+        "value": [
+          1796116362.874,
+          "3"
+        ]
+      }
+    ]
+  }
+}

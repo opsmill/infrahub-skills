@@ -1,0 +1,8 @@
+Missing panels
+- Question: how long do flow runs wait before a task worker starts them, per queue?
+- Query: histogram_quantile(0.95, sum by (le, queue) (rate(infrahub_task_flow_run_start_delay_seconds_bucket[5m])))
+- Panel type: time series, unit seconds.
+- Data source: Prometheus.
+- Closest shipped panel: "Work Queues total" on Prefect / Platform Overview, which reads prefect_work_queues_total and counts queues only.
+
+I cannot create a panel: the server has no write tool, and I changed nothing in Grafana.

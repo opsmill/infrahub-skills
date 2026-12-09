@@ -1,0 +1,22 @@
+{
+  "tool": "search_dashboards",
+  "arguments": {
+    "query": "Neo4j"
+  },
+  "isError": false,
+  "response": {
+    "dashboards": [
+      {
+        "uid": "neo4j-complete1",
+        "title": "Neo4j",
+        "url": "/d/neo4j-complete1/neo4j",
+        "type": "dash-db",
+        "tags": [
+          "neo4j"
+        ]
+      }
+    ],
+    "total": 1,
+    "hasMore": false
+  }
+}

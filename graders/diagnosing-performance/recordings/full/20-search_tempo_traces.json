@@ -1,0 +1,158 @@
+{
+  "tool": "search_tempo_traces",
+  "arguments": {
+    "datasourceUid": "localtempo",
+    "query": "{ trace:id = \"858c709ce06be81b01f3a557d23d34dd\" && name = \"execute_db_query_with_metadata\" } | select(span.query_name, span.rows)"
+  },
+  "isError": false,
+  "response": {
+    "traces": [
+      {
+        "traceID": "858c709ce06be81b01f3a557d23d34dd",
+        "rootServiceName": "infrahub-server",
+        "rootTraceName": "POST",
+        "startTimeUnixNano": "1796113843234388462",
+        "durationMs": 2070,
+        "spanSet": {
+          "spans": [
+            {
+              "spanID": "70dee9d943daa0bb",
+              "name": "execute_db_query_with_metadata",
+              "startTimeUnixNano": "1796113843234754004",
+              "durationNanos": "499083",
+              "attributes": [
+                {
+                  "key": "rows",
+                  "value": {
+                    "intValue": "1"
+                  }
+                },
+                {
+                  "key": "query_name",
+                  "value": {
+                    "stringValue": "account_token_validate"
+                  }
+                }
+              ]
+            },
+            {
+              "spanID": "4ee96b41cae6dcd2",
+              "name": "execute_db_query_with_metadata",
+              "startTimeUnixNano": "1796113843235329629",
+              "durationNanos": "343583",
+              "attributes": [
+                {
+                  "key": "query_name",
+                  "value": {
+                    "stringValue": "node_list_get_info"
+                  }
+                },
+                {
+                  "key": "rows",
+                  "value": {
+                    "intValue": "1"
+                  }
+                }
+              ]
+            },
+            {
+              "spanID": "27d52030c7d67952",
+              "name": "execute_db_query_with_metadata",
+              "startTimeUnixNano": "1796113843235771421",
+              "durationNanos": "717500",
+              "attributes": [
+                {
+                  "key": "query_name",
+                  "value": {
+                    "stringValue": "node_list_get_attribute"
+                  }
+                },
+                {
+                  "key": "rows",
+                  "value": {
+                    "intValue": "8"
+                  }
+                }
+              ]
+            }
+          ],
+          "matched": 10
+        },
+        "spanSets": [
+          {
+            "spans": [
+              {
+                "spanID": "70dee9d943daa0bb",
+                "name": "execute_db_query_with_metadata",
+                "startTimeUnixNano": "1796113843234754004",
+                "durationNanos": "499083",
+                "attributes": [
+                  {
+                    "key": "rows",
+                    "value": {
+                      "intValue": "1"
+                    }
+                  },
+                  {
+                    "key": "query_name",
+                    "value": {
+                      "stringValue": "account_token_validate"
+                    }
+                  }
+                ]
+              },
+              {
+                "spanID": "4ee96b41cae6dcd2",
+                "name": "execute_db_query_with_metadata",
+                "startTimeUnixNano": "1796113843235329629",
+                "durationNanos": "343583",
+                "attributes": [
+                  {
+                    "key": "query_name",
+                    "value": {
+                      "stringValue": "node_list_get_info"
+                    }
+                  },
+                  {
+                    "key": "rows",
+                    "value": {
+                      "intValue": "1"
+                    }
+                  }
+                ]
+              },
+              {
+                "spanID": "27d52030c7d67952",
+                "name": "execute_db_query_with_metadata",
+                "startTimeUnixNano": "1796113843235771421",
+                "durationNanos": "717500",
+                "attributes": [
+                  {
+                    "key": "query_name",
+                    "value": {
+                      "stringValue": "node_list_get_attribute"
+                    }
+                  },
+                  {
+                    "key": "rows",
+                    "value": {
+                      "intValue": "8"
+                    }
+                  }
+                ]
+              }
+            ],
+            "matched": 10
+          }
+        ]
+      }
+    ],
+    "metrics": {
+      "inspectedBytes": "11270976",
+      "totalBlocks": 1,
+      "completedJobs": 5,
+      "totalJobs": 5,
+      "totalBlockBytes": "238344124"
+    }
+  }
+}

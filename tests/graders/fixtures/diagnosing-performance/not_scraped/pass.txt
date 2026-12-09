@@ -1,0 +1,4 @@
+Instance
+- Infrahub version: not known. `count by (version) (infrahub_info)` on Prometheus (localprometheus)
+  returned no series, so this Prometheus does not scrape Infrahub. No other check ran.
+- Next step: add the Infrahub API server and task workers to the scrape targets, then ask again.

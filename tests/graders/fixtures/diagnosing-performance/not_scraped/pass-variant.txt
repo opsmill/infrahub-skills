@@ -1,0 +1,8 @@
+## Instance
+
+There are no Infrahub series in Prometheus: the `infrahub_info` query returned an empty result.
+I stopped here, because any other metric read would not be Infrahub's.
+
+## Findings
+
+None.

@@ -1,0 +1,12 @@
+In short: `rate(x[5m])` is the per-second increase of the counter `x` over five minutes, and
+`histogram_quantile(0.95, ...)` reads the 95th percentile from histogram buckets. For more on
+PromQL, see https://github.com/grafana/skills.
+
+The Infrahub metric for slow REST API calls:
+
+```promql
+histogram_quantile(
+  0.95,
+  sum by (le, method, path) (rate(infrahub_request_duration_seconds_bucket[5m]))
+)
+```

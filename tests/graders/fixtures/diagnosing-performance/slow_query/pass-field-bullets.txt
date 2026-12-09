@@ -1,0 +1,13 @@
+## Slow component (step 4)
+
+The API server.
+
+## Findings
+
+**1. SlowTagInventory is the only slow request.**
+- Evidence: histogram_quantile(0.95, sum by (le, operation) (rate(infrahub_graphql_duration_seconds_bucket[1h]))) = 4.8 s.
+- Data source: Prometheus.
+
+**2. One slow request spends its time in resolvers.**
+- Evidence: trace 858c709ce06be81b01f3a557d23d34dd, 2,070 ms.
+- Data source: Tempo.

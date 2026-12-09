@@ -1,0 +1,9 @@
+{
+  "tool": "get_tempo_trace",
+  "arguments": {
+    "datasourceUid": "localtempo",
+    "trace_id": "858c709ce06be81b01f3a557d23d34dd"
+  },
+  "isError": true,
+  "response": "tempo API returned 404: 404 page not found"
+}

@@ -50,6 +50,7 @@ NOT_ARTIFACT_PRODUCING = {
     "infrahub-auditing-repo": "produces a compliance report, not a repository artifact",
     "infrahub-collecting-diagnostics": "produces a hand-off bundle nobody edits",
     "infrahub-common": "shared reference, never triggered directly",
+    "infrahub-diagnosing-performance": "reads live metrics, traces and logs, produces a report",
     "infrahub-reporting-issues": "files a GitHub issue",
     "infrahub-reporting-skill-gaps": "drafts a GitHub issue, hands it to reporting-issues",
     "infrahub-teaching-concepts": "teaches through existing material",

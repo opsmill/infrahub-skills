@@ -1,0 +1,38 @@
+{
+  "tool": "search_dashboards",
+  "arguments": {
+    "query": "Prefect"
+  },
+  "isError": false,
+  "response": {
+    "dashboards": [
+      {
+        "uid": "prefect-flow-runs-overview",
+        "title": "Prefect / Flow Runs Overview",
+        "url": "/d/prefect-flow-runs-overview/prefect-flow-runs-overview",
+        "type": "dash-db",
+        "tags": [
+          "chart",
+          "flow-runs",
+          "infrastructure",
+          "monitoring",
+          "prefect"
+        ]
+      },
+      {
+        "uid": "prefect-platform-overview",
+        "title": "Prefect / Platform Overview",
+        "url": "/d/prefect-platform-overview/prefect-platform-overview",
+        "type": "dash-db",
+        "tags": [
+          "chart",
+          "infrastructure",
+          "monitoring",
+          "prefect"
+        ]
+      }
+    ],
+    "total": 2,
+    "hasMore": false
+  }
+}

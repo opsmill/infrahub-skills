@@ -94,6 +94,7 @@ const sidebars: SidebarsConfig = {
       items: [
         'skills-reference/collecting-diagnostics',
         'skills-reference/analyzing-diagnostics',
+        'skills-reference/diagnosing-performance',
         'skills-reference/reporting-issues',
         'skills-reference/reporting-skill-gaps',
       ],

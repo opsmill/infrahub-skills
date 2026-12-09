@@ -1,0 +1,44 @@
+{
+  "tool": "query_prometheus",
+  "arguments": {
+    "datasourceUid": "localprometheus",
+    "expr": "histogram_quantile(0.95, sum by (le, method, path) (rate(infrahub_request_duration_seconds_bucket[1h])))",
+    "queryType": "instant",
+    "endTime": "now"
+  },
+  "isError": false,
+  "response": {
+    "data": [
+      {
+        "metric": {
+          "method": "POST",
+          "path": "/graphql/{branch_name:path}"
+        },
+        "value": [
+          1796116362.888,
+          "0.09983424772852623"
+        ]
+      },
+      {
+        "metric": {
+          "method": "GET",
+          "path": "/api/config"
+        },
+        "value": [
+          1796116362.888,
+          "0.09505302818866872"
+        ]
+      },
+      {
+        "metric": {
+          "method": "GET",
+          "path": "/metrics"
+        },
+        "value": [
+          1796116362.888,
+          "0.09539915966386554"
+        ]
+      }
+    ]
+  }
+}

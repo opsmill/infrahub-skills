@@ -1,0 +1,41 @@
+{
+  "tool": "query_loki_logs",
+  "arguments": {
+    "datasourceUid": "localloki",
+    "logql": "{container=~\"infrahub.*\"} |= \"858c709ce06be81b01f3a557d23d34dd\"",
+    "startRfc3339": "now-24h"
+  },
+  "isError": false,
+  "response": {
+    "data": [],
+    "hints": {
+      "summary": "The Loki query returned no log entries for the specified time range.",
+      "possibleCauses": [
+        "The stream selector labels may not match any log streams",
+        "No logs were ingested during the specified time range",
+        "The filter expression may be too restrictive",
+        "The label values in the selector may be misspelled or incorrect",
+        "Line filter expressions may be filtering out all matching logs"
+      ],
+      "suggestedActions": [
+        "Use list_loki_label_names to verify available labels",
+        "Use list_loki_label_values to check values for specific labels",
+        "Use query_loki_stats to check if logs exist for the stream selector",
+        "Try expanding the time range to see if logs exist in a different period",
+        "Try removing pipeline stages to see if the base stream selector matches any logs",
+        "Verify regex patterns are correct - use list_loki_label_values to see actual values"
+      ],
+      "debug": {
+        "timeRange": "2026-11-30T09:13:14Z to 2026-12-01T09:13:14Z"
+      }
+    },
+    "metadata": {
+      "linesReturned": 0,
+      "maxLinesAllowed": 10,
+      "resultsTruncated": false,
+      "totalLinesScanned": 3789,
+      "startTime": "now-24h",
+      "endTime": "2026-12-01T09:13:14Z"
+    }
+  }
+}

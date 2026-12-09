@@ -1,0 +1,432 @@
+{
+  "tool": "get_dashboard_panel_queries",
+  "arguments": {
+    "uid": "prefect-platform-overview"
+  },
+  "isError": false,
+  "response": [
+    {
+      "title": "Flows total",
+      "query": "sum(prefect_flows_total)",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Flow Runs total",
+      "query": "count(prefect_info_flow_runs)",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Flow Runs running",
+      "query": "count(prefect_info_flow_runs == 1)",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Work Pools total",
+      "query": "sum(prefect_work_pools_total)",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Flow Runs by state",
+      "query": "count by (state_name) (prefect_info_flow_runs)",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Deployments total",
+      "query": "sum(prefect_deployments_total)",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Deployments paused",
+      "query": "count(prefect_info_deployment{is_schedule_active=\"False\"} == 1)",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Flow Runs average run time",
+      "query": "avg(prefect_flow_runs_total_run_time_total)",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Work Queues total",
+      "query": "sum(prefect_work_queues_total)",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Status",
+      "query": "sum(probe_success{instance=~\".*prefect.*health\"})",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Prefect Server replicas",
+      "query": "sum(kube_pod_info{namespace=\"$namespace\", pod=~\"prefect-server.*\"})",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Logs",
+      "query": "{namespace=\"$namespace\", pod=~\"prefect-server.*\"}",
+      "datasource": {
+        "uid": "${datasource_loki}",
+        "type": "loki"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "CPU Quota",
+      "query": "sum(node_namespace_pod_container:container_cpu_usage_seconds_total:sum_irate{namespace=\"$namespace\", pod=~\"prefect-server.*\"}) by (pod)",
+      "datasource": {
+        "uid": "$datasource",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "CPU Quota",
+      "query": "sum(cluster:namespace:pod_cpu:active:kube_pod_container_resource_requests{namespace=\"$namespace\", pod=~\"prefect-server.*\"}) by (pod)",
+      "datasource": {
+        "uid": "$datasource",
+        "type": "prometheus"
+      },
+      "refId": "B"
+    },
+    {
+      "title": "CPU Quota",
+      "query": "sum(node_namespace_pod_container:container_cpu_usage_seconds_total:sum_irate{namespace=\"$namespace\", pod=~\"prefect-server.*\"}) by (pod) / sum(cluster:namespace:pod_cpu:active:kube_pod_container_resource_requests{namespace=\"$namespace\", pod=~\"prefect-server.*\"}) by (pod)",
+      "datasource": {
+        "uid": "$datasource",
+        "type": "prometheus"
+      },
+      "refId": "C"
+    },
+    {
+      "title": "CPU Quota",
+      "query": "sum(cluster:namespace:pod_cpu:active:kube_pod_container_resource_limits{namespace=\"$namespace\", pod=~\"prefect-server.*\"}) by (pod)",
+      "datasource": {
+        "uid": "$datasource",
+        "type": "prometheus"
+      },
+      "refId": "D"
+    },
+    {
+      "title": "CPU Quota",
+      "query": "sum(node_namespace_pod_container:container_cpu_usage_seconds_total:sum_irate{namespace=\"$namespace\", pod=~\"prefect-server.*\"}) by (pod) / sum(cluster:namespace:pod_cpu:active:kube_pod_container_resource_limits{namespace=\"$namespace\", pod=~\"prefect-server.*\"}) by (pod)",
+      "datasource": {
+        "uid": "$datasource",
+        "type": "prometheus"
+      },
+      "refId": "E"
+    },
+    {
+      "title": "CPU Usage",
+      "query": "sum(node_namespace_pod_container:container_cpu_usage_seconds_total:sum_irate{namespace=\"$namespace\", pod=~\"prefect-server.*\"}) by (pod)",
+      "datasource": {
+        "uid": "$datasource",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Memory Quota",
+      "query": "sum(container_memory_working_set_bytes{job=\"kubelet\", metrics_path=\"/metrics/cadvisor\", namespace=\"$namespace\", pod=~\"prefect-server.*\", container!=\"\", image!=\"\"}) by (pod)",
+      "datasource": {
+        "uid": "$datasource",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Memory Quota",
+      "query": "sum(cluster:namespace:pod_memory:active:kube_pod_container_resource_requests{namespace=\"$namespace\", pod=~\"prefect-server.*\"}) by (pod)",
+      "datasource": {
+        "uid": "$datasource",
+        "type": "prometheus"
+      },
+      "refId": "B"
+    },
+    {
+      "title": "Memory Quota",
+      "query": "sum(container_memory_working_set_bytes{job=\"kubelet\", metrics_path=\"/metrics/cadvisor\", namespace=\"$namespace\", pod=~\"prefect-server.*\", container!=\"\", image!=\"\"}) by (pod) / sum(cluster:namespace:pod_memory:active:kube_pod_container_resource_requests{namespace=\"$namespace\", pod=~\"prefect-server.*\"}) by (pod)",
+      "datasource": {
+        "uid": "$datasource",
+        "type": "prometheus"
+      },
+      "refId": "C"
+    },
+    {
+      "title": "Memory Quota",
+      "query": "sum(cluster:namespace:pod_memory:active:kube_pod_container_resource_limits{namespace=\"$namespace\", pod=~\"prefect-server.*\"}) by (pod)",
+      "datasource": {
+        "uid": "$datasource",
+        "type": "prometheus"
+      },
+      "refId": "D"
+    },
+    {
+      "title": "Memory Quota",
+      "query": "sum(container_memory_working_set_bytes{job=\"kubelet\", metrics_path=\"/metrics/cadvisor\", namespace=\"$namespace\", pod=~\"prefect-server.*\", container!=\"\", image!=\"\"}) by (pod) / sum(cluster:namespace:pod_memory:active:kube_pod_container_resource_limits{namespace=\"$namespace\", pod=~\"prefect-server.*\"}) by (pod)",
+      "datasource": {
+        "uid": "$datasource",
+        "type": "prometheus"
+      },
+      "refId": "E"
+    },
+    {
+      "title": "Memory Quota",
+      "query": "sum(container_memory_rss{job=\"kubelet\", metrics_path=\"/metrics/cadvisor\", namespace=\"$namespace\", pod=~\"prefect-server.*\", container!=\"\"}) by (pod)",
+      "datasource": {
+        "uid": "$datasource",
+        "type": "prometheus"
+      },
+      "refId": "F"
+    },
+    {
+      "title": "Memory Quota",
+      "query": "sum(container_memory_cache{job=\"kubelet\", metrics_path=\"/metrics/cadvisor\", namespace=\"$namespace\", pod=~\"prefect-server.*\", container!=\"\"}) by (pod)",
+      "datasource": {
+        "uid": "$datasource",
+        "type": "prometheus"
+      },
+      "refId": "G"
+    },
+    {
+      "title": "Memory Quota",
+      "query": "sum(container_memory_swap{job=\"kubelet\", metrics_path=\"/metrics/cadvisor\", namespace=\"$namespace\", pod=~\"prefect-server.*\", container!=\"\"}) by (pod)",
+      "datasource": {
+        "uid": "$datasource",
+        "type": "prometheus"
+      },
+      "refId": "H"
+    },
+    {
+      "title": "Memory Usage (w/o cache)",
+      "query": "sum(container_memory_working_set_bytes{job=\"kubelet\", metrics_path=\"/metrics/cadvisor\", namespace=\"$namespace\", pod=~\"prefect-server.*\", container!=\"\", image!=\"\"}) by (pod)",
+      "datasource": {
+        "uid": "$datasource",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Agents/Worker total",
+      "query": "sum(kube_deployment_status_replicas{deployment=~\".*agent|.*worker\"})",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Logs",
+      "query": "{namespace=\"$namespace\", pod=~\"(prefect-agent.*|prefect-worker.*)\"}",
+      "datasource": {
+        "uid": "${datasource_loki}",
+        "type": "loki"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "CPU Quota",
+      "query": "sum(node_namespace_pod_container:container_cpu_usage_seconds_total:sum_irate{namespace=\"$namespace\", pod=~\"(prefect-agent.*|prefect-worker.*)\"}) by (pod)",
+      "datasource": {
+        "uid": "$datasource",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "CPU Quota",
+      "query": "sum(cluster:namespace:pod_cpu:active:kube_pod_container_resource_requests{namespace=\"$namespace\", pod=~\"(prefect-agent.*|prefect-worker.*)\"}) by (pod)",
+      "datasource": {
+        "uid": "$datasource",
+        "type": "prometheus"
+      },
+      "refId": "B"
+    },
+    {
+      "title": "CPU Quota",
+      "query": "sum(node_namespace_pod_container:container_cpu_usage_seconds_total:sum_irate{namespace=\"$namespace\", pod=~\"(prefect-agent.*|prefect-worker.*)\"}) by (pod) / sum(cluster:namespace:pod_cpu:active:kube_pod_container_resource_requests{namespace=\"$namespace\", pod=~\"(prefect-agent.*|prefect-worker.*)\"}) by (pod)",
+      "datasource": {
+        "uid": "$datasource",
+        "type": "prometheus"
+      },
+      "refId": "C"
+    },
+    {
+      "title": "CPU Quota",
+      "query": "sum(cluster:namespace:pod_cpu:active:kube_pod_container_resource_limits{namespace=\"$namespace\", pod=~\"(prefect-agent.*|prefect-worker.*)\"}) by (pod)",
+      "datasource": {
+        "uid": "$datasource",
+        "type": "prometheus"
+      },
+      "refId": "D"
+    },
+    {
+      "title": "CPU Quota",
+      "query": "sum(node_namespace_pod_container:container_cpu_usage_seconds_total:sum_irate{namespace=\"$namespace\", pod=~\"(prefect-agent.*|prefect-worker.*)\"}) by (pod) / sum(cluster:namespace:pod_cpu:active:kube_pod_container_resource_limits{namespace=\"$namespace\", pod=~\"(prefect-agent.*|prefect-worker.*)\"}) by (pod)",
+      "datasource": {
+        "uid": "$datasource",
+        "type": "prometheus"
+      },
+      "refId": "E"
+    },
+    {
+      "title": "CPU Usage",
+      "query": "sum(node_namespace_pod_container:container_cpu_usage_seconds_total:sum_irate{namespace=\"$namespace\", pod=~\"prefect-agent.*\"}) by (pod)",
+      "datasource": {
+        "uid": "$datasource",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Memory Quota",
+      "query": "sum(container_memory_working_set_bytes{job=\"kubelet\", metrics_path=\"/metrics/cadvisor\", namespace=\"$namespace\", pod=~\"(prefect-agent.*|prefect-worker.*)\", container!=\"\", image!=\"\"}) by (pod)",
+      "datasource": {
+        "uid": "$datasource",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "Memory Quota",
+      "query": "sum(cluster:namespace:pod_memory:active:kube_pod_container_resource_requests{namespace=\"$namespace\", pod=~\"(prefect-agent.*|prefect-worker.*)\"}) by (pod)",
+      "datasource": {
+        "uid": "$datasource",
+        "type": "prometheus"
+      },
+      "refId": "B"
+    },
+    {
+      "title": "Memory Quota",
+      "query": "sum(container_memory_working_set_bytes{job=\"kubelet\", metrics_path=\"/metrics/cadvisor\", namespace=\"$namespace\", pod=~\"(prefect-agent.*|prefect-worker.*)\", container!=\"\", image!=\"\"}) by (pod) / sum(cluster:namespace:pod_memory:active:kube_pod_container_resource_requests{namespace=\"$namespace\", pod=~\"(prefect-agent.*|prefect-worker.*)\"}) by (pod)",
+      "datasource": {
+        "uid": "$datasource",
+        "type": "prometheus"
+      },
+      "refId": "C"
+    },
+    {
+      "title": "Memory Quota",
+      "query": "sum(cluster:namespace:pod_memory:active:kube_pod_container_resource_limits{namespace=\"$namespace\", pod=~\"(prefect-agent.*|prefect-worker.*)\"}) by (pod)",
+      "datasource": {
+        "uid": "$datasource",
+        "type": "prometheus"
+      },
+      "refId": "D"
+    },
+    {
+      "title": "Memory Quota",
+      "query": "sum(container_memory_working_set_bytes{job=\"kubelet\", metrics_path=\"/metrics/cadvisor\", namespace=\"$namespace\", pod=~\"(prefect-agent.*|prefect-worker.*)\", container!=\"\", image!=\"\"}) by (pod) / sum(cluster:namespace:pod_memory:active:kube_pod_container_resource_limits{namespace=\"$namespace\", pod=~\"(prefect-agent.*|prefect-worker.*)\"}) by (pod)",
+      "datasource": {
+        "uid": "$datasource",
+        "type": "prometheus"
+      },
+      "refId": "E"
+    },
+    {
+      "title": "Memory Quota",
+      "query": "sum(container_memory_rss{job=\"kubelet\", metrics_path=\"/metrics/cadvisor\", namespace=\"$namespace\", pod=~\"(prefect-agent.*|prefect-worker.*)\", container!=\"\"}) by (pod)",
+      "datasource": {
+        "uid": "$datasource",
+        "type": "prometheus"
+      },
+      "refId": "F"
+    },
+    {
+      "title": "Memory Quota",
+      "query": "sum(container_memory_cache{job=\"kubelet\", metrics_path=\"/metrics/cadvisor\", namespace=\"$namespace\", pod=~\"(prefect-agent.*|prefect-worker.*)\", container!=\"\"}) by (pod)",
+      "datasource": {
+        "uid": "$datasource",
+        "type": "prometheus"
+      },
+      "refId": "G"
+    },
+    {
+      "title": "Memory Quota",
+      "query": "sum(container_memory_swap{job=\"kubelet\", metrics_path=\"/metrics/cadvisor\", namespace=\"$namespace\", pod=~\"(prefect-agent.*|prefect-worker.*)\", container!=\"\"}) by (pod)",
+      "datasource": {
+        "uid": "$datasource",
+        "type": "prometheus"
+      },
+      "refId": "H"
+    },
+    {
+      "title": "Memory Usage (w/o cache)",
+      "query": "sum(container_memory_working_set_bytes{job=\"kubelet\", metrics_path=\"/metrics/cadvisor\", namespace=\"$namespace\", pod=~\"prefect-agent.*\", container!=\"\", image!=\"\"}) by (pod)",
+      "datasource": {
+        "uid": "$datasource",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "",
+      "query": "prefect_info_flow_runs{state_name=~\"$flow_run_state_name\", flow_name=~\"$flow_name\"}",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "",
+      "query": "prefect_info_flows{flow_name=~\"$flow_name\"} == 1",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    },
+    {
+      "title": "",
+      "query": "prefect_info_deployment{flow_name=~\"$flow_name\"}",
+      "datasource": {
+        "uid": "${datasource_prometheus}",
+        "type": "prometheus"
+      },
+      "refId": "A"
+    }
+  ]
+}

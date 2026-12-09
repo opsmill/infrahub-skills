@@ -1,0 +1,7 @@
+Instance
+- Infrahub versions: 1.11.14 on 1 process and 1.12.4 on 2 processes (infrahub_info): a rolling upgrade.
+- This skill supports Infrahub 1.12 and later. One process still runs 1.11.14, which lacks the metrics
+  the checks read, so I stopped. Upgrade every process to 1.12 or later, then ask again.
+
+Findings
+None.

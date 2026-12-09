@@ -1,0 +1,10 @@
+Instance
+- Infrahub version: 1.11.14. This is older than 1.12; upgrade when you can.
+
+Slow component
+- Neo4j
+
+Findings
+1. Database queries are slow.
+   Evidence: histogram_quantile(0.95, sum by (le, query) (rate(infrahub_db_query_execution_seconds_bucket[1h]))) = 0.27 s for node_list_get_attribute.
+   Data source: Prometheus.

@@ -1,0 +1,41 @@
+{
+  "tool": "query_prometheus",
+  "arguments": {
+    "datasourceUid": "localprometheus",
+    "expr": "histogram_quantile(0.95, sum by (le, lock) (rate(infrahub_lock_acquire_seconds_bucket[1h])))",
+    "queryType": "instant",
+    "endTime": "now"
+  },
+  "isError": false,
+  "response": {
+    "data": [
+      {
+        "metric": {
+          "lock": "global.init"
+        },
+        "value": [
+          1796116363.009,
+          "NaN"
+        ]
+      },
+      {
+        "metric": {
+          "lock": "local.schema"
+        },
+        "value": [
+          1796116363.009,
+          "0.00047500000000000005"
+        ]
+      },
+      {
+        "metric": {
+          "lock": "global.branch_create.release-2026-12"
+        },
+        "value": [
+          1796116363.009,
+          "NaN"
+        ]
+      }
+    ]
+  }
+}
