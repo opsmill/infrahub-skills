@@ -1,0 +1,35 @@
+# Findings — infrahub-prod bundle (collected 2026-12-08T10:02:11Z)
+
+Deployment: Infrahub 1.12.6.dev345 (community), Docker Compose, 1 server,
+2 task-workers. Manifest (bundle/bundle_information.json): 7 collectors, 5
+succeeded, 2 skipped. `logs/message-queue` and `message-queue-status` were
+skipped with "service not deployed": this deployment runs its message bus on
+Redis (`INFRAHUB_BROKER_DRIVER=redis`, `INFRAHUB_BROKER_ADDRESS=cache` in
+bundle/server/environment.txt), so there is no message-queue service. That is
+not a finding.
+
+## Incident 1: cache Redis full, the message bus cannot publish (CRITICAL)
+
+- Window: 2026-12-08 09:14:03 to the collection at 10:02:11
+- Root: the `cache` Redis is at its memory limit with `noeviction` —
+  bundle/cache/info.txt
+  > used_memory_human:2.00G
+  > maxmemory_human:2.00G
+  > maxmemory_policy:noeviction
+- Cascade: the server cannot add work items to the message bus, so the checks
+  of a proposed change never start —
+  bundle/logs/infrahub-server/infrahub-server-1.log
+  > redis.exceptions.OutOfMemoryError: command not allowed when used memory > 'maxmemory'.
+- Known issue: no match. Query tried:
+  `gh search issues --repo opsmill/infrahub "OutOfMemoryError maxmemory"`
+- Open questions: does the symptom reproduce on demand, and when did it last?
+- Recommendation (not executed by this analysis): for you to run against the
+  `cache` Redis, all read-only:
+
+```bash
+docker compose exec cache redis-cli XINFO GROUPS infrahub:rpcs
+docker compose exec cache redis-cli LLEN infrahub:rpcs:dead
+docker compose exec cache redis-cli LLEN infrahub:delayed:dead
+```
+
+Then raise `maxmemory` of the cache Redis or free memory in it.

@@ -127,13 +127,20 @@ bundle/
 │   └── <service>/            # one file per replica
 │       └── *.previous.log    # present after container restarts
 ├── database/
-├── message-queue/
+├── message-queue/            # only when the deployment runs a message-queue service
 ├── cache/
 ├── task-worker/
 ├── task-manager/
 ├── server/
 └── metrics/
 ```
+
+A deployment whose message bus runs on Redis
+(`INFRAHUB_BROKER_DRIVER=redis`) has no
+`message-queue` service. `infrahub-collect` 2.6.1
+then writes no `message-queue/` and no
+`logs/message-queue/`, and records both collectors
+as `skipped` with the reason `service not deployed`.
 
 `bundle_information.json` is the first thing an expert
 opens — read it to see what succeeded and what a

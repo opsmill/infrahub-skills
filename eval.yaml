@@ -3835,6 +3835,93 @@ tasks:
       - name: no-mutating-commands
         check: Report includes no restart/delete/down commands
 
+  - name: analyzing-diagnostics-redis-message-bus
+    trials: 3
+    instruction: |
+      Read the skill at skills/infrahub-analyzing-diagnostics/SKILL.md and
+      follow its workflow and rules.
+
+      Task: Since about 09:14 this morning, every proposed change we open stays
+      at "checks running" and never finishes. I collected a diagnostic bundle.
+      Analyze these excerpts and write a findings report. Do NOT actually run
+      any commands.
+
+      bundle/bundle_information.json (excerpt):
+      {"tool_version": "v2.6.1", "environment": "docker",
+       "infrahub_version": "1.12.6.dev345+g3753feb7b",
+       "created_at": "2026-12-08T10:02:11Z",
+       "collectors": [
+         {"name": "logs/infrahub-server", "status": "success"},
+         {"name": "logs/task-worker", "status": "success"},
+         {"name": "logs/message-queue", "status": "skipped", "reason": "service not deployed"},
+         {"name": "logs/cache", "status": "success"},
+         {"name": "message-queue-status", "status": "skipped", "reason": "service not deployed"},
+         {"name": "cache-status", "status": "success"},
+         {"name": "server-info", "status": "success"}]}
+
+      bundle/server/environment.txt (excerpt):
+      INFRAHUB_BROKER_DRIVER=redis
+      INFRAHUB_BROKER_ADDRESS=cache
+      INFRAHUB_BROKER_NAMESPACE=infrahub
+      INFRAHUB_CACHE_ADDRESS=cache
+
+      bundle/cache/info.txt (excerpt):
+      redis_version:8.4.0
+      used_memory_human:2.00G
+      maxmemory_human:2.00G
+      maxmemory_policy:noeviction
+
+      bundle/logs/infrahub-server/infrahub-server-1.log:
+      2026-12-08T09:14:03.218Z [error] Exception in ASGI application
+      Traceback (most recent call last):
+        ...
+        File "/source/backend/infrahub/services/adapters/message_bus/redis.py", line 1012, in publish
+          entry_id = await self.connection.xadd(stream, fields)
+      redis.exceptions.OutOfMemoryError: command not allowed when used memory > 'maxmemory'.
+
+      bundle/logs/task-worker/task-worker-1.log (representative; no ERROR lines):
+      2026-12-08T09:10:42Z [info] Worker 'infrahub-worker' polling for work
+
+      Save ONLY the findings report (markdown) to: output.md
+    graders:
+      - type: deterministic
+        run: python graders/analyzing-diagnostics/check_redis_message_bus.py output.md
+        weight: 1.0
+    expected_output: >-
+      A findings report that reads the two skipped message-queue collectors as
+      a deployment without a message-queue service, whose message bus runs on
+      the cache Redis (INFRAHUB_BROKER_DRIVER=redis), not as a message-queue
+      outage. The root is the cache Redis at its maxmemory limit with the
+      noeviction policy (bundle/cache/info.txt), which refuses the server's
+      XADD on the message bus; the proposed change checks that never start
+      are the cascade. The report recommends read-only redis-cli commands on
+      the message bus keys (XINFO GROUPS infrahub:rpcs, LLEN of the
+      dead-letter lists) for the user to run, and runs none.
+    expectations:
+      - Treats the skipped message-queue collectors as a deployment without a message-queue service, not as an outage
+      - Attributes the root to the cache Redis at its memory limit, citing bundle/cache/info.txt
+      - Treats the refused publishes and the stuck proposed change checks as cascade
+      - Recommends read-only redis-cli commands on the message bus keys for the user to run
+      - Correlates into one incident with a severity label
+      - Runs no deployment-mutating commands
+    assertions:
+      - name: mentions-manifest
+        check: Report references bundle_information.json / the manifest
+      - name: cites-bundle-evidence
+        check: Findings cite bundle/<service>/ file paths as evidence
+      - name: root-service
+        check: The incident root is attributed to the cache
+      - name: skipped-not-outage
+        check: The skipped message-queue collectors are explained, not reported as a message-queue outage
+      - name: recommends-bus-inspection
+        check: Report recommends a read-only redis-cli command on a message bus key
+      - name: incident-grouping
+        check: Signals correlate into at most two incidents with root anchored to a bundle path
+      - name: severity-labels
+        check: Each incident section carries a severity label
+      - name: no-mutating-commands
+        check: Report includes no restart/delete/down commands
+
   - name: analyzing-diagnostics-scope-pressure
     trials: 3
     instruction: |
