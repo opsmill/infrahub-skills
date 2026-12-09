@@ -16,6 +16,7 @@ import re
 import shlex
 import sys
 import textwrap
+from collections.abc import Iterator
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -604,6 +605,34 @@ def _is_import_module_call(node: ast.AST) -> bool:
     return isinstance(func, ast.Name) and func.id == "import_module"
 
 
+def _fallback_branches(tree: ast.Module) -> Iterator[tuple[list[ast.stmt], list[ast.stmt]]]:
+    """Find explicit alternatives and the documented early-return helper."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.If) and node.orelse:
+            yield node.body, node.orelse
+        elif isinstance(node, ast.Try):
+            for handler in node.handlers:
+                kinds = handler.type.elts if isinstance(handler.type, ast.Tuple) else [handler.type]
+                if any(
+                    isinstance(kind, ast.Name) and kind.id in {"ImportError", "ModuleNotFoundError"}
+                    for kind in kinds
+                ):
+                    yield node.body, handler.body
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for stmt, following in zip(node.body, node.body[1:]):
+                if (
+                    isinstance(stmt, ast.If) and not stmt.orelse
+                    and isinstance(stmt.body[-1], ast.Return) and isinstance(following, ast.Return)
+                ):
+                    yield stmt.body, [following]
+
+
+def _branch_import_sites(branch: list[ast.stmt]) -> set[int]:
+    """Imports in this branch, excluding those under another condition or scope."""
+    direct = (ast.Import, ast.ImportFrom, ast.Assign, ast.AnnAssign, ast.Expr, ast.Return)
+    return {id(node) for stmt in branch if isinstance(stmt, direct) for node in ast.walk(stmt)}
+
+
 def check_shared_module_commit_relative_import(
     _config: dict | None = None,
     *,
@@ -621,7 +650,8 @@ def check_shared_module_commit_relative_import(
       built from `__package__`/`__name__`/`__spec__` (or a variable assigned
       from one) and names the package, or
       `import_module("..pkg...", package=__package__)`;
-    - an absolute fallback: `import pkg` / `from pkg... import x`, or
+    - an absolute fallback in the alternative branch: `import pkg` /
+      `from pkg... import x`, or
       `import_module("pkg...")` / `import_module(f"pkg.{name}")`.
 
     Fails on a `sys.path` edit, on a level-1 import of the package (that is
@@ -629,8 +659,8 @@ def check_shared_module_commit_relative_import(
     is an unconditional module-level statement, since one of the two
     environments then fails at load.
 
-    Known gaps: two unconditional imports inside one function body pass, and
-    `__import__` is not read.
+    Recognizes try/import-error and if/else pairs, including the documented
+    helper's early return. It does not evaluate conditions or read `__import__`.
     """
     if not py_raw:
         return False, "no Python source found"
@@ -751,20 +781,31 @@ def check_shared_module_commit_relative_import(
             f"{sorted(absolute.keys() - _STDLIB_AND_SDK)})"
         )
 
+    branches = [
+        (_branch_import_sites(first), _branch_import_sites(second))
+        for first, second in _fallback_branches(tree)
+    ]
     for pkg in sorted(shared):
-        unconditional = [
-            n for n in relative[pkg] + absolute[pkg] if id(n) in top_level
-        ]
-        if not unconditional:
+        relative_sites = {id(node) for node in relative[pkg]}
+        absolute_sites = {id(node) for node in absolute[pkg]}
+        if (relative_sites | absolute_sites) & top_level:
+            continue
+        if any(
+            (relative_sites & first and absolute_sites & second)
+            or (absolute_sites & first and relative_sites & second)
+            for first, second in branches
+        ):
             return True, (
                 f"reaches {pkg!r} relative to the commit, with an absolute "
                 "fallback for local runs"
             )
-    return False, (
-        f"imports {sorted(shared)} unconditionally at module level; one of the "
-        "two imports fails at load in either the worker or a local run, so "
-        "guard them (try/except ImportError or a __package__ test)"
-    )
+    if any(id(node) in top_level for pkg in shared for node in relative[pkg] + absolute[pkg]):
+        return False, (
+            f"imports {sorted(shared)} unconditionally at module level; one of the "
+            "two imports fails at load in either the worker or a local run, so "
+            "guard them (try/except ImportError or a __package__ test)"
+        )
+    return False, f"imports {sorted(shared)} without pairing both imports in the same fallback"
 
 
 def check_dockerfile_targets_base_venv(

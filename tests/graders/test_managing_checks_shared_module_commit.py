@@ -176,6 +176,19 @@ def test_both_imports_unconditional_at_module_level_fail():
     assert not ok and "unconditionally" in msg
 
 
+@pytest.mark.parametrize("source", [
+    "if __package__:\n    from ..netdomain import allocation\n"
+    "if __package__:\n    from netdomain import allocation\n",
+    "try:\n    from ..netdomain import allocation\nexcept ImportError:\n    pass\n"
+    "try:\n    from netdomain import allocation\nexcept ImportError:\n    pass\n",
+    "try:\n    from ..netdomain import allocation\n"
+    "finally:\n    from netdomain import allocation\n",
+])
+def test_imports_must_share_a_fallback(source):
+    ok, msg = _check(source)
+    assert not ok and "same fallback" in msg
+
+
 def test_sys_path_edit_fails():
     src = (
         "import sys\n"
