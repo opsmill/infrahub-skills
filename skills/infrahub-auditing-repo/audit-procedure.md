@@ -336,7 +336,7 @@ convention).
 - The member kind of every group an
   `artifact_definitions` entry targets must inherit
   `CoreArtifactTarget`, directly or through a generic.
-  Report a kind that does not with
+  Report each kind that lacks `CoreArtifactTarget` in its inheritance chain with
   `rule: artifact-target-inheritance`
   ([rules/artifact-target-inheritance.md](./rules/artifact-target-inheritance.md)),
   one finding per kind, naming the kind's schema file in
