@@ -1,6 +1,7 @@
-The rule fires when a site joins `new_sites`, and declares its action inline.
+The Generator only runs for members of `new_sites`, so the site joins the
+group first, and the group membership event runs the Generator.
 
-objects/site_peers_trigger.yml
+objects/run_site_peers.yml
 
 ```yaml
 ---
@@ -10,14 +11,34 @@ spec:
   kind: CoreGroupTriggerRule
   data:
     - name:
-        value: new-site-run-site-peers
+        value: new-sites-member-run-site-peers
       group: ["new_sites"]
-      branch_scope:
-        value: all_branches
       action:
         kind: CoreGeneratorAction
         data:
           name: run-site-peers
           generator:
             hfid: ["site_peers"]
+```
+
+objects/site_joins_group.yml
+
+```yaml
+---
+apiVersion: infrahub.app/v1
+kind: Object
+spec:
+  kind: CoreNodeTriggerRule
+  data:
+    - name: site-created-join-new-sites
+      node_kind:
+        value: LocationSite
+      mutation_action:
+        value: created
+      action:
+        kind: CoreGroupAction
+        data:
+          name: add-site-to-new-sites
+          group:
+            hfid: ["new_sites"]
 ```

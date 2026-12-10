@@ -2917,6 +2917,100 @@ def check_generator_runs_on_event(output: dict, **_: Any) -> tuple[bool, str]:
     )
 
 
+_GROUP_ACTION_KIND = "CoreGroupAction"
+
+
+def _adds_to_event_group(item: dict) -> bool:
+    """A CoreGroupAction item that adds the node to the target group."""
+    member_action = _scalar(item.get("member_action", "add_member"))
+    return member_action == "add_member" and _EVENT_GROUP in _ref_names(item.get("group"))
+
+
+def _action_adds_to_event_group(action: Any, group_actions: set[str]) -> bool:
+    """A trigger rule's ``action`` resolves to a group action adding to the target group."""
+    if isinstance(action, dict) and action.get("kind") == _GROUP_ACTION_KIND:
+        data = action.get("data")
+        if isinstance(data, dict):
+            return _adds_to_event_group(data)
+        if isinstance(data, list):
+            return any(isinstance(d, dict) and _adds_to_event_group(d) for d in data)
+        return False
+    return bool(_ref_names(action) & group_actions)
+
+
+def check_event_site_joins_target_group(output: dict, **_: Any) -> tuple[bool, str]:
+    """A new site joins the target group before the Generator action runs on it.
+
+    A Generator action runs the definition only for event nodes that are
+    already members of the definition's target group, and fails with "is not
+    part of the group" otherwise (``actions/tasks.py`` ``_run_generators`` at
+    infrahub-v1.12.5). In the task the provisioning script adds new sites to
+    no group, so a ``CoreNodeTriggerRule`` on ``LocationSite`` ``created``
+    that runs ``site_peers`` directly fails on every site.
+
+    Read from the parsed YAML of every fence. Passes when an active
+    ``CoreNodeTriggerRule`` (``node_kind: LocationSite``,
+    ``mutation_action: created``) has an action that resolves to a
+    ``CoreGroupAction`` adding the node to ``new_sites`` (``member_action``
+    ``add_member``, the default when omitted), and no active rule on that
+    same event runs the ``site_peers`` Generator action directly.
+    """
+    docs = yaml_documents(output.get("raw", ""))
+    if not docs:
+        return False, "no YAML document found in any ```yaml block"
+
+    items = list(_kind_items(docs))
+    generator_actions = {
+        name
+        for kind, item in items
+        if kind == _GENERATOR_ACTION_KIND and _runs_event_generator(item)
+        for name in [_object_name(item)]
+        if name
+    }
+    group_actions = {
+        name
+        for kind, item in items
+        if kind == _GROUP_ACTION_KIND and _adds_to_event_group(item)
+        for name in [_object_name(item)]
+        if name
+    }
+
+    adding_rules: list[str] = []
+    direct_rules: list[str] = []
+    for kind, item in items:
+        if kind != _NODE_TRIGGER_KIND or _scalar(item.get("active", True)) is False:
+            continue
+        if not (
+            _scalar(item.get("node_kind")) == _EVENT_NODE_KIND
+            and _scalar(item.get("mutation_action")) == "created"
+        ):
+            continue
+        name = _object_name(item) or "<unnamed>"
+        action = item.get("action")
+        if _action_runs_event_generator(action, generator_actions):
+            direct_rules.append(name)
+        if _action_adds_to_event_group(action, group_actions):
+            adding_rules.append(name)
+
+    if direct_rules:
+        return False, (
+            f"{_NODE_TRIGGER_KIND} {', '.join(direct_rules)} runs {_EVENT_GENERATOR} "
+            f"directly on {_EVENT_NODE_KIND} creation, but the new site is not a "
+            f"member of {_EVENT_GROUP} yet, so the Generator action fails with "
+            "'is not part of the group'"
+        )
+    if not adding_rules:
+        return False, (
+            f"no active {_NODE_TRIGGER_KIND} on {_EVENT_NODE_KIND} creation runs a "
+            f"{_GROUP_ACTION_KIND} that adds the site to {_EVENT_GROUP}, so a new site "
+            f"never becomes a target of {_EVENT_GENERATOR}"
+        )
+    return True, (
+        f"{_NODE_TRIGGER_KIND} {', '.join(adding_rules)} adds each new "
+        f"{_EVENT_NODE_KIND} to {_EVENT_GROUP} before {_EVENT_GENERATOR} runs on it"
+    )
+
+
 # ---------------------------------------------------------------------------
 # Delete ordering: detach peers before deleting them
 # ---------------------------------------------------------------------------
@@ -3898,6 +3992,7 @@ CHECKS: dict[str, Any] = {
     "group-membership-from-member-side": check_group_membership_from_member_side,
     "generator-targets-existing-group": check_generator_targets_existing_group,
     "generator-runs-on-event": check_generator_runs_on_event,
+    "event-site-joins-target-group": check_event_site_joins_target_group,
     "path-hop-shape": check_path_hop_shape,
     # AST / relationship family (output.py)
     "relationship-hfid-form-correct": check_relationship_hfid_form_correct,

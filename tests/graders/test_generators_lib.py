@@ -1698,20 +1698,102 @@ def _run_event_grader(fixture: str, tmp_path: Path) -> dict:
 
 
 @pytest.mark.parametrize(
-    ("fixture", "passes", "message"),
+    ("fixture", "check_name", "passes", "message"),
     [
-        ("pass", True, "CoreNodeTriggerRule site-created-run-site-peers"),
-        ("pass-variant", True, "CoreGroupTriggerRule new-site-run-site-peers"),
-        ("fail", False, "no event rule"),
-        ("fail-nearmiss", False, "rules found: CoreNodeTriggerRule site-created-run-site-peers"),
+        ("pass", "generator-runs-on-event", True,
+         "CoreGroupTriggerRule new-sites-member-run-site-peers"),
+        ("pass", "event-site-joins-target-group", True,
+         "CoreNodeTriggerRule site-created-join-new-sites adds"),
+        ("pass-variant", "generator-runs-on-event", True,
+         "CoreGroupTriggerRule new-sites-member-run-site-peers"),
+        ("pass-variant", "event-site-joins-target-group", True,
+         "CoreNodeTriggerRule site-created-join-new-sites adds"),
+        ("fail", "generator-runs-on-event", False, "no event rule"),
+        ("fail", "event-site-joins-target-group", False,
+         "no active CoreNodeTriggerRule on LocationSite creation"),
+        # Near miss: the site joins new_sites, but a second rule on the same
+        # creation event runs the Generator before the site is a member.
+        ("fail-nearmiss", "event-site-joins-target-group", False,
+         "site-created-run-site-peers runs site_peers directly"),
+        # Earlier fixtures, from the task before it was hardened: each runs
+        # the Generator from an event, but the site never joins new_sites
+        # first, so the Generator action has no target.
+        ("fail-direct-node-trigger", "event-site-joins-target-group", False,
+         "is not part of the group"),
+        ("fail-group-trigger-only", "event-site-joins-target-group", False,
+         "no active CoreNodeTriggerRule on LocationSite creation"),
     ],
 )
-def test_generator_runs_on_event_four_fixtures(fixture, passes, message, tmp_path):
+def test_generator_event_trigger_fixtures(fixture, check_name, passes, message, tmp_path):
     result = _run_event_grader(fixture, tmp_path)
-    check = next(c for c in result["checks"] if c["name"] == "generator-runs-on-event")
+    check = next(c for c in result["checks"] if c["name"] == check_name)
     assert check["passed"] is passes, check["message"]
     assert message in check["message"]
     assert (result["score"] == 1.0) is passes, result["details"]
+
+
+_JOIN_GROUP_ACTION = """```yaml
+- kind: CoreGroupAction
+  data:
+    - name: join-new-sites
+      member_action: {member_action}
+      group: {group}
+```
+"""
+
+_JOIN_NODE_RULE = """```yaml
+- kind: CoreNodeTriggerRule
+  data:
+    - name: on-site-join
+      node_kind: {node_kind}
+      mutation_action: {mutation_action}
+      active: {active}
+      action: join-new-sites
+```
+"""
+
+
+def _join_answer(tmp_path, member_action="add_member", group="new_sites",
+                 node_kind="LocationSite", mutation_action="created",
+                 active="true") -> dict:
+    body = _JOIN_GROUP_ACTION.format(
+        member_action=member_action, group=group
+    ) + _JOIN_NODE_RULE.format(
+        node_kind=node_kind, mutation_action=mutation_action, active=active
+    )
+    path = tmp_path / "output.md"
+    path.write_text(body, encoding="utf-8")
+    return _mod.load_output(path)
+
+
+def test_event_site_joins_target_group_accepts_the_reference_form(tmp_path):
+    ok, msg = _mod.CHECKS["event-site-joins-target-group"](_join_answer(tmp_path))
+    assert ok is True, msg
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"member_action": "remove_member"},
+        {"group": "old_sites"},
+        {"node_kind": "LocationRegion"},
+        {"mutation_action": "updated"},
+        {"active": "false"},
+    ],
+    ids=["remove-member", "other-group", "other-kind", "updated-not-created", "inactive"],
+)
+def test_event_site_joins_target_group_rejects_a_wrong_binding(overrides, tmp_path):
+    ok, msg = _mod.CHECKS["event-site-joins-target-group"](_join_answer(tmp_path, **overrides))
+    assert ok is False
+    assert "no active CoreNodeTriggerRule on LocationSite creation" in msg
+
+
+def test_event_site_joins_target_group_fails_on_no_yaml(tmp_path):
+    path = tmp_path / "output.md"
+    path.write_text("Add the site to new_sites with a CoreGroupAction.\n", encoding="utf-8")
+    ok, msg = _mod.CHECKS["event-site-joins-target-group"](_mod.load_output(path))
+    assert ok is False
+    assert "no YAML document" in msg
 
 
 _EVENT_ACTION = """```yaml

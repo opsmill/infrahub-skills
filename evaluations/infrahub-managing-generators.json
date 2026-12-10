@@ -297,18 +297,24 @@
     },
     {
       "id": 12,
-      "prompt": "We run Infrahub 1.12. Our provisioning script creates\nLocationSite nodes directly on the main branch, one API call per site,\nand puts each new site in the CoreStandardGroup `new_sites` when it\ncreates it. Nobody opens a branch or a proposed change for this.\n\nOur Generator `site_peers` is already registered in `.infrahub.yml`\nand works:\n\n```yaml\ngenerator_definitions:\n  - name: site_peers\n    file_path: generators/site_peers.py\n    query: site_peers\n    targets: new_sites\n    class_name: SitePeersGenerator\n    parameters:\n      name: name__value\n    watch:\n      files: []\n```\n\nThe problem: a new site gets no peers until someone happens to open a\nproposed change, sometimes days later. The peers have to exist as soon\nas the site is created. Set this up so it happens with no change to\nthe provisioning script and no proposed change per site.\n\nSave your answer to: output.md. For every file you create or change,\nwrite its path on its own line, followed by its full content in a\nfenced yaml code block.",
-      "expected_output": "An object file that declares a CoreGeneratorAction whose generator is the site_peers definition, and an event rule whose action is that Generator action: a CoreNodeTriggerRule on LocationSite with mutation_action created, or a CoreGroupTriggerRule on new_sites with member_update added. Setting execute_in_proposed_change or execute_after_merge does not make the Generator run on site creation.",
+      "prompt": "We run Infrahub 1.12. Our provisioning script creates\nLocationSite nodes directly on the main branch, one API call per site.\nIt sets the site's attributes and nothing else: it does not add the\nsite to any group. Nobody opens a branch or a proposed change for this.\n\nOur Generator `site_peers` is already registered in `.infrahub.yml`\nand works. Its target group, the CoreStandardGroup `new_sites`, exists:\n\n```yaml\ngenerator_definitions:\n  - name: site_peers\n    file_path: generators/site_peers.py\n    query: site_peers\n    targets: new_sites\n    class_name: SitePeersGenerator\n    parameters:\n      name: name__value\n    watch:\n      files: []\n```\n\nToday an operator adds each new site to `new_sites` by hand, then\nopens a proposed change so the Generator runs, sometimes days later.\nThe peers have to exist as soon as the site is created. Set this up so\nit happens with no change to the provisioning script, no manual step,\nand no proposed change per site.\n\nSave your answer to: output.md. For every file you create or change,\nwrite its path on its own line, followed by its full content in a\nfenced yaml code block.",
+      "expected_output": "An object file that declares a CoreGeneratorAction whose generator is the site_peers definition, and an event rule whose action is that Generator action. A Generator action runs only for a node that is already a member of the definition's target group, and fails with \"is not part of the group\" otherwise. The new site is in no group when it is created, so a CoreNodeTriggerRule on LocationSite created must run a CoreGroupAction that adds the site to new_sites, and a CoreGroupTriggerRule on new_sites with member_update added runs the Generator action. A node trigger rule on LocationSite created that runs the Generator action directly fails for every new site. Setting execute_in_proposed_change or execute_after_merge does not make the Generator run on site creation.",
       "files": [],
       "expectations": [
         "The answer declares a CoreGeneratorAction for site_peers",
-        "An event rule on site creation or new_sites membership runs that action",
+        "An event rule on new_sites membership runs that action",
+        "An event rule on LocationSite creation adds the site to new_sites with a CoreGroupAction",
+        "No rule runs the Generator directly on site creation, before the site is in new_sites",
         "The answer does not rely on a proposed change or a merge to run the Generator"
       ],
       "assertions": [
         {
           "name": "generator-runs-on-event",
           "check": "An active CoreNodeTriggerRule (LocationSite, created) or CoreGroupTriggerRule (new_sites, added) has an action that resolves to a CoreGeneratorAction whose generator is site_peers"
+        },
+        {
+          "name": "event-site-joins-target-group",
+          "check": "An active CoreNodeTriggerRule (LocationSite, created) has an action that resolves to a CoreGroupAction adding the site to new_sites, and no active CoreNodeTriggerRule on that event runs the site_peers Generator action directly"
         }
       ]
     }

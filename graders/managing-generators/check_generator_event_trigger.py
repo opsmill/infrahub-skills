@@ -2,8 +2,11 @@
 """Grader for the generator-event-trigger eval.
 
 The answer is an ``output.md`` holding each file the model writes in its own
-```yaml fence. The one check reads every fence and asserts that an event rule
-runs the ``site_peers`` Generator through a ``CoreGeneratorAction``.
+```yaml fence. Both checks read every fence. The first asserts that an event
+rule runs the ``site_peers`` Generator through a ``CoreGeneratorAction``. The
+second asserts that a new site is added to the target group ``new_sites`` by
+its own event rule, because a Generator action fails for a node outside the
+target group.
 """
 
 from __future__ import annotations
@@ -16,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from lib import run_checks  # noqa: E402
 
-CHECKS = ["generator-runs-on-event"]
+CHECKS = ["generator-runs-on-event", "event-site-joins-target-group"]
 
 if __name__ == "__main__":
     print(json.dumps(run_checks(CHECKS, Path("output.md"))))

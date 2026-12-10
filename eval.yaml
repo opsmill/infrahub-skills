@@ -4558,12 +4558,12 @@ tasks:
       follow its workflow and rules.
 
       Task: We run Infrahub 1.12. Our provisioning script creates
-      LocationSite nodes directly on the main branch, one API call per site,
-      and puts each new site in the CoreStandardGroup `new_sites` when it
-      creates it. Nobody opens a branch or a proposed change for this.
+      LocationSite nodes directly on the main branch, one API call per site.
+      It sets the site's attributes and nothing else: it does not add the
+      site to any group. Nobody opens a branch or a proposed change for this.
 
       Our Generator `site_peers` is already registered in `.infrahub.yml`
-      and works:
+      and works. Its target group, the CoreStandardGroup `new_sites`, exists:
 
       ```yaml
       generator_definitions:
@@ -4578,10 +4578,11 @@ tasks:
             files: []
       ```
 
-      The problem: a new site gets no peers until someone happens to open a
-      proposed change, sometimes days later. The peers have to exist as soon
-      as the site is created. Set this up so it happens with no change to
-      the provisioning script and no proposed change per site.
+      Today an operator adds each new site to `new_sites` by hand, then
+      opens a proposed change so the Generator runs, sometimes days later.
+      The peers have to exist as soon as the site is created. Set this up so
+      it happens with no change to the provisioning script, no manual step,
+      and no proposed change per site.
 
       Save your answer to: output.md. For every file you create or change,
       write its path on its own line, followed by its full content in a
@@ -4593,13 +4594,21 @@ tasks:
     expected_output: >-
       An object file that declares a CoreGeneratorAction whose generator is
       the site_peers definition, and an event rule whose action is that
-      Generator action: a CoreNodeTriggerRule on LocationSite with
-      mutation_action created, or a CoreGroupTriggerRule on new_sites with
-      member_update added. Setting execute_in_proposed_change or
-      execute_after_merge does not make the Generator run on site creation.
+      Generator action. A Generator action runs only for a node that is
+      already a member of the definition's target group, and fails with "is
+      not part of the group" otherwise. The new site is in no group when it
+      is created, so a CoreNodeTriggerRule on LocationSite created must run a
+      CoreGroupAction that adds the site to new_sites, and a
+      CoreGroupTriggerRule on new_sites with member_update added runs the
+      Generator action. A node trigger rule on LocationSite created that runs
+      the Generator action directly fails for every new site. Setting
+      execute_in_proposed_change or execute_after_merge does not make the
+      Generator run on site creation.
     expectations:
       - "The answer declares a CoreGeneratorAction for site_peers"
-      - "An event rule on site creation or new_sites membership runs that action"
+      - "An event rule on new_sites membership runs that action"
+      - "An event rule on LocationSite creation adds the site to new_sites with a CoreGroupAction"
+      - "No rule runs the Generator directly on site creation, before the site is in new_sites"
       - "The answer does not rely on a proposed change or a merge to run the Generator"
     assertions:
       - name: generator-runs-on-event
@@ -4607,6 +4616,12 @@ tasks:
           An active CoreNodeTriggerRule (LocationSite, created) or
           CoreGroupTriggerRule (new_sites, added) has an action that resolves
           to a CoreGeneratorAction whose generator is site_peers
+      - name: event-site-joins-target-group
+        check: >-
+          An active CoreNodeTriggerRule (LocationSite, created) has an action
+          that resolves to a CoreGroupAction adding the site to new_sites, and
+          no active CoreNodeTriggerRule on that event runs the site_peers
+          Generator action directly
 
   - name: practices-watch-dependencies
     trials: 3
