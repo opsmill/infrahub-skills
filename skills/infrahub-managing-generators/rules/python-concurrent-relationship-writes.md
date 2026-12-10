@@ -16,7 +16,9 @@ first.
 
 Event-triggered generators fan out one run per created
 node, so several runs writing one shared group is the
-normal case during a bulk load, not an edge case.
+normal case during a bulk load, not an edge case. How an
+event rule starts a Generator is in "Execution Triggers"
+in [architecture-components.md](architecture-components.md).
 
 ### How the bug looks
 

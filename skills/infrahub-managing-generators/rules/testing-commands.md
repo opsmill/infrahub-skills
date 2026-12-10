@@ -52,9 +52,10 @@ infrahubctl generator --list
 infrahubctl generator create_dc \
   --branch=my-branch name=dc-topology-1
 
-# Generators also run automatically:
-# - When target objects change in proposed changes
-# - After branch merges (if execute_after_merge=True)
+# Generators also run automatically: in proposed changes,
+# after branch merges, and from event rules (Infrahub 1.3.0
+# and later). See "Execution Triggers" in
+# architecture-components.md.
 ```
 
 ### Debugging Tips

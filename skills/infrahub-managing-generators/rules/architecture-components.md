@@ -37,12 +37,48 @@ named correctly for the chain to resolve.
 
 ### Execution Triggers
 
-Generators run automatically when:
+A Generator runs automatically in three cases:
 
 - Target objects change in proposed changes
   (`execute_in_proposed_change=True`, default)
+
 - After branch merges
   (`execute_after_merge=True`, default)
+
+- An event rule fires a Generator action. Infrahub 1.3.0
+  and later. Use it when the Generator has to run as soon
+  as a node is created or changed, with no proposed
+  change. Before 1.3.0, only the two cases above exist.
+  - The action is a `CoreGeneratorAction` whose
+    `generator` names the Generator definition. It runs
+    the definition against the node that caused the
+    event.
+  - The rule is a `CoreNodeTriggerRule` (a `node_kind`
+    and a `mutation_action` of `created` or `updated`) or
+    a `CoreGroupTriggerRule` (a `group` and
+    a `member_update` of `added` or `removed`). Its
+    `action` names the Generator action.
+  - The node must already be a member of the
+    definition's target group, or the run fails with
+    "is not part of the group". A node created outside
+    the group needs two rules: a `CoreNodeTriggerRule` on
+    `created` whose action is a `CoreGroupAction`
+    (`member_action: add_member`) that adds the node to
+    the target group, and a
+    `CoreGroupTriggerRule` on that group, member `added`,
+    whose action is the Generator action.
+  - `execute_in_proposed_change` and
+    `execute_after_merge` do not apply to this trigger.
+    Setting both to `false` keeps the Generator out of
+    proposed changes and merges, and the event rule still
+    runs it.
+  - Each event starts its own run, so a bulk
+    load starts many runs at once. See
+    [python-concurrent-relationship-writes.md](python-concurrent-relationship-writes.md)
+    before those runs write the same relationship.
+
+  Reference: [Event rules](https://docs.infrahub.app/events/event-rules.md)
+  and [Event actions](https://docs.infrahub.app/events/event-actions.md).
 
 ### Example Query
 
