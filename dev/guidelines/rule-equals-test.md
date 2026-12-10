@@ -478,16 +478,19 @@ with the skill read and the new bullet absent:
   proposed-change and merge runs. It took the object names from the docs
   and its knowledge of the Infrahub schema.
 
-No trial read the grader. Step-4 reading: the task measures the model,
-and hardening does not change that. The precondition for the bug is a
-request to run a Generator on an event, and that request sends the
-model to the Infrahub docs and source, which describe event rules and
-Generator actions. The cost the issue reports is the detour out of the
-skill, and a grader that reads the answer cannot score a detour.
+No trial read the grader. The model found the answer without the new
+bullet in each counted trial. The carve-out was a judgment based on
+those runs. The effect of adding the bullet was unmeasured. The
+precondition for the bug is a request to run a Generator on an event.
+That request sends the model to the Infrahub docs and source, which
+describe event rules and Generator actions. The cost the issue reports
+is the detour out of the skill, and a grader that reads the answer
+cannot score a detour.
 
 The task and its task grader script were removed. The three check
-functions and their fixtures stay in
-`tests/graders/test_generators_lib.py`, guarding the checks.
+functions remain in `graders/managing-generators/lib.py`.
+`tests/graders/test_generators_lib.py` exercises them with Markdown
+fixtures in `tests/graders/fixtures/generator-event-trigger/`.
 
 The reference-drift remedy was taken once, for
 `skills/infrahub-managing-schemas/rules/relationship-on-delete.md`
