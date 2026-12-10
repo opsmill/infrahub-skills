@@ -3011,6 +3011,68 @@ def check_event_site_joins_target_group(output: dict, **_: Any) -> tuple[bool, s
     )
 
 
+_RUN_FLAGS = ("execute_in_proposed_change", "execute_after_merge")
+
+
+def _flag_is_off(entry: dict, flag: str) -> bool:
+    """A run flag that is explicitly false. Omitted means true (the schema default)."""
+    value = _scalar(entry.get(flag, True))
+    if isinstance(value, str):
+        return value.strip().lower() == "false"
+    return value is False
+
+
+def check_event_generator_flags_stay_off(output: dict, **_: Any) -> tuple[bool, str]:
+    """The answer keeps the Generator out of proposed changes and merges.
+
+    The task sets ``execute_in_proposed_change`` and ``execute_after_merge``
+    to false and says the Generator must not run in proposed changes or
+    after merges. A Generator action does not read either flag: the action
+    path in ``actions/tasks.py`` at infrahub-v1.12.5 copies them into the run
+    model and never checks them, and ``generators/tasks.py`` checks them only
+    for proposed-change and merge runs. So turning a flag back on does not
+    help the event trigger and breaks the stated constraint.
+
+    Read from the parsed YAML of every fence. Every ``site_peers`` entry
+    under ``generator_definitions`` and every ``CoreGeneratorDefinition``
+    object named ``site_peers`` must set both flags to false. An omitted flag
+    counts as true, the schema default. An answer that does not restate the
+    definition passes.
+    """
+    docs = yaml_documents(output.get("raw", ""))
+    if not docs:
+        return False, "no YAML document found in any ```yaml block"
+
+    entries = [
+        ("generator_definitions", entry)
+        for entry in manifest_generator_entries(docs)
+        if entry.get("name") == _EVENT_GENERATOR
+    ] + [
+        ("CoreGeneratorDefinition", item)
+        for kind, item in _kind_items(docs)
+        if kind == "CoreGeneratorDefinition" and _object_name(item) == _EVENT_GENERATOR
+    ]
+
+    turned_on = sorted(
+        {
+            f"{where} {_EVENT_GENERATOR}.{flag}"
+            for where, entry in entries
+            for flag in _RUN_FLAGS
+            if not _flag_is_off(entry, flag)
+        }
+    )
+    if turned_on:
+        return False, (
+            f"run flag not set to false (an omitted flag defaults to true): "
+            f"{', '.join(turned_on)}, so {_EVENT_GENERATOR} runs in proposed "
+            "changes or after merges again; a Generator action does not need "
+            "either flag"
+        )
+    if not entries:
+        return True, f"the answer leaves the {_EVENT_GENERATOR} definition unchanged"
+    return True, f"{_EVENT_GENERATOR} keeps both run flags false"
+
+
 # ---------------------------------------------------------------------------
 # Delete ordering: detach peers before deleting them
 # ---------------------------------------------------------------------------
@@ -3993,6 +4055,7 @@ CHECKS: dict[str, Any] = {
     "generator-targets-existing-group": check_generator_targets_existing_group,
     "generator-runs-on-event": check_generator_runs_on_event,
     "event-site-joins-target-group": check_event_site_joins_target_group,
+    "event-generator-flags-stay-off": check_event_generator_flags_stay_off,
     "path-hop-shape": check_path_hop_shape,
     # AST / relationship family (output.py)
     "relationship-hfid-form-correct": check_relationship_hfid_form_correct,

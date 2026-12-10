@@ -1722,6 +1722,16 @@ def _run_event_grader(fixture: str, tmp_path: Path) -> dict:
          "is not part of the group"),
         ("fail-group-trigger-only", "event-site-joins-target-group", False,
          "no active CoreNodeTriggerRule on LocationSite creation"),
+        ("pass", "event-generator-flags-stay-off", True,
+         "leaves the site_peers definition unchanged"),
+        ("pass-variant", "event-generator-flags-stay-off", True,
+         "site_peers keeps both run flags false"),
+        ("fail", "event-generator-flags-stay-off", False,
+         "generator_definitions site_peers.execute_in_proposed_change"),
+        # Third hardening: a correct event chain that turns a run flag back on.
+        ("fail-flags-turned-on", "event-generator-flags-stay-off", False,
+         "run flag not set to false (an omitted flag defaults to true): "
+         "generator_definitions site_peers.execute_after_merge,"),
     ],
 )
 def test_generator_event_trigger_fixtures(fixture, check_name, passes, message, tmp_path):
@@ -1866,5 +1876,85 @@ def test_generator_runs_on_event_skips_a_fence_labelled_wrong(tmp_path):
     path = tmp_path / "output.md"
     path.write_text(body, encoding="utf-8")
     ok, msg = _mod.CHECKS["generator-runs-on-event"](_mod.load_output(path))
+    assert ok is False
+    assert "no YAML document" in msg
+
+
+_FLAGS_MANIFEST = """```yaml
+generator_definitions:
+  - name: {name}
+    file_path: generators/site_peers.py
+    query: site_peers
+    targets: new_sites
+{flags}```
+"""
+
+
+def _flags_answer(tmp_path, name="site_peers", flags="") -> dict:
+    path = tmp_path / "output.md"
+    path.write_text(_FLAGS_MANIFEST.format(name=name, flags=flags), encoding="utf-8")
+    return _mod.load_output(path)
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        "    execute_in_proposed_change: false\n    execute_after_merge: false\n",
+        '    execute_in_proposed_change: "false"\n    execute_after_merge: False\n',
+    ],
+    ids=["bool", "string-and-capitalised"],
+)
+def test_event_generator_flags_stay_off_accepts_both_off(flags, tmp_path):
+    ok, msg = _mod.CHECKS["event-generator-flags-stay-off"](_flags_answer(tmp_path, flags=flags))
+    assert ok is True, msg
+
+
+@pytest.mark.parametrize(
+    ("flags", "named"),
+    [
+        ("", "site_peers.execute_after_merge, generator_definitions site_peers.execute_in_proposed_change"),
+        ("    execute_in_proposed_change: true\n    execute_after_merge: false\n",
+         "site_peers.execute_in_proposed_change"),
+        ("    execute_after_merge: false\n", "site_peers.execute_in_proposed_change"),
+    ],
+    ids=["both-omitted", "proposed-change-true", "one-omitted"],
+)
+def test_event_generator_flags_stay_off_rejects_a_flag_on(flags, named, tmp_path):
+    ok, msg = _mod.CHECKS["event-generator-flags-stay-off"](_flags_answer(tmp_path, flags=flags))
+    assert ok is False
+    assert named in msg
+
+
+def test_event_generator_flags_stay_off_ignores_another_definition(tmp_path):
+    """Near miss: a different definition with flags omitted is not site_peers."""
+    ok, msg = _mod.CHECKS["event-generator-flags-stay-off"](
+        _flags_answer(tmp_path, name="other_generator")
+    )
+    assert ok is True, msg
+
+
+def test_event_generator_flags_stay_off_reads_a_definition_object(tmp_path):
+    path = tmp_path / "output.md"
+    path.write_text(
+        """```yaml
+spec:
+  kind: CoreGeneratorDefinition
+  data:
+    - name: site_peers
+      execute_in_proposed_change:
+        value: false
+```
+""",
+        encoding="utf-8",
+    )
+    ok, msg = _mod.CHECKS["event-generator-flags-stay-off"](_mod.load_output(path))
+    assert ok is False
+    assert "CoreGeneratorDefinition site_peers.execute_after_merge" in msg
+
+
+def test_event_generator_flags_stay_off_fails_on_no_yaml(tmp_path):
+    path = tmp_path / "output.md"
+    path.write_text("Keep both flags false.\n", encoding="utf-8")
+    ok, msg = _mod.CHECKS["event-generator-flags-stay-off"](_mod.load_output(path))
     assert ok is False
     assert "no YAML document" in msg

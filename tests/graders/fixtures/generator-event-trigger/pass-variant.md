@@ -42,3 +42,20 @@ spec:
           group:
             hfid: ["new_sites"]
 ```
+
+.infrahub.yml
+
+```yaml
+generator_definitions:
+  - name: site_peers
+    file_path: generators/site_peers.py
+    query: site_peers
+    targets: new_sites
+    class_name: SitePeersGenerator
+    parameters:
+      name: name__value
+    execute_after_merge: false
+    execute_in_proposed_change: false
+    watch:
+      files: []
+```
