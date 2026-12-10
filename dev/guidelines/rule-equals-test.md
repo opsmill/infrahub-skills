@@ -454,9 +454,8 @@ of `version_stop`, which guard the check, not the prose.
 Taken again, for the event-rule trigger added to § "Execution
 Triggers" in
 `skills/infrahub-managing-generators/rules/architecture-components.md`
-(#227). Iddo approved it on 2026-12-10, after two hardened red runs
-scored 1.00. Three versions of the task `generator-event-trigger`, all
-run with the skill read and the new bullet absent:
+(#227). Three versions of the task `generator-event-trigger`, all run
+with the skill read and the new bullet absent:
 
 - The first version asked for a Generator to run as soon as a site is
   created, with no proposed change, graded by
