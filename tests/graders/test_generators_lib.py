@@ -1675,26 +1675,26 @@ def test_empty_input_reclaims_rejects_assert():
 
 
 # ---------------------------------------------------------------------------
-# generator-runs-on-event (generator-event-trigger task)
+# Event-triggered Generator checks (rule-equals-test carve-out, #227)
+#
+# The generator-event-trigger task was removed under the carve-out in
+# dev/guidelines/rule-equals-test.md: three hardened red runs scored 1.00
+# without the rule. These cases guard the three check functions, not the
+# prose of architecture-components.md.
 # ---------------------------------------------------------------------------
 
 _EVENT_FIXTURES = _REPO_ROOT / "tests" / "graders" / "fixtures" / "generator-event-trigger"
-_EVENT_GRADER_PATH = (
-    _REPO_ROOT / "graders" / "managing-generators" / "check_generator_event_trigger.py"
-)
+_EVENT_CHECKS = [
+    "generator-runs-on-event",
+    "event-site-joins-target-group",
+    "event-generator-flags-stay-off",
+]
 
 
 def _run_event_grader(fixture: str, tmp_path: Path) -> dict:
-    """Drive the task grader the way skillgrade does: output.md in the cwd."""
+    """Run the three event checks on a fixture, the way a task grader would."""
     shutil.copy(_EVENT_FIXTURES / f"{fixture}.md", tmp_path / "output.md")
-    result = subprocess.run(
-        [sys.executable, str(_EVENT_GRADER_PATH)],
-        capture_output=True,
-        text=True,
-        cwd=str(tmp_path),
-    )
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+    return _mod.run_checks(_EVENT_CHECKS, tmp_path / "output.md")
 
 
 @pytest.mark.parametrize(

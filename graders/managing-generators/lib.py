@@ -3025,7 +3025,8 @@ def _flag_is_off(entry: dict, flag: str) -> bool:
 def check_event_generator_flags_stay_off(output: dict, **_: Any) -> tuple[bool, str]:
     """The answer keeps the Generator out of proposed changes and merges.
 
-    The task sets ``execute_in_proposed_change`` and ``execute_after_merge``
+    The scenario (the removed generator-event-trigger task, #227) sets
+    ``execute_in_proposed_change`` and ``execute_after_merge``
     to false and says the Generator must not run in proposed changes or
     after merges. A Generator action does not read either flag: the action
     path in ``actions/tasks.py`` at infrahub-v1.12.5 copies them into the run
