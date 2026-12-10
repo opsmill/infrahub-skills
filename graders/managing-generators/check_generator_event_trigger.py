@@ -1,0 +1,22 @@
+#!/usr/bin/env python3
+"""Grader for the generator-event-trigger eval.
+
+The answer is an ``output.md`` holding each file the model writes in its own
+```yaml fence. The one check reads every fence and asserts that an event rule
+runs the ``site_peers`` Generator through a ``CoreGeneratorAction``.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from lib import run_checks  # noqa: E402
+
+CHECKS = ["generator-runs-on-event"]
+
+if __name__ == "__main__":
+    print(json.dumps(run_checks(CHECKS, Path("output.md"))))

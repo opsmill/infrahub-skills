@@ -2775,6 +2775,149 @@ def check_generator_targets_existing_group(
 
 
 # ---------------------------------------------------------------------------
+# Event-triggered Generator: an event rule whose action runs the definition
+# ---------------------------------------------------------------------------
+
+_EVENT_GENERATOR = "site_peers"
+_EVENT_NODE_KIND = "LocationSite"
+_EVENT_GROUP = "new_sites"
+_GENERATOR_ACTION_KIND = "CoreGeneratorAction"
+_NODE_TRIGGER_KIND = "CoreNodeTriggerRule"
+_GROUP_TRIGGER_KIND = "CoreGroupTriggerRule"
+
+
+def _scalar(value: Any) -> Any:
+    """Unwrap the object-file attribute form ``{value: x, ...}``."""
+    if isinstance(value, dict) and "value" in value:
+        return value["value"]
+    return value
+
+
+def _ref_names(value: Any) -> set[str]:
+    """Names a relationship value refers to, in any object-file form.
+
+    Accepts a bare string, a one-element HFID list, a ``{hfid: [...]}`` or
+    ``{name: ...}`` mapping, and a ``{value: ...}`` wrapper. An inline
+    ``{kind, data}`` peer is resolved separately by the caller.
+    """
+    value = _scalar(value)
+    if isinstance(value, str):
+        return {value}
+    if isinstance(value, list):
+        if len(value) == 1 and isinstance(value[0], str):
+            return {value[0]}
+        return set()
+    if isinstance(value, dict):
+        names: set[str] = set()
+        hfid = value.get("hfid")
+        if isinstance(hfid, list) and len(hfid) == 1 and isinstance(hfid[0], str):
+            names.add(hfid[0])
+        elif isinstance(hfid, str):
+            names.add(hfid)
+        name = _scalar(value.get("name"))
+        if isinstance(name, str):
+            names.add(name)
+        return names
+    return set()
+
+
+def _kind_items(docs: list[Any]) -> Iterator[tuple[str, dict]]:
+    """Every ``(kind, item)`` of object data, including inline peers.
+
+    ``data`` may be a list of items (an object file) or a single mapping
+    (an inline peer under a relationship key).
+    """
+    for mapping in _kind_mappings(docs):
+        data = mapping.get("data")
+        items = data if isinstance(data, list) else [data] if isinstance(data, dict) else []
+        for item in items:
+            if isinstance(item, dict):
+                yield mapping["kind"], item
+
+
+def _runs_event_generator(item: dict) -> bool:
+    """A CoreGeneratorAction item whose ``generator`` names the definition."""
+    return _EVENT_GENERATOR in _ref_names(item.get("generator"))
+
+
+def _action_runs_event_generator(action: Any, generator_actions: set[str]) -> bool:
+    """A trigger rule's ``action`` resolves to a Generator action for the definition."""
+    if isinstance(action, dict) and action.get("kind") == _GENERATOR_ACTION_KIND:
+        data = action.get("data")
+        if isinstance(data, dict):
+            return _runs_event_generator(data)
+        if isinstance(data, list):
+            return any(isinstance(d, dict) and _runs_event_generator(d) for d in data)
+        return False
+    return bool(_ref_names(action) & generator_actions)
+
+
+def check_generator_runs_on_event(output: dict, **_: Any) -> tuple[bool, str]:
+    """An event rule runs the Generator when a site joins its target group.
+
+    Read from the parsed YAML of every fence, never from prose. Passes when
+    the object data holds a trigger rule whose ``action`` resolves to a
+    ``CoreGeneratorAction`` whose ``generator`` names ``site_peers``, and
+    the rule is one of:
+
+    * a ``CoreNodeTriggerRule`` with ``node_kind: LocationSite`` and
+      ``mutation_action: created``;
+    * a ``CoreGroupTriggerRule`` on group ``new_sites`` with
+      ``member_update: added`` (the default when omitted).
+
+    A rule set to ``active: false`` does not count. The action may be named
+    by reference or declared inline as a ``{kind, data}`` peer.
+    """
+    docs = yaml_documents(output.get("raw", ""))
+    if not docs:
+        return False, "no YAML document found in any ```yaml block"
+
+    items = list(_kind_items(docs))
+    generator_actions = {
+        name
+        for kind, item in items
+        if kind == _GENERATOR_ACTION_KIND and _runs_event_generator(item)
+        for name in [_object_name(item)]
+        if name
+    }
+
+    rules_seen: list[str] = []
+    for kind, item in items:
+        if kind not in (_NODE_TRIGGER_KIND, _GROUP_TRIGGER_KIND):
+            continue
+        name = _object_name(item) or "<unnamed>"
+        rules_seen.append(f"{kind} {name}")
+        if _scalar(item.get("active", True)) is False:
+            continue
+        if kind == _NODE_TRIGGER_KIND:
+            matches_event = (
+                _scalar(item.get("node_kind")) == _EVENT_NODE_KIND
+                and _scalar(item.get("mutation_action")) == "created"
+            )
+        else:
+            matches_event = _EVENT_GROUP in _ref_names(item.get("group")) and _scalar(
+                item.get("member_update", "added")
+            ) == "added"
+        if matches_event and _action_runs_event_generator(item.get("action"), generator_actions):
+            return True, (
+                f"{kind} {name} runs a {_GENERATOR_ACTION_KIND} for "
+                f"{_EVENT_GENERATOR} when a site is created or added to {_EVENT_GROUP}"
+            )
+
+    if not rules_seen:
+        return False, (
+            "no event rule (CoreNodeTriggerRule or CoreGroupTriggerRule) in the "
+            f"object data, so {_EVENT_GENERATOR} still runs only in a proposed "
+            "change or after a merge"
+        )
+    return False, (
+        f"no active event rule on a {_EVENT_NODE_KIND} creation or a {_EVENT_GROUP} "
+        f"member addition whose action is a {_GENERATOR_ACTION_KIND} for "
+        f"{_EVENT_GENERATOR}; rules found: {', '.join(rules_seen)}"
+    )
+
+
+# ---------------------------------------------------------------------------
 # Delete ordering: detach peers before deleting them
 # ---------------------------------------------------------------------------
 
@@ -3754,6 +3897,7 @@ CHECKS: dict[str, Any] = {
     "shared-save-opts-out-of-tracking": check_shared_save_opts_out_of_tracking,
     "group-membership-from-member-side": check_group_membership_from_member_side,
     "generator-targets-existing-group": check_generator_targets_existing_group,
+    "generator-runs-on-event": check_generator_runs_on_event,
     "path-hop-shape": check_path_hop_shape,
     # AST / relationship family (output.py)
     "relationship-hfid-form-correct": check_relationship_hfid_form_correct,

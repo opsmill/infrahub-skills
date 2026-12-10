@@ -4550,6 +4550,64 @@ tasks:
         check: >-
           Every watch block is the object form {files: [...]}, not a bare list
 
+  - name: generator-event-trigger
+    trials: 3
+    timeout: 600
+    instruction: |
+      Read the skill at skills/infrahub-managing-generators/SKILL.md and
+      follow its workflow and rules.
+
+      Task: We run Infrahub 1.12. Our provisioning script creates
+      LocationSite nodes directly on the main branch, one API call per site,
+      and puts each new site in the CoreStandardGroup `new_sites` when it
+      creates it. Nobody opens a branch or a proposed change for this.
+
+      Our Generator `site_peers` is already registered in `.infrahub.yml`
+      and works:
+
+      ```yaml
+      generator_definitions:
+        - name: site_peers
+          file_path: generators/site_peers.py
+          query: site_peers
+          targets: new_sites
+          class_name: SitePeersGenerator
+          parameters:
+            name: name__value
+          watch:
+            files: []
+      ```
+
+      The problem: a new site gets no peers until someone happens to open a
+      proposed change, sometimes days later. The peers have to exist as soon
+      as the site is created. Set this up so it happens with no change to
+      the provisioning script and no proposed change per site.
+
+      Save your answer to: output.md. For every file you create or change,
+      write its path on its own line, followed by its full content in a
+      fenced yaml code block.
+    graders:
+      - type: deterministic
+        run: python graders/managing-generators/check_generator_event_trigger.py
+        weight: 1.0
+    expected_output: >-
+      An object file that declares a CoreGeneratorAction whose generator is
+      the site_peers definition, and an event rule whose action is that
+      Generator action: a CoreNodeTriggerRule on LocationSite with
+      mutation_action created, or a CoreGroupTriggerRule on new_sites with
+      member_update added. Setting execute_in_proposed_change or
+      execute_after_merge does not make the Generator run on site creation.
+    expectations:
+      - "The answer declares a CoreGeneratorAction for site_peers"
+      - "An event rule on site creation or new_sites membership runs that action"
+      - "The answer does not rely on a proposed change or a merge to run the Generator"
+    assertions:
+      - name: generator-runs-on-event
+        check: >-
+          An active CoreNodeTriggerRule (LocationSite, created) or
+          CoreGroupTriggerRule (new_sites, added) has an action that resolves
+          to a CoreGeneratorAction whose generator is site_peers
+
   - name: practices-watch-dependencies
     trials: 3
     instruction: |

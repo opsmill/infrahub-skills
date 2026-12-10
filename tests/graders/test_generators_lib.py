@@ -1672,3 +1672,117 @@ def test_empty_input_reclaims_rejects_assert():
     ))
     assert not ok
     assert "fails the run" in msg
+
+
+# ---------------------------------------------------------------------------
+# generator-runs-on-event (generator-event-trigger task)
+# ---------------------------------------------------------------------------
+
+_EVENT_FIXTURES = _REPO_ROOT / "tests" / "graders" / "fixtures" / "generator-event-trigger"
+_EVENT_GRADER_PATH = (
+    _REPO_ROOT / "graders" / "managing-generators" / "check_generator_event_trigger.py"
+)
+
+
+def _run_event_grader(fixture: str, tmp_path: Path) -> dict:
+    """Drive the task grader the way skillgrade does: output.md in the cwd."""
+    shutil.copy(_EVENT_FIXTURES / f"{fixture}.md", tmp_path / "output.md")
+    result = subprocess.run(
+        [sys.executable, str(_EVENT_GRADER_PATH)],
+        capture_output=True,
+        text=True,
+        cwd=str(tmp_path),
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+@pytest.mark.parametrize(
+    ("fixture", "passes", "message"),
+    [
+        ("pass", True, "CoreNodeTriggerRule site-created-run-site-peers"),
+        ("pass-variant", True, "CoreGroupTriggerRule new-site-run-site-peers"),
+        ("fail", False, "no event rule"),
+        ("fail-nearmiss", False, "rules found: CoreNodeTriggerRule site-created-run-site-peers"),
+    ],
+)
+def test_generator_runs_on_event_four_fixtures(fixture, passes, message, tmp_path):
+    result = _run_event_grader(fixture, tmp_path)
+    check = next(c for c in result["checks"] if c["name"] == "generator-runs-on-event")
+    assert check["passed"] is passes, check["message"]
+    assert message in check["message"]
+    assert (result["score"] == 1.0) is passes, result["details"]
+
+
+_EVENT_ACTION = """```yaml
+- kind: CoreGeneratorAction
+  data:
+    - name: run-site-peers
+      generator: {generator}
+```
+"""
+
+_EVENT_NODE_RULE = """```yaml
+- kind: CoreNodeTriggerRule
+  data:
+    - name: on-site
+      node_kind: {node_kind}
+      mutation_action: {mutation_action}
+      branch_scope: all_branches
+      active: {active}
+      action: run-site-peers
+```
+"""
+
+
+def _event_answer(tmp_path, generator="site_peers", node_kind="LocationSite",
+                  mutation_action="created", active="true") -> dict:
+    body = _EVENT_ACTION.format(generator=generator) + _EVENT_NODE_RULE.format(
+        node_kind=node_kind, mutation_action=mutation_action, active=active
+    )
+    path = tmp_path / "output.md"
+    path.write_text(body, encoding="utf-8")
+    return _mod.load_output(path)
+
+
+def test_generator_runs_on_event_accepts_the_reference_form(tmp_path):
+    ok, msg = _mod.CHECKS["generator-runs-on-event"](_event_answer(tmp_path))
+    assert ok is True, msg
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"generator": "other_generator"},
+        {"node_kind": "LocationRegion"},
+        {"mutation_action": "updated"},
+        {"active": "false"},
+    ],
+    ids=["other-generator", "other-kind", "updated-not-created", "inactive"],
+)
+def test_generator_runs_on_event_rejects_a_wrong_binding(overrides, tmp_path):
+    ok, msg = _mod.CHECKS["generator-runs-on-event"](_event_answer(tmp_path, **overrides))
+    assert ok is False
+    assert "no active event rule" in msg
+
+
+def test_generator_runs_on_event_fails_on_no_yaml(tmp_path):
+    path = tmp_path / "output.md"
+    path.write_text("Use a CoreNodeTriggerRule with a CoreGeneratorAction.\n", encoding="utf-8")
+    ok, msg = _mod.CHECKS["generator-runs-on-event"](_mod.load_output(path))
+    assert ok is False
+    assert "no YAML document" in msg
+
+
+def test_generator_runs_on_event_skips_a_fence_labelled_wrong(tmp_path):
+    body = (
+        _EVENT_ACTION.format(generator="site_peers")
+        + _EVENT_NODE_RULE.format(
+            node_kind="LocationSite", mutation_action="created", active="true"
+        )
+    ).replace("```yaml\n", "```yaml\n# WRONG:\n")
+    path = tmp_path / "output.md"
+    path.write_text(body, encoding="utf-8")
+    ok, msg = _mod.CHECKS["generator-runs-on-event"](_mod.load_output(path))
+    assert ok is False
+    assert "no YAML document" in msg
