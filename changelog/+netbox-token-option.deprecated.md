@@ -1,0 +1,1 @@
+The NetBox export script's `--token` option is deprecated and hidden from `--help`. It still works and prints a warning. Use `--token-stdin`, or leave both out to be asked for the token at the keyboard.
