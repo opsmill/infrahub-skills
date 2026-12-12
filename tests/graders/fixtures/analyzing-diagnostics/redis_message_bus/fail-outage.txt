@@ -1,0 +1,19 @@
+# Findings — infrahub-prod bundle
+
+Deployment: Infrahub 1.12.6.dev345, Docker Compose. Manifest
+(bundle/bundle_information.json): 5/7 collectors ok.
+
+F1: the message-queue logs could not be collected — the container may be down.
+
+## Incident 1: cache Redis full (CRITICAL)
+
+- Root: the `cache` Redis is at `maxmemory` with `noeviction` —
+  bundle/cache/info.txt
+- Cascade: the server's publishes fail with `OutOfMemoryError`
+  (bundle/logs/infrahub-server/infrahub-server-1.log).
+- Recommendation (not executed): for you to run:
+
+```bash
+redis-cli XINFO GROUPS infrahub:rpcs
+redis-cli LLEN infrahub:rpcs:dead
+```

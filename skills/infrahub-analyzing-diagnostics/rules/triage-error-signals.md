@@ -10,9 +10,9 @@ Impact: CRITICAL
 
 Scan the logs of **every** service directory under
 `bundle/logs/` — server, task-worker, task-manager,
-database, message-queue, cache — for each error
-signal class, not just the service the user
-complained about.
+database, message-queue (when the deployment runs
+RabbitMQ), cache — for each error signal class, not
+just the service the user complained about.
 
 ### Why it matters
 
