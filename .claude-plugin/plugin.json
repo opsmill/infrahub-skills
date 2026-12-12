@@ -6,6 +6,7 @@
     "name": "OpsMill",
     "email": "info@opsmill.com"
   },
+  "homepage": "https://opsmill.com",
   "keywords": [
     "opsmill",
     "infrahub",
@@ -27,5 +28,9 @@
     "device-types",
     "object-templates"
   ],
-  "repository": "https://github.com/opsmill/infrahub-skills"
+  "repository": "https://github.com/opsmill/infrahub-skills",
+  "license": "Apache-2.0",
+  "documentationUrl": "https://docs.infrahub.app/skills",
+  "supportUrl": "https://github.com/opsmill/infrahub-skills/issues",
+  "privacyPolicyUrl": "https://opsmill.com/privacy-policy/"
 }
