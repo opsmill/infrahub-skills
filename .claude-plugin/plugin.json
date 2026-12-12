@@ -32,6 +32,5 @@
   "license": "Apache-2.0",
   "documentationUrl": "https://docs.infrahub.app/skills",
   "supportUrl": "https://github.com/opsmill/infrahub-skills/issues",
-  "privacyPolicyUrl": "https://opsmill.com/privacy-policy/",
-  "termsOfServiceUrl": "https://github.com/opsmill/infrahub-skills/blob/main/LICENSE"
+  "privacyPolicyUrl": "https://opsmill.com/privacy-policy/"
 }
