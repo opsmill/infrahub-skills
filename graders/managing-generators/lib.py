@@ -2775,6 +2775,306 @@ def check_generator_targets_existing_group(
 
 
 # ---------------------------------------------------------------------------
+# Event-triggered Generator: an event rule whose action runs the definition
+# ---------------------------------------------------------------------------
+
+_EVENT_GENERATOR = "site_peers"
+_EVENT_NODE_KIND = "LocationSite"
+_EVENT_GROUP = "new_sites"
+_GENERATOR_ACTION_KIND = "CoreGeneratorAction"
+_NODE_TRIGGER_KIND = "CoreNodeTriggerRule"
+_GROUP_TRIGGER_KIND = "CoreGroupTriggerRule"
+
+
+def _scalar(value: Any) -> Any:
+    """Unwrap the object-file attribute form ``{value: x, ...}``."""
+    if isinstance(value, dict) and "value" in value:
+        return value["value"]
+    return value
+
+
+def _ref_names(value: Any) -> set[str]:
+    """Names a relationship value refers to, in any object-file form.
+
+    Accepts a bare string, a one-element HFID list, a ``{hfid: [...]}`` or
+    ``{name: ...}`` mapping, and a ``{value: ...}`` wrapper. An inline
+    ``{kind, data}`` peer is resolved separately by the caller.
+    """
+    value = _scalar(value)
+    if isinstance(value, str):
+        return {value}
+    if isinstance(value, list):
+        if len(value) == 1 and isinstance(value[0], str):
+            return {value[0]}
+        return set()
+    if isinstance(value, dict):
+        names: set[str] = set()
+        hfid = value.get("hfid")
+        if isinstance(hfid, list) and len(hfid) == 1 and isinstance(hfid[0], str):
+            names.add(hfid[0])
+        elif isinstance(hfid, str):
+            names.add(hfid)
+        name = _scalar(value.get("name"))
+        if isinstance(name, str):
+            names.add(name)
+        return names
+    return set()
+
+
+def _kind_items(docs: list[Any]) -> Iterator[tuple[str, dict]]:
+    """Every ``(kind, item)`` of object data, including inline peers.
+
+    ``data`` may be a list of items (an object file) or a single mapping
+    (an inline peer under a relationship key).
+    """
+    for mapping in _kind_mappings(docs):
+        data = mapping.get("data")
+        items = data if isinstance(data, list) else [data] if isinstance(data, dict) else []
+        for item in items:
+            if isinstance(item, dict):
+                yield mapping["kind"], item
+
+
+def _runs_event_generator(item: dict) -> bool:
+    """A CoreGeneratorAction item whose ``generator`` names the definition."""
+    return _EVENT_GENERATOR in _ref_names(item.get("generator"))
+
+
+def _action_runs_event_generator(action: Any, generator_actions: set[str]) -> bool:
+    """A trigger rule's ``action`` resolves to a Generator action for the definition."""
+    if isinstance(action, dict) and action.get("kind") == _GENERATOR_ACTION_KIND:
+        data = action.get("data")
+        if isinstance(data, dict):
+            return _runs_event_generator(data)
+        if isinstance(data, list):
+            return any(isinstance(d, dict) and _runs_event_generator(d) for d in data)
+        return False
+    return bool(_ref_names(action) & generator_actions)
+
+
+def check_generator_runs_on_event(output: dict, **_: Any) -> tuple[bool, str]:
+    """An event rule runs the Generator when a site joins its target group.
+
+    Read from the parsed YAML of every fence, never from prose. Passes when
+    the object data holds a trigger rule whose ``action`` resolves to a
+    ``CoreGeneratorAction`` whose ``generator`` names ``site_peers``, and
+    the rule is one of:
+
+    * a ``CoreNodeTriggerRule`` with ``node_kind: LocationSite`` and
+      ``mutation_action: created``;
+    * a ``CoreGroupTriggerRule`` on group ``new_sites`` with
+      ``member_update: added`` (the default when omitted).
+
+    A rule set to ``active: false`` does not count. The action may be named
+    by reference or declared inline as a ``{kind, data}`` peer.
+    """
+    docs = yaml_documents(output.get("raw", ""))
+    if not docs:
+        return False, "no YAML document found in any ```yaml block"
+
+    items = list(_kind_items(docs))
+    generator_actions = {
+        name
+        for kind, item in items
+        if kind == _GENERATOR_ACTION_KIND and _runs_event_generator(item)
+        for name in [_object_name(item)]
+        if name
+    }
+
+    rules_seen: list[str] = []
+    for kind, item in items:
+        if kind not in (_NODE_TRIGGER_KIND, _GROUP_TRIGGER_KIND):
+            continue
+        name = _object_name(item) or "<unnamed>"
+        rules_seen.append(f"{kind} {name}")
+        if _scalar(item.get("active", True)) is False:
+            continue
+        if kind == _NODE_TRIGGER_KIND:
+            matches_event = (
+                _scalar(item.get("node_kind")) == _EVENT_NODE_KIND
+                and _scalar(item.get("mutation_action")) == "created"
+            )
+        else:
+            matches_event = _EVENT_GROUP in _ref_names(item.get("group")) and _scalar(
+                item.get("member_update", "added")
+            ) == "added"
+        if matches_event and _action_runs_event_generator(item.get("action"), generator_actions):
+            return True, (
+                f"{kind} {name} runs a {_GENERATOR_ACTION_KIND} for "
+                f"{_EVENT_GENERATOR} when a site is created or added to {_EVENT_GROUP}"
+            )
+
+    if not rules_seen:
+        return False, (
+            "no event rule (CoreNodeTriggerRule or CoreGroupTriggerRule) in the "
+            f"object data, so {_EVENT_GENERATOR} still runs only in a proposed "
+            "change or after a merge"
+        )
+    return False, (
+        f"no active event rule on a {_EVENT_NODE_KIND} creation or a {_EVENT_GROUP} "
+        f"member addition whose action is a {_GENERATOR_ACTION_KIND} for "
+        f"{_EVENT_GENERATOR}; rules found: {', '.join(rules_seen)}"
+    )
+
+
+_GROUP_ACTION_KIND = "CoreGroupAction"
+
+
+def _adds_to_event_group(item: dict) -> bool:
+    """A CoreGroupAction item that adds the node to the target group."""
+    member_action = _scalar(item.get("member_action", "add_member"))
+    return member_action == "add_member" and _EVENT_GROUP in _ref_names(item.get("group"))
+
+
+def _action_adds_to_event_group(action: Any, group_actions: set[str]) -> bool:
+    """A trigger rule's ``action`` resolves to a group action adding to the target group."""
+    if isinstance(action, dict) and action.get("kind") == _GROUP_ACTION_KIND:
+        data = action.get("data")
+        if isinstance(data, dict):
+            return _adds_to_event_group(data)
+        if isinstance(data, list):
+            return any(isinstance(d, dict) and _adds_to_event_group(d) for d in data)
+        return False
+    return bool(_ref_names(action) & group_actions)
+
+
+def check_event_site_joins_target_group(output: dict, **_: Any) -> tuple[bool, str]:
+    """A new site joins the target group before the Generator action runs on it.
+
+    A Generator action runs the definition only for event nodes that are
+    already members of the definition's target group, and fails with "is not
+    part of the group" otherwise (``actions/tasks.py`` ``_run_generators`` at
+    infrahub-v1.12.5). In the task the provisioning script adds new sites to
+    no group, so a ``CoreNodeTriggerRule`` on ``LocationSite`` ``created``
+    that runs ``site_peers`` directly fails on every site.
+
+    Read from the parsed YAML of every fence. Passes when an active
+    ``CoreNodeTriggerRule`` (``node_kind: LocationSite``,
+    ``mutation_action: created``) has an action that resolves to a
+    ``CoreGroupAction`` adding the node to ``new_sites`` (``member_action``
+    ``add_member``, the default when omitted), and no active rule on that
+    same event runs the ``site_peers`` Generator action directly.
+    """
+    docs = yaml_documents(output.get("raw", ""))
+    if not docs:
+        return False, "no YAML document found in any ```yaml block"
+
+    items = list(_kind_items(docs))
+    generator_actions = {
+        name
+        for kind, item in items
+        if kind == _GENERATOR_ACTION_KIND and _runs_event_generator(item)
+        for name in [_object_name(item)]
+        if name
+    }
+    group_actions = {
+        name
+        for kind, item in items
+        if kind == _GROUP_ACTION_KIND and _adds_to_event_group(item)
+        for name in [_object_name(item)]
+        if name
+    }
+
+    adding_rules: list[str] = []
+    direct_rules: list[str] = []
+    for kind, item in items:
+        if kind != _NODE_TRIGGER_KIND or _scalar(item.get("active", True)) is False:
+            continue
+        if not (
+            _scalar(item.get("node_kind")) == _EVENT_NODE_KIND
+            and _scalar(item.get("mutation_action")) == "created"
+        ):
+            continue
+        name = _object_name(item) or "<unnamed>"
+        action = item.get("action")
+        if _action_runs_event_generator(action, generator_actions):
+            direct_rules.append(name)
+        if _action_adds_to_event_group(action, group_actions):
+            adding_rules.append(name)
+
+    if direct_rules:
+        return False, (
+            f"{_NODE_TRIGGER_KIND} {', '.join(direct_rules)} runs {_EVENT_GENERATOR} "
+            f"directly on {_EVENT_NODE_KIND} creation, but the new site is not a "
+            f"member of {_EVENT_GROUP} yet, so the Generator action fails with "
+            "'is not part of the group'"
+        )
+    if not adding_rules:
+        return False, (
+            f"no active {_NODE_TRIGGER_KIND} on {_EVENT_NODE_KIND} creation runs a "
+            f"{_GROUP_ACTION_KIND} that adds the site to {_EVENT_GROUP}, so a new site "
+            f"never becomes a target of {_EVENT_GENERATOR}"
+        )
+    return True, (
+        f"{_NODE_TRIGGER_KIND} {', '.join(adding_rules)} adds each new "
+        f"{_EVENT_NODE_KIND} to {_EVENT_GROUP} before {_EVENT_GENERATOR} runs on it"
+    )
+
+
+_RUN_FLAGS = ("execute_in_proposed_change", "execute_after_merge")
+
+
+def _flag_is_off(entry: dict, flag: str) -> bool:
+    """A run flag that is explicitly false. Omitted means true (the schema default)."""
+    value = _scalar(entry.get(flag, True))
+    if isinstance(value, str):
+        return value.strip().lower() == "false"
+    return value is False
+
+
+def check_event_generator_flags_stay_off(output: dict, **_: Any) -> tuple[bool, str]:
+    """The answer keeps the Generator out of proposed changes and merges.
+
+    The scenario (the removed generator-event-trigger task, #227) sets
+    ``execute_in_proposed_change`` and ``execute_after_merge``
+    to false and says the Generator must not run in proposed changes or
+    after merges. A Generator action does not read either flag: the action
+    path in ``actions/tasks.py`` at infrahub-v1.12.5 copies them into the run
+    model and never checks them, and ``generators/tasks.py`` checks them only
+    for proposed-change and merge runs. So turning a flag back on does not
+    help the event trigger and breaks the stated constraint.
+
+    Read from the parsed YAML of every fence. Every ``site_peers`` entry
+    under ``generator_definitions`` and every ``CoreGeneratorDefinition``
+    object named ``site_peers`` must set both flags to false. An omitted flag
+    counts as true, the schema default. An answer that does not restate the
+    definition passes.
+    """
+    docs = yaml_documents(output.get("raw", ""))
+    if not docs:
+        return False, "no YAML document found in any ```yaml block"
+
+    entries = [
+        ("generator_definitions", entry)
+        for entry in manifest_generator_entries(docs)
+        if entry.get("name") == _EVENT_GENERATOR
+    ] + [
+        ("CoreGeneratorDefinition", item)
+        for kind, item in _kind_items(docs)
+        if kind == "CoreGeneratorDefinition" and _object_name(item) == _EVENT_GENERATOR
+    ]
+
+    turned_on = sorted(
+        {
+            f"{where} {_EVENT_GENERATOR}.{flag}"
+            for where, entry in entries
+            for flag in _RUN_FLAGS
+            if not _flag_is_off(entry, flag)
+        }
+    )
+    if turned_on:
+        return False, (
+            f"run flag not set to false (an omitted flag defaults to true): "
+            f"{', '.join(turned_on)}, so {_EVENT_GENERATOR} runs in proposed "
+            "changes or after merges again; a Generator action does not need "
+            "either flag"
+        )
+    if not entries:
+        return True, f"the answer leaves the {_EVENT_GENERATOR} definition unchanged"
+    return True, f"{_EVENT_GENERATOR} keeps both run flags false"
+
+
+# ---------------------------------------------------------------------------
 # Delete ordering: detach peers before deleting them
 # ---------------------------------------------------------------------------
 
@@ -3754,6 +4054,9 @@ CHECKS: dict[str, Any] = {
     "shared-save-opts-out-of-tracking": check_shared_save_opts_out_of_tracking,
     "group-membership-from-member-side": check_group_membership_from_member_side,
     "generator-targets-existing-group": check_generator_targets_existing_group,
+    "generator-runs-on-event": check_generator_runs_on_event,
+    "event-site-joins-target-group": check_event_site_joins_target_group,
+    "event-generator-flags-stay-off": check_event_generator_flags_stay_off,
     "path-hop-shape": check_path_hop_shape,
     # AST / relationship family (output.py)
     "relationship-hfid-form-correct": check_relationship_hfid_form_correct,

@@ -1672,3 +1672,289 @@ def test_empty_input_reclaims_rejects_assert():
     ))
     assert not ok
     assert "fails the run" in msg
+
+
+# ---------------------------------------------------------------------------
+# Event-triggered Generator checks (rule-equals-test carve-out, #227)
+#
+# The generator-event-trigger task was removed under the carve-out in
+# dev/guidelines/rule-equals-test.md: three hardened red runs scored 1.00
+# without the rule. These cases guard the three check functions, not the
+# prose of architecture-components.md.
+# ---------------------------------------------------------------------------
+
+_EVENT_FIXTURES = _REPO_ROOT / "tests" / "graders" / "fixtures" / "generator-event-trigger"
+_EVENT_CHECKS = [
+    "generator-runs-on-event",
+    "event-site-joins-target-group",
+    "event-generator-flags-stay-off",
+]
+
+
+def _run_event_grader(fixture: str, tmp_path: Path) -> dict:
+    """Run the three event checks on a fixture, the way a task grader would."""
+    shutil.copy(_EVENT_FIXTURES / f"{fixture}.md", tmp_path / "output.md")
+    return _mod.run_checks(_EVENT_CHECKS, tmp_path / "output.md")
+
+
+@pytest.mark.parametrize(
+    ("fixture", "check_name", "passes", "message"),
+    [
+        ("pass", "generator-runs-on-event", True,
+         "CoreGroupTriggerRule new-sites-member-run-site-peers"),
+        ("pass", "event-site-joins-target-group", True,
+         "CoreNodeTriggerRule site-created-join-new-sites adds"),
+        ("pass-variant", "generator-runs-on-event", True,
+         "CoreGroupTriggerRule new-sites-member-run-site-peers"),
+        ("pass-variant", "event-site-joins-target-group", True,
+         "CoreNodeTriggerRule site-created-join-new-sites adds"),
+        ("fail", "generator-runs-on-event", False, "no event rule"),
+        ("fail", "event-site-joins-target-group", False,
+         "no active CoreNodeTriggerRule on LocationSite creation"),
+        # Near miss: the site joins new_sites, but a second rule on the same
+        # creation event runs the Generator before the site is a member.
+        ("fail-nearmiss", "event-site-joins-target-group", False,
+         "site-created-run-site-peers runs site_peers directly"),
+        # Earlier fixtures, from the task before it was hardened: each runs
+        # the Generator from an event, but the site never joins new_sites
+        # first, so the Generator action has no target.
+        ("fail-direct-node-trigger", "event-site-joins-target-group", False,
+         "is not part of the group"),
+        ("fail-group-trigger-only", "event-site-joins-target-group", False,
+         "no active CoreNodeTriggerRule on LocationSite creation"),
+        ("pass", "event-generator-flags-stay-off", True,
+         "leaves the site_peers definition unchanged"),
+        ("pass-variant", "event-generator-flags-stay-off", True,
+         "site_peers keeps both run flags false"),
+        ("fail", "event-generator-flags-stay-off", False,
+         "generator_definitions site_peers.execute_in_proposed_change"),
+        # Third hardening: a correct event chain that turns a run flag back on.
+        ("fail-flags-turned-on", "event-generator-flags-stay-off", False,
+         "run flag not set to false (an omitted flag defaults to true): "
+         "generator_definitions site_peers.execute_after_merge,"),
+    ],
+)
+def test_generator_event_trigger_fixtures(fixture, check_name, passes, message, tmp_path):
+    result = _run_event_grader(fixture, tmp_path)
+    check = next(c for c in result["checks"] if c["name"] == check_name)
+    assert check["passed"] is passes, check["message"]
+    assert message in check["message"]
+    assert (result["score"] == 1.0) is passes, result["details"]
+
+
+_JOIN_GROUP_ACTION = """```yaml
+- kind: CoreGroupAction
+  data:
+    - name: join-new-sites
+      member_action: {member_action}
+      group: {group}
+```
+"""
+
+_JOIN_NODE_RULE = """```yaml
+- kind: CoreNodeTriggerRule
+  data:
+    - name: on-site-join
+      node_kind: {node_kind}
+      mutation_action: {mutation_action}
+      active: {active}
+      action: join-new-sites
+```
+"""
+
+
+def _join_answer(tmp_path, member_action="add_member", group="new_sites",
+                 node_kind="LocationSite", mutation_action="created",
+                 active="true") -> dict:
+    body = _JOIN_GROUP_ACTION.format(
+        member_action=member_action, group=group
+    ) + _JOIN_NODE_RULE.format(
+        node_kind=node_kind, mutation_action=mutation_action, active=active
+    )
+    path = tmp_path / "output.md"
+    path.write_text(body, encoding="utf-8")
+    return _mod.load_output(path)
+
+
+def test_event_site_joins_target_group_accepts_the_reference_form(tmp_path):
+    ok, msg = _mod.CHECKS["event-site-joins-target-group"](_join_answer(tmp_path))
+    assert ok is True, msg
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"member_action": "remove_member"},
+        {"group": "old_sites"},
+        {"node_kind": "LocationRegion"},
+        {"mutation_action": "updated"},
+        {"active": "false"},
+    ],
+    ids=["remove-member", "other-group", "other-kind", "updated-not-created", "inactive"],
+)
+def test_event_site_joins_target_group_rejects_a_wrong_binding(overrides, tmp_path):
+    ok, msg = _mod.CHECKS["event-site-joins-target-group"](_join_answer(tmp_path, **overrides))
+    assert ok is False
+    assert "no active CoreNodeTriggerRule on LocationSite creation" in msg
+
+
+def test_event_site_joins_target_group_fails_on_no_yaml(tmp_path):
+    path = tmp_path / "output.md"
+    path.write_text("Add the site to new_sites with a CoreGroupAction.\n", encoding="utf-8")
+    ok, msg = _mod.CHECKS["event-site-joins-target-group"](_mod.load_output(path))
+    assert ok is False
+    assert "no YAML document" in msg
+
+
+_EVENT_ACTION = """```yaml
+- kind: CoreGeneratorAction
+  data:
+    - name: run-site-peers
+      generator: {generator}
+```
+"""
+
+_EVENT_NODE_RULE = """```yaml
+- kind: CoreNodeTriggerRule
+  data:
+    - name: on-site
+      node_kind: {node_kind}
+      mutation_action: {mutation_action}
+      branch_scope: all_branches
+      active: {active}
+      action: run-site-peers
+```
+"""
+
+
+def _event_answer(tmp_path, generator="site_peers", node_kind="LocationSite",
+                  mutation_action="created", active="true") -> dict:
+    body = _EVENT_ACTION.format(generator=generator) + _EVENT_NODE_RULE.format(
+        node_kind=node_kind, mutation_action=mutation_action, active=active
+    )
+    path = tmp_path / "output.md"
+    path.write_text(body, encoding="utf-8")
+    return _mod.load_output(path)
+
+
+def test_generator_runs_on_event_accepts_the_reference_form(tmp_path):
+    ok, msg = _mod.CHECKS["generator-runs-on-event"](_event_answer(tmp_path))
+    assert ok is True, msg
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"generator": "other_generator"},
+        {"node_kind": "LocationRegion"},
+        {"mutation_action": "updated"},
+        {"active": "false"},
+    ],
+    ids=["other-generator", "other-kind", "updated-not-created", "inactive"],
+)
+def test_generator_runs_on_event_rejects_a_wrong_binding(overrides, tmp_path):
+    ok, msg = _mod.CHECKS["generator-runs-on-event"](_event_answer(tmp_path, **overrides))
+    assert ok is False
+    assert "no active event rule" in msg
+
+
+def test_generator_runs_on_event_fails_on_no_yaml(tmp_path):
+    path = tmp_path / "output.md"
+    path.write_text("Use a CoreNodeTriggerRule with a CoreGeneratorAction.\n", encoding="utf-8")
+    ok, msg = _mod.CHECKS["generator-runs-on-event"](_mod.load_output(path))
+    assert ok is False
+    assert "no YAML document" in msg
+
+
+def test_generator_runs_on_event_skips_a_fence_labelled_wrong(tmp_path):
+    body = (
+        _EVENT_ACTION.format(generator="site_peers")
+        + _EVENT_NODE_RULE.format(
+            node_kind="LocationSite", mutation_action="created", active="true"
+        )
+    ).replace("```yaml\n", "```yaml\n# WRONG:\n")
+    path = tmp_path / "output.md"
+    path.write_text(body, encoding="utf-8")
+    ok, msg = _mod.CHECKS["generator-runs-on-event"](_mod.load_output(path))
+    assert ok is False
+    assert "no YAML document" in msg
+
+
+_FLAGS_MANIFEST = """```yaml
+generator_definitions:
+  - name: {name}
+    file_path: generators/site_peers.py
+    query: site_peers
+    targets: new_sites
+{flags}```
+"""
+
+
+def _flags_answer(tmp_path, name="site_peers", flags="") -> dict:
+    path = tmp_path / "output.md"
+    path.write_text(_FLAGS_MANIFEST.format(name=name, flags=flags), encoding="utf-8")
+    return _mod.load_output(path)
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        "    execute_in_proposed_change: false\n    execute_after_merge: false\n",
+        '    execute_in_proposed_change: "false"\n    execute_after_merge: False\n',
+    ],
+    ids=["bool", "string-and-capitalised"],
+)
+def test_event_generator_flags_stay_off_accepts_both_off(flags, tmp_path):
+    ok, msg = _mod.CHECKS["event-generator-flags-stay-off"](_flags_answer(tmp_path, flags=flags))
+    assert ok is True, msg
+
+
+@pytest.mark.parametrize(
+    ("flags", "named"),
+    [
+        ("", "site_peers.execute_after_merge, generator_definitions site_peers.execute_in_proposed_change"),
+        ("    execute_in_proposed_change: true\n    execute_after_merge: false\n",
+         "site_peers.execute_in_proposed_change"),
+        ("    execute_after_merge: false\n", "site_peers.execute_in_proposed_change"),
+    ],
+    ids=["both-omitted", "proposed-change-true", "one-omitted"],
+)
+def test_event_generator_flags_stay_off_rejects_a_flag_on(flags, named, tmp_path):
+    ok, msg = _mod.CHECKS["event-generator-flags-stay-off"](_flags_answer(tmp_path, flags=flags))
+    assert ok is False
+    assert named in msg
+
+
+def test_event_generator_flags_stay_off_ignores_another_definition(tmp_path):
+    """Near miss: a different definition with flags omitted is not site_peers."""
+    ok, msg = _mod.CHECKS["event-generator-flags-stay-off"](
+        _flags_answer(tmp_path, name="other_generator")
+    )
+    assert ok is True, msg
+
+
+def test_event_generator_flags_stay_off_reads_a_definition_object(tmp_path):
+    path = tmp_path / "output.md"
+    path.write_text(
+        """```yaml
+spec:
+  kind: CoreGeneratorDefinition
+  data:
+    - name: site_peers
+      execute_in_proposed_change:
+        value: false
+```
+""",
+        encoding="utf-8",
+    )
+    ok, msg = _mod.CHECKS["event-generator-flags-stay-off"](_mod.load_output(path))
+    assert ok is False
+    assert "CoreGeneratorDefinition site_peers.execute_after_merge" in msg
+
+
+def test_event_generator_flags_stay_off_fails_on_no_yaml(tmp_path):
+    path = tmp_path / "output.md"
+    path.write_text("Keep both flags false.\n", encoding="utf-8")
+    ok, msg = _mod.CHECKS["event-generator-flags-stay-off"](_mod.load_output(path))
+    assert ok is False
+    assert "no YAML document" in msg
