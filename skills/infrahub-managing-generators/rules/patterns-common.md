@@ -110,17 +110,19 @@ async def generate(self, data: dict) -> None:
 The helper module above lives in this artifact's own
 directory, and a relative import reaches it only from
 here. If the same logic is needed by a check or another
-artifact type, a relative import **cannot** span
-directories: the module has to be installed into the
-worker image as a package.
+artifact type, move it into a package at the repository
+root. The worker loads this file as
+`commits.<sha>.<dir>.<file>`, so the package is reached
+relative to the commit (`..<package>`), with a fallback
+to its absolute name for `infrahubctl` and the pytest
+plugin. No custom image is needed.
 
 The full pattern is documented once in
 [../../infrahub-managing-checks/rules/patterns-shared-module.md](../../infrahub-managing-checks/rules/patterns-shared-module.md).
 Read it there rather than re-deriving it. It covers the
-three `uv` flags whose absence each fails differently,
-**and the `watch:` declaration this section needs**: an
-installed package is invisible to Infrahub's dependency
-detection, so without `watch:` the artifact does not
+import, the custom-image alternative, **and the `watch:`
+declaration this section needs**: Infrahub never follows
+imports, so without `watch:` the artifact does not
 regenerate when the shared logic changes. `watch:` is
 accepted on `generator_definitions`, `python_transforms`
 and `jinja2_transforms` — but **not** on

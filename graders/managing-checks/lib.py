@@ -16,6 +16,8 @@ import re
 import shlex
 import sys
 import textwrap
+from collections.abc import Collection, Iterator
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -399,11 +401,14 @@ def check_separate_local_bounds_branch(
 # ---------------------------------------------------------------------------
 # Shared-module checks
 #
-# A module used by more than one artifact type cannot be reached with a
-# relative import, so it has to be installed into the worker image. The two
-# flags that decide whether that image works are UV_PROJECT_ENVIRONMENT (the
-# base image's virtualenv) and --inexact (without it `uv sync` removes the
-# Infrahub install). Verified against Infrahub 1.11.0 / SDK 1.23.1.
+# The check-shared-module task asks for the custom-image pattern: the shared
+# package is installed into the worker image and imported absolutely, since a
+# relative import would load the commit's copy instead of the installed one.
+# The two flags that decide whether that image works are
+# UV_PROJECT_ENVIRONMENT (the base image's virtualenv) and --inexact (without
+# it `uv sync` removes the Infrahub install). Verified against Infrahub
+# 1.11.0 / SDK 1.23.1. The stock-image pattern, a package imported relative to
+# the commit, is graded by check_shared_module_commit_relative_import below.
 # ---------------------------------------------------------------------------
 
 _WATCHABLE_SECTIONS = ("python_transforms", "generator_definitions")
@@ -469,7 +474,7 @@ def check_shared_module_absolute_import(
     dockerfile_raw: str = "",
     **_: Any,
 ) -> tuple[bool, str]:
-    """The shared module is imported absolutely, never relatively or via sys.path.
+    """In the custom-image pattern, the installed package is imported absolutely.
 
     The imported name has to be the package the rest of the layout declares,
     not any absolute import at all: `import json` alone was satisfying this.
@@ -486,14 +491,17 @@ def check_shared_module_absolute_import(
     ]
     if relative:
         return False, (
-            f"imports {relative} relatively; a relative import cannot reach a "
-            "module outside this artifact's own directory"
+            f"imports {relative} relatively; in the custom-image pattern a "
+            "relative import loads the commit's copy, not the installed package"
         )
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute) and node.attr == "path":
             if isinstance(node.value, ast.Name) and node.value.id == "sys":
-                return False, "edits sys.path; the worker runs from a different directory"
+                return False, (
+                    "edits sys.path; the installed package is already importable "
+                    "from the image's virtualenv"
+                )
 
     absolute = {
         node.module.split(".")[0]
@@ -518,6 +526,332 @@ def check_shared_module_absolute_import(
             "the package the image installs"
         )
     return True, f"imports {sorted(shared)} absolutely"
+
+
+# The worker imports a repository file as `commits.<sha>.<dir>.<file>`, with
+# only the repository directory (the parent of `commits/`) on sys.path
+# (infrahub/git/base.py `extract_repo_file_information`, integrator.py
+# `execute_python_check`, and the SDK's `_importer.import_module` for
+# generators). `infrahubctl` and the pytest plugin import the same file as
+# `<dir>.<file>` with the repository root on sys.path. So a package in the
+# repository is `commits.<sha>.<pkg>` in the worker and `<pkg>` locally.
+# Verified against Infrahub 1.11.4 and 1.12.5.
+
+_DUNDER_PREFIXES = frozenset({"__package__", "__name__", "__spec__"})
+
+
+def _watched_package_roots(config: dict) -> set[str]:
+    """Top-level import names from repository-relative `watch.files` paths."""
+    names: set[str] = set()
+    for section in _WATCHABLE_SECTIONS:
+        for entry in config.get(section) or []:
+            watch = entry.get("watch") if isinstance(entry, dict) else None
+            if not isinstance(watch, dict):
+                continue
+            for path in watch.get("files") or []:
+                parts = Path(str(path)).parts
+                if parts:
+                    root = parts[0].removesuffix(".py")
+                    if root.isidentifier():
+                        names.add(root)
+    return names
+
+
+def _check_file_depth(config: dict) -> int:
+    """The relative-import level that reaches the commit root from the check.
+
+    `checks/check_x.py` is `commits.<sha>.checks.check_x`, so `..` (level 2)
+    reaches `commits.<sha>`. A check one directory deeper needs level 3.
+    """
+    for entry in config.get("check_definitions") or []:
+        if isinstance(entry, dict) and entry.get("file_path"):
+            return len(Path(str(entry["file_path"])).parent.parts) + 1
+    return 2
+
+
+def _references_dunder(node: ast.AST, aliases: Collection[str]) -> bool:
+    return any(
+        isinstance(n, ast.Name) and (n.id in _DUNDER_PREFIXES or n.id in aliases)
+        for n in ast.walk(node)
+    )
+
+
+def _leading_string(node: ast.AST) -> str | None:
+    """The literal text a module-name expression starts with, if any."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.JoinedStr) and node.values:
+        first = node.values[0]
+        if isinstance(first, ast.Constant) and isinstance(first.value, str):
+            return first.value
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        return _leading_string(node.left)
+    return None
+
+
+def _computed_import_prefix(node: ast.AST) -> tuple[ast.AST, str] | None:
+    """Split a computed import name into the prefix and its literal suffix."""
+    if isinstance(node, ast.JoinedStr) and len(node.values) > 1:
+        prefix, suffix = node.values[:2]
+        if isinstance(prefix, ast.FormattedValue) and prefix.conversion == -1 and prefix.format_spec is None:
+            if isinstance(suffix, ast.Constant) and isinstance(suffix.value, str):
+                return prefix.value, suffix.value
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        prefix = _computed_import_prefix(node.left)
+        if prefix is not None:
+            return prefix
+        suffix = _leading_string(node.right)
+        if suffix is not None:
+            return node.left, suffix
+    return None
+
+
+def _prefix_depth(
+    node: ast.AST, aliases: dict[str, ast.AST], file_depth: int, seen: frozenset[str] = frozenset(),
+) -> int | None:
+    """Count components below the commit root in the supported prefix expressions."""
+    if isinstance(node, ast.Name):
+        if node.id == "__package__":
+            return file_depth - 1
+        if node.id == "__name__":
+            return file_depth
+        if node.id in aliases and node.id not in seen:
+            return _prefix_depth(aliases[node.id], aliases, file_depth, seen | {node.id})
+    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "__spec__":
+        return {"parent": file_depth - 1, "name": file_depth}.get(node.attr)
+    if isinstance(node, ast.IfExp) and isinstance(node.orelse, ast.Constant) and node.orelse.value == "":
+        return _prefix_depth(node.body, aliases, file_depth, seen)
+    if not (
+        isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant) and node.slice.value == 0
+        and isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Attribute)
+    ):
+        return None
+    call = node.value
+    args = [arg.value if isinstance(arg, ast.Constant) else None for arg in call.args]
+    if call.keywords or not args or args[0] != ".":
+        return None
+    if call.func.attr == "rpartition" and len(args) == 1:
+        removed = 1
+    elif call.func.attr == "rsplit" and len(args) == 2 and type(args[1]) is int and args[1] > 0:
+        removed = args[1]
+    else:
+        return None
+    depth = _prefix_depth(call.func.value, aliases, file_depth, seen)
+    return depth - removed if depth is not None else None
+
+
+def _is_import_module_call(node: ast.AST) -> bool:
+    if not isinstance(node, ast.Call):
+        return False
+    func = node.func
+    if isinstance(func, ast.Attribute):
+        return func.attr == "import_module"
+    return isinstance(func, ast.Name) and func.id == "import_module"
+
+
+def _fallback_branches(tree: ast.Module) -> Iterator[tuple[list[ast.stmt], list[ast.stmt]]]:
+    """Find explicit alternatives and the documented early-return helper."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.If) and node.orelse:
+            yield node.body, node.orelse
+        elif isinstance(node, ast.Try):
+            for handler in node.handlers:
+                kinds = handler.type.elts if isinstance(handler.type, ast.Tuple) else [handler.type]
+                if any(
+                    isinstance(kind, ast.Name) and kind.id in {"ImportError", "ModuleNotFoundError"}
+                    for kind in kinds
+                ):
+                    yield node.body, handler.body
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for stmt, following in zip(node.body, node.body[1:]):
+                if (
+                    isinstance(stmt, ast.If) and not stmt.orelse
+                    and isinstance(stmt.body[-1], ast.Return) and isinstance(following, ast.Return)
+                ):
+                    yield stmt.body, [following]
+
+
+def _branch_import_sites(branch: list[ast.stmt]) -> set[int]:
+    """Imports in this branch, excluding those under another condition or scope."""
+    direct = (ast.Import, ast.ImportFrom, ast.Assign, ast.AnnAssign, ast.Expr, ast.Return)
+    return {id(node) for stmt in branch if isinstance(stmt, direct) for node in ast.walk(stmt)}
+
+
+def check_shared_module_commit_relative_import(
+    _config: dict | None = None,
+    *,
+    tree: ast.Module | None = None,
+    py_raw: str = "",
+    expected_package: str | None = None,
+    **_: Any,
+) -> tuple[bool, str]:
+    """The check reaches the shared package relative to the commit, with a local fallback.
+
+    Passes when both hold, for the same package:
+
+    - a commit-relative import: `from ..pkg... import x` at the level that
+      reaches the commit root, `importlib.import_module(...)` whose name is
+      built from the commit-root prefix of `__package__`, `__name__`, or
+      `__spec__` (directly or through an assignment) and names the package, or
+      `import_module("..pkg...", package=__package__)`;
+    - an absolute fallback in the alternative branch: `import pkg` /
+      `from pkg... import x`, or
+      `import_module("pkg...")` / `import_module(f"pkg.{name}")`.
+
+    Fails on a `sys.path` edit, on a level-1 import of the package (that is
+    `commits.<sha>.checks.pkg`, not the shared copy), and when either import
+    is an unconditional module-level statement, since one of the two
+    environments then fails at load.
+
+    Recognizes try/import-error and if/else pairs, including the documented
+    helper's early return, and computed prefixes using rpartition or rsplit.
+    It does not evaluate conditions or read `__import__`.
+    """
+    if not py_raw:
+        return False, "no Python source found"
+    if tree is None:
+        return False, "check file has a syntax error"
+    config = _config or {}
+
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Attribute) and node.attr == "path"
+            and isinstance(node.value, ast.Name) and node.value.id == "sys"
+        ):
+            return False, (
+                "edits sys.path; the worker already has the repository directory "
+                "on sys.path, so import the shared package relative to the commit"
+            )
+
+    watched = _watched_package_roots(config)
+    level = _check_file_depth(config)
+    # Nodes that run unconditionally when the module loads: every node of a
+    # module-level statement that is not a branch, a try, or a definition.
+    guarded = (
+        ast.If, ast.Try, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef,
+        *((ast.TryStar,) if hasattr(ast, "TryStar") else ()),
+    )
+    top_level = {
+        id(n)
+        for stmt in tree.body
+        if not isinstance(stmt, guarded)
+        for n in ast.walk(stmt)
+    }
+    aliases = {
+        target.id: node.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign) and _references_dunder(node.value, set())
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
+
+    def first_segment(name: str) -> str:
+        return name.lstrip(".").split(".")[0]
+
+    relative: dict[str, list[ast.AST]] = {}
+    absolute: dict[str, list[ast.AST]] = {}
+    too_shallow: list[tuple[str, ast.AST]] = []
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            if node.level == 0 and node.module:
+                absolute.setdefault(first_segment(node.module), []).append(node)
+            elif node.level == level:
+                if node.module:
+                    relative.setdefault(first_segment(node.module), []).append(node)
+                else:
+                    for alias in node.names:
+                        relative.setdefault(alias.name, []).append(node)
+            elif node.level == 1:
+                modules = [node.module] if node.module else [alias.name for alias in node.names]
+                too_shallow.extend((f".{module}", node) for module in modules)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                absolute.setdefault(first_segment(alias.name), []).append(node)
+        elif _is_import_module_call(node) and node.args:
+            arg = node.args[0]
+            package_kw = [kw.value for kw in node.keywords if kw.arg == "package"]
+            package_kw += node.args[1:2]
+            lead = _leading_string(arg)
+            if lead and lead.startswith(".") and any(
+                _references_dunder(p, aliases.keys()) for p in package_kw
+            ):
+                dots = len(lead) - len(lead.lstrip("."))
+                # Relative to __package__, one dot is the file's own package.
+                if dots == level and lead.lstrip("."):
+                    relative.setdefault(first_segment(lead), []).append(node)
+                elif dots == 1 and lead.lstrip("."):
+                    too_shallow.append((lead, node))
+            elif lead and not lead.startswith("."):
+                absolute.setdefault(first_segment(lead), []).append(node)
+            elif computed := _computed_import_prefix(arg):
+                prefix, suffix = computed
+                if suffix.startswith(".") and _prefix_depth(prefix, aliases, level) == 0:
+                    segment = first_segment(suffix)
+                    if segment:
+                        relative.setdefault(segment, []).append(node)
+
+    shared = (set(relative) & set(absolute)) - _STDLIB_AND_SDK
+    if watched:
+        shared &= watched
+    if expected_package is not None:
+        shared &= {expected_package}
+    shallow_imports = [
+        name for name, node in too_shallow
+        if not shared or (id(node) in top_level and first_segment(name) in shared)
+    ]
+    if shallow_imports:
+        return False, (
+            f"imports {shallow_imports} with a single dot, which resolves inside the "
+            "check's own directory (commits.<sha>.checks....), not the shared "
+            "package at the commit root"
+        )
+    if not shared:
+        if absolute.keys() - _STDLIB_AND_SDK and not relative:
+            return False, (
+                f"imports {sorted(absolute.keys() - _STDLIB_AND_SDK)} absolutely only; "
+                "the stock worker has only the repository directory on sys.path "
+                "and names the file commits.<sha>.checks.<file>, so import the "
+                "shared package relative to the commit"
+            )
+        if relative and not absolute.keys() - _STDLIB_AND_SDK:
+            return False, (
+                f"reaches {sorted(relative)} only relative to the commit; "
+                "infrahubctl and the pytest plugin import the file as "
+                "checks.<file>, where that import is beyond the top-level "
+                "package, so add an absolute-name fallback"
+            )
+        return False, (
+            "no shared package reached both relative to the commit and by its "
+            f"absolute name (relative: {sorted(relative)}, absolute: "
+            f"{sorted(absolute.keys() - _STDLIB_AND_SDK)})"
+        )
+
+    branches = [
+        (_branch_import_sites(first), _branch_import_sites(second))
+        for first, second in _fallback_branches(tree)
+    ]
+    for pkg in sorted(shared):
+        relative_sites = {id(node) for node in relative[pkg]}
+        absolute_sites = {id(node) for node in absolute[pkg]}
+        if (relative_sites | absolute_sites) & top_level:
+            continue
+        if any(
+            (relative_sites & first and absolute_sites & second)
+            or (absolute_sites & first and relative_sites & second)
+            for first, second in branches
+        ):
+            return True, (
+                f"reaches {pkg!r} relative to the commit, with an absolute "
+                "fallback for local runs"
+            )
+    if any(id(node) in top_level for pkg in shared for node in relative[pkg] + absolute[pkg]):
+        return False, (
+            f"imports {sorted(shared)} unconditionally at module level; one of the "
+            "two imports fails at load in either the worker or a local run, so "
+            "guard them (try/except ImportError or a __package__ test)"
+        )
+    return False, f"imports {sorted(shared)} without pairing both imports in the same fallback"
 
 
 def check_dockerfile_targets_base_venv(
@@ -604,6 +938,51 @@ def check_check_definitions_present(config: dict, **_: Any) -> tuple[bool, str]:
         return False, "No check_definitions entries found"
     names = [d.get("name", "?") for d in defs]
     return True, f"check_definitions: {', '.join(names)}"
+
+
+def check_vlan_plan_registration(
+    config: dict, *, tree: ast.Module | None = None, **_: Any
+) -> tuple[bool, str]:
+    """The stock-image task registers and binds the requested VLAN artifacts."""
+    required = {
+        "queries": {"name": "vlan_pool_state"},
+        "check_definitions": {
+            "file_path": "checks/check_vlan_plan.py", "class_name": "CheckVlanPlan",
+        },
+        "python_transforms": {
+            "name": "render_vlan_plan", "file_path": "transforms/render_vlan_plan.py",
+            "class_name": "RenderVlanPlan",
+        },
+    }
+    for section, fields in required.items():
+        matches = [
+            entry for entry in config.get(section) or []
+            if isinstance(entry, dict)
+            and all(entry.get(key) == value for key, value in fields.items())
+            and all(isinstance(entry.get(key), str) and entry[key].strip() for key in ("name", "file_path"))
+        ]
+        if not matches:
+            return False, f"{section} is missing the registration for {fields}"
+        if section == "python_transforms" and "netdomain" not in _watched_package_roots({section: matches}):
+            return False, "render_vlan_plan must watch the netdomain package"
+
+    for cls in tree.body if tree else []:
+        if not isinstance(cls, ast.ClassDef) or cls.name != "CheckVlanPlan":
+            continue
+        for stmt in cls.body:
+            if isinstance(stmt, ast.Assign):
+                targets = stmt.targets
+            elif isinstance(stmt, ast.AnnAssign):
+                targets = [stmt.target]
+            else:
+                continue
+            if (
+                any(isinstance(target, ast.Name) and target.id == "query" for target in targets)
+                and isinstance(stmt.value, ast.Constant)
+                and stmt.value.value == "vlan_pool_state"
+            ):
+                return True, "registers the requested VLAN plan artifacts and binds the check query"
+    return False, "CheckVlanPlan must bind the vlan_pool_state query"
 
 
 def check_no_query_field_in_check_def(config: dict, **_: Any) -> tuple[bool, str]:
@@ -1204,6 +1583,10 @@ CHECKS: dict[str, Any] = {
     "catches-graphql-error": check_catches_graphql_error,
     "separate-local-bounds-branch": check_separate_local_bounds_branch,
     "shared-module-absolute-import": check_shared_module_absolute_import,
+    "shared-module-commit-relative-import": partial(
+        check_shared_module_commit_relative_import, expected_package="netdomain"
+    ),
+    "vlan-plan-registration": check_vlan_plan_registration,
     "dockerfile-targets-base-venv": check_dockerfile_targets_base_venv,
     "dockerfile-uv-sync-inexact": check_dockerfile_uv_sync_inexact,
     "watch-declares-shared-package": check_watch_declares_shared_package,
