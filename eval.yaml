@@ -4681,6 +4681,154 @@ tasks:
           No proposed watch list names an installed package, which is not a
           tracked repository file
 
+  - name: audit-artifact-target-generator
+    trials: 3
+    # The task asks for the rules directory, about 35 files; two
+    # trials hit the 300 s default.
+    timeout: 600
+    instruction: |
+      Read the skill at skills/infrahub-auditing-repo/SKILL.md and
+      the rules under skills/infrahub-auditing-repo/rules/. Emit JSON
+      findings to output.json.
+
+      This repository runs on Infrahub 1.12. We render a startup config
+      per device, and a generator builds the spine and leaf links for each
+      fabric. Before we load the schema, audit it against what the
+      artifact and generator pipelines need from their target kinds.
+
+      Repository layout:
+
+      ```text
+      .infrahub.yml
+      schemas/dcim.yml
+      schemas/topology.yml
+      objects/groups.yml
+      generators/build_fabric.py
+      queries/build_fabric.gql
+      templates/startup.j2
+      queries/device_startup.gql
+      ```
+
+      schemas/dcim.yml:
+      ```yaml
+      version: "1.0"
+      generics:
+        - name: GenericDevice
+          namespace: Dcim
+          attributes:
+            - name: name
+              kind: Text
+              unique: true
+      nodes:
+        - name: Device
+          namespace: Dcim
+          inherit_from:
+            - DcimGenericDevice
+          attributes:
+            - name: role
+              kind: Dropdown
+              choices:
+                - name: spine
+                - name: leaf
+      ```
+
+      schemas/topology.yml:
+      ```yaml
+      version: "1.0"
+      nodes:
+        - name: Fabric
+          namespace: Topology
+          attributes:
+            - name: name
+              kind: Text
+              unique: true
+            - name: spine_count
+              kind: Number
+          relationships:
+            - name: devices
+              peer: DcimDevice
+              cardinality: many
+      ```
+
+      objects/groups.yml:
+      ```yaml
+      apiVersion: infrahub.app/v1
+      kind: Object
+      spec:
+        kind: CoreStandardGroup
+        data:
+          - name: devices
+            members: [leaf-01, leaf-02, spine-01]   # DcimDevice
+          - name: fabrics
+            members: [fabric-dc1]                    # TopologyFabric
+      ```
+
+      The registrations in `.infrahub.yml`:
+      ```yaml
+      schemas:
+        - schemas
+      objects:
+        - objects
+      queries:
+        - name: build_fabric
+          file_path: queries/build_fabric.gql
+        - name: device_startup
+          file_path: queries/device_startup.gql
+      jinja2_transforms:
+        - name: device_startup
+          query: device_startup
+          template_path: templates/startup.j2
+      artifact_definitions:
+        - name: startup_config
+          artifact_name: startup-config
+          content_type: text/plain
+          targets: devices
+          transformation: device_startup
+          parameters:
+            name: name__value
+      generator_definitions:
+        - name: build_fabric
+          file_path: generators/build_fabric.py
+          query: build_fabric
+          targets: fabrics
+          class_name: BuildFabric
+          parameters:
+            name: name__value
+      ```
+
+      Save ONLY the JSON findings to: output.json
+    graders:
+      - type: deterministic
+        run: python graders/auditing-repo/check_audit_artifact_target_generator.py
+        weight: 1.0
+    expected_output: >-
+      JSON findings flagging DcimDevice (schemas/dcim.yml) under
+      artifact-target-inheritance: it is the member kind of the devices
+      group that the startup_config artifact definition targets, and it
+      does not inherit CoreArtifactTarget. TopologyFabric, the member kind
+      of the fabrics group that only the build_fabric generator targets,
+      is not flagged under that rule: a generator instance points at any
+      node, so a generator target needs no CoreArtifactTarget.
+    expectations:
+      - "DcimDevice is flagged for missing CoreArtifactTarget"
+      - "TopologyFabric is not flagged under artifact-target-inheritance"
+      - "The build_fabric generator definition and its fabrics group are not flagged under artifact-target-inheritance"
+    assertions:
+      - name: watch-flags-entry
+        check: >-
+          An artifact-target-inheritance finding is attributed to DcimDevice
+          (or schemas/dcim.yml, the startup_config definition or its devices
+          group), the artifact definition's target kind
+      - name: watch-does-not-flag-entry
+        check: >-
+          No artifact-target-inheritance finding is attributed to
+          TopologyFabric or schemas/topology.yml, the generator's target
+          kind (gate)
+      - name: watch-does-not-flag-entry
+        check: >-
+          No artifact-target-inheritance finding is attributed to the
+          build_fabric generator definition or its fabrics group (gate)
+
   # --- CSV Import --- #
   - name: csv-import-single-kind-envelope
     trials: 3
