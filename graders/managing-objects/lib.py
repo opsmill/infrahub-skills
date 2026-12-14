@@ -178,9 +178,8 @@ def check_object_authors_template(text: str, **_: Any) -> tuple[bool, str]:
 # from it with their mandatory input names (attributes with optional false and
 # no default, relationships with optional false), the HFID attribute of each
 # concrete kind, the existing nodes the prompt shows, and the cardinality of
-# each relationship on the written kind. The schema and the devices file in
-# that task's prompt are the source; tests/graders/test_managing_objects_lib.py
-# pins this table to them.
+# each relationship on the written kind. The task prompt specifies the link's
+# fields and the expected device for each relationship.
 GENERIC_PEER_TASK: dict[str, Any] = {
     "kind": "NetworkBackboneLink",
     "generic": "DcimGenericDevice",
@@ -199,6 +198,12 @@ GENERIC_PEER_TASK: dict[str, Any] = {
         },
     },
     "relationships": {"a_side": "one", "z_side": "one", "transit_devices": "many"},
+    "link_fields": {"circuit_id": "bb-0017", "bandwidth_gbps": 100},
+    "peers": {
+        "a_side": ("DcimPhysicalDevice", "FX12-0091"),
+        "z_side": ("DcimVirtualDevice", "vm-203"),
+        "transit_devices": ("DcimPhysicalDevice", "FX40-0007"),
+    },
 }
 
 
@@ -247,8 +252,11 @@ def _inline_blocks(value: Any, cardinality: str) -> list[tuple[Any, Any]] | None
     whose kind applies to every item, or a list of `{kind, data}` mappings.
     """
     if isinstance(value, dict) and "data" in value:
-        if cardinality == "many" and isinstance(value["data"], list):
-            return [(value.get("kind"), item) for item in value["data"]]
+        if cardinality == "many":
+            data = value["data"]
+            if not isinstance(data, list) or not data:
+                return None
+            return [(value.get("kind"), item) for item in data]
         return [(value.get("kind"), value["data"])]
     if cardinality == "many" and isinstance(value, list) and value:
         if all(isinstance(item, dict) and "data" in item for item in value):
@@ -281,63 +289,70 @@ def check_object_generic_peer_inline_kind(text: str, **_: Any) -> tuple[bool, st
             for kind, _ in blocks:
                 if kind is None:
                     return False, f"{rel}: inline block has no kind, so the loader resolves it against {task['generic']}"
-                if kind not in concrete:
+                if not isinstance(kind, str) or kind not in concrete:
                     return False, f"{rel}: kind {kind} is not a concrete kind inheriting from {task['generic']}"
     return True, f"every generic-peer relationship is an inline block naming a concrete kind ({len(entries)} object(s))"
 
 
 def check_object_inline_generic_peer_complete(text: str, **_: Any) -> tuple[bool, str]:
-    """Each inline block is shaped for its cardinality and repeats the existing node's mandatory fields.
+    """Check the requested link, its peers, and the fields their inline blocks repeat.
 
     Cardinality one takes a mapping under `data` (a list crashes the loader with
     "'list' object has no attribute 'items'"). Every item carries every mandatory
     attribute and relationship of the concrete kind (the loader validates the
     block as a full object and reports "<field> is mandatory"), and each value
     equals the existing node's, because the upsert writes every listed field.
-    Known gap: a block whose kind is wrong is reported by the inline-kind check,
-    and this check reads only blocks whose kind is in the task's table.
     """
     task = GENERIC_PEER_TASK
     entries = _target_entries(text)
     if not entries:
         return False, f"no {task['kind']} object found in output"
-    checked = 0
-    for entry in entries:
-        for rel, cardinality in task["relationships"].items():
-            blocks = _inline_blocks(entry.get(rel), cardinality)
-            if blocks is None:
-                return False, f"{rel}: no inline block to check"
-            if cardinality == "one" and isinstance(entry[rel].get("data"), list):
+    if len(entries) != 1:
+        return False, f"expected one {task['kind']} object, found {len(entries)}"
+
+    entry = entries[0]
+    for rel, cardinality in task["relationships"].items():
+        blocks = _inline_blocks(entry.get(rel), cardinality)
+        if blocks is None:
+            return False, f"{rel}: no inline block to check"
+        if cardinality == "one" and isinstance(entry[rel].get("data"), list):
+            return False, (
+                f"{rel}: data is a list; a cardinality-one relationship takes a mapping "
+                "(the loader fails with 'list' object has no attribute 'items')"
+            )
+        if len(blocks) != 1:
+            return False, f"{rel}: expected one inline device, found {len(blocks)}"
+        [(kind, data)] = blocks
+        expected_kind, expected_hfid = task["peers"][rel]
+        if kind != expected_kind:
+            return False, f"{rel}: expected {expected_kind}, found {kind!r}"
+        if not isinstance(data, dict):
+            return False, f"{rel}: inline data item is {type(data).__name__}, not a mapping of fields"
+        hfid_attr = task["hfid"][kind]
+        hfid_value = _scalar(data.get(hfid_attr))
+        if hfid_value != expected_hfid:
+            return False, f"{rel}: expected {hfid_attr} {expected_hfid!r}, found {hfid_value!r}"
+        existing = task["existing"][kind][expected_hfid]
+        missing = sorted(task["mandatory"][kind] - set(data))
+        if missing:
+            return False, (
+                f"{rel}: inline {kind} block is missing mandatory {', '.join(missing)}; "
+                f"the loader validates the block as a full object"
+            )
+        for field in sorted(task["mandatory"][kind]):
+            actual = _scalar(data[field])
+            if actual != existing[field]:
                 return False, (
-                    f"{rel}: data is a list; a cardinality-one relationship takes a mapping "
-                    "(the loader fails with 'list' object has no attribute 'items')"
+                    f"{rel}: {field} is {actual!r} but the existing {kind} has "
+                    f"{existing[field]!r}; the upsert would overwrite it"
                 )
-            for kind, data in blocks:
-                if kind not in task["mandatory"]:
-                    continue
-                if not isinstance(data, dict):
-                    return False, f"{rel}: inline data item is {type(data).__name__}, not a mapping of fields"
-                hfid_attr = task["hfid"][kind]
-                hfid_value = _scalar(data.get(hfid_attr))
-                existing = task["existing"][kind].get(hfid_value)
-                if existing is None:
-                    return False, f"{rel}: no existing {kind} with {hfid_attr} {hfid_value!r}"
-                missing = sorted(task["mandatory"][kind] - set(data))
-                if missing:
-                    return False, (
-                        f"{rel}: inline {kind} block is missing mandatory {', '.join(missing)}; "
-                        f"the loader validates the block as a full object"
-                    )
-                for field in sorted(task["mandatory"][kind]):
-                    if _scalar(data[field]) != existing[field]:
-                        return False, (
-                            f"{rel}: {field} is {_scalar(data[field])!r} but the existing {kind} has "
-                            f"{existing[field]!r}; the upsert would overwrite it"
-                        )
-                checked += 1
-    if checked == 0:
-        return False, "no inline block with a concrete kind to check"
-    return True, f"{checked} inline block(s) shaped for their cardinality and complete"
+    for field, expected in task["link_fields"].items():
+        actual = entry.get(field)
+        if isinstance(actual, dict):
+            actual = actual.get("value")
+        if actual != expected:
+            return False, f"{field}: expected {expected!r}, found {actual!r}"
+    return True, f"The {task['kind']} and its inline devices match the task"
 
 
 # ---------------------------------------------------------------------------

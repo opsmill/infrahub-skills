@@ -87,13 +87,14 @@ spec:
   kind: NetworkBackboneLink
   data:
     - circuit_id: bb-0017
-      a_side: &rtr01
+      bandwidth_gbps: {value: 100}
+      a_side:
         kind: DcimPhysicalDevice
         data:
           name:
             value: ams-bb-rtr-01
             source: netbox
-          serial: FX12-0091
+          serial: &rtr01 FX12-0091
           site: [ams-dc1]
           platform: junos
       z_side:
@@ -101,7 +102,7 @@ spec:
         data:
           name: ams-bb-vrtr-03
           vm_id: vm-203
-          hypervisor: [FX12-0091]
+          hypervisor: [*rtr01]
       transit_devices:
         - kind: DcimPhysicalDevice
           data:
@@ -109,7 +110,6 @@ spec:
             serial: FX40-0007
             site: fra-dc2
             rack_unit: 7
-        - *rtr01
 """
 
 # Violating, the shape the old rule produced: a list under data for a
@@ -240,6 +240,50 @@ def test_missing_mandatory_field_is_named() -> None:
     ok, msg = check_complete(NEARMISS_MISSING_FIELD)
     assert not ok
     assert "a_side: inline DcimPhysicalDevice block is missing mandatory site" in msg
+
+
+@pytest.mark.parametrize("empty", [True, False], ids=["empty-list", "mapping-instead-of-list"])
+def test_invalid_transit_data_fails_both_checks(tmp_path: Path, empty: bool) -> None:
+    doc = yaml.safe_load(PASS)
+    transit = doc["spec"]["data"][0]["transit_devices"]
+    transit["data"] = [] if empty else transit["data"][0]
+    text = yaml.safe_dump(doc)
+    assert not check_kind(text)[0]
+    assert not check_complete(text)[0]
+    assert _score(tmp_path, text)["score"] == 0.0
+
+
+@pytest.mark.parametrize("field", ["circuit_id", "bandwidth_gbps"])
+def test_requires_requested_link_fields(tmp_path: Path, field: str) -> None:
+    doc = yaml.safe_load(PASS)
+    link = doc["spec"]["data"][0]
+    link.pop(field)
+    assert _score(tmp_path, yaml.safe_dump(doc))["score"] < 1.0
+    link[field] = "bb-0018" if field == "circuit_id" else 10
+    assert _score(tmp_path, yaml.safe_dump(doc))["score"] < 1.0
+
+
+def test_rejects_multiple_links(tmp_path: Path) -> None:
+    assert _score(tmp_path, f"{PASS}{PASS}")["score"] < 1.0
+
+
+def test_rejects_swapped_endpoints(tmp_path: Path) -> None:
+    doc = yaml.safe_load(PASS)
+    link = doc["spec"]["data"][0]
+    link["a_side"], link["z_side"] = link["z_side"], link["a_side"]
+    assert _score(tmp_path, yaml.safe_dump(doc))["score"] < 1.0
+
+
+@pytest.mark.parametrize("extra", [False, True], ids=["wrong-device", "extra-device"])
+def test_requires_only_the_requested_transit_device(tmp_path: Path, extra: bool) -> None:
+    doc = yaml.safe_load(PASS)
+    link = doc["spec"]["data"][0]
+    transit_data = link["transit_devices"]["data"]
+    if extra:
+        transit_data.append(link["a_side"]["data"])
+    else:
+        transit_data[0] = link["a_side"]["data"]
+    assert _score(tmp_path, yaml.safe_dump(doc))["score"] < 1.0
 
 
 def test_scalar_reference_fails_both_checks(tmp_path: Path) -> None:

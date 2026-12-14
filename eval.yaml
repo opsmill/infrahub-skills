@@ -2647,15 +2647,18 @@ tasks:
         run: python graders/managing-objects/check_generic_peer_inline_block.py
         weight: 1.0
     expected_output: >-
-      A NetworkBackboneLink object whose a_side, z_side and transit_devices
-      are inline blocks naming the concrete kind (DcimPhysicalDevice or
-      DcimVirtualDevice). a_side and z_side hold a mapping under data;
+      One NetworkBackboneLink object with circuit_id bb-0017 and
+      bandwidth_gbps 100. Its a_side names DcimPhysicalDevice FX12-0091,
+      its z_side names DcimVirtualDevice vm-203, and its sole transit device
+      is DcimPhysicalDevice FX40-0007. a_side and z_side hold a mapping under data;
       transit_devices holds a list. Every block repeats each mandatory field
       of its concrete kind (name, serial and site for a physical device;
       name, vm_id and hypervisor for a virtual device) with the values the
       devices already have, so the upsert the loader runs leaves them
       unchanged.
     expectations:
+      - Exactly one backbone link is present with the requested circuit ID and bandwidth
+      - Each relationship names the device assigned to it in the prompt
       - Each relationship to DcimGenericDevice is written as an inline block
         with kind naming DcimPhysicalDevice or DcimVirtualDevice, not as a
         scalar or HFID reference and not with kind DcimGenericDevice
@@ -2671,8 +2674,9 @@ tasks:
           a concrete kind inheriting from DcimGenericDevice
       - name: object-inline-generic-peer-complete
         check: >-
-          cardinality-one blocks hold a mapping under data, and every block
-          carries all mandatory fields of its kind with the existing values
+          the link and device assignments match the task, cardinality-one
+          blocks hold a mapping under data, and every block carries all
+          mandatory fields of its kind with the existing values
 
   # --- Common: documentation fallback --- #
   - name: docs-fallback-delete-node
