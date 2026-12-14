@@ -9,22 +9,21 @@ tags: values, relationships, generics, human_friendly_id, LocationGeneric
 Impact: CRITICAL
 
 A relationship whose `peer` is a generic without a
-`human_friendly_id` cannot be set with a plain HFID
-value. infrahub-sdk 1.24.0 and later: reference the
-node with `kind:` and `hfid:`. Before 1.24.0: write an
-inline data block naming a concrete kind, shaped for
-the relationship's cardinality and carrying every
-mandatory field of that kind.
+`human_friendly_id` can use an HFID-only reference
+on infrahub-sdk 1.24.0 and later when exactly one
+node of an inheriting kind matches. A non-UUID string
+follows the generic's `default_filter` when it has one.
+Use `kind:` with `hfid:` to identify a specific kind.
+On earlier SDK versions, use an inline data block when
+you need to look up the node by its concrete kind's HFID.
 
 ### Why it matters
 
-The loader resolves an HFID reference against the
-schema named on the relationship's `peer`. Generics
-like `LocationGeneric` or `GenericInterfaceL3`
-typically don't carry their own `human_friendly_id`
-— the HFID is defined on each concrete kind that
-inherits from them. Passing a scalar to that
-relationship therefore fails fast:
+Generics like `LocationGeneric` or `GenericInterfaceL3`
+typically rely on each concrete kind to define its own
+HFID. Before infrahub-sdk 1.24.0, an HFID-only
+reference can fail when the lookup uses the generic's
+schema:
 
 > Unable to lookup node by HFID, schema
 > 'LocationGeneric' does not have a HFID defined.
@@ -32,15 +31,6 @@ relationship therefore fails fast:
 Both forms below name the concrete kind, so the
 lookup runs against a schema that has an HFID,
 without a schema change on the generic.
-
-### Problem: Direct Reference to Generic
-
-```yaml
-# FAILS — LocationGeneric has no HFID
-data:
-  - prefix: "10.0.0.0/24"
-    location: "Acacias"
-```
 
 ### Solution on infrahub-sdk 1.24.0 and later: kind and hfid
 
@@ -61,14 +51,17 @@ data:
       hfid: "Acacias"
 ```
 
-A bare value (`location: "Acacias"`) also works on
-1.24.0 and later when exactly one node, among the
-kinds that inherit from the generic, carries that
-HFID; the load fails when none or more than one
-matches. Add `kind:` to make the reference
-unambiguous.
+On 1.24.0 and later, an HFID list (such as
+`location: ["Acacias"]`) searches the inheriting kinds.
+A bare non-UUID string (such as `location: "Acacias"`)
+does the same when the generic has no `default_filter`.
+When the generic defines a `default_filter`, the server
+looks up the bare string using that filter. An HFID
+search fails when zero or multiple nodes match. Use
+`kind:` with `hfid:` to specify which kind to look up.
 
-Before 1.24.0, the loader rejects this form with
+Before 1.24.0, the loader rejects the `kind:` and
+`hfid:` form with
 `Relationship location must be a dict with 'data'`:
 use the inline data block below.
 
@@ -199,11 +192,3 @@ data:
   no HFID.
 - `hfid:` on infrahub-sdk before 1.24.0: rejected as
   `must be a dict with 'data'`.
-
-**Key rule**: when the relationship peer is a generic
-without an HFID, name the concrete `kind:` inline.
-On infrahub-sdk 1.24.0 and later, give `hfid:` and
-nothing else. Before 1.24.0, give `data:` shaped for
-the cardinality and complete: every mandatory field
-of the concrete kind, with the existing node's
-values.

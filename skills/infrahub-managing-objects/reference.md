@@ -133,32 +133,10 @@ member_of_groups:
 
 ## Generic Relationship References
 
-When a relationship targets a generic type (e.g.,
-`LocationGeneric`) that does **not** have a
-`human_friendly_id` defined, the standard scalar or
-list HFID reference will fail. Name the concrete
-`kind:` inline. infrahub-sdk 1.24.0 and later: give
-`hfid:` next to it. Before 1.24.0: give `data:`, a
-mapping for cardinality one or a list of mappings for
-cardinality many, carrying every mandatory field of
-the concrete kind with the existing node's values,
-because the loader validates the block as a full
-object and upserts it.
-
-```yaml
-# FAILS — LocationGeneric has no HFID
-location: "Acacias"
-
-# WORKS on infrahub-sdk 1.24.0 and later
-location:
-  kind: LocationSite
-  hfid: "Acacias"
-```
-
-The complete forms, the cardinality-many shape, and
-the ways to avoid repeating a kind's mandatory data
-are in
-[rules/value-generic-relationships.md](./rules/value-generic-relationships.md).
+For a peer such as `LocationGeneric` without its own
+`human_friendly_id`, see [Generic Relationship References](./rules/value-generic-relationships.md)
+for the forms each SDK version supports, including
+HFID-only references and inline data blocks.
 
 ## Inline Children Block Structure
 
