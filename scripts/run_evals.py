@@ -667,7 +667,7 @@ def _get_object_data(doc) -> list[dict] | None:
 
 
 def check_generic_rel_inline_data(doc: dict, **_) -> tuple[bool, str]:
-    """Check location relationships name a concrete kind, with hfid or a non-empty data mapping.
+    """Check location blocks name a kind other than LocationGeneric and carry hfid or data.
 
     location is cardinality one, so an inline block carries a mapping under
     data (a list crashes the loader); on infrahub-sdk 1.24.0 and later the
@@ -682,13 +682,18 @@ def check_generic_rel_inline_data(doc: dict, **_) -> tuple[bool, str]:
             continue  # No location is fine (e.g., prefix without location)
         if not isinstance(loc, dict):
             return False, f"location is a {type(loc).__name__}, expected inline block with kind"
-        if "kind" not in loc:
-            return False, "location inline block missing 'kind' key"
+        kind = loc.get("kind")
+        if not isinstance(kind, str) or not kind.strip() or kind.strip() == "LocationGeneric":
+            return False, "location inline block needs a non-empty 'kind' other than LocationGeneric"
         if "hfid" in loc:
+            hfid = loc["hfid"]
+            parts = hfid if isinstance(hfid, list) else [hfid]
+            if not parts or not all(isinstance(part, str) and part.strip() for part in parts):
+                return False, "location inline block needs an hfid with non-empty string values"
             continue
         if "data" not in loc or not isinstance(loc["data"], dict) or not loc["data"]:
             return False, "location inline block needs 'hfid' or a non-empty 'data' mapping (cardinality one)"
-    return True, "All location references name a concrete kind with hfid or a data mapping"
+    return True, "All location references name a kind other than LocationGeneric, with hfid or a data mapping"
 
 
 def check_no_scalar_location(doc: dict, **_) -> tuple[bool, str]:
