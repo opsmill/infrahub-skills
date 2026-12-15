@@ -98,10 +98,12 @@ and the SDK's
    one, check for a pool whose `node_attribute` matches the attribute
    and whose `node` names the concrete kind or a generic it inherits
    from. See the [generic pool test on a concrete interface](https://github.com/opsmill/infrahub/blob/infrahub-v1.12.5/tests/e2e/resource-manager/test_number_pool.py#L263-L293).
-   On Infrahub 1.12 or later, the finding must also
-   say to attach the numbers that already exist to the pool before the
-   first allocation: a new pool tracks no number, even one that objects
-   already hold in its range, so it would hand that number out again.
+   When recommending a pool on Infrahub 1.12 or later, say to choose
+   ranges that cover every existing number, then attach those numbers
+   before the first allocation. Infrahub refuses to attach a number
+   outside the ranges. Until a held number is attached, the pool can
+   offer it again and the object's uniqueness constraint can reject the
+   write. See [Track existing numbers in a number pool](https://github.com/opsmill/infrahub/blob/infrahub-v1.12.5/docs/docs/resource-manager/track-existing-numbers.mdx#attach-a-number-to-a-pool).
 
 7. A number that only has to be unique within a parent (a
    `uniqueness_constraints` entry such as
@@ -192,8 +194,9 @@ later.
   hand-rolls port assignment. The inconsistency is the finding: lift
   the last allocation onto the same pool mechanism.
 - An ASN attribute with `unique: true` whose object file lists each ASN
-  typed by hand. Recommend a `CoreNumberPool` on that attribute, and
-  attaching the ASNs already in use before the first allocation.
+  typed by hand. Recommend a `CoreNumberPool` on that attribute with
+  ranges covering every ASN in use. Attach those ASNs before the first
+  allocation.
 - A sub-interface dot1q tag constrained by
   `[parent_interface, vlan_id__value]`, with a pool that has no scope.
   Recommend a new pool with `allocation_scope: [parent_interface]`.
