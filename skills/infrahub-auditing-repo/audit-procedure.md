@@ -515,10 +515,12 @@ The default verdict is `clear (unverified)`.
   carrying a single, fixed value with no competing Profile
   offering a different value is doing the job of an attribute
   `default_value`.
-- `yagni-unused-generate-flag` (step 3, MEDIUM) —
-  `generate_profile: true` / `generate_template: true` with no
-  Profile/template instance or `object_template` reference
-  anywhere in the repo.
+- `yagni-unused-generate-flag` (step 3, MEDIUM) — a Profile
+  kind (`generate_profile` true **or missing**, since it
+  defaults to true) or `generate_template: true` with no
+  Profile/template instance, `profiles:` assignment,
+  `object_template` reference or query reading it anywhere in
+  the repo. One finding per schema file.
 - `yagni-template-profile-confusion` (step 3, MEDIUM) — an
   Object Template pushing shared constant values with no
   structural children (a Profile's job), or a Profile
