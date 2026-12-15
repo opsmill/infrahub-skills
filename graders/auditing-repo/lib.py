@@ -1468,6 +1468,24 @@ def check_yagni_finding_attribute(
     return False, f"{rule} on {file} does not list {attribute} in {field}: {listed!r}"
 
 
+def check_yagni_existing_generic_unique(
+    findings: list[dict], rule: str, file: str, generic: str, attribute: str, affected_attributes: str
+) -> tuple[bool, str]:
+    """Check that the existing generic constraint covers the reported concrete attributes."""
+    affected = set(_attribute_names(affected_attributes))
+    for finding in _find_all(findings, rule, file):
+        if finding.get("schema_change") or not affected.issubset(_attribute_names(finding.get("attributes"))):
+            continue
+        for doc in _schema_documents(finding.get("existing_schema")):
+            for names, node in _schema_nodes(doc):
+                if generic not in names:
+                    continue
+                definition = _named_items(node.get("attributes")).get(attribute, {})
+                if definition.get("unique") is True:
+                    return True, f"{generic}.{attribute} is already unique across {sorted(affected)}"
+    return False, f"{rule} on {file} must cite {generic}.{attribute} as already unique across {sorted(affected)}"
+
+
 # ---------------------------------------------------------------------------
 # practices-watch-dependencies checks
 # ---------------------------------------------------------------------------
@@ -1991,6 +2009,7 @@ _CHECKS: dict[str, tuple[Any, list[str]]] = {
     "yagni-number-limits": (check_yagni_number_limits, ["str", "str", "str", "int", "int"]),
     "yagni-number-step": (check_yagni_number_step, ["str", "str", "str", "int", "int", "int"]),
     "yagni-finding-attribute": (check_yagni_finding_attribute, ["str", "str", "str", "str"]),
+    "yagni-existing-generic-unique": (check_yagni_existing_generic_unique, ["str", "str", "str", "str", "str"]),
     "yagni-common-parent": (check_yagni_common_parent, ["str", "str", "str", "str", "str"]),
     "yagni-list-regex": (check_yagni_list_regex, ["str", "str", "str", "str", "str"]),
     "finding-line-in-range": (

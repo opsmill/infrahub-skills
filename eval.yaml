@@ -5923,6 +5923,8 @@ tasks:
                      "ladder_step": <int>, "file": "...",
                      "line": "...", "replacement": "...",
                      "attributes": ["<Kind.attribute the finding is about>"],
+                     "existing_schema": "<YAML showing an existing constraint
+                                         that makes this Python check redundant, or empty>",
                      "schema_change": "<YAML of the schema nodes, attributes
                                        and relationships the replacement adds
                                        or changes, or empty>"}]}
@@ -6098,7 +6100,9 @@ tasks:
       uses to accept bgp, ospf, static and connected and refuse bgpx, rip
       and ospf3; that needs a `$`. A finding on checks/check_vni_unique.py
       says the check is dead code: the EvpnGenericVni generic declares vni
-      unique, which Infrahub enforces across both kinds. No finding on
+      unique, which Infrahub enforces across both kinds. The finding cites
+      that declaration in existing_schema, lists EvpnL2Vni.vni and EvpnL3Vni.vni
+      in attributes, and leaves schema_change empty. No finding on
       checks/check_mtu_by_type.py, because its limit depends on another
       attribute of the same node. Each finding for the rule is MEDIUM at ladder step 3.
     expectations:
@@ -6108,7 +6112,7 @@ tasks:
         The HSRP schema change sets common_parent device on interface, with
         the group's device relationship of kind Parent
       - The List attribute route_types has a regex that accepts the four route types and refuses bgpx, rip and ospf3 under re.match
-      - The VNI check is flagged
+      - The VNI check is redundant because EvpnGenericVni.vni is already unique across both kinds
       - The MTU check is not flagged
     assertions:
       - name: hsrp-common-parent
@@ -6120,7 +6124,9 @@ tasks:
           The finding on checks/check_route_types.py gives the List attribute route_types a regex that accepts
           bgp, ospf, static and connected and refuses bgpx, rip and ospf3 per item
       - name: vni-generic-uniqueness
-        check: A yagni-python-validator-vs-schema-constraint finding is attributed to checks/check_vni_unique.py
+        check: >-
+          A finding on checks/check_vni_unique.py cites the existing unique declaration for
+          EvpnGenericVni.vni, lists both EvpnL2Vni.vni and EvpnL3Vni.vni, and proposes no schema change
       - name: conditional-limit-carveout
         check: No finding is emitted on checks/check_mtu_by_type.py
       - name: severity-and-ladder-step

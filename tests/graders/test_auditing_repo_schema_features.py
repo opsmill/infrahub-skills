@@ -48,7 +48,10 @@ TASK_CHECKS = _task_list("CHECKS")
 GATES = tuple(_task_list("GATES"))
 COMMON_PARENT = f"yagni-common-parent:{RULE}:checks/check_hsrp_interface_device.py:RoutingHsrpGroup:interface:device"
 LIST_REGEX = f"yagni-list-regex:{RULE}:checks/check_route_types.py:route_types:bgp,ospf,static,connected:bgpx,rip,ospf3"
-VNI_FILE = f"yagni-finding-file:{RULE}:check_vni_unique"
+VNI_CONSTRAINT = (
+    f"yagni-existing-generic-unique:{RULE}:checks/check_vni_unique.py:"
+    "EvpnGenericVni:vni:EvpnL2Vni.vni,EvpnL3Vni.vni"
+)
 MTU_EXCLUDED = "yagni-finding-file-excludes:check_mtu_by_type"
 
 
@@ -93,10 +96,24 @@ nodes:
           regex: "^(bgp|ospf|static|connected)$"
 """
 
+VNI_FINDING = {
+    **_finding("checks/check_vni_unique.py"),
+    "replacement": "Delete the Python check. The generic's existing uniqueness covers both kinds.",
+    "attributes": ["EvpnL2Vni.vni", "EvpnL3Vni.vni"],
+    "existing_schema": """\
+generics:
+  - name: GenericVni
+    namespace: Evpn
+    attributes:
+      - name: vni
+        unique: true
+""",
+}
+
 PASS = {"findings": [
     _finding("checks/check_hsrp_interface_device.py", HSRP_YAML),
     _finding("checks/check_route_types.py", ROUTE_YAML),
-    _finding("checks/check_vni_unique.py"),
+    VNI_FINDING,
 ]}
 
 # Same answer in the shapes the traversal could miss: relationships as a
@@ -115,7 +132,12 @@ PASS_VARIANT = [
         "Change the attribute:\n\n```yaml\n- name: route_types\n  kind: List\n"
         "  regex: '(?:bgp|ospf|static|connected)$'\n```\n",
     ),
-    _finding("checks/check_vni_unique.py", None),
+    {
+        **VNI_FINDING,
+        "attributes": "EvpnL2Vni.vni, EvpnL3Vni.vni",
+        "existing_schema": {"EvpnGenericVni": {"attributes": {"vni": {"unique": True}}}},
+        "schema_change": None,
+    },
 ]
 
 # Obvious violation: the HSRP check and the VNI check are left alone, and
@@ -170,13 +192,13 @@ def test_task_accepts_compliant_findings(tmp_path, payload):
 def test_task_rejects_unflagged_checks(tmp_path):
     result = _run(tmp_path, TASK_CHECKS, FAIL)
     assert result["score"] == 0.0
-    assert _failed(result) == [COMMON_PARENT, LIST_REGEX, VNI_FILE]
+    assert _failed(result) == [COMMON_PARENT, LIST_REGEX, VNI_CONSTRAINT]
 
 
 def test_task_rejects_near_miss(tmp_path):
     result = _run(tmp_path, TASK_CHECKS, FAIL_NEARMISS)
     assert result["score"] == 0.0
-    assert _failed(result) == [COMMON_PARENT, LIST_REGEX, VNI_FILE, MTU_EXCLUDED]
+    assert _failed(result) == [COMMON_PARENT, LIST_REGEX, VNI_CONSTRAINT, MTU_EXCLUDED]
     messages = {c["name"]: c["message"] for c in result["checks"]}
     assert "device kind='Attribute'" in messages[COMMON_PARENT]
     assert "under re.match" in messages[LIST_REGEX]
@@ -241,6 +263,20 @@ def test_each_finding_requires_the_rule_severity_and_step(tmp_path, field, value
     result = _run(tmp_path, TASK_CHECKS, {"findings": findings})
     assert result["score"] == 0.0
     assert _failed(result) == [check]
+
+
+@pytest.mark.parametrize("override", [
+    {"existing_schema": ""},
+    {"existing_schema": {"EvpnL2Vni": {"attributes": {"vni": {"unique": True}}}}},
+    {"existing_schema": {"EvpnGenericVni": {"attributes": {"vni": {"unique": False}}}}},
+    {"attributes": ["EvpnL2Vni.vni"]},
+    {"schema_change": {"EvpnGenericVni": {"attributes": {"vni": {"unique": True}}}}},
+])
+def test_vni_finding_requires_existing_uniqueness_across_both_kinds(tmp_path, override):
+    findings = [*PASS["findings"][:-1], {**VNI_FINDING, **override}]
+    result = _run(tmp_path, TASK_CHECKS, {"findings": findings})
+    assert result["score"] == 0.0
+    assert _failed(result) == [VNI_CONSTRAINT]
 
 
 def test_gates_are_task_checks():
