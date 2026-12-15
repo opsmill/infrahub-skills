@@ -198,8 +198,9 @@ cannot express it and the finding does not apply. See
   schema-level rejection has no warning mode.
 - Checks whose validation depends on the value of *another* attribute
   on the same node (conditional regex, conditional optional, a maximum
-  that depends on a type attribute). When that attribute is a mode
-  that could become a node kind, check 10 applies.
+  that depends on a type attribute). For example, keep a check that
+  sets an MTU limit based on interface type. Check 10 restricts which
+  kind a relationship can point to.
 
 ## Common Issues
 
