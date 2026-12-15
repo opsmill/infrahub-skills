@@ -38,6 +38,7 @@ check_full_kind_references = _mod.check_full_kind_references
 check_hierarchical_generic = _mod.check_hierarchical_generic
 check_human_friendly_id = _mod.check_human_friendly_id
 check_inherit_from_generic = _mod.check_inherit_from_generic
+check_leaf_no_children = _mod.check_leaf_no_children
 check_matching_identifiers = _mod.check_matching_identifiers
 check_no_deprecated_string = _mod.check_no_deprecated_string
 check_root_no_parent = _mod.check_root_no_parent
@@ -557,37 +558,150 @@ class TestCheckInheritFromGeneric:
 # ---------------------------------------------------------------------------
 
 
-class TestCheckRootNoParent:
-    def test_good_empty_string(self):
-        schema = {
-            "nodes": [
-                {"name": "Region", "namespace": "Loc", "parent": "", "attributes": []}
-            ],
-            "generics": [],
-        }
-        ok, _ = check_root_no_parent(schema)
-        assert ok is True
+_HIER_GENERIC = """\
+version: "1.0"
+generics:
+  - name: Generic
+    namespace: Location
+    hierarchical: true
+    attributes:
+      - name: name
+        kind: Text
+nodes:
+"""
 
-    def test_good_null(self):
-        schema = {
-            "nodes": [
-                {"name": "Region", "namespace": "Loc", "parent": None, "attributes": []}
-            ],
-            "generics": [],
-        }
-        ok, _ = check_root_no_parent(schema)
-        assert ok is True
+# Compliant, written the way hierarchy-setup.md shows it.
+HIER_PASS = _HIER_GENERIC + """\
+  - name: Region
+    namespace: Location
+    inherit_from: [LocationGeneric]
+    parent: ""
+    children: LocationSite
+  - name: Site
+    namespace: Location
+    inherit_from: [LocationGeneric]
+    parent: LocationRegion
+    children: LocationRoom
+  - name: Room
+    namespace: Location
+    inherit_from: [LocationGeneric]
+    parent: LocationSite
+    children: LocationRack
+  - name: Rack
+    namespace: Location
+    inherit_from: [LocationGeneric]
+    parent: LocationRoom
+    children: ""
+"""
 
-    def test_bad_all_have_parents(self):
+# Compliant variant: reversed order, single-quoted empty strings, and a
+# middle level (Site) that omits children, so the ends must be found from
+# both directions rather than from one missing field.
+HIER_PASS_VARIANT = _HIER_GENERIC + """\
+  - name: Rack
+    namespace: Location
+    inherit_from: [LocationGeneric]
+    parent: LocationRoom
+    children: ''
+  - name: Room
+    namespace: Location
+    inherit_from: [LocationGeneric]
+    parent: LocationSite
+    children: LocationRack
+  - name: Site
+    namespace: Location
+    inherit_from: [LocationGeneric]
+    parent: LocationRegion
+  - name: Region
+    namespace: Location
+    inherit_from: [LocationGeneric]
+    children: LocationSite
+    parent: ''
+"""
+
+# Violating: the root and leaf markers the old rule taught.
+HIER_FAIL = HIER_PASS.replace('parent: ""', "parent: null").replace(
+    'children: ""', "children: null"
+)
+
+# Violating near miss: the empty strings are present, bound to a middle
+# level, while the root omits parent and the leaf omits children.
+HIER_FAIL_NEARMISS = _HIER_GENERIC + """\
+  - name: Region
+    namespace: Location
+    inherit_from: [LocationGeneric]
+    children: LocationSite
+  - name: Site
+    namespace: Location
+    inherit_from: [LocationGeneric]
+    parent: ""
+    children: LocationRoom
+  - name: Room
+    namespace: Location
+    inherit_from: [LocationGeneric]
+    parent: LocationSite
+    children: ""
+  - name: Rack
+    namespace: Location
+    inherit_from: [LocationGeneric]
+    parent: LocationRoom
+"""
+
+# Violating: the string "null" is not the empty string.
+HIER_FAIL_NULL_STRING = HIER_PASS.replace('parent: ""', 'parent: "null"').replace(
+    'children: ""', 'children: "null"'
+)
+
+
+class TestCheckHierarchyEnds:
+    @pytest.mark.parametrize("text", [HIER_PASS, HIER_PASS_VARIANT], ids=["pass", "pass-variant"])
+    def test_accepts_empty_string_markers(self, text):
+        schema = yaml.safe_load(text)
+        ok, msg = check_root_no_parent(schema)
+        assert ok is True, msg
+        assert "LocationRegion" in msg
+        ok, msg = check_leaf_no_children(schema)
+        assert ok is True, msg
+        assert "LocationRack" in msg
+
+    @pytest.mark.parametrize(
+        ("text", "root_msg", "leaf_msg"),
+        [
+            (HIER_FAIL, "LocationRegion has parent: None", "LocationRack has children: None"),
+            (HIER_FAIL_NEARMISS, "LocationRegion omits parent", "LocationRack omits children"),
+            (
+                HIER_FAIL_NULL_STRING,
+                "LocationRegion has parent: 'null'",
+                "LocationRack has children: 'null'",
+            ),
+        ],
+        ids=["fail-null", "fail-nearmiss-omitted", "fail-null-string"],
+    )
+    def test_rejects_null_or_omitted_markers(self, text, root_msg, leaf_msg):
+        schema = yaml.safe_load(text)
+        ok, msg = check_root_no_parent(schema)
+        assert ok is False
+        assert root_msg in msg
+        ok, msg = check_leaf_no_children(schema)
+        assert ok is False
+        assert leaf_msg in msg
+
+    def test_rejects_schema_without_hierarchy(self):
         schema = {
-            "nodes": [
-                {"name": "Site", "namespace": "Loc", "parent": "LocRegion", "attributes": []},
-                {"name": "Room", "namespace": "Loc", "parent": "LocSite", "attributes": []},
-            ],
+            "nodes": [{"name": "Region", "namespace": "Loc", "parent": ""}],
             "generics": [],
         }
         ok, msg = check_root_no_parent(schema)
         assert ok is False
+        assert "hierarchical generic" in msg
+        ok, msg = check_leaf_no_children(schema)
+        assert ok is False
+
+    def test_good_schema_with_generic(self):
+        ok, msg = check_root_no_parent(GOOD_SCHEMA_WITH_GENERIC)
+        assert ok is True, msg
+        ok, msg = check_leaf_no_children(GOOD_SCHEMA_WITH_GENERIC)
+        assert ok is True, msg
 
 
 # ---------------------------------------------------------------------------
@@ -815,6 +929,7 @@ class TestChecksDict:
             "hierarchical-generic",
             "inherit-from-generic",
             "root-no-parent",
+            "leaf-no-children",
             "correct-hierarchy-chain",
             "two-endpoint-relationships",
             "attribute-kind-relationships",

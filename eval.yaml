@@ -478,14 +478,20 @@ tasks:
         weight: 1.0
     expected_output: >-
       A hierarchical schema using a generic with hierarchical: true,
-      proper parent/children chain, human_friendly_id, and display_label
+      proper parent/children chain with parent: "" on the root and
+      children: "" on the leaf, human_friendly_id, and display_label
       (not deprecated display_labels).
     expectations:
       - "A generic is defined with hierarchical: true"
       - >-
         All location nodes inherit_from the hierarchical generic using
         its full kind
-      - Root node (Region) has parent set to empty string or null
+      - >-
+        Root node (Region) sets parent to the empty string, not null or
+        omitted
+      - >-
+        Leaf node (Rack) sets children to the empty string, not null or
+        omitted
       - "human_friendly_id is set on each node"
       - >-
         display_label is used as a singular Jinja2 string, NOT the
@@ -501,7 +507,12 @@ tasks:
           using its full kind
       - name: root-no-parent
         check: >-
-          Root node (Region) has parent set to empty string or null
+          Root node (Region) sets parent to the empty string, not null or
+          omitted
+      - name: leaf-no-children
+        check: >-
+          Leaf node (Rack) sets children to the empty string, not null or
+          omitted
       - name: human-friendly-id
         check: "human_friendly_id is set on each node"
       - name: display-label-singular

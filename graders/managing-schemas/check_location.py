@@ -24,6 +24,7 @@ CHECKS = [
     "hierarchical-generic",
     "inherit-from-generic",
     "root-no-parent",
+    "leaf-no-children",
     "human-friendly-id",
     "display-label-singular",
     "schema-version",

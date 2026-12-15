@@ -281,13 +281,81 @@ def check_inherit_from_generic(schema: dict, **_: Any) -> tuple[bool, str]:
     return True, f"All nodes inherit from {hier_kind}"
 
 
+def _hierarchy_nodes(schema: dict) -> list[dict]:
+    """Nodes that inherit from a generic declared with ``hierarchical: true``."""
+    hier_kinds = {
+        _full_kind(g) for g in _all_generics(schema) if g.get("hierarchical") is True
+    }
+    return [
+        node
+        for node in _all_nodes(schema)
+        if hier_kinds & set(node.get("inherit_from", []) or [])
+    ]
+
+
+def _hierarchy_ends(schema: dict, side: str) -> tuple[list[dict], set[str]]:
+    """Return the nodes at one end of the hierarchy, and every hierarchy kind.
+
+    ``side`` is ``"parent"`` for the roots or ``"children"`` for the leaves.
+    A root is a hierarchy node that no other hierarchy node names in its
+    ``children`` and whose own ``parent`` names no hierarchy node; a leaf is
+    the mirror image. Reading both directions keeps a middle level that omits
+    one of its two fields from being taken for an end.
+    """
+    other = "children" if side == "parent" else "parent"
+    nodes = _hierarchy_nodes(schema)
+    kinds = {_full_kind(n) for n in nodes}
+    referenced_from_other: set[str] = set()
+    for node in nodes:
+        value = node.get(other)
+        if isinstance(value, str) and value:
+            referenced_from_other.add(value)
+    ends = []
+    for node in nodes:
+        own = node.get(side)
+        if _full_kind(node) in referenced_from_other:
+            continue
+        if isinstance(own, str) and own in kinds:
+            continue
+        ends.append(node)
+    return ends, kinds
+
+
+def _check_hierarchy_end(schema: dict, side: str, label: str) -> tuple[bool, str]:
+    """Every hierarchy end carries an explicit empty string on ``side``.
+
+    ``null``, the string ``"null"``, and an omitted key all fail: Infrahub
+    turns a missing value into the hierarchy generic, so that side then
+    accepts any kind of the hierarchy. Only ``""`` allows no node.
+    """
+    ends, kinds = _hierarchy_ends(schema, side)
+    if not kinds:
+        return False, "No node inherits from a hierarchical generic"
+    if not ends:
+        return False, f"No {label} node found in the hierarchy"
+    wrong = []
+    for node in ends:
+        if side not in node:
+            wrong.append(f"{_full_kind(node)} omits {side}")
+        elif node[side] != "":
+            wrong.append(f"{_full_kind(node)} has {side}: {node[side]!r}")
+    if wrong:
+        return False, (
+            f"{label.capitalize()} node must set {side}: \"\" "
+            f"(null or omitted allows any hierarchy kind): {'; '.join(wrong)}"
+        )
+    names = ", ".join(_full_kind(n) for n in ends)
+    return True, f"{label.capitalize()} node {names} sets {side}: \"\""
+
+
 def check_root_no_parent(schema: dict, **_: Any) -> tuple[bool, str]:
-    """Root node has parent set to empty string or null."""
-    for node in _all_nodes(schema):
-        parent = node.get("parent")
-        if parent is None or parent == "" or parent == "null":
-            return True, f"{_full_kind(node)} has parent: {repr(parent)}"
-    return False, "No root node with parent null or empty string found"
+    """Each hierarchy root sets parent to the empty string, not null or omitted."""
+    return _check_hierarchy_end(schema, "parent", "root")
+
+
+def check_leaf_no_children(schema: dict, **_: Any) -> tuple[bool, str]:
+    """Each hierarchy leaf sets children to the empty string, not null or omitted."""
+    return _check_hierarchy_end(schema, "children", "leaf")
 
 
 def check_correct_hierarchy_chain(schema: dict, **_: Any) -> tuple[bool, str]:
@@ -2532,6 +2600,7 @@ CHECKS: dict[str, Any] = {
     "hierarchical-generic": check_hierarchical_generic,
     "inherit-from-generic": check_inherit_from_generic,
     "root-no-parent": check_root_no_parent,
+    "leaf-no-children": check_leaf_no_children,
     "correct-hierarchy-chain": check_correct_hierarchy_chain,
     "two-endpoint-relationships": check_two_endpoint_relationships,
     "attribute-kind-relationships": check_attribute_kind_relationships,
