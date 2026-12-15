@@ -16,9 +16,9 @@ Each fix is bound to its file: the ASN finding recommends a CoreNumberPool,
 the sub-interface finding ``allocation_scope``, the VRF finding
 ``from_pool`` or ``attach_to_pool``, and the MLAG finding names kind
 ``Number`` and warns that the instance, which already holds the Text
-attribute inherited from the generic, refuses the kind change. An audit that puts a fix on the wrong file, or flags the HSRP
-group, fails. The five fixes are gates: each is one case the rule covers,
-and a proportional score would pass an audit that misses one of them.
+attribute inherited from the generic, refuses the kind change. Each check
+is a gate. An audit that puts a fix on the wrong file or flags the HSRP
+group fails.
 """
 
 from __future__ import annotations
@@ -38,13 +38,11 @@ GATES = (
     f"yagni-finding-file-replacement:{RULE}:vrf:from_pool|attach_to_pool",
     f"yagni-finding-file-replacement:{RULE}:mlag:Number",
     f"yagni-finding-file-kind-change-refused:{RULE}:mlag",
-)
-CHECKS = [
-    *GATES,
     # The group number follows the VLAN ID by convention; a pool would hand
     # out the lowest free number instead (the rule's "What NOT to flag").
     "yagni-finding-file-excludes:hsrp",
-]
+)
+CHECKS = [*GATES]
 
 if __name__ == "__main__":
     print(json.dumps(run_checks(CHECKS, Path("output.json"), gate_checks=GATES)))

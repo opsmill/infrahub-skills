@@ -240,6 +240,14 @@ def test_one_gate_failing_zeroes_the_score(tmp_path):
     assert result["score"] == 0.0, result["details"]
 
 
+def test_hsrp_finding_fails_even_with_every_fix_present(tmp_path):
+    result = _run(tmp_path, [*COMPLIANT, _finding("objects/hsrp.yml", "Use a CoreNumberPool.")])
+    assert result["score"] == 0.0, result["details"]
+    assert [c["name"] for c in result["checks"] if not c["passed"]] == [
+        "yagni-finding-file-excludes:hsrp"
+    ]
+
+
 def test_empty_token_never_matches():
     ok, _ = _mod.check_yagni_finding_file_replacement(COMPLIANT, RULE, "asn", "|")
     assert not ok
