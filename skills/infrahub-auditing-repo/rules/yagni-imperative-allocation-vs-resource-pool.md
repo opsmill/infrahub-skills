@@ -196,9 +196,9 @@ later.
   hand-rolls port assignment. The inconsistency is the finding: lift
   the last allocation onto the same pool mechanism.
 - An ASN attribute with `unique: true` whose object file lists each ASN
-  typed by hand. Recommend a `CoreNumberPool` on that attribute with
-  ranges covering every ASN in use. Attach those ASNs before the first
-  allocation.
+  typed by hand. Recommend a `CoreNumberPool` on that attribute. On
+  Infrahub 1.12 or later, choose ranges covering every ASN in use and
+  attach those ASNs before the first allocation.
 - A sub-interface dot1q tag constrained by
   `[parent_interface, vlan_id__value]`, with a pool that has no scope.
   Recommend a new pool with `allocation_scope: [parent_interface]`.
