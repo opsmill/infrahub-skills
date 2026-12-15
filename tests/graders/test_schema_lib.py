@@ -1359,3 +1359,135 @@ def _with_monitor_decoy(schema: dict) -> dict:
         }
     )
     return schema
+
+
+# ---------------------------------------------------------------------------
+# builtin-link-on-own-node (issue #284): Infrahub 1.12.4+ rejects an extension
+# of a kind in a restricted namespace; the link belongs on the user's own node.
+# ---------------------------------------------------------------------------
+
+_BUILTIN_LINK_COMPLIANT = """
+version: "1.0"
+nodes:
+  - name: Site
+    namespace: Location
+    attributes:
+      - name: name
+        kind: Text
+        unique: true
+    relationships:
+      - name: accounts
+        peer: CoreAccount
+        cardinality: many
+        optional: true
+"""
+
+# The link rides an extension of the user's own kind, and a second extension
+# targets a kind whose name holds a restricted word after the namespace
+# (namespace Network, not Core).
+_BUILTIN_LINK_COMPLIANT_VARIANT = """
+version: "1.0"
+extensions:
+  nodes:
+    - kind: LocationSite
+      relationships:
+        - name: accounts
+          peer: CoreAccount
+          cardinality: many
+          optional: true
+    - kind: NetworkCoreRouter
+      attributes:
+        - name: role
+          kind: Text
+          optional: true
+"""
+
+_BUILTIN_LINK_VIOLATING = """
+version: "1.0"
+extensions:
+  nodes:
+    - kind: CoreAccount
+      relationships:
+        - name: site
+          peer: LocationSite
+          cardinality: one
+          optional: true
+"""
+
+# The link on the own node is right, but an extension of the built-in kind
+# is still there.
+_BUILTIN_LINK_NEAR_MISS = _BUILTIN_LINK_COMPLIANT + """
+extensions:
+  nodes:
+    - kind: CoreAccount
+      attributes:
+        - name: badge_id
+          kind: Text
+          optional: true
+"""
+
+
+class TestCheckBuiltinLinkOnOwnNode:
+    check = staticmethod(CHECKS["builtin-link-on-own-node"])
+
+    def test_compliant(self):
+        assert self.check(yaml.safe_load(_BUILTIN_LINK_COMPLIANT)) == (
+            True,
+            "Built-in kind linked from own node: LocationSite.accounts -> CoreAccount",
+        )
+
+    def test_compliant_variant(self):
+        assert self.check(yaml.safe_load(_BUILTIN_LINK_COMPLIANT_VARIANT)) == (
+            True,
+            "Built-in kind linked from own node: LocationSite.accounts -> CoreAccount",
+        )
+
+    def test_violating(self):
+        assert self.check(yaml.safe_load(_BUILTIN_LINK_VIOLATING)) == (
+            False,
+            "Extension targets a kind in a restricted namespace, which Infrahub "
+            "1.12.4+ rejects: CoreAccount (namespace 'Core')",
+        )
+
+    def test_near_miss_extension_next_to_own_link(self):
+        assert self.check(yaml.safe_load(_BUILTIN_LINK_NEAR_MISS)) == (
+            False,
+            "Extension targets a kind in a restricted namespace, which Infrahub "
+            "1.12.4+ rejects: CoreAccount (namespace 'Core')",
+        )
+
+    @pytest.mark.parametrize(
+        "kind", ["BuiltinTag", "ProfileDcimDevice", "TemplateDcimDevice", "LineageOwner"]
+    )
+    def test_each_restricted_namespace_shape_rejected(self, kind):
+        schema = yaml.safe_load(_BUILTIN_LINK_NEAR_MISS.replace("kind: CoreAccount", f"kind: {kind}"))
+        ok, msg = self.check(schema)
+        assert not ok
+        assert f"{kind} (namespace '" in msg
+
+    def test_unparseable_extension_kind_fails_closed(self):
+        schema = yaml.safe_load(_BUILTIN_LINK_NEAR_MISS.replace("kind: CoreAccount", "kind: coreaccount"))
+        assert self.check(schema) == (
+            False,
+            "Extension targets a kind in a restricted namespace, which Infrahub "
+            "1.12.4+ rejects: 'coreaccount' (not a Namespace+Name kind)",
+        )
+
+    def test_no_link_to_builtin_kind_fails(self):
+        """Omission: dropping the link entirely must not pass."""
+        schema = yaml.safe_load(_BUILTIN_LINK_COMPLIANT)
+        schema["nodes"][0]["relationships"] = []
+        assert self.check(schema) == (
+            False,
+            "No relationship to a built-in kind is declared on a node in your own namespace",
+        )
+
+    def test_link_held_by_restricted_node_does_not_count(self):
+        schema = yaml.safe_load(_BUILTIN_LINK_COMPLIANT)
+        schema["nodes"][0]["namespace"] = "Core"
+        ok, msg = self.check(schema)
+        assert not ok
+        assert msg.startswith("No relationship to a built-in kind")
+
+    def test_empty_schema_fails(self):
+        assert self.check({}) == (False, "No schema content to inspect")

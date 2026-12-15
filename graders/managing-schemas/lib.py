@@ -2137,6 +2137,103 @@ def check_records_marketplace_provenance(
     return True, "provenance records the marketplace identifier and a version"
 
 
+# Namespaces Infrahub reserves for its own kinds. Copied from
+# `RESTRICTED_NAMESPACES` in opsmill/infrahub
+# `backend/infrahub/core/constants/__init__.py` (infrahub-v1.12.4; unchanged at
+# infrahub-v1.12.6). From 1.12.4 a schema load rejects an `extensions.nodes`
+# entry whose kind is in one of them.
+RESTRICTED_NAMESPACES = (
+    "Account",
+    "Branch",
+    "Builtin",
+    "Core",
+    "Deprecated",
+    "Diff",
+    "Infrahub",
+    "Internal",
+    "Lineage",
+    "Schema",
+    "Profile",
+    "Template",
+)
+
+# Infrahub's `parse_node_kind`: the namespace is the first capitalized word.
+_NODE_KIND_RE = re.compile(r"^([A-Z][a-z0-9]+)([A-Z][a-zA-Z0-9]+)$")
+
+
+def _kind_namespace(kind: Any) -> str | None:
+    """Return the namespace of a kind as Infrahub parses it, or None if it does not parse."""
+    if not isinstance(kind, str):
+        return None
+    match = _NODE_KIND_RE.match(kind)
+    return match.group(1) if match else None
+
+
+def check_builtin_link_on_own_node(schema: dict, **_: Any) -> tuple[bool, str]:
+    """A link to a built-in kind is declared on the user's own node, never by extending the built-in kind.
+
+    Infrahub 1.12.4 and later reject an `extensions.nodes` entry whose kind is
+    in a restricted namespace ("Restricted namespace '<ns>' used on extension
+    of '<kind>'"). The relationship belongs on a node in the user's own
+    namespace, with the built-in kind as its peer.
+
+    Two assertions, both on the parsed schema:
+
+    1. No `extensions.nodes[].kind` parses to a restricted namespace. A kind
+       that does not parse as Namespace+Name fails too (fail closed), since
+       the check cannot tell what it targets.
+    2. At least one relationship whose peer is in a restricted namespace is
+       held by a node or generic in a non-restricted namespace, or by an
+       extension of a non-restricted kind. Without it, an answer that drops
+       the link entirely would pass.
+
+    Known gaps: a peer named by a short kind (`Tag`) is not resolved, and a
+    node defined with `namespace: Core` is left to other checks (Infrahub
+    rejects it too).
+    """
+    if not schema:
+        return False, "No schema content to inspect"
+
+    bad_extensions: list[str] = []
+    holders: list[tuple[str, dict]] = []
+    for node in _all_nodes(schema) + _all_generics(schema):
+        if not isinstance(node, dict):
+            continue
+        if node.get("namespace") not in RESTRICTED_NAMESPACES:
+            holders.append((_full_kind(node), node))
+    for ext in _all_extension_nodes(schema):
+        if not isinstance(ext, dict):
+            bad_extensions.append(repr(ext))
+            continue
+        kind = ext.get("kind")
+        namespace = _kind_namespace(kind)
+        if namespace is None:
+            bad_extensions.append(f"{kind!r} (not a Namespace+Name kind)")
+        elif namespace in RESTRICTED_NAMESPACES:
+            bad_extensions.append(f"{kind} (namespace '{namespace}')")
+        else:
+            holders.append((str(kind), ext))
+
+    if bad_extensions:
+        return False, (
+            "Extension targets a kind in a restricted namespace, which Infrahub "
+            f"1.12.4+ rejects: {', '.join(bad_extensions)}"
+        )
+
+    links = [
+        f"{holder}.{rel.get('name')} -> {rel.get('peer')}"
+        for holder, entity in holders
+        for rel in _all_rels(entity)
+        if isinstance(rel, dict) and _kind_namespace(rel.get("peer")) in RESTRICTED_NAMESPACES
+    ]
+    if not links:
+        return False, (
+            "No relationship to a built-in kind is declared on a node in your "
+            "own namespace"
+        )
+    return True, f"Built-in kind linked from own node: {', '.join(links)}"
+
+
 def check_corrects_builtin_core_premise(
     schema: dict, *, raw_text: str = "", **_: Any
 ) -> tuple[bool, str]:
@@ -2559,6 +2656,7 @@ CHECKS: dict[str, Any] = {
     "external-kinds-core-or-sourced": check_external_kinds_are_core_or_sourced,
     "records-marketplace-provenance": check_records_marketplace_provenance,
     "corrects-builtin-core-premise": check_corrects_builtin_core_premise,
+    "builtin-link-on-own-node": check_builtin_link_on_own_node,
     "names-kind-verification-command": check_names_kind_verification_command,
     "records-subset-rationale": check_records_subset_rationale,
     "generic-implementer-set-pinned": check_generic_implementer_set_pinned,
