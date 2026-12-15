@@ -267,6 +267,21 @@ def test_empty_token_never_matches():
     assert not ok
 
 
+@pytest.mark.parametrize(("subject", "score"), [("the kind", 1.0), ("the pool", 0.0)])
+def test_mlag_refusal_can_describe_replacing_the_kind(tmp_path, subject, score):
+    finding = _finding(
+        "schemas/vendor/mlag.yml",
+        "Pooling domain_id needs it to be a Number attribute.",
+        description=f"Infrahub rejects replacing {subject} on an existing instance.",
+    )
+    result = _run(tmp_path, [*COMPLIANT[:3], finding])
+    assert result["score"] == score, result["details"]
+    if score == 0.0:
+        assert [c["name"] for c in result["checks"] if not c["passed"]] == [
+            f"yagni-finding-file-kind-change-refused:{RULE}:mlag"
+        ]
+
+
 def test_message_names_the_file_without_a_finding():
     ok, msg = _mod.check_yagni_finding_file_replacement(
         [_finding("objects/asn.yml", ASN_FIX)], RULE, "subinterface", "allocation_scope"

@@ -266,7 +266,11 @@ _REFUSAL = re.compile(
     r"\b(?:refus\w*|reject\w*|fail\w*|errors?|not (?:be )?accepted|blocks?)\b",
     re.IGNORECASE,
 )
-_CHANGE = re.compile(r"\b(?:chang\w*|migrat\w*|convert\w*|switch\w*)\b", re.IGNORECASE)
+_CHANGE = re.compile(
+    r"\b(?:chang\w*|migrat\w*|convert\w*|switch\w*"
+    r"|(?:replac\w*|alter\w*|modif\w*)\s+(?:(?:the|its|attribute)\s+)*kind)\b",
+    re.IGNORECASE,
+)
 _HELD_ON_INSTANCE = re.compile(
     r"\b(?:instance|already|existing|loaded|running|deployed|production)\b",
     re.IGNORECASE,
