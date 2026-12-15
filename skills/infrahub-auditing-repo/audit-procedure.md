@@ -523,6 +523,14 @@ The default verdict is `clear (unverified)`.
   Object Template pushing shared constant values with no
   structural children (a Profile's job), or a Profile
   approximating cloned structure (a Template's job).
+- `yagni-imperative-allocation-vs-resource-pool` (step 2,
+  MEDIUM) — also a schema rule: a unique `kind: Number`
+  attribute (or one in a `uniqueness_constraints` entry)
+  whose values the object files type by hand with no
+  `CoreNumberPool`, a number unique per parent drawn from a
+  pool with no `allocation_scope`, and a hand-typed
+  `kind: Text` identifier. See 9.4 and the rule for the
+  finding text and the Infrahub 1.12 version gate.
 
 ### 9.2 Check rules
 
@@ -556,8 +564,13 @@ The default verdict is `clear (unverified)`.
   built-in resource pool (`allocate_next_ip_prefix` /
   `allocate_next_ip_address`, `CoreIPPrefixPool` /
   `CoreNumberPool`). Strongest signal: the same generator
-  already allocates another resource from a pool. Do not
-  flag deterministic derivations that persist no allocation.
+  already allocates another resource from a pool. "A
+  request may name its own value" is no reason to keep the
+  allocator on Infrahub 1.12 or later (`from_pool`,
+  `attach_to_pool()`). Do not flag deterministic
+  derivations that persist no allocation, or a number that
+  follows a convention (a group number equal to the VLAN
+  ID). The schema half of the rule is listed in 9.1.
 
 ### 9.5 Cross-artifact Python rules (checks, transforms, generators)
 

@@ -104,7 +104,8 @@ Beyond correctness, the auditor flags places where a from-scratch schema, Python
 - Any domain hand-rolled from scratch when the [Infrahub Marketplace](https://marketplace.infrahub.app/) already publishes it: the auditor flags common marketplace-published domains (DCIM, location, organization, circuits, cabling) via an offline signature heuristic, so reuse them with `infrahubctl marketplace get <namespace>/<name>` and `inherit_from` instead of redefining the model
 - A check that re-implements a uniqueness, presence, or allowed-values rule the schema can enforce as a constraint
 - A Python transform that only formats strings, where a Jinja2 template would do
-- A generator that hardcodes data belonging in `objects/`, reinvents a built-in IPAM/VLAN primitive, or hand-rolls subnet/IP/VLAN/port allocation instead of using a resource pool
+- A generator that hardcodes data belonging in `objects/`, reinvents a built-in IPAM/VLAN primitive, or hand-rolls subnet/IP/VLAN/port allocation instead of using a resource pool, including an allocator kept because a request may name its own value
+- A unique number, such as an ASN, that people type by hand into object files with no number pool, or a number unique per parent (a sub-interface tag) drawn from a pool with no allocation scope. On Infrahub 1.12 or later the auditor recommends attaching the numbers already in use to the pool, and an `allocation_scope` for the per-parent case
 - A Profile containing a single never-varying value that an attribute `default_value` would cover, or a `generate_profile`/`generate_template` flag enabled with no consumer in the repo
 - A generator that stamps a fixed structure an Object Template could clone, or an Object Template used to push shared values (or a Profile used to clone structure), the wrong tool for the job in each case
 
