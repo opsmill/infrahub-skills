@@ -94,9 +94,11 @@ and the SDK's
 
 6. A `kind: Number` attribute with `unique: true`, or in a
    `uniqueness_constraints` entry, whose values the object files type
-   by hand, and that no `CoreNumberPool` references (no pool object
-   with that `node` and `node_attribute`). Recommend a
-   `CoreNumberPool`. On Infrahub 1.12 or later, the finding must also
+   by hand, with no applicable `CoreNumberPool`. Before recommending
+   one, check for a pool whose `node_attribute` matches the attribute
+   and whose `node` names the concrete kind or a generic it inherits
+   from. See the [generic pool test on a concrete interface](https://github.com/opsmill/infrahub/blob/infrahub-v1.12.5/tests/e2e/resource-manager/test_number_pool.py#L263-L293).
+   On Infrahub 1.12 or later, the finding must also
    say to attach the numbers that already exist to the pool before the
    first allocation: a new pool tracks no number, even one that objects
    already hold in its range, so it would hand that number out again.
