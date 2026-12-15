@@ -1161,7 +1161,8 @@ def check_yagni_finding_grouped_per_file(
 # ``generate_profile: false`` as an assignment in YAML, Python, or prose,
 # with or without backticks or quotes around the key and value.
 _PROFILE_FLAG_OFF = re.compile(
-    r"""generate_profile[`'"]?(?:\s*[:=]\s*|\s+to\s+)[`'"]?false\b""", re.IGNORECASE
+    r"""(?<![\w.-])generate_profile[`'"]?(?:\s*[:=]\s*|\s+to\s+)[`'"]?false\b""",
+    re.IGNORECASE,
 )
 
 # A negator on the verb that governs the assignment rules it out: "do not
