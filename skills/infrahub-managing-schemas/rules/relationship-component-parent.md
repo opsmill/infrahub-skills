@@ -23,9 +23,8 @@ child of that kind; see
 `infrahubctl schema check` and on the server at load
 time, and it rejects any `kind: Parent` that is
 optional, has `cardinality: many`, or appears more
-than once on a node. It checks only the Parent side:
-the server does not check the cardinality of a
-`kind: Component`. The pairing is what makes the
+than once on a node. This schema-load check applies
+only to the Parent side. The pairing is what makes the
 cascade-delete semantics of Component meaningful —
 an owner without a constrained Parent on the other
 side produces orphans the moment the parent is
@@ -87,9 +86,8 @@ silent orphan accumulation in the data.
 Use `kind: Component` with `cardinality: one` when the
 owner has at most one child of that kind and the child
 is deleted with the owner, such as one management
-settings object per device. The server accepts it: verified against
-the Infrahub 1.12.6 source, where no check reads the
-cardinality of a Component. The Parent side keeps the
+settings object per device. Infrahub 1.12.6 accepts
+this shape at schema load. The Parent side keeps the
 same constraints as in any other pair.
 
 ```yaml

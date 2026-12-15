@@ -39,13 +39,14 @@ A `kind: Parent` that is optional or has
    (Namespace + Name), not just name
 2. **Bidirectional identifiers**: both sides of a relationship share the same `identifier`
 3. **Identifier convention**: uses `__` separator (e.g., `parent__children`)
-4. **Component relationships with `cardinality: one`**:
-   report at INFO, not under this rule's CRITICAL
-   severity: "confirm one child is intended". Infrahub
-   accepts them, and they are the right shape when the
-   owner has at most one child of that kind; see
+4. **Ownership relationships**: verify that the owner
+   side of a Component/Parent pair uses `kind: Component`.
+   It usually uses `cardinality: many`. If it uses
+   `cardinality: one`, report at INFO with the note
+   "confirm one child is intended"; see
    [One owned child](../../infrahub-managing-schemas/rules/relationship-component-parent.md#one-owned-child-component-with-cardinality-one)
-5. **Parent relationships**: have `kind: Parent` and `cardinality: one`
+5. **Parent relationships**: require `kind: Parent`,
+   `cardinality: one`, and `optional: false` on the child
 6. **Component/Parent pairs**: share the same `identifier`
 7. **Default awareness**: cardinality defaults to `many`,
    optional defaults to `true` — flag when these
@@ -69,3 +70,4 @@ identifier. See
 - Mismatched identifiers between two sides of a bidirectional relationship
 - Changing an existing relationship's `identifier` (fails with `not_supported`; remove + re-add instead)
 - Parent side with `cardinality: many` (should be `one`)
+- Parent side with `optional` unset or `true` (must set `optional: false`)
