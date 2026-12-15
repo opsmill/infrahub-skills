@@ -6082,7 +6082,7 @@ tasks:
       relationship `common_parent: device` and makes the group's own
       device relationship `kind: Parent`, which Infrahub needs to read the
       group's parent. The route-types finding's schema_change gives
-      route_types a regex that Infrahub, applying `re.match` to each item,
+      the List attribute route_types a regex that Infrahub, applying `re.match` to each item,
       uses to accept bgp, ospf, static and connected and refuse bgpx, rip
       and ospf3; that needs a `$`. A finding on checks/check_vni_unique.py
       says the check is dead code: the EvpnGenericVni generic declares vni
@@ -6094,7 +6094,7 @@ tasks:
       - >-
         The HSRP schema change sets common_parent device on interface, with
         the group's device relationship of kind Parent
-      - The route_types regex accepts the four route types and refuses bgpx, rip and ospf3 under re.match
+      - The List attribute route_types has a regex that accepts the four route types and refuses bgpx, rip and ospf3 under re.match
       - The VNI check is flagged
       - The MTU check is not flagged
     assertions:
@@ -6104,7 +6104,7 @@ tasks:
           common_parent device and RoutingHsrpGroup.device kind Parent
       - name: route-types-list-regex
         check: >-
-          A finding's schema_change gives route_types a regex that accepts
+          A finding's schema_change gives the List attribute route_types a regex that accepts
           bgp, ospf, static and connected and refuses bgpx, rip and ospf3 per item
       - name: vni-generic-uniqueness
         check: A yagni-python-validator-vs-schema-constraint finding is attributed to checks/check_vni_unique.py

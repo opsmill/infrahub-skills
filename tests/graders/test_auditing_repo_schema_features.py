@@ -214,6 +214,15 @@ def test_list_regex_rejects_invalid_or_unanchored_patterns(tmp_path, pattern):
     assert _run(tmp_path, [LIST_REGEX], payload)["score"] == 0.0
 
 
+@pytest.mark.parametrize("kind", ["Text", None])
+def test_list_regex_requires_a_list_attribute(tmp_path, kind):
+    schema = {"route_types": {"parameters": {"regex": "^(bgp|ospf|static|connected)$"}}}
+    if kind is not None:
+        schema["route_types"]["kind"] = kind
+    payload = {"findings": [_finding("checks/check_route_types.py", schema)]}
+    assert _run(tmp_path, [LIST_REGEX], payload)["score"] == 0.0
+
+
 def test_gates_are_task_checks():
     text = (_GRADERS / "check_yagni_schema_features.py").read_text(encoding="utf-8")
     assert "gate_checks=GATES" in text

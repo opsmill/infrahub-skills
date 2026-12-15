@@ -1433,6 +1433,8 @@ def check_yagni_list_regex(
     for f in _find_all(findings, rule):
         for doc in _schema_documents(f.get("schema_change")):
             for definition in _attribute_defs(doc, attribute):
+                if definition.get("kind") != "List":
+                    continue
                 params = definition.get("parameters")
                 regex = params.get("regex") if isinstance(params, dict) else None
                 regex = regex or definition.get("regex")
