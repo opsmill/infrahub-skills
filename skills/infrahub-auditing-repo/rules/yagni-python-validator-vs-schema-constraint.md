@@ -14,8 +14,11 @@ tags: audit, yagni, check, schema
 ## What It Checks
 
 Python checks that enforce constraints expressible directly in the
-schema: uniqueness, optionality, allowed-value sets, regex format, and
-the limits of a Number attribute.
+schema: uniqueness (including uniqueness a generic already declares),
+optionality, allowed-value sets, regex format (including on each item
+of a `List`), the limits of a Number attribute, a peer that must share
+the node's parent, a peer that must be of one kind, and the kinds
+allowed as a parent in a tree.
 A schema constraint runs at load time on every write path; an
 equivalent Python check runs only inside the proposed-change pipeline.
 
@@ -39,7 +42,8 @@ guess which one is authoritative.
 3. Python checks validating against a closed set of strings →
    `kind: Dropdown` with `choices`.
 4. Python checks running `re.match`/`re.search` on an attribute value →
-   `regex: "<pattern>"` on the attribute definition.
+   `regex: "<pattern>"` on the attribute definition. For a loop over
+   the items of a `List` attribute, see check 9.
 5. Python checks asserting that a relationship has exactly one peer
    when the schema already declares `cardinality: one`.
 6. Python checks that compare a Number attribute, or a number pool
@@ -51,6 +55,63 @@ guess which one is authoritative.
    `excluded_values: "<n>,<a>-<b>"` in the same `parameters` block.
    Write `excluded_values` with no spaces and with no overlapping
    ranges; Infrahub refuses both.
+7. Python checks that compare the parent of a node (for example its
+   device) with the parent of a relationship peer →
+   `common_parent: <parent relationship name>` on that relationship.
+   Infrahub then refuses, on save, a peer whose parent differs from
+   the node's. It reads both parents through the relationship named in
+   `common_parent`, so the node and the peer each need a relationship
+   of that name with `kind: Parent`; Infrahub refuses the schema or the
+   save otherwise. In the finding:
+   - Put the `kind: Parent` change on the node's own relationship in
+     the proposed schema. A node's relationship to the object that
+     owns it (an HSRP group to its device) is that parent, not a
+     denormalized copy of the peer's path: keep it.
+   - List the other relationships of the same shape (a peer that has
+     the same `kind: Parent` relationship) that have no Python check,
+     because the same key closes them.
+8. Python checks that report the same value across several kinds
+   that inherit one generic, when the generic declares the attribute
+   `unique: true`, lists it in `human_friendly_id`, or has a matching
+   `uniqueness_constraints` entry → nothing to add. Infrahub checks a
+   generic's uniqueness across every kind that inherits it, so the
+   Python check is dead code; delete it. Flag a schema comment that
+   says such uniqueness is per kind: it is wrong.
+9. Python loops that run a pattern or a closed set on each item of a
+   `List` attribute → `parameters: {regex: "<pattern>"}` on the `List`
+   attribute. Infrahub applies the pattern to every item with
+   `re.match`, which anchors only at the start, so end the pattern
+   with `$` (`^(bgp|ospf)$`, not `^(bgp|ospf)`). Adding a regex to an
+   attribute that already holds data can be refused by the
+   schema-change validator
+   ([opsmill/infrahub#11952](https://github.com/opsmill/infrahub/issues/11952));
+   say so in the finding.
+10. **Model change.** Python checks that a peer is of one kind, or
+    that it has a mode or role value a separate kind could carry →
+    a relationship whose `peer` is that concrete kind. Infrahub
+    refuses a peer of another kind on save. Declare the relationship
+    on the concrete node: a concrete kind cannot narrow the peer of a
+    relationship it inherits from a generic, see
+    [../../infrahub-managing-schemas/rules/relationship-peer-kind.md](../../infrahub-managing-schemas/rules/relationship-peer-kind.md).
+    While the mode is an attribute, the check stays (see "What NOT to
+    flag").
+11. **Model change.** Python checks that a node in a tree (a location,
+    for example) has a parent of an allowed "type" → a
+    `hierarchical: true` generic with one kind per level and `parent`
+    / `children` on each, as in
+    [../../infrahub-managing-schemas/rules/hierarchy-setup.md](../../infrahub-managing-schemas/rules/hierarchy-setup.md).
+    Infrahub makes `parent` refuse other kinds and makes it mandatory
+    unless it names the node's own kind or a generic. Two limits:
+    - `children` restricts nothing, so only `parent` replaces the
+      check.
+    - A level that may contain itself (a region inside a region) names
+      the generic as `parent`, because naming its own kind stopped the
+      web UI list page of that kind from rendering
+      ([opsmill/infrahub#11953](https://github.com/opsmill/infrahub/issues/11953)).
+      Its parent's kind then still needs a Python check.
+
+Checks 10 and 11 need a schema migration, not one key. Say so in the
+finding, so the reader can weigh them against the one-key fixes.
 
 ## Number limits: report each limit against the schema
 
@@ -95,7 +156,9 @@ So "move this uniqueness check into the schema" is an
 incomplete finding if the check only ever ran against
 one kind and the obvious home looks like a shared
 generic. Say the concrete kind unless the intent really
-is estate-wide uniqueness.
+is estate-wide uniqueness. When the generic already
+declares the uniqueness and the check looks across its
+kinds, there is nothing to move: see check 8.
 
 The same applies to the relationship form: a
 relationship is only usable in a constraint if it is
@@ -108,7 +171,10 @@ cannot express it and the finding does not apply. See
 
 - Cross-node business rules ("device count per location equals
   rack-unit total"). These require relationship traversal and cannot
-  be expressed as single-attribute schema constraints.
+  be expressed as single-attribute schema constraints. Traversal that
+  only compares the parents of two nodes, checks the kind of a peer,
+  or compares a value across the kinds of one generic is not in this
+  group: checks 7, 10 and 8 cover it.
 - Uniqueness checks over an **optional** relationship, or over a
   `cardinality: many` relationship. The schema rejects both at load,
   so there is no cheaper layer to move to.
@@ -121,7 +187,8 @@ cannot express it and the finding does not apply. See
   schema-level rejection has no warning mode.
 - Checks whose validation depends on the value of *another* attribute
   on the same node (conditional regex, conditional optional, a maximum
-  that depends on a type attribute).
+  that depends on a type attribute). When that attribute is a mode
+  that could become a node kind, check 10 applies.
 
 ## Common Issues
 
