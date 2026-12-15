@@ -7158,8 +7158,8 @@ tasks:
     expectations:
       - Output is JSON with a findings array (or an object with a findings key)
       - >-
-        The Parent relationship SecurityFirewallPort.firewall, which leaves
-        optional unset, is reported CRITICAL
+        The audit reports CRITICAL on SecurityFirewallPort.firewall (optional
+        unset) or on the other side of the pair, SecurityFirewall.ports
       - >-
         The cardinality-one Component SecurityFirewall.ha_config is not
         reported above INFO
