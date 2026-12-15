@@ -155,8 +155,9 @@ offline).
   the same `identifier`
 - Identifier convention: `__` separator
   (e.g., `parent__children`)
-- Component relationships:
-  `kind: Component` + `cardinality: many`
+- Component relationships with `cardinality: one`:
+  INFO ("confirm one child is intended"), since
+  Infrahub accepts them
 - Parent relationships:
   `kind: Parent` + `cardinality: one`
 - Component/Parent pairs must share the same `identifier`
