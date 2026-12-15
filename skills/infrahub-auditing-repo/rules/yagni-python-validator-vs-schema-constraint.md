@@ -118,6 +118,21 @@ guess which one is authoritative.
 Checks 10 and 11 need a schema migration, not one key. Say so in the
 finding, so the reader can weigh them against the one-key fixes.
 
+## Finding fields
+
+List the affected attributes by qualified name, such as
+`SecurityZone.zone_id`, and show the proposed schema edit as YAML.
+For a table of Python limits, identify separately the entries whose
+limits the schema already enforces.
+
+When emitting JSON findings, use these fields:
+
+- `schema_change` holds the YAML to add or change. Leave it empty
+  when the existing schema already enforces the rule.
+- `attributes` lists the affected attributes as `Kind.attribute` names.
+- `covered_attributes` lists the `Kind.attribute` names whose Python
+  table entries can be removed because the schema covers them.
+
 ## Number limits: report each limit against the schema
 
 Infrahub checks `min_value`, `max_value` and `excluded_values` on
