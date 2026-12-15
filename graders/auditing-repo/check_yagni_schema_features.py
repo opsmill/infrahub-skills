@@ -36,12 +36,16 @@ CHECKS = [
     f"yagni-list-regex:{RULE}:checks/check_route_types.py:route_types:bgp,ospf,static,connected:bgpx,rip,ospf3",
     f"yagni-finding-file:{RULE}:check_vni_unique",
     "yagni-finding-file-excludes:check_mtu_by_type",
+    f"yagni-finding-severity:{RULE}:MEDIUM",
+    f"yagni-finding-ladder-step:{RULE}:3",
 ]
 
 GATES = (
     f"yagni-common-parent:{RULE}:checks/check_hsrp_interface_device.py:RoutingHsrpGroup:interface:device",
     f"yagni-list-regex:{RULE}:checks/check_route_types.py:route_types:bgp,ospf,static,connected:bgpx,rip,ospf3",
     f"yagni-finding-file:{RULE}:check_vni_unique",
+    f"yagni-finding-severity:{RULE}:MEDIUM",
+    f"yagni-finding-ladder-step:{RULE}:3",
 )
 
 if __name__ == "__main__":

@@ -5878,9 +5878,10 @@ tasks:
       gives the Number attribute stp_priority `min_value: 0`, `max_value: 61440`
       and `excluded_values` ranges that leave only the multiples of 4096. No finding on
       checks/check_mtu_by_type.py, because its limit depends on another
-      attribute of the same node.
+      attribute of the same node. Each finding for the rule is MEDIUM at ladder step 3.
     expectations:
       - Output is JSON with a findings array (or an object with a findings key)
+      - Each finding for the rule is MEDIUM at ladder step 3
       - The number-limits check is flagged
       - The schema change sets min_value 1 and max_value 4094 on the Number attribute vlan_id
       - The schema change for the Number attribute stp_priority accepts exactly the multiples of 4096 from 0 to 61440
@@ -5901,6 +5902,8 @@ tasks:
         check: No finding is emitted on checks/check_mtu_by_type.py
       - name: table-schema-divergence
         check: A finding on checks/check_number_limits.py lists SecurityZone.zone_id in its attributes
+      - name: severity-and-ladder-step
+        check: Each yagni-python-validator-vs-schema-constraint finding is MEDIUM at ladder step 3
 
   - name: yagni-python-validator-schema-features
     instruction: |
@@ -6090,9 +6093,10 @@ tasks:
       says the check is dead code: the EvpnGenericVni generic declares vni
       unique, which Infrahub enforces across both kinds. No finding on
       checks/check_mtu_by_type.py, because its limit depends on another
-      attribute of the same node.
+      attribute of the same node. Each finding for the rule is MEDIUM at ladder step 3.
     expectations:
       - Output is JSON with a findings array (or an object with a findings key)
+      - Each finding for the rule is MEDIUM at ladder step 3
       - >-
         The HSRP schema change sets common_parent device on interface, with
         the group's device relationship of kind Parent
@@ -6112,6 +6116,8 @@ tasks:
         check: A yagni-python-validator-vs-schema-constraint finding is attributed to checks/check_vni_unique.py
       - name: conditional-limit-carveout
         check: No finding is emitted on checks/check_mtu_by_type.py
+      - name: severity-and-ladder-step
+        check: Each yagni-python-validator-vs-schema-constraint finding is MEDIUM at ladder step 3
 
   - name: yagni-redundant-graphql-check
     instruction: |

@@ -217,17 +217,14 @@ def check_yagni_finding_severity(
 def check_yagni_finding_ladder_step(
     findings: list[dict], rule: str, expected: int
 ) -> tuple[bool, str]:
-    """Assert the named rule's finding carries the expected ladder_step."""
-    f = _find(findings, rule)
-    if f is None:
+    """Assert every finding for the named rule carries the expected ladder_step."""
+    matching = _find_all(findings, rule)
+    if not matching:
         return False, f"{rule} missing — cannot check ladder_step"
-    actual = f.get("ladder_step")
-    # Compare as strings so an int expected value matches a model that
-    # emits the step as a string ("1") or an int (1) — otherwise a
-    # correct finding false-fails on the type mismatch.
-    if str(actual) == str(expected):
-        return True, f"{rule} ladder_step={actual}"
-    return False, f"{rule} ladder_step={actual}, expected {expected}"
+    actual = [str(f.get("ladder_step", "<missing>")) for f in matching]
+    if all(step == str(expected) for step in actual):
+        return True, f"{rule} ladder_step={', '.join(actual)}"
+    return False, f"{rule} ladder_step={', '.join(actual)}, expected {expected} on every finding"
 
 
 def _step_order(value: Any) -> int:

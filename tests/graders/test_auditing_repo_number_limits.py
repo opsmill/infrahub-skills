@@ -290,9 +290,21 @@ def test_number_findings_require_attribution(tmp_path, index, field, gate):
     assert _failed(result) == [GATES[gate]]
 
 
+@pytest.mark.parametrize(("field", "value", "check"), [
+    ("severity", "LOW", f"yagni-finding-severity:{RULE}:MEDIUM"),
+    ("ladder_step", 2, f"yagni-finding-ladder-step:{RULE}:3"),
+])
+def test_each_finding_requires_the_rule_severity_and_step(tmp_path, field, value, check):
+    findings = [dict(f) for f in PASS["findings"]]
+    findings[-1][field] = value
+    result = _run(tmp_path, TASK_CHECKS, {"findings": findings})
+    assert result["score"] == 0.0
+    assert _failed(result) == [check]
+
+
 def test_gates_are_task_checks():
     """Every gate is one of the task's checks, and the grader passes them."""
     text = (_GRADERS / "check_yagni_number_limits.py").read_text(encoding="utf-8")
     assert "gate_checks=GATES" in text
     assert set(GATES) <= set(TASK_CHECKS)
-    assert len(GATES) == 3
+    assert len(GATES) == 5

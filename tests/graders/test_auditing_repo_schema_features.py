@@ -231,6 +231,18 @@ def test_schema_proposals_on_the_wrong_checks_fail(tmp_path):
     assert _failed(result) == [COMMON_PARENT, LIST_REGEX]
 
 
+@pytest.mark.parametrize(("field", "value", "check"), [
+    ("severity", "LOW", f"yagni-finding-severity:{RULE}:MEDIUM"),
+    ("ladder_step", 2, f"yagni-finding-ladder-step:{RULE}:3"),
+])
+def test_each_finding_requires_the_rule_severity_and_step(tmp_path, field, value, check):
+    findings = [dict(f) for f in PASS["findings"]]
+    findings[-1][field] = value
+    result = _run(tmp_path, TASK_CHECKS, {"findings": findings})
+    assert result["score"] == 0.0
+    assert _failed(result) == [check]
+
+
 def test_gates_are_task_checks():
     text = (_GRADERS / "check_yagni_schema_features.py").read_text(encoding="utf-8")
     assert "gate_checks=GATES" in text
