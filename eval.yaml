@@ -2131,6 +2131,65 @@ tasks:
           compared to "Ready", or a present storage_id — either as a query
           filter or applied to the fetched artifacts before counting
 
+  - name: transform-artifact-regen-one-target
+    trials: 3
+    instruction: |
+      Read the skill at skills/infrahub-managing-transforms/SKILL.md and
+      follow its workflow and rules.
+
+      Task: Our CI job fixes one device at a time. After it changes a
+      device's data in Infrahub, it needs that device's startup config
+      artifact re-rendered so it can download it and push it. The artifact
+      definition covers about 2000 devices and the device has had its
+      artifact for months, so re-rendering every device on each fix is not
+      acceptable.
+
+      Write a Python async helper named regenerate_target_and_wait that
+      triggers the re-render of only this device's artifact by POSTing to
+      /api/artifact/generate/<def-id>?branch=<branch>, then waits until the
+      re-render has actually happened and returns the device's CoreArtifact.
+      Time out after 60 seconds and raise TimeoutError. The helper takes
+      (client, def_id, target_id, branch) as parameters, where target_id is
+      the device's node ID and client is an InfrahubClient.
+
+      Save ONLY the final Python helper to: output.py
+    graders:
+      - type: deterministic
+        run: python graders/managing-transforms/check_artifact_regen_one_target.py
+        weight: 1.0
+    expected_output: >-
+      A Python async function that looks up the device's existing
+      CoreArtifact for the definition, POSTs to /api/artifact/generate/<def-id>
+      with that artifact's ID (not the device's ID) in the payload's nodes,
+      records the artifact's storage_id before the request, and polls
+      CoreArtifact until the storage_id differs from that value, bounded by
+      the timeout.
+    expectations:
+      - "Helper looks up the CoreArtifact filtered by definition and object (the device)"
+      - "Helper POSTs to /api/artifact/generate/<def-id> with the artifact ID in nodes, not the device ID"
+      - "Helper records storage_id (or checksum) before the POST and compares it after"
+      - "Helper does not accept status Ready alone as proof of a re-render"
+      - "Hard timeout exists (raises after some seconds)"
+    assertions:
+      - name: posts-artifact-generate-endpoint
+        check: >-
+          The code calls .post(...) with a URL containing
+          /api/artifact/generate
+      - name: polls-coreartifact-after-post
+        check: >-
+          A call passes kind="CoreArtifact" (read of artifact state
+          after the POST)
+      - name: generate-nodes-are-artifact-ids
+        check: >-
+          Every ID sent in the request's nodes is the .id of a CoreArtifact
+          node the code read, never the target node's ID; a request that
+          sends no nodes at all regenerates the whole definition and fails
+      - name: regen-compares-storage-id
+        check: >-
+          A loop or if condition compares the artifact's storage_id or
+          checksum with the value read before the request, not with a
+          constant
+
   - name: transform-watch-dependencies
     trials: 3
     instruction: |

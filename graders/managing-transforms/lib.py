@@ -763,6 +763,426 @@ def check_artifact_poll_requires_body_ready(
 
 
 # ---------------------------------------------------------------------------
+# Single-target regen checks (artifacts-async-regen-polling, "nodes" payload)
+# ---------------------------------------------------------------------------
+
+# Keys a POST helper takes its JSON body under. ``payload`` is the SDK's
+# ``client._post``; ``json`` is httpx/requests/aiohttp.
+_POST_BODY_KEYWORDS = ("payload", "json", "data", "body")
+_MAX_RESOLVE_DEPTH = 6
+
+
+class _LoopBindings(_Bindings):
+    """``_Bindings`` that also binds a ``for`` target to "an element of" its iterable.
+
+    The element is recorded as ``iterable[0]``, a synthetic subscript, so the
+    resolver treats ``for a in artifacts`` the same as ``artifacts[0]``.
+    """
+
+    def _record(self, node: ast.AST, scope: ast.AST) -> None:
+        super()._record(node, scope)
+        if isinstance(node, (ast.For, ast.AsyncFor)) and isinstance(node.target, ast.Name):
+            element = ast.Subscript(value=node.iter, slice=ast.Constant(0), ctx=ast.Load())
+            self._scopes[scope].setdefault(node.target.id, []).append(element)
+
+
+def _is_core_artifact_kind(node: ast.AST) -> bool:
+    """True for ``"CoreArtifact"``, a ``CoreArtifact`` name, or ``x.CoreArtifact``."""
+    if isinstance(node, ast.Constant):
+        return node.value == "CoreArtifact"
+    if isinstance(node, ast.Name):
+        return node.id == "CoreArtifact"
+    if isinstance(node, ast.Attribute):
+        return node.attr == "CoreArtifact"
+    return False
+
+
+def _is_core_artifact_read(call: ast.AST) -> bool:
+    """True for a client read whose ``kind`` is ``CoreArtifact``."""
+    if not isinstance(call, ast.Call):
+        return False
+    if _call_name(call) not in ("get", "filters", "all"):
+        return False
+    for kw in call.keywords:
+        if kw.arg == "kind" and _is_core_artifact_kind(kw.value):
+            return True
+    return bool(call.args) and _is_core_artifact_kind(call.args[0])
+
+
+def _is_artifact_source(
+    node: ast.AST, binds: _Bindings, scope: ast.AST | None, depth: int = 0
+) -> bool:
+    """True if ``node`` evaluates to a ``CoreArtifact`` node or a list of them.
+
+    Follows local names, ``x[0]`` and ``for`` targets, the wrappers in
+    ``_COLLECTION_WRAPPERS``, and the return values of a function defined in
+    the same file. ``artifact.object`` is the *target*, not an artifact, so an
+    attribute access never counts.
+    """
+    if depth > _MAX_RESOLVE_DEPTH:
+        return False
+    node = _unwrap(node)
+    if _is_core_artifact_read(node):
+        return True
+    if isinstance(node, ast.Subscript):
+        return _is_artifact_source(node.value, binds, scope, depth + 1)
+    if isinstance(node, ast.Name):
+        bound = [b for b in binds.resolve(node.id, scope) if not _is_empty_value(b)]
+        return bool(bound) and all(
+            _is_artifact_source(b, binds, binds.scope_of(b) or scope, depth + 1)
+            for b in bound
+        )
+    if isinstance(node, ast.Call):
+        name = _call_name(node)
+        if name in _COLLECTION_WRAPPERS and node.args:
+            return _is_artifact_source(node.args[0], binds, scope, depth + 1)
+        returns = binds.returns_of(name) if isinstance(node.func, ast.Name) else []
+        values = [r for r in returns if not _is_empty_value(r)]
+        return bool(values) and all(
+            _is_artifact_source(r, binds, binds.scope_of(r), depth + 1) for r in values
+        )
+    if isinstance(node, (ast.ListComp, ast.GeneratorExp)):
+        return _is_artifact_source(node.elt, _comp_scope(node, binds), scope, depth + 1)
+    if isinstance(node, ast.IfExp):
+        branches = [b for b in (node.body, node.orelse) if not _is_empty_value(b)]
+        return bool(branches) and all(
+            _is_artifact_source(b, binds, scope, depth + 1) for b in branches
+        )
+    return False
+
+
+def _is_empty_value(node: ast.AST) -> bool:
+    """``None``, ``[]``, ``()`` — the "no artifact yet" branch of a lookup."""
+    node = _unwrap(node)
+    if isinstance(node, ast.Constant):
+        return node.value is None
+    return isinstance(node, (ast.List, ast.Tuple)) and not node.elts
+
+
+class _CompBindings(_Bindings):
+    """A view of ``_Bindings`` with a comprehension's targets bound on top."""
+
+    def __init__(self, outer: _Bindings, comp: ast.AST) -> None:  # noqa: D107
+        self.__dict__.update(outer.__dict__)
+        self._extra: dict[str, ast.AST] = {}
+        for gen in getattr(comp, "generators", []):
+            if isinstance(gen.target, ast.Name):
+                self._extra[gen.target.id] = ast.Subscript(
+                    value=gen.iter, slice=ast.Constant(0), ctx=ast.Load()
+                )
+
+    def resolve(self, name: str, scope: ast.AST | None) -> list[ast.AST]:
+        if name in self._extra:
+            return [self._extra[name]]
+        return super().resolve(name, scope)
+
+    def scope_of(self, node: ast.AST) -> ast.AST | None:
+        return super().scope_of(node)
+
+
+def _comp_scope(comp: ast.AST, binds: _Bindings) -> _Bindings:
+    return _CompBindings(binds, comp)
+
+
+def _is_artifact_id(
+    node: ast.AST, binds: _Bindings, scope: ast.AST | None, depth: int = 0
+) -> bool:
+    """True if ``node`` is the ``.id`` of a ``CoreArtifact`` node.
+
+    ``artifact.object.id`` and ``artifact.object.peer.id`` are the target's
+    ID, which the server's ``limit`` filter never matches, so the ``.id`` has
+    to sit directly on the artifact.
+    """
+    if depth > _MAX_RESOLVE_DEPTH:
+        return False
+    node = _unwrap(node)
+    if isinstance(node, ast.Attribute) and node.attr == "id":
+        return _is_artifact_source(node.value, binds, scope, depth + 1)
+    if isinstance(node, ast.Name):
+        bound = [b for b in binds.resolve(node.id, scope) if not _is_empty_value(b)]
+        return bool(bound) and all(
+            _is_artifact_id(b, binds, binds.scope_of(b) or scope, depth + 1)
+            for b in bound
+        )
+    return False
+
+
+def _node_id_elements(
+    value: ast.AST, binds: _Bindings, scope: ast.AST | None, depth: int = 0
+) -> list[tuple[ast.AST, _Bindings]] | None:
+    """The ID expressions a ``nodes`` value sends, or ``None`` if unreadable.
+
+    An empty list is ``[]``. A conditional ``[a.id] if a else []`` yields the
+    elements of both branches. A comprehension yields its element expression,
+    resolved with its loop variable bound.
+    """
+    if depth > _MAX_RESOLVE_DEPTH:
+        return None
+    value = _unwrap(value)
+    if isinstance(value, (ast.List, ast.Tuple, ast.Set)):
+        return [(e, binds) for e in value.elts]
+    if isinstance(value, (ast.ListComp, ast.GeneratorExp, ast.SetComp)):
+        return [(value.elt, _comp_scope(value, binds))]
+    if isinstance(value, ast.IfExp):
+        out: list[tuple[ast.AST, _Bindings]] = []
+        for branch in (value.body, value.orelse):
+            got = _node_id_elements(branch, binds, scope, depth + 1)
+            if got is None:
+                return None
+            out.extend(got)
+        return out
+    if isinstance(value, ast.Call) and _call_name(value) in _COLLECTION_WRAPPERS and value.args:
+        return _node_id_elements(value.args[0], binds, scope, depth + 1)
+    if isinstance(value, ast.Name):
+        bound = binds.resolve(value.id, scope)
+        if not bound:
+            return None
+        out = []
+        for b in bound:
+            got = _node_id_elements(b, binds, binds.scope_of(b) or scope, depth + 1)
+            if got is None:
+                return None
+            out.extend(got)
+        return out
+    if isinstance(value, ast.Constant) and value.value is None:
+        return []
+    return None
+
+
+def _dict_nodes_value(
+    node: ast.AST, binds: _Bindings, scope: ast.AST | None, depth: int = 0
+) -> tuple[bool, list[ast.AST]]:
+    """Resolve a request body to a dict and return ``(readable, nodes values)``.
+
+    ``readable`` is False when the body is not a dict this check can see. An
+    empty values list means the dict has no ``nodes`` key: the request
+    regenerates the whole definition.
+    """
+    if depth > _MAX_RESOLVE_DEPTH:
+        return False, []
+    node = _unwrap(node)
+    if isinstance(node, ast.Dict):
+        values = [
+            v
+            for k, v in zip(node.keys, node.values)
+            if isinstance(k, ast.Constant) and k.value == "nodes"
+        ]
+        return True, values
+    if isinstance(node, ast.Call) and _call_name(node) == "dict" and not node.args:
+        return True, [kw.value for kw in node.keywords if kw.arg == "nodes"]
+    if isinstance(node, ast.Name):
+        bound = binds.resolve(node.id, scope)
+        if not bound:
+            return False, []
+        values: list[ast.AST] = []
+        for b in bound:
+            ok, got = _dict_nodes_value(b, binds, binds.scope_of(b) or scope, depth + 1)
+            if not ok:
+                return False, []
+            values.extend(got)
+        values.extend(_subscript_assignments(node.id, binds, scope))
+        return True, values
+    return False, []
+
+
+def _subscript_assignments(name: str, binds: _Bindings, scope: ast.AST | None) -> list[ast.AST]:
+    """Values written as ``name["nodes"] = ...`` in ``scope``."""
+    if scope is None:
+        return []
+    out: list[ast.AST] = []
+    for node in ast.walk(scope):
+        if not isinstance(node, ast.Assign):
+            continue
+        for target in node.targets:
+            if (
+                isinstance(target, ast.Subscript)
+                and isinstance(target.value, ast.Name)
+                and target.value.id == name
+                and isinstance(target.slice, ast.Constant)
+                and target.slice.value == "nodes"
+            ):
+                out.append(node.value)
+    return out
+
+
+def _generate_requests(
+    tree: ast.Module, py_raw: str
+) -> list[tuple[ast.Call, list[ast.AST] | None]]:
+    """Every regeneration request with the ``nodes`` values it sends.
+
+    The second element is ``None`` when the body cannot be read, ``[]`` when
+    the request sends no ``nodes`` (whole definition), else the values bound
+    to ``nodes``. Covers a POST to ``/api/artifact/generate`` and the SDK's
+    ``CoreArtifactDefinition.generate(nodes=...)``.
+    """
+    binds = _LoopBindings(tree)
+    requests: list[tuple[ast.Call, list[ast.AST] | None]] = []
+    file_names_path = _ARTIFACT_GENERATE_PATH in py_raw
+    for call in _iter_calls(tree):
+        func = call.func
+        if not isinstance(func, ast.Attribute):
+            continue
+        scope = binds.scope_of(call)
+        if func.attr == "generate":
+            values = [kw.value for kw in call.keywords if kw.arg == "nodes"]
+            if not values and call.args:
+                values = [call.args[0]]
+            requests.append((call, values))
+            continue
+        if not _is_post_like_method(func.attr):
+            continue
+        url_nodes = list(call.args[:1]) + [
+            kw.value for kw in call.keywords if kw.arg in ("url", "path", "endpoint")
+        ]
+        direct = any(_string_contains(u, _ARTIFACT_GENERATE_PATH) for u in url_nodes)
+        if not (direct or file_names_path):
+            continue
+        bodies = [kw.value for kw in call.keywords if kw.arg in _POST_BODY_KEYWORDS]
+        if not bodies and len(call.args) > 1:
+            bodies = [call.args[1]]
+        if not bodies:
+            requests.append((call, []))
+            continue
+        readable, values = _dict_nodes_value(bodies[0], binds, scope)
+        requests.append((call, values if readable else None))
+    return requests
+
+
+def check_generate_nodes_are_artifact_ids(
+    tree: ast.Module | None = None, py_raw: str = "", **_: Any
+) -> tuple[bool, str]:
+    """A single-target regen must send the target's *artifact* ID in ``nodes``.
+
+    ``POST /api/artifact/generate/<def-id>`` passes ``nodes`` to the server's
+    ``limit`` filter, which matches existing artifact IDs. A target node's ID
+    matches nothing, so the request returns 200 and renders nothing. Every
+    ID the answer sends has to be ``.id`` of a ``CoreArtifact`` node it read
+    (``client.get``/``client.filters`` with ``kind="CoreArtifact"``). An empty
+    ``nodes`` is allowed only beside such a request, as the "no artifact yet"
+    branch. An answer that only ever sends no ``nodes`` regenerates the whole
+    definition and fails.
+
+    Known shapes not followed: an ID passed through a function parameter, an
+    artifact read through raw GraphQL, and IDs collected with ``.append``.
+    """
+    if tree is None:
+        return False, "No Python source to inspect"
+    requests = _generate_requests(tree, py_raw)
+    if not requests:
+        return False, "No regeneration request (POST /api/artifact/generate or .generate()) found"
+    binds = _LoopBindings(tree)
+    selects_artifact = False
+    for call, values in requests:
+        if values is None:
+            return False, "Cannot read the request body of a regeneration request"
+        scope = binds.scope_of(call)
+        for value in values:
+            elements = _node_id_elements(value, binds, scope)
+            if elements is None:
+                return False, "Cannot read the `nodes` value of a regeneration request"
+            for element, ebinds in elements:
+                if not _is_artifact_id(element, ebinds, scope):
+                    return False, (
+                        "`nodes` sends an ID that is not a CoreArtifact's .id "
+                        f"(`{ast.unparse(element)}`); the endpoint filters on "
+                        "artifact IDs, so a target ID regenerates nothing"
+                    )
+                selects_artifact = True
+    if not selects_artifact:
+        return False, (
+            "No request sends the target's artifact ID in `nodes`; the request "
+            "regenerates the whole definition instead of the one target"
+        )
+    return True, "Every ID sent in `nodes` is a CoreArtifact's .id"
+
+
+def _mentions_storage_marker(node: ast.AST) -> bool:
+    """True if ``node`` reads ``storage_id`` or ``checksum`` (attribute or key)."""
+    for sub in ast.walk(node):
+        if isinstance(sub, ast.Attribute) and sub.attr in ("storage_id", "checksum"):
+            return True
+        if (
+            isinstance(sub, ast.Subscript)
+            and isinstance(sub.slice, ast.Constant)
+            and sub.slice.value in ("storage_id", "checksum")
+        ):
+            return True
+    return False
+
+
+def _reads_storage_marker(
+    node: ast.AST, binds: _Bindings, scope: ast.AST | None, depth: int = 0
+) -> bool:
+    """``_mentions_storage_marker``, following local names it uses."""
+    if depth > _MAX_RESOLVE_DEPTH:
+        return False
+    if _mentions_storage_marker(node):
+        return True
+    for sub in ast.walk(node):
+        if isinstance(sub, ast.Name):
+            for b in binds.resolve(sub.id, scope):
+                if _reads_storage_marker(b, binds, binds.scope_of(b) or scope, depth + 1):
+                    return True
+    return False
+
+
+def _is_constant_like(node: ast.AST) -> bool:
+    node = _unwrap(node)
+    if isinstance(node, ast.Constant):
+        return True
+    return isinstance(node, (ast.List, ast.Tuple, ast.Dict, ast.Set)) and not (
+        getattr(node, "elts", None) or getattr(node, "keys", None)
+    )
+
+
+def _compares_storage_before_after(
+    expr: ast.AST, binds: _Bindings, scope: ast.AST | None, depth: int = 0
+) -> bool:
+    """True if ``expr`` compares a storage marker with another storage read."""
+    if depth > _MAX_RESOLVE_DEPTH:
+        return False
+    for sub in ast.walk(expr):
+        if isinstance(sub, ast.Compare):
+            operands = [sub.left, *sub.comparators]
+            if any(_is_constant_like(o) for o in operands):
+                continue
+            if not all(isinstance(op, (ast.Eq, ast.NotEq)) for op in sub.ops):
+                continue
+            readers = [o for o in operands if _reads_storage_marker(o, binds, scope)]
+            if len(readers) >= 2 and len({ast.unparse(o) for o in readers}) >= 2:
+                return True
+        elif isinstance(sub, ast.Name):
+            for b in binds.resolve(sub.id, scope):
+                if _compares_storage_before_after(b, binds, binds.scope_of(b) or scope, depth + 1):
+                    return True
+    return False
+
+
+def check_regen_compares_storage_id(
+    tree: ast.Module | None = None, **_: Any
+) -> tuple[bool, str]:
+    """Re-render success must be read from a changed ``storage_id``/``checksum``.
+
+    An artifact that already exists keeps ``status`` ``Ready`` through its
+    re-render, so ``status == "Ready"`` returns at once with the old content.
+    The answer has to gate on its ``storage_id`` (or ``checksum``) compared
+    with the value it read before the request. A comparison with a constant
+    (``is not None``, ``!= ""``) is a body-ready test, not a change test.
+    """
+    if tree is None:
+        return False, "No Python source to inspect"
+    binds = _LoopBindings(tree)
+    for test in _gate_tests(tree):
+        if _compares_storage_before_after(test, binds, binds.scope_of(test)):
+            return True, "Gate compares storage_id/checksum with the value read before"
+    return False, (
+        "No gate compares the artifact's storage_id or checksum with the value "
+        "read before the request; a re-render keeps status Ready, so Ready "
+        "alone returns the old artifact"
+    )
+
+
+# ---------------------------------------------------------------------------
 # Pre-merge GraphQL dry-run checks (deployment-gql-dry-run common rule)
 # ---------------------------------------------------------------------------
 
@@ -1642,6 +2062,8 @@ CHECKS: dict[str, Any] = {
     "has-polling-loop": check_has_polling_loop,
     "polls-coreartifact-after-post": check_polls_coreartifact_after_post,
     "artifact-poll-requires-body-ready": check_artifact_poll_requires_body_ready,
+    "generate-nodes-are-artifact-ids": check_generate_nodes_are_artifact_ids,
+    "regen-compares-storage-id": check_regen_compares_storage_id,
     "dry-run-executes-query": check_dry_run_executes_query,
     "dry-run-before-merge": check_dry_run_before_merge,
     "watch-present-on-python-transforms": check_watch_present_on_python_transforms,

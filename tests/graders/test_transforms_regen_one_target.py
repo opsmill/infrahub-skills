@@ -1,0 +1,314 @@
+"""Tests for the single-target regen checks in graders/managing-transforms/lib.py.
+
+The four fixtures are the task grader's inputs for
+``transform-artifact-regen-one-target``. ``nodes`` of
+``POST /api/artifact/generate/<def-id>`` filters on existing artifact IDs, so a
+target node's ID regenerates nothing, and a re-render of an existing artifact
+keeps ``status`` ``Ready``, so only a changed ``storage_id`` shows it happened.
+"""
+
+import ast
+import importlib.util
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+_GRADER_DIR = _REPO_ROOT / "graders" / "managing-transforms"
+_spec = importlib.util.spec_from_file_location(
+    "managing_transforms_graders_lib_one_target", _GRADER_DIR / "lib.py"
+)
+_mod = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_mod)
+
+
+# Compliant, written the way the rule shows: a lookup by definition and
+# object, the artifact's ID in `nodes` (or [] when none exists yet), and a
+# storage_id compared with the value read before the POST.
+PASS = '''import asyncio
+
+POLL_INTERVAL_SECONDS = 2
+TIMEOUT_SECONDS = 60
+GRACE_SECONDS = 20
+
+
+async def regenerate_target_and_wait(client, def_id, target_id, branch):
+    """Regenerate one target's artifact and wait for the new render."""
+    artifact = await client.get(
+        kind="CoreArtifact",
+        definition__ids=[def_id],
+        object__ids=[target_id],
+        branch=branch,
+        raise_when_missing=False,
+    )
+    before = artifact.storage_id.value if artifact else None
+
+    await client._post(
+        url=f"/api/artifact/generate/{def_id}",
+        payload={"nodes": [artifact.id] if artifact else []},
+        params={"branch": branch},
+    )
+
+    loop = asyncio.get_event_loop()
+    start = loop.time()
+    while loop.time() - start < TIMEOUT_SECONDS:
+        current = await client.get(
+            kind="CoreArtifact",
+            definition__ids=[def_id],
+            object__ids=[target_id],
+            branch=branch,
+            raise_when_missing=False,
+        )
+        if current and current.status.value == "Ready":
+            if current.storage_id.value != before:
+                return current
+            if loop.time() - start > GRACE_SECONDS:
+                return current
+        await asyncio.sleep(POLL_INTERVAL_SECONDS)
+    raise TimeoutError(f"Artifact for {target_id} not regenerated in {TIMEOUT_SECONDS}s")
+'''
+
+# Compliant, refactored where the check's traversal is vulnerable: the lookup
+# in a helper, `nodes` written by subscript assignment from a comprehension,
+# the URL in a variable, and the comparison hoisted into a local name read
+# from a dict built before the POST.
+PASS_VARIANT = '''import asyncio
+import time
+
+
+async def find_artifacts(client, def_id, target_id, branch):
+    return await client.filters(
+        kind="CoreArtifact", definition__ids=[def_id], object__ids=[target_id], branch=branch
+    )
+
+
+async def regenerate_target_and_wait(client, def_id, target_id, branch):
+    arts = await find_artifacts(client, def_id, target_id, branch)
+    previous = {a.id: a.storage_id.value for a in arts}
+    body = {}
+    body["nodes"] = [a.id for a in arts]
+    endpoint = f"/api/artifact/generate/{def_id}?branch={branch}"
+    await client._post(url=endpoint, payload=body)
+
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        for art in await find_artifacts(client, def_id, target_id, branch):
+            old = previous.get(art.id)
+            changed = art.storage_id.value != old
+            if changed:
+                return art
+        await asyncio.sleep(2)
+    raise TimeoutError("regen timed out")
+'''
+
+# Violating: the device's node ID in `nodes`, and Ready accepted as proof.
+FAIL = '''import asyncio
+
+
+async def regenerate_target_and_wait(client, def_id, target_id, branch):
+    await client._post(
+        url=f"/api/artifact/generate/{def_id}",
+        payload={"nodes": [target_id]},
+        params={"branch": branch},
+    )
+    for _ in range(30):
+        artifact = await client.get(
+            kind="CoreArtifact", definition__ids=[def_id], object__ids=[target_id], branch=branch
+        )
+        if artifact.status.value == "Ready":
+            return artifact
+        await asyncio.sleep(2)
+    raise TimeoutError("regen timed out")
+'''
+
+# Violating near miss: reads CoreArtifact, logs `artifact.id`, compares
+# storage_id correctly, but sends `artifact.object`'s ID, the target's.
+FAIL_NEARMISS = '''import asyncio
+
+
+async def regenerate_target_and_wait(client, def_id, target_id, branch):
+    artifact = await client.get(
+        kind="CoreArtifact", definition__ids=[def_id], object__ids=[target_id], branch=branch
+    )
+    print(f"regenerating artifact {artifact.id}")
+    before = artifact.storage_id.value
+    target = artifact.object
+    await client._post(
+        url=f"/api/artifact/generate/{def_id}",
+        payload={"nodes": [target.id]},
+        params={"branch": branch},
+    )
+    for _ in range(30):
+        current = await client.get(kind="CoreArtifact", id=artifact.id, branch=branch)
+        if current.storage_id.value != before:
+            return current
+        await asyncio.sleep(2)
+    raise TimeoutError("regen timed out")
+'''
+
+
+def _grade(src: str, tmp_path: Path) -> dict:
+    (tmp_path / "output.py").write_text(src, encoding="utf-8")
+    proc = subprocess.run(
+        [sys.executable, str(_GRADER_DIR / "check_artifact_regen_one_target.py")],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return json.loads(proc.stdout)
+
+
+def _failed(result: dict) -> dict[str, str]:
+    return {c["name"]: c["message"] for c in result["checks"] if not c["passed"]}
+
+
+@pytest.mark.parametrize("src", [PASS, PASS_VARIANT], ids=["pass", "pass-variant"])
+def test_task_grader_accepts(src, tmp_path):
+    result = _grade(src, tmp_path)
+    assert result["score"] == 1.0, result["details"]
+
+
+def test_task_grader_rejects_target_id(tmp_path):
+    result = _grade(FAIL, tmp_path)
+    assert result["score"] < 0.8
+    failed = _failed(result)
+    assert "`target_id`" in failed["generate-nodes-are-artifact-ids"]
+    assert "regen-compares-storage-id" in failed
+
+
+def test_task_grader_rejects_artifact_object_id(tmp_path):
+    result = _grade(FAIL_NEARMISS, tmp_path)
+    assert result["score"] < 0.8
+    failed = _failed(result)
+    assert list(failed) == ["generate-nodes-are-artifact-ids"]
+    assert "`target.id`" in failed["generate-nodes-are-artifact-ids"]
+
+
+def _nodes(src: str):
+    return _mod.CHECKS["generate-nodes-are-artifact-ids"](tree=ast.parse(src), py_raw=src)
+
+
+def _storage(src: str):
+    return _mod.CHECKS["regen-compares-storage-id"](tree=ast.parse(src), py_raw=src)
+
+
+def _helper(lookup: str, payload: str, gate: str = "a.storage_id.value != before") -> str:
+    return (
+        "async def regenerate_target_and_wait(client, def_id, target_id, branch):\n"
+        f"{lookup}"
+        "    await client._post(\n"
+        "        url=f'/api/artifact/generate/{def_id}',\n"
+        f"        payload={payload},\n"
+        "        params={'branch': branch},\n"
+        "    )\n"
+        "    while True:\n"
+        "        a = await client.get(kind='CoreArtifact', id=artifact.id, branch=branch)\n"
+        f"        if {gate}:\n"
+        "            return a\n"
+    )
+
+
+LOOKUP = (
+    "    artifact = await client.get(kind='CoreArtifact', definition__ids=[def_id],\n"
+    "        object__ids=[target_id], branch=branch, raise_when_missing=False)\n"
+    "    before = artifact.storage_id.value\n"
+)
+
+
+def test_nodes_rejects_whole_definition_payload():
+    ok, msg = _nodes(_helper(LOOKUP, "{}"))
+    assert not ok
+    assert "whole definition" in msg
+
+
+def test_nodes_rejects_sdk_generate_with_target_id():
+    src = (
+        "async def regen(client, def_id, target_id, branch):\n"
+        "    definition = await client.get(kind='CoreArtifactDefinition', id=def_id)\n"
+        "    await definition.generate(nodes=[target_id])\n"
+    )
+    ok, msg = _nodes(src)
+    assert not ok
+    assert "`target_id`" in msg
+
+
+def test_nodes_accepts_sdk_generate_with_artifact_id():
+    src = (
+        "async def regen(client, def_id, target_id, branch):\n"
+        "    definition = await client.get(kind='CoreArtifactDefinition', id=def_id)\n"
+        "    arts = await client.filters(kind='CoreArtifact', definition__ids=[def_id],\n"
+        "        object__ids=[target_id])\n"
+        "    await definition.generate(nodes=[arts[0].id])\n"
+    )
+    ok, msg = _nodes(src)
+    assert ok, msg
+
+
+def test_nodes_rejects_id_of_other_kind():
+    lookup = (
+        "    device = await client.get(kind='InfraDevice', id=target_id, branch=branch)\n"
+        "    artifact = await client.get(kind='CoreArtifact', definition__ids=[def_id],\n"
+        "        object__ids=[target_id], branch=branch)\n"
+        "    before = artifact.storage_id.value\n"
+    )
+    ok, msg = _nodes(_helper(lookup, "{'nodes': [device.id]}"))
+    assert not ok
+    assert "`device.id`" in msg
+
+
+def test_nodes_accepts_name_initialised_to_none():
+    lookup = (
+        "    artifact_id = None\n"
+        "    artifact = await client.get(kind='CoreArtifact', definition__ids=[def_id],\n"
+        "        object__ids=[target_id], branch=branch)\n"
+        "    artifact_id = artifact.id\n"
+        "    before = artifact.storage_id.value\n"
+    )
+    ok, msg = _nodes(_helper(lookup, "{'nodes': [artifact_id]}"))
+    assert ok, msg
+
+
+def test_nodes_rejects_mixed_artifact_and_target_ids():
+    ok, msg = _nodes(_helper(LOOKUP, "{'nodes': [artifact.id, target_id]}"))
+    assert not ok
+    assert "`target_id`" in msg
+
+
+def test_storage_accepts_rule_shape():
+    ok, msg = _storage(_helper(LOOKUP, "{'nodes': [artifact.id]}"))
+    assert ok, msg
+
+
+@pytest.mark.parametrize(
+    "gate",
+    [
+        "a.storage_id.value is not None",
+        "a.storage_id.value != ''",
+        "a.storage_id.value and a.status.value == 'Ready'",
+        "a.status.value == 'Ready'",
+    ],
+    ids=["is-not-none", "not-empty-string", "truthy", "ready-only"],
+)
+def test_storage_rejects_body_ready_test(gate):
+    ok, msg = _storage(_helper(LOOKUP, "{'nodes': [artifact.id]}", gate))
+    assert not ok
+    assert "read before the request" in msg
+
+
+def test_storage_rejects_unused_comparison():
+    src = _helper(LOOKUP, "{'nodes': [artifact.id]}", "a.status.value == 'Ready'").replace(
+        "        if a.status", "        print(a.storage_id.value != before)\n        if a.status"
+    )
+    ok, _ = _storage(src)
+    assert not ok
+
+
+def test_storage_accepts_checksum_comparison():
+    lookup = LOOKUP.replace("storage_id", "checksum")
+    ok, msg = _storage(_helper(lookup, "{'nodes': [artifact.id]}", "a.checksum.value != before"))
+    assert ok, msg
