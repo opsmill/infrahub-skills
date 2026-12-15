@@ -2138,19 +2138,43 @@ tasks:
       follow its workflow and rules.
 
       Task: Our CI job fixes one device at a time. After it changes a
-      device's data in Infrahub, it needs that device's startup config
-      artifact re-rendered so it can download it and push it. The artifact
-      definition covers about 2000 devices and the device has had its
-      artifact for months, so re-rendering every device on each fix is not
-      acceptable.
+      device's data in Infrahub, it re-renders that device's startup config
+      artifact, downloads it and pushes it. The artifact definition covers
+      about 2000 devices and the device has had its artifact for months, so
+      re-rendering every device on each fix is not acceptable.
 
-      Write a Python async helper named regenerate_target_and_wait that
-      triggers the re-render of only this device's artifact by POSTing to
-      /api/artifact/generate/<def-id>?branch=<branch>, then waits until the
-      re-render has actually happened and returns the device's CoreArtifact.
-      Time out after 60 seconds and raise TimeoutError. The helper takes
-      (client, def_id, target_id, branch) as parameters, where target_id is
-      the device's node ID and client is an InfrahubClient.
+      This is the helper we use today. The request returns 200, but the
+      config we download right after it returns is still the old one:
+
+      ```python
+      import asyncio
+
+
+      async def regenerate_target_and_wait(client, def_id, target_id, branch):
+          # Only re-render this device, not the whole definition.
+          await client._post(
+              url=f"{client.address}/api/artifact/generate/{def_id}?branch={branch}",
+              payload={"nodes": [target_id]},
+          )
+          for _ in range(30):
+              artifact = await client.get(
+                  kind="CoreArtifact",
+                  definition__ids=[def_id],
+                  object__ids=[target_id],
+                  branch=branch,
+              )
+              if artifact.status.value == "Ready":
+                  return artifact
+              await asyncio.sleep(2)
+          raise TimeoutError(f"artifact for {target_id} not ready after 60s")
+      ```
+
+      Fix the helper so that it re-renders only this device's artifact and
+      returns the device's CoreArtifact once the re-render has happened. Keep
+      the name, the parameters (client, def_id, target_id, branch; target_id
+      is the device's node ID), the POST to
+      /api/artifact/generate/<def-id>?branch=<branch>, and the 60 second
+      TimeoutError.
 
       Save ONLY the final Python helper to: output.py
     graders:
