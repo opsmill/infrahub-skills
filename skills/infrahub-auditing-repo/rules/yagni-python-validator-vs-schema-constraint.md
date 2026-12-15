@@ -67,13 +67,16 @@ guess which one is authoritative.
      the proposed schema. A node's relationship to the object that
      owns it (an HSRP group to its device) is that parent, not a
      denormalized copy of the peer's path: keep it.
-   - List the other relationships of the same shape (a peer that has
-     the same `kind: Parent` relationship) that have no Python check,
-     because the same key closes them.
+   - Propose the key only on the relationship whose Python check
+     enforces that parent invariant. Each declaration applies only
+     to the relationship that defines it.
 8. Python checks that report the same value across several kinds
    that inherit one generic, when the generic declares the attribute
-   `unique: true`, lists it in `human_friendly_id`, or has a matching
-   `uniqueness_constraints` entry → nothing to add. Infrahub checks a
+   `unique: true` or has a matching uniqueness group from
+   `human_friendly_id` or `uniqueness_constraints` → nothing to add.
+   The group must match the fields the check compares. A composite
+   human-friendly ID enforces uniqueness of the tuple, so it leaves
+   a check for duplicates of just one field necessary. Infrahub checks a
    generic's uniqueness across every kind that inherits it, so the
    Python check is dead code; delete it. Flag a schema comment that
    says such uniqueness is per kind: it is wrong.
@@ -100,8 +103,9 @@ guess which one is authoritative.
     `hierarchical: true` generic with one kind per level and `parent`
     / `children` on each, as in
     [../../infrahub-managing-schemas/rules/hierarchy-setup.md](../../infrahub-managing-schemas/rules/hierarchy-setup.md).
-    Infrahub makes `parent` refuse other kinds and makes it mandatory
-    unless it names the node's own kind or a generic. Two limits:
+    Roots declare `parent: null`. For other levels, Infrahub makes
+    `parent` refuse other kinds and makes it mandatory unless it
+    names the node's own kind or a generic. Two limits:
     - `children` restricts nothing, so only `parent` replaces the
       check.
     - A level that may contain itself (a region inside a region) names
@@ -125,10 +129,15 @@ A Python table of limits and the schema drift apart, so the finding
 compares them, attribute by attribute:
 
 - **The schema sets the same limits**: the Python entry can be
-  deleted. Say so; there is no schema change.
+  deleted when the schema enforces the same checks. Before Infrahub
+  1.12, retain the Python pool-range check if it enforces bounds on
+  the configured range, including the lower bound. On 1.12 and later,
+  the schema also covers those pool bounds.
 - **The schema sets no limits**: add `min_value` and `max_value`
-  first, then delete the Python entry. Until then, a save through the
-  API or a branch merge accepts any value.
+  first, then delete the Python entry where the schema covers it.
+  The same version distinction applies to pool bounds. Until the
+  limits are added, a save through the API or a branch merge accepts
+  any value.
 - **The schema sets limits that the table leaves out**, such as an
   attribute a number pool allocates: list that attribute in the
   finding too. It shows the table and the schema have already
