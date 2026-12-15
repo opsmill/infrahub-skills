@@ -23,6 +23,8 @@ The four fixtures under fixtures/managing-checks/shared-module-commit/:
 
 import ast
 import importlib.util
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -257,18 +259,97 @@ def test_fallback_must_catch_beyond_top_level_import_error(exception, expected):
     ("__package__", 'f"{prefix}.netdomain.allocation"', False),
     ("__name__.rpartition('.')[0]", 'f"{prefix}.netdomain.allocation"', False),
     ("__package__.rpartition('.')[0]", 'f"{prefix}.netdomain.allocation"', True),
-    ("__name__.rsplit('.', 2)[0]", 'prefix + ".netdomain.allocation"', True),
+    ("__name__.rsplit('.', 2)[0]", 'prefix + ".netdomain.allocation"', False),
+    ('".".join(__package__.split(".")[:-1])', 'f"{prefix}.netdomain.allocation"', True),
+    ('(__package__ or "").rpartition(".")[0]', 'f"{prefix}.netdomain.allocation"', True),
 ])
-def test_computed_import_prefix_must_reach_the_commit(prefix, name, expected):
+def test_computed_import_prefix_must_reach_the_commit(tmp_path, prefix, name, expected):
     source = (
-        f"prefix = {prefix}\n"
+        f"import importlib\nprefix = {prefix}\n"
         "if prefix:\n"
         f"    allocation = importlib.import_module({name})\n"
         "else:\n"
         "    allocation = importlib.import_module('netdomain.allocation')\n"
     )
+    worker, local = _load_in_both_contexts(tmp_path, source)
+    if expected:
+        assert worker.stdout.strip() == "commits.sample.netdomain.allocation", worker.stderr
+        assert local.stdout.strip() == "netdomain.allocation", local.stderr
+    else:
+        assert worker.returncode or local.returncode
     ok, msg = _check(source)
     assert ok == expected, msg
+
+
+def _load_in_both_contexts(tmp_path, source, check_module="checks.sample"):
+    """Run only hand-authored compatibility samples in isolated namespaces."""
+    checkout = tmp_path / "commits" / "sample"
+    (checkout / "netdomain").mkdir(parents=True)
+    (checkout / "netdomain" / "allocation.py").write_text("")
+    check_path = checkout.joinpath(*check_module.split(".")).with_suffix(".py")
+    check_path.parent.mkdir(parents=True, exist_ok=True)
+    check_path.write_text(source)
+    return tuple(
+        subprocess.run(
+            [sys.executable, "-E", "-c", f"from {name} import allocation; print(allocation.__name__)"],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        for cwd, name in [(tmp_path, f"commits.sample.{check_module}"), (checkout, check_module)]
+    )
+
+
+@pytest.mark.parametrize(("check_module", "prefix"), [
+    ("checks.sample", '__package__.rpartition(".")[0]'),
+    ("checks.vlan.sample", '__package__.rpartition(".")[0].rpartition(".")[0]'),
+])
+def test_documented_computed_prefix_helper_loads_at_each_depth(tmp_path, check_module, prefix):
+    source = (
+        "import importlib\n"
+        "def shared(module):\n"
+        f"    commit = {prefix} if __package__ else ''\n"
+        "    if commit:\n"
+        "        return importlib.import_module(f'{commit}.netdomain.{module}')\n"
+        "    return importlib.import_module(f'netdomain.{module}')\n"
+        "allocation = shared('allocation')\n"
+    )
+    worker, local = _load_in_both_contexts(tmp_path, source, check_module)
+    assert worker.stdout.strip() == "commits.sample.netdomain.allocation", worker.stderr
+    assert local.stdout.strip() == "netdomain.allocation", local.stderr
+    config = {"check_definitions": [{"file_path": check_module.replace(".", "/") + ".py"}]}
+    ok, msg = _check(source, config)
+    assert ok, msg
+
+
+@pytest.mark.parametrize("assign_name", [False, True])
+def test_import_module_can_choose_the_name_in_a_ternary(tmp_path, assign_name):
+    name = 'f"{prefix}.netdomain.allocation" if prefix else "netdomain.allocation"'
+    source = "import importlib\nprefix = __package__.rpartition('.')[0]\n"
+    if assign_name:
+        source += f"name = {name}\n"
+        name = "name"
+    source += f"allocation = importlib.import_module({name})\n"
+
+    worker, local = _load_in_both_contexts(tmp_path, source)
+    assert worker.stdout.strip() == "commits.sample.netdomain.allocation", worker.stderr
+    assert local.stdout.strip() == "netdomain.allocation", local.stderr
+    ok, msg = _check(source)
+    assert ok, msg
+
+
+def test_import_module_resolves_dots_against_the_actual_package_argument(tmp_path):
+    source = (
+        "import importlib\n"
+        "try:\n    allocation = importlib.import_module('..netdomain.allocation', package=__name__)\n"
+        "except ImportError:\n    allocation = importlib.import_module('netdomain.allocation')\n"
+    )
+    worker, local = _load_in_both_contexts(tmp_path, source)
+    assert worker.returncode
+    assert local.stdout.strip() == "netdomain.allocation", local.stderr
+    ok, msg = _check(source)
+    assert not ok, msg
 
 
 def test_a_comment_or_string_does_not_supply_the_relative_import():

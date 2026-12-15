@@ -16,8 +16,8 @@ import re
 import shlex
 import sys
 import textwrap
-from collections.abc import Collection, Iterator
-from functools import partial
+from collections.abc import Callable, Iterator
+from functools import cache, partial
 from pathlib import Path
 from typing import Any
 
@@ -537,9 +537,6 @@ def check_shared_module_absolute_import(
 # repository is `commits.<sha>.<pkg>` in the worker and `<pkg>` locally.
 # Verified against Infrahub 1.11.4 and 1.12.5.
 
-_DUNDER_PREFIXES = frozenset({"__package__", "__name__", "__spec__"})
-
-
 def _watched_package_roots(config: dict) -> set[str]:
     """Top-level import names from repository-relative `watch.files` paths."""
     names: set[str] = set()
@@ -557,87 +554,146 @@ def _watched_package_roots(config: dict) -> set[str]:
     return names
 
 
-def _check_file_depth(config: dict) -> int:
-    """The relative-import level that reaches the commit root from the check.
-
-    `checks/check_x.py` is `commits.<sha>.checks.check_x`, so `..` (level 2)
-    reaches `commits.<sha>`. A check one directory deeper needs level 3.
-    """
+def _local_check_module(config: dict) -> str:
     for entry in config.get("check_definitions") or []:
         if isinstance(entry, dict) and entry.get("file_path"):
-            return len(Path(str(entry["file_path"])).parent.parts) + 1
-    return 2
+            path = Path(str(entry["file_path"]))
+            if path.name:
+                return ".".join((*path.parent.parts, path.stem))
+    return "checks.check_x"
 
 
-def _references_dunder(node: ast.AST, aliases: Collection[str]) -> bool:
-    return any(
-        isinstance(n, ast.Name) and (n.id in _DUNDER_PREFIXES or n.id in aliases)
-        for n in ast.walk(node)
+def _import_bindings(tree: ast.Module) -> dict[ast.AST, dict[str, ast.expr]]:
+    """Track preceding simple assignments in each statement block."""
+    bindings: dict[ast.AST, dict[str, ast.expr]] = {}
+
+    def visit(node: ast.AST, names: dict[str, ast.expr]) -> None:
+        bindings[node] = names
+        for _, field in ast.iter_fields(node):
+            if isinstance(field, ast.AST):
+                visit(field, names)
+            elif isinstance(field, list):
+                block_names = names
+                for child in field:
+                    if not isinstance(child, ast.AST):
+                        continue
+                    visit(child, block_names)
+                    if isinstance(child, ast.Assign):
+                        block_names = {
+                            **block_names,
+                            **{target.id: child.value for target in child.targets if isinstance(target, ast.Name)},
+                        }
+
+    visit(tree, {})
+    return bindings
+
+
+def _import_expression_reader(
+    module: str, bindings: dict[ast.AST, dict[str, ast.expr]],
+) -> Callable[[ast.AST], Any]:
+    """Read the supported AST expressions using one loader's module names."""
+    package = module.rpartition(".")[0]
+    string_methods = {
+        "split": str.split, "rsplit": str.rsplit, "rpartition": str.rpartition,
+        "join": str.join, "startswith": str.startswith,
+    }
+
+    @cache
+    def read(node: ast.AST) -> Any:
+        try:
+            value = read_supported(node)
+        except (IndexError, OverflowError, TypeError, ValueError):
+            return None
+        if isinstance(value, str) and len(value) > 1024:
+            return None
+        return value
+
+    def read_supported(node: ast.AST) -> Any:
+        match node:
+            case ast.Constant(value=value) if type(value) in (str, int, bool):
+                return value
+            case ast.Name(id=name):
+                if name in bindings[node]:
+                    return read(bindings[node][name])
+                return {"__package__": package, "__name__": module}.get(name)
+            case ast.Attribute(value=ast.Name(id="__spec__"), attr=attr):
+                return {"parent": package, "name": module}.get(attr)
+            case ast.IfExp(test=test, body=body, orelse=otherwise):
+                condition = read(test)
+                return read(body if condition else otherwise) if condition is not None else None
+            case ast.BoolOp(op=op, values=values):
+                stop_on = isinstance(op, ast.Or)
+                result = None
+                for value in values:
+                    result = read(value)
+                    if result is None or bool(result) == stop_on:
+                        return result
+                return result
+            case ast.UnaryOp(op=ast.Not(), operand=operand):
+                result = read(operand)
+                return not result if result is not None else None
+            case ast.UnaryOp(op=ast.USub(), operand=operand):
+                result = read(operand)
+                return -result if type(result) is int else None
+            case ast.Compare(left=left, ops=[ast.In() | ast.NotIn() as op], comparators=[right]):
+                needle, haystack = read(left), read(right)
+                if isinstance(needle, str) and isinstance(haystack, str):
+                    return (needle in haystack) == isinstance(op, ast.In)
+            case ast.BinOp(left=left, op=ast.Add(), right=right):
+                first, second = read(left), read(right)
+                if isinstance(first, str) and isinstance(second, str):
+                    return first + second
+            case ast.JoinedStr(values=values):
+                parts = []
+                for value in values:
+                    if isinstance(value, ast.FormattedValue) and value.conversion == -1 and value.format_spec is None:
+                        part = read(value.value)
+                        # The documented helper takes the submodule as a parameter.
+                        if part is None and isinstance(value.value, ast.Name) and parts and parts[-1].endswith("."):
+                            part = "_submodule"
+                    else:
+                        part = read(value)
+                    if not isinstance(part, str):
+                        return None
+                    parts.append(part)
+                return "".join(parts)
+            case ast.Subscript(value=value, slice=index):
+                target, key = read(value), read(index)
+                if isinstance(target, (str, tuple, list)) and isinstance(key, (int, slice)):
+                    return target[key]
+            case ast.Slice(lower=lower, upper=upper, step=step):
+                parts = [read(item) if item is not None else None for item in (lower, upper, step)]
+                if all(item is None or type(part) is int for item, part in zip((lower, upper, step), parts)):
+                    return slice(*parts)
+            case ast.Call(func=ast.Attribute(value=receiver, attr=method), args=args, keywords=[]):
+                target = read(receiver)
+                arguments = [read(arg) for arg in args]
+                if isinstance(target, str) and method in string_methods and None not in arguments:
+                    return string_methods[method](target, *arguments)
+        return None
+
+    return read
+
+
+def _import_module_target(
+    node: ast.Call, read: Callable[[ast.AST], Any],
+) -> tuple[str, str] | None:
+    """Return the spelling and resolved module name without importing anything."""
+    name = read(node.args[0])
+    if not isinstance(name, str) or not name:
+        return None
+    if not name.startswith("."):
+        return name, name
+    package_arg = node.args[1] if len(node.args) > 1 else next(
+        (kw.value for kw in node.keywords if kw.arg == "package"), None
     )
-
-
-def _leading_string(node: ast.AST) -> str | None:
-    """The literal text a module-name expression starts with, if any."""
-    if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        return node.value
-    if isinstance(node, ast.JoinedStr) and node.values:
-        first = node.values[0]
-        if isinstance(first, ast.Constant) and isinstance(first.value, str):
-            return first.value
-    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
-        return _leading_string(node.left)
+    package = read(package_arg) if package_arg is not None else None
+    if isinstance(package, str) and package:
+        try:
+            return name, importlib.util.resolve_name(name, package)
+        except ImportError:
+            pass
     return None
-
-
-def _computed_import_prefix(node: ast.AST) -> tuple[ast.AST, str] | None:
-    """Split a computed import name into the prefix and its literal suffix."""
-    if isinstance(node, ast.JoinedStr) and len(node.values) > 1:
-        prefix, suffix = node.values[:2]
-        if isinstance(prefix, ast.FormattedValue) and prefix.conversion == -1 and prefix.format_spec is None:
-            if isinstance(suffix, ast.Constant) and isinstance(suffix.value, str):
-                return prefix.value, suffix.value
-    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
-        prefix = _computed_import_prefix(node.left)
-        if prefix is not None:
-            return prefix
-        suffix = _leading_string(node.right)
-        if suffix is not None:
-            return node.left, suffix
-    return None
-
-
-def _prefix_depth(
-    node: ast.AST, aliases: dict[str, ast.AST], file_depth: int, seen: frozenset[str] = frozenset(),
-) -> int | None:
-    """Count components below the commit root in the supported prefix expressions."""
-    if isinstance(node, ast.Name):
-        if node.id == "__package__":
-            return file_depth - 1
-        if node.id == "__name__":
-            return file_depth
-        if node.id in aliases and node.id not in seen:
-            return _prefix_depth(aliases[node.id], aliases, file_depth, seen | {node.id})
-    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "__spec__":
-        return {"parent": file_depth - 1, "name": file_depth}.get(node.attr)
-    if isinstance(node, ast.IfExp) and isinstance(node.orelse, ast.Constant) and node.orelse.value == "":
-        return _prefix_depth(node.body, aliases, file_depth, seen)
-    if not (
-        isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant) and node.slice.value == 0
-        and isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Attribute)
-    ):
-        return None
-    call = node.value
-    args = [arg.value if isinstance(arg, ast.Constant) else None for arg in call.args]
-    if call.keywords or not args or args[0] != ".":
-        return None
-    if call.func.attr == "rpartition" and len(args) == 1:
-        removed = 1
-    elif call.func.attr == "rsplit" and len(args) == 2 and type(args[1]) is int and args[1] > 0:
-        removed = args[1]
-    else:
-        return None
-    depth = _prefix_depth(call.func.value, aliases, file_depth, seen)
-    return depth - removed if depth is not None else None
 
 
 def _is_import_module_call(node: ast.AST) -> bool:
@@ -650,18 +706,12 @@ def _is_import_module_call(node: ast.AST) -> bool:
 
 
 def _fallback_branches(
-    tree: ast.Module, file_depth: int,
-) -> Iterator[tuple[list[ast.stmt], list[ast.stmt]]]:
+    tree: ast.Module,
+) -> Iterator[tuple[list[ast.stmt], list[ast.stmt], ast.expr | None]]:
     """Find explicit alternatives and the documented early-return helper."""
-    def distinguishes_package(test: ast.expr) -> bool:
-        # A check in a directory has a nonempty __package__ in both loaders.
-        if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
-            test = test.operand
-        return file_depth == 1 or not (isinstance(test, ast.Name) and test.id == "__package__")
-
     for node in ast.walk(tree):
-        if isinstance(node, ast.If) and node.orelse and distinguishes_package(node.test):
-            yield node.body, node.orelse
+        if isinstance(node, ast.If) and node.orelse:
+            yield node.body, node.orelse, node.test
         elif isinstance(node, ast.Try):
             for handler in node.handlers:
                 kinds = handler.type.elts if isinstance(handler.type, ast.Tuple) else [handler.type]
@@ -669,16 +719,15 @@ def _fallback_branches(
                     isinstance(kind, ast.Name) and kind.id in {"ImportError", "Exception", "BaseException"}
                     for kind in kinds
                 ):
-                    yield node.body, handler.body
+                    yield node.body, handler.body, None
                     break
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             for stmt, following in zip(node.body, node.body[1:]):
                 if (
                     isinstance(stmt, ast.If) and not stmt.orelse
-                    and distinguishes_package(stmt.test)
                     and isinstance(stmt.body[-1], ast.Return) and isinstance(following, ast.Return)
                 ):
-                    yield stmt.body, [following]
+                    yield stmt.body, [following], stmt.test
 
 
 def _branch_import_sites(branch: list[ast.stmt]) -> set[int]:
@@ -704,19 +753,18 @@ def check_shared_module_commit_relative_import(
       built from the commit-root prefix of `__package__`, `__name__`, or
       `__spec__` (directly or through an assignment) and names the package, or
       `import_module("..pkg...", package=__package__)`;
-    - an absolute fallback in the alternative branch: `import pkg` /
+    - an absolute fallback in the alternative branch or name expression: `import pkg` /
       `from pkg... import x`, or
       `import_module("pkg...")` / `import_module(f"pkg.{name}")`.
 
     Fails on a `sys.path` edit, on a level-1 import of the package (that is
-    `commits.<sha>.checks.pkg`, not the shared copy), and when either import
-    is an unconditional module-level statement, since one of the two
-    environments then fails at load.
+    `commits.<sha>.checks.pkg`, not the shared copy), and when an unconditional
+    module-level import works in only one environment.
 
-    Recognizes try/import-error and if/else pairs, including the documented
-    helper's early return, and computed prefixes using rpartition or rsplit.
-    A bare `__package__` test only distinguishes the loaders for root-level
-    files. The check does not evaluate arbitrary conditions or read `__import__`.
+    Recognizes try/import-error and if/else pairs, the documented early return,
+    and conditional expressions that select a module name. For import_module,
+    it reads the supported AST expressions against both loaders' module names.
+    It does not import candidate files or read `__import__`.
     """
     if not py_raw:
         return False, "no Python source found"
@@ -735,7 +783,12 @@ def check_shared_module_commit_relative_import(
             )
 
     watched = _watched_package_roots(config)
-    level = _check_file_depth(config)
+    local_module = _local_check_module(config)
+    commit_root = "commits._sample_commit"
+    level = local_module.count(".") + 1
+    bindings = _import_bindings(tree)
+    worker_value = _import_expression_reader(f"{commit_root}.{local_module}", bindings)
+    local_value = _import_expression_reader(local_module, bindings)
     # Nodes that run unconditionally when the module loads: every node of a
     # module-level statement that is not a branch, a try, or a definition.
     guarded = (
@@ -748,20 +801,14 @@ def check_shared_module_commit_relative_import(
         if not isinstance(stmt, guarded)
         for n in ast.walk(stmt)
     }
-    aliases = {
-        target.id: node.value
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Assign) and _references_dunder(node.value, set())
-        for target in node.targets
-        if isinstance(target, ast.Name)
-    }
-
     def first_segment(name: str) -> str:
         return name.lstrip(".").split(".")[0]
 
     relative: dict[str, list[ast.AST]] = {}
     absolute: dict[str, list[ast.AST]] = {}
     too_shallow: list[tuple[str, ast.AST]] = []
+    two_context_imports: dict[str, set[int]] = {}
+    import_module_sites = set()
 
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom):
@@ -780,27 +827,21 @@ def check_shared_module_commit_relative_import(
             for alias in node.names:
                 absolute.setdefault(first_segment(alias.name), []).append(node)
         elif _is_import_module_call(node) and node.args:
-            arg = node.args[0]
-            package_kw = [kw.value for kw in node.keywords if kw.arg == "package"]
-            package_kw += node.args[1:2]
-            lead = _leading_string(arg)
-            if lead and lead.startswith(".") and any(
-                _references_dunder(p, aliases.keys()) for p in package_kw
-            ):
-                dots = len(lead) - len(lead.lstrip("."))
-                # Relative to __package__, one dot is the file's own package.
-                if dots == level and lead.lstrip("."):
-                    relative.setdefault(first_segment(lead), []).append(node)
-                elif dots == 1 and lead.lstrip("."):
-                    too_shallow.append((lead, node))
-            elif lead and not lead.startswith("."):
-                absolute.setdefault(first_segment(lead), []).append(node)
-            elif computed := _computed_import_prefix(arg):
-                prefix, suffix = computed
-                if suffix.startswith(".") and _prefix_depth(prefix, aliases, level) == 0:
-                    segment = first_segment(suffix)
-                    if segment:
-                        relative.setdefault(segment, []).append(node)
+            import_module_sites.add(id(node))
+            worker = _import_module_target(node, worker_value)
+            local = _import_module_target(node, local_value)
+            if local:
+                absolute.setdefault(first_segment(local[1]), []).append(node)
+            if worker and worker != local:
+                spelling, resolved = worker
+                within_commit = resolved.removeprefix(f"{commit_root}.")
+                if level > 1 and spelling.startswith(".") and not spelling.startswith(".."):
+                    too_shallow.append((spelling, node))
+                elif within_commit != resolved and within_commit:
+                    package = first_segment(within_commit)
+                    relative.setdefault(package, []).append(node)
+                    if local and within_commit == local[1]:
+                        two_context_imports.setdefault(package, set()).add(id(node))
 
     shared = (set(relative) & set(absolute)) - _STDLIB_AND_SDK
     if watched:
@@ -838,19 +879,35 @@ def check_shared_module_commit_relative_import(
             f"{sorted(absolute.keys() - _STDLIB_AND_SDK)})"
         )
 
-    branches = [
-        (_branch_import_sites(first), _branch_import_sites(second))
-        for first, second in _fallback_branches(tree, level)
-    ]
+    branches = []
+    for first, second, test in _fallback_branches(tree):
+        first_sites, second_sites = _branch_import_sites(first), _branch_import_sites(second)
+        if test is None:
+            branches.extend(((first_sites, second_sites), (second_sites, first_sites)))
+            continue
+        worker_test, local_test = worker_value(test), local_value(test)
+        if worker_test is None or local_test is None:
+            # Keep structural matching for plain imports under an unknown guard.
+            first_sites -= import_module_sites
+            second_sites -= import_module_sites
+            branches.extend(((first_sites, second_sites), (second_sites, first_sites)))
+        elif bool(worker_test) != bool(local_test):
+            branches.append((first_sites, second_sites) if worker_test else (second_sites, first_sites))
+
+    direct_sites = _branch_import_sites(tree.body)
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            direct_sites |= _branch_import_sites(node.body)
+
     for pkg in sorted(shared):
         relative_sites = {id(node) for node in relative[pkg]}
         absolute_sites = {id(node) for node in absolute[pkg]}
-        if (relative_sites | absolute_sites) & top_level:
+        dual_sites = two_context_imports.get(pkg, set())
+        if ((relative_sites | absolute_sites) - dual_sites) & top_level:
             continue
-        if any(
-            (relative_sites & first and absolute_sites & second)
-            or (absolute_sites & first and relative_sites & second)
-            for first, second in branches
+        if dual_sites & direct_sites or any(
+            relative_sites & worker_sites and absolute_sites & local_sites
+            for worker_sites, local_sites in branches
         ):
             return True, (
                 f"reaches {pkg!r} relative to the commit, with an absolute "
