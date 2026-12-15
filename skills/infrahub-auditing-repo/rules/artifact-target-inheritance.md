@@ -50,8 +50,10 @@ For each entry in `.infrahub.yml -> artifact_definitions`:
    of a single kind; record those kinds.
 3. For each candidate kind, walk the inheritance chain
    (`inherit_from` on the node, recursively through any
-   parent generics). Assert that `CoreArtifactTarget`
-   appears somewhere in the chain.
+   parent generics). If the chain lacks
+   `CoreArtifactTarget`, report one finding per kind
+   with `rule: artifact-target-inheritance` and name the
+   kind's schema file in `file`.
 4. Omit generator-only target kinds from findings under
    this rule at every severity, including INFO. Adding
    `CoreArtifactTarget` would give those kinds an unused

@@ -333,16 +333,8 @@ convention).
 - Every `artifact_definitions.transformation` must
   match a transform `name` (python or jinja2)
 - Content type should match the transform's return type
-- The member kind of every group an
-  `artifact_definitions` entry targets must inherit
-  `CoreArtifactTarget`, directly or through a generic.
-  Report each kind that lacks `CoreArtifactTarget` in its inheritance chain with
-  `rule: artifact-target-inheritance`
-  ([rules/artifact-target-inheritance.md](./rules/artifact-target-inheritance.md)),
-  one finding per kind, naming the kind's schema file in
-  `file`.
-  A kind that only `generator_definitions` target is out
-  of scope: a generator accepts any node
+- Read [rules/artifact-target-inheritance.md](./rules/artifact-target-inheritance.md)
+  when checking target kinds for artifact definitions.
 
 ### 5.4 Parameter mapping
 

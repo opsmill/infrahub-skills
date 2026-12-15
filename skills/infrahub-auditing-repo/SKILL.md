@@ -105,12 +105,7 @@ against the version under audit before it is proposed.
 When Phase 5 reaches the `targets` of
 `.infrahub.yml`, read
 [rules/artifact-target-inheritance.md](./rules/artifact-target-inheritance.md)
-before judging a target kind. Flag the member kind of
-every group an `artifact_definitions` entry targets when
-it does not inherit `CoreArtifactTarget`, with
-`rule: artifact-target-inheritance`. Do not flag a
-kind that only a `generator_definitions` entry targets:
-a generator accepts any node.
+before judging a target kind.
 
 ## Audit Categories
 
@@ -121,7 +116,7 @@ a generator accepts any node.
 | CRITICAL | Schema Validation | Naming, relationships, deprecated fields |
 | CRITICAL | Object Validation | YAML structure, value types, refs |
 | CRITICAL | Python Components | Class inheritance, required methods |
-| HIGH | Cross-References | Query names match, target groups, artifact target kinds inherit `CoreArtifactTarget` |
+| HIGH | Cross-References | Query names match, target groups, artifact target inheritance |
 | HIGH | Relationships | Bidirectional IDs, cardinality |
 | HIGH | Registration | All files registered, no orphans |
 | MEDIUM | Best Practices | human_friendly_id, display_label, `watch` deps |
