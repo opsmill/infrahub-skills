@@ -111,17 +111,11 @@ The helper module above lives in this artifact's own
 directory, and a relative import reaches it only from
 here. If the same logic is needed by a check or another
 artifact type, move it into a package at the repository
-root. The worker loads this file as
-`commits.<sha>.<dir>.<file>`, so the package is reached
-relative to the commit (`..<package>`), with a fallback
-to its absolute name for `infrahubctl` and the pytest
-plugin. No custom image is needed.
+root. The [shared module pattern](../../infrahub-managing-checks/rules/patterns-shared-module.md)
+shows the import for each directory depth and the
+custom-image alternative.
 
-The full pattern is documented once in
-[../../infrahub-managing-checks/rules/patterns-shared-module.md](../../infrahub-managing-checks/rules/patterns-shared-module.md).
-Read it there rather than re-deriving it. It covers the
-import, the custom-image alternative, **and the `watch:`
-declaration this section needs**: Infrahub never follows
+Declare the package under **`watch:`**. Infrahub never follows
 imports, so without `watch:` the artifact does not
 regenerate when the shared logic changes. `watch:` is
 accepted on `generator_definitions`, `python_transforms`
