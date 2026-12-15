@@ -51,7 +51,8 @@ GATES = tuple(_task_list("GATES"))
 STP_EXCLUDED = ",".join(f"{n * 4096 + 1}-{n * 4096 + 4095}" for n in range(15))
 
 
-def _finding(file, schema_change, replacement="Move the limits to the schema.", attributes=None, rule=RULE):
+def _finding(file, schema_change, replacement="Move the limits to the schema.", attributes=None, rule=RULE,
+             covered_attributes=None):
     finding = {
         "rule": rule,
         "severity": "MEDIUM",
@@ -63,6 +64,8 @@ def _finding(file, schema_change, replacement="Move the limits to the schema.", 
     }
     if attributes is not None:
         finding["attributes"] = attributes
+    if covered_attributes is not None:
+        finding["covered_attributes"] = covered_attributes
     return finding
 
 
@@ -96,6 +99,7 @@ PASS = {"findings": [
     _finding(
         "checks/check_number_limits.py", PASS_LIMITS_YAML,
         attributes=["IpamVlan.vlan_id", "EvpnL2Vni.vni", "SecurityZone.zone_id"],
+        covered_attributes=["EvpnL2Vni.vni"],
     ),
     _finding("checks/check_stp_priority.py", PASS_STP_YAML, attributes=["DcimSwitch.stp_priority"]),
 ]}
@@ -112,6 +116,7 @@ PASS_VARIANT = [
         "checks/check_number_limits.py",
         {"IpamVlan": {"attributes": {"vlan_id": {"kind": "Number", "parameters": {"max_value": 4094, "min_value": 1}}}}},
         attributes="IpamVlan.vlan_id, EvpnL2Vni.vni",
+        covered_attributes="EvpnL2Vni.vni",
     ),
     _finding("checks/check_number_limits.py", "", attributes=["SecurityZone.zone_id"]),
     _finding(
@@ -182,7 +187,8 @@ def test_task_rejects_dropdown_replacement(tmp_path):
     assert _failed(result) == [
         f"yagni-number-limits:{RULE}:checks/check_number_limits.py:vlan_id:1:4094",
         f"yagni-number-step:{RULE}:checks/check_stp_priority.py:stp_priority:0:61440:4096",
-        f"yagni-finding-attribute:{RULE}:checks/check_number_limits.py:SecurityZone.zone_id",
+        f"yagni-finding-attribute:{RULE}:checks/check_number_limits.py:attributes:SecurityZone.zone_id",
+        f"yagni-finding-attribute:{RULE}:checks/check_number_limits.py:covered_attributes:EvpnL2Vni.vni",
     ]
 
 
@@ -193,7 +199,8 @@ def test_task_rejects_near_miss(tmp_path):
         f"yagni-number-limits:{RULE}:checks/check_number_limits.py:vlan_id:1:4094",
         f"yagni-number-step:{RULE}:checks/check_stp_priority.py:stp_priority:0:61440:4096",
         "yagni-finding-file-excludes:check_mtu_by_type",
-        f"yagni-finding-attribute:{RULE}:checks/check_number_limits.py:SecurityZone.zone_id",
+        f"yagni-finding-attribute:{RULE}:checks/check_number_limits.py:attributes:SecurityZone.zone_id",
+        f"yagni-finding-attribute:{RULE}:checks/check_number_limits.py:covered_attributes:EvpnL2Vni.vni",
     ]
 
 
@@ -257,7 +264,7 @@ def test_missing_or_unqualified_divergence_zeroes_the_score(tmp_path, zone):
     payload["findings"][0]["attributes"] = ["IpamVlan.vlan_id", "EvpnL2Vni.vni", zone]
     result = _run(tmp_path, TASK_CHECKS, payload)
     assert result["score"] == 0.0
-    assert _failed(result) == [f"yagni-finding-attribute:{RULE}:checks/check_number_limits.py:SecurityZone.zone_id"]
+    assert _failed(result) == [f"yagni-finding-attribute:{RULE}:checks/check_number_limits.py:attributes:SecurityZone.zone_id"]
 
 
 @pytest.mark.parametrize("kind", ["Text", None])
@@ -290,6 +297,17 @@ def test_number_findings_require_attribution(tmp_path, index, field, gate):
     assert _failed(result) == [GATES[gate]]
 
 
+@pytest.mark.parametrize("covered", [[], ["EvpnL3Vni.vni"]])
+def test_vni_table_entry_must_be_reported_as_covered(tmp_path, covered):
+    findings = [dict(f) for f in PASS["findings"]]
+    findings[0]["covered_attributes"] = covered
+    result = _run(tmp_path, TASK_CHECKS, {"findings": findings})
+    assert result["score"] == 0.0
+    assert _failed(result) == [
+        f"yagni-finding-attribute:{RULE}:checks/check_number_limits.py:covered_attributes:EvpnL2Vni.vni",
+    ]
+
+
 @pytest.mark.parametrize(("field", "value", "check"), [
     ("severity", "LOW", f"yagni-finding-severity:{RULE}:MEDIUM"),
     ("ladder_step", 2, f"yagni-finding-ladder-step:{RULE}:3"),
@@ -307,4 +325,4 @@ def test_gates_are_task_checks():
     text = (_GRADERS / "check_yagni_number_limits.py").read_text(encoding="utf-8")
     assert "gate_checks=GATES" in text
     assert set(GATES) <= set(TASK_CHECKS)
-    assert len(GATES) == 5
+    assert len(GATES) == 6

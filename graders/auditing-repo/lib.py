@@ -1455,22 +1455,17 @@ def _attribute_names(value: Any) -> list[str]:
 
 
 def check_yagni_finding_attribute(
-    findings: list[dict], rule: str, file: str, attribute: str
+    findings: list[dict], rule: str, file: str, field: str, attribute: str
 ) -> tuple[bool, str]:
-    """Assert a ``rule`` finding lists ``attribute`` in its ``attributes`` field.
-
-    The field names the attributes a finding is about. A name that appears
-    only in the prose ``replacement``, or only under another rule, does not
-    bind the finding to the attribute.
-    """
+    """Assert a finding lists the qualified attribute in the specified field."""
     matches = _find_all(findings, rule, file)
     if not matches:
         return False, f"{rule} missing, cannot check for a finding about {attribute}"
     for f in matches:
-        if attribute in _attribute_names(f.get("attributes")):
-            return True, f"{rule} finding on {f.get('file')!r} is about {attribute}"
-    listed = [f.get("attributes") for f in matches]
-    return False, f"no {rule} finding lists {attribute} in attributes: {listed!r}"
+        if attribute in _attribute_names(f.get(field)):
+            return True, f"{rule} finding on {file} lists {attribute} in {field}"
+    listed = [f.get(field) for f in matches]
+    return False, f"{rule} on {file} does not list {attribute} in {field}: {listed!r}"
 
 
 # ---------------------------------------------------------------------------
@@ -1995,7 +1990,7 @@ _CHECKS: dict[str, tuple[Any, list[str]]] = {
     "yagni-finding-file-excludes": (check_yagni_no_finding_on_file, ["str"]),
     "yagni-number-limits": (check_yagni_number_limits, ["str", "str", "str", "int", "int"]),
     "yagni-number-step": (check_yagni_number_step, ["str", "str", "str", "int", "int", "int"]),
-    "yagni-finding-attribute": (check_yagni_finding_attribute, ["str", "str", "str"]),
+    "yagni-finding-attribute": (check_yagni_finding_attribute, ["str", "str", "str", "str"]),
     "yagni-common-parent": (check_yagni_common_parent, ["str", "str", "str", "str", "str"]),
     "yagni-list-regex": (check_yagni_list_regex, ["str", "str", "str", "str", "str"]),
     "finding-line-in-range": (

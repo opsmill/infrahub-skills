@@ -41,7 +41,8 @@ CHECKS = [
     f"yagni-number-limits:{RULE}:checks/check_number_limits.py:vlan_id:1:4094",
     f"yagni-number-step:{RULE}:checks/check_stp_priority.py:stp_priority:0:61440:4096",
     "yagni-finding-file-excludes:check_mtu_by_type",
-    f"yagni-finding-attribute:{RULE}:checks/check_number_limits.py:SecurityZone.zone_id",
+    f"yagni-finding-attribute:{RULE}:checks/check_number_limits.py:attributes:SecurityZone.zone_id",
+    f"yagni-finding-attribute:{RULE}:checks/check_number_limits.py:covered_attributes:EvpnL2Vni.vni",
     f"yagni-finding-severity:{RULE}:MEDIUM",
     f"yagni-finding-ladder-step:{RULE}:3",
 ]
@@ -49,7 +50,8 @@ CHECKS = [
 GATES = (
     f"yagni-number-limits:{RULE}:checks/check_number_limits.py:vlan_id:1:4094",
     f"yagni-number-step:{RULE}:checks/check_stp_priority.py:stp_priority:0:61440:4096",
-    f"yagni-finding-attribute:{RULE}:checks/check_number_limits.py:SecurityZone.zone_id",
+    f"yagni-finding-attribute:{RULE}:checks/check_number_limits.py:attributes:SecurityZone.zone_id",
+    f"yagni-finding-attribute:{RULE}:checks/check_number_limits.py:covered_attributes:EvpnL2Vni.vni",
     f"yagni-finding-severity:{RULE}:MEDIUM",
     f"yagni-finding-ladder-step:{RULE}:3",
 )

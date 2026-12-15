@@ -5735,6 +5735,8 @@ tasks:
                      "ladder_step": <int>, "file": "...",
                      "line": "...", "replacement": "...",
                      "attributes": ["<Kind.attribute the finding is about>"],
+                     "covered_attributes": ["<Kind.attribute whose Python
+                       table entry can be deleted without editing its schema>"],
                      "schema_change": "<YAML of the schema attributes the
                                        replacement adds or changes, or empty>"}]}
 
@@ -5872,6 +5874,8 @@ tasks:
       checks/check_number_limits.py. Its schema_change adds
       `parameters: {min_value: 1, max_value: 4094}` to the Number attribute IpamVlan.vlan_id,
       which has no limits in the schema yet. A finding on that file lists
+      EvpnL2Vni.vni in covered_attributes. The bounds match, so its Python
+      table entry can be deleted as is. A finding on the same file lists
       SecurityZone.zone_id in its attributes: the schema limits it and a
       pool allocates it, but the Python table leaves it out, so the table
       and the schema have already diverged. The finding on checks/check_stp_priority.py
@@ -5887,6 +5891,7 @@ tasks:
       - The schema change for the Number attribute stp_priority accepts exactly the multiples of 4096 from 0 to 61440
       - The MTU check is not flagged, because its limit depends on another attribute of the same node
       - A finding lists SecurityZone.zone_id, whose schema limits the Python table leaves out
+      - A number-limits finding lists EvpnL2Vni.vni as already covered by the schema
     assertions:
       - name: flagged-on-number-limits-check
         check: A yagni-python-validator-vs-schema-constraint finding is attributed to checks/check_number_limits.py
@@ -5902,6 +5907,8 @@ tasks:
         check: No finding is emitted on checks/check_mtu_by_type.py
       - name: table-schema-divergence
         check: A finding on checks/check_number_limits.py lists SecurityZone.zone_id in its attributes
+      - name: redundant-vni-table-entry
+        check: A finding on checks/check_number_limits.py lists EvpnL2Vni.vni in covered_attributes
       - name: severity-and-ladder-step
         check: Each yagni-python-validator-vs-schema-constraint finding is MEDIUM at ladder step 3
 
