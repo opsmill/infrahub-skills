@@ -50,6 +50,7 @@ guess which one is authoritative.
    range for that attribute, against fixed lower and upper limits
    (often a table of limits per kind) →
    `parameters: {min_value: <n>, max_value: <n>}` on the attribute.
+   For checks of the configured pool range, see the version limit below.
    Python checks that refuse fixed values or ranges inside those
    limits (reserved IDs, values that are not a multiple of a step) →
    `excluded_values: "<n>,<a>-<b>"` in the same `parameters` block.
@@ -121,9 +122,10 @@ finding, so the reader can weigh them against the one-key fixes.
 
 Infrahub checks `min_value`, `max_value` and `excluded_values` on
 every save, as long as `schema_strict_mode` is on (the default). From
-Infrahub 1.12 it also refuses a `CoreNumberPool` range outside the
-attribute's `min_value` or `max_value`; before 1.12, a pool only stops
-allocating at `max_value`.
+Infrahub 1.12 it also refuses a configured `CoreNumberPool` range
+outside the attribute's `min_value` or `max_value`. On earlier
+versions, an allocation can stay within the attribute bounds even
+when the configured range extends past them.
 
 A Python table of limits and the schema drift apart, so the finding
 compares them, attribute by attribute:
