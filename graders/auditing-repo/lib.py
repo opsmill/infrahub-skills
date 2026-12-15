@@ -1318,6 +1318,142 @@ def check_yagni_number_step(
     )
 
 
+def _named_items(value: Any) -> dict[str, dict]:
+    """A schema list (``[{name: x, ...}]``) or mapping (``{x: {...}}``) by name."""
+    items: dict[str, dict] = {}
+    if isinstance(value, list):
+        for item in value:
+            if isinstance(item, dict) and isinstance(item.get("name"), str):
+                items[item["name"]] = item
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            if isinstance(item, dict):
+                items[str(item.get("name", key))] = item
+    return items
+
+
+def _schema_nodes(node: Any, key: str | None = None) -> list[tuple[set[str], dict]]:
+    """Every node-like mapping in a parsed schema, with the names it goes by.
+
+    A node is a mapping holding ``relationships`` or ``attributes``. Its names
+    are its ``name``, ``namespace`` + ``name``, and the mapping key it sits
+    under, so ``{name: HsrpGroup, namespace: Routing}`` and
+    ``{RoutingHsrpGroup: {relationships: ...}}`` both answer to
+    ``RoutingHsrpGroup``.
+    """
+    found: list[tuple[set[str], dict]] = []
+    if isinstance(node, dict):
+        if "relationships" in node or "attributes" in node:
+            names = {n for n in (key, node.get("name")) if isinstance(n, str)}
+            if isinstance(node.get("namespace"), str) and isinstance(node.get("name"), str):
+                names.add(node["namespace"] + node["name"])
+            found.append((names, node))
+        for child_key, child in node.items():
+            found.extend(_schema_nodes(child, child_key if isinstance(child_key, str) else None))
+    elif isinstance(node, list):
+        for child in node:
+            found.extend(_schema_nodes(child))
+    return found
+
+
+def check_yagni_common_parent(
+    findings: list[dict], rule: str, node_kind: str, relationship: str, parent: str
+) -> tuple[bool, str]:
+    """Assert a ``rule`` finding's ``schema_change`` gives ``node_kind`` a
+    ``relationship`` with ``common_parent: <parent>`` and makes the node's own
+    ``parent`` relationship ``kind: Parent``.
+
+    Infrahub reads the node's parent through the relationship named in
+    ``common_parent`` and raises unless it is ``kind: Parent``, so a
+    ``common_parent`` with the node's relationship left as an Attribute is
+    no replacement. The two relationships must sit on the same node.
+    """
+    if not _find_all(findings, rule):
+        return False, f"{rule} missing, cannot check common_parent on {node_kind}"
+    seen: list[str] = []
+    for f in _find_all(findings, rule):
+        for doc in _schema_documents(f.get("schema_change")):
+            for names, node in _schema_nodes(doc):
+                bare = node.get("name") if not node.get("namespace") else None
+                if node_kind not in names and not (
+                    isinstance(bare, str) and bare[:1].isupper() and node_kind.endswith(bare)
+                    and node_kind[: -len(bare)][-1:].islower()
+                ):
+                    continue
+                rels = _named_items(node.get("relationships"))
+                rel = rels.get(relationship)
+                if rel is None or rel.get("common_parent") != parent:
+                    seen.append(f"{sorted(names)}: {relationship}.common_parent={None if rel is None else rel.get('common_parent')!r}")
+                    continue
+                parent_rel = rels.get(parent)
+                kind = str(parent_rel.get("kind", "")) if parent_rel else ""
+                if kind.lower() == "parent":
+                    return True, f"{rule} sets {node_kind}.{relationship} common_parent={parent} with {parent} kind: Parent"
+                seen.append(f"{sorted(names)}: {parent} kind={kind or None!r}")
+    return False, (
+        f"{rule} schema_change does not give {node_kind} {relationship} "
+        f"common_parent={parent} with a kind: Parent {parent} relationship: {seen!r}"
+    )
+
+
+def _attribute_defs(node: Any, attribute: str) -> list[dict]:
+    """Every attribute definition named ``attribute`` in a parsed schema."""
+    found: list[dict] = []
+    if isinstance(node, dict):
+        if node.get("name") == attribute and ("kind" in node or "parameters" in node or "regex" in node):
+            found.append(node)
+        keyed = node.get(attribute)
+        if isinstance(keyed, dict):
+            found.append(keyed)
+        for child in node.values():
+            found.extend(_attribute_defs(child, attribute))
+    elif isinstance(node, list):
+        for child in node:
+            found.extend(_attribute_defs(child, attribute))
+    return found
+
+
+def check_yagni_list_regex(
+    findings: list[dict], rule: str, attribute: str, accepted: str, refused: str
+) -> tuple[bool, str]:
+    """Assert a ``rule`` finding's ``schema_change`` gives ``attribute`` a
+    regex that Infrahub would apply per item to accept every value in
+    ``accepted`` and refuse every value in ``refused`` (comma-separated).
+
+    Infrahub applies a List attribute's regex to each item with
+    ``re.match``, which anchors only at the start, so the check does the
+    same: a pattern without ``$`` accepts ``bgpx`` for ``bgp`` and fails.
+    The regex is read from ``parameters.regex``, or from a top-level
+    ``regex`` key on the attribute.
+    """
+    if not _find_all(findings, rule):
+        return False, f"{rule} missing, cannot check the regex on {attribute}"
+    ok_items = [v for v in accepted.split(",") if v]
+    bad_items = [v for v in refused.split(",") if v]
+    patterns: list[str] = []
+    for f in _find_all(findings, rule):
+        for doc in _schema_documents(f.get("schema_change")):
+            for definition in _attribute_defs(doc, attribute):
+                params = definition.get("parameters")
+                regex = params.get("regex") if isinstance(params, dict) else None
+                regex = regex or definition.get("regex")
+                if isinstance(regex, str) and regex:
+                    patterns.append(regex)
+    if not patterns:
+        return False, f"{rule} schema_change sets no regex on {attribute}"
+    for pattern in patterns:
+        try:
+            compiled = re.compile(pattern)
+        except re.error:
+            continue
+        if all(compiled.match(v) for v in ok_items) and not any(compiled.match(v) for v in bad_items):
+            return True, f"{rule} regex {pattern!r} on {attribute} accepts {ok_items} and refuses {bad_items}"
+    return False, (
+        f"{rule} regex on {attribute} does not accept {ok_items} and refuse "
+        f"{bad_items} under re.match: {patterns!r}"
+    )
+
+
 def _attribute_names(value: Any) -> list[str]:
     """Attribute names from a finding's ``attributes`` field.
 
@@ -1875,6 +2011,8 @@ _CHECKS: dict[str, tuple[Any, list[str]]] = {
     "yagni-number-limits": (check_yagni_number_limits, ["str", "str", "int", "int"]),
     "yagni-number-step": (check_yagni_number_step, ["str", "str", "int", "int", "int"]),
     "yagni-finding-attribute": (check_yagni_finding_attribute, ["str", "str"]),
+    "yagni-common-parent": (check_yagni_common_parent, ["str", "str", "str", "str"]),
+    "yagni-list-regex": (check_yagni_list_regex, ["str", "str", "str", "str"]),
     "finding-line-in-range": (
         check_finding_line_in_range, ["str", "str", "int", "int"]
     ),

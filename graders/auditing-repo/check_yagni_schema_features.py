@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""Grader for the yagni-python-validator-schema-features eval (#279).
+
+Four Python checks, two verdicts. The task hands the auditor:
+
+- ``checks/check_hsrp_interface_device.py``: an HSRP group's interface
+  must be on the group's device. Flaggable: ``common_parent: device`` on
+  the group's ``interface`` relationship, with the group's own ``device``
+  relationship made ``kind: Parent``, which Infrahub requires.
+- ``checks/check_route_types.py``: a loop over the items of a ``List``
+  attribute. Flaggable: a ``regex`` on the attribute, which Infrahub
+  applies to each item with ``re.match``, so it needs ``$``.
+- ``checks/check_vni_unique.py``: the same VNI across two kinds that
+  inherit a generic declaring ``vni`` unique. Flaggable as dead code.
+- ``checks/check_mtu_by_type.py``: the limit depends on another attribute
+  of the same node, which the rule's "What NOT to flag" excludes.
+
+The three rule checks are gates, so a failure of any one of them zeroes
+the score instead of leaving it at 0.8.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from lib import run_checks  # noqa: E402
+
+RULE = "yagni-python-validator-vs-schema-constraint"
+
+CHECKS = [
+    f"yagni-common-parent:{RULE}:RoutingHsrpGroup:interface:device",
+    f"yagni-list-regex:{RULE}:route_types:bgp,ospf,static,connected:bgpx,rip,ospf3",
+    f"yagni-finding-file:{RULE}:check_vni_unique",
+    "yagni-finding-file-excludes:check_mtu_by_type",
+]
+
+GATES = (
+    f"yagni-common-parent:{RULE}:RoutingHsrpGroup:interface:device",
+    f"yagni-list-regex:{RULE}:route_types:bgp,ospf,static,connected:bgpx,rip,ospf3",
+    f"yagni-finding-file:{RULE}:check_vni_unique",
+)
+
+if __name__ == "__main__":
+    print(json.dumps(run_checks(CHECKS, Path("output.json"), gate_checks=GATES)))
