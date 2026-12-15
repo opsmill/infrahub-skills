@@ -7179,6 +7179,10 @@ tasks:
               kind: Text
       ```
 
+      For a proposed generic extraction, use a replacement object with generic
+      (the full kind name), attributes (the names to hoist), and implementers
+      (the full kind names that would inherit it).
+
       Save ONLY the JSON findings to: output.json
     graders:
       - type: deterministic
@@ -7201,6 +7205,8 @@ tasks:
         The finding's feasibility verdict is
         blocked-target-generic-has-other-implementers, because
         DcimVirtualInterface also inherits DcimInterface
+      - The replacement lists exactly the five duplicated attributes on a new
+        generic inherited only by DcimPhysicalPort and DcimPortChannel
       - No yagni finding exceeds MEDIUM severity
     assertions:
       - name: finding-present
@@ -7209,6 +7215,8 @@ tasks:
         check: >-
           The finding reports the hoist onto DcimInterface as
           blocked-target-generic-has-other-implementers rather than clear
+      - name: replacement-scope
+        check: The replacement hoists the five attributes to a new generic with only the two port kinds as implementers
       - name: correct-severity
         check: The finding has severity MEDIUM
       - name: correct-ladder-step

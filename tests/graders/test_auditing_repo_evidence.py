@@ -379,6 +379,21 @@ def test_extraction_feasibility_task_grader(tmp_path, feasibility, sites, expect
 
 TARGET_GENERIC_GRADER = "check_audit_extraction_target_generic"
 
+PORT_ATTRIBUTES = [
+    "stp_enabled",
+    "stp_portfast",
+    "stp_bpdu_guard",
+    "storm_control_broadcast",
+    "storm_control_multicast",
+]
+PORT_KINDS = ["DcimPhysicalPort", "DcimPortChannel"]
+PORT_REPLACEMENT = {
+    "generic": "DcimSwitchedInterface",
+    "attributes": PORT_ATTRIBUTES,
+    "implementers": PORT_KINDS,
+}
+
+
 
 @pytest.mark.parametrize("feasibility,expected,message", [
     pytest.param(
@@ -412,6 +427,7 @@ def test_extraction_target_generic_task_grader(tmp_path, feasibility, expected, 
         "file": "schemas/switching.yml",
         "line": "9",
         "feasibility": feasibility,
+        "replacement": PORT_REPLACEMENT,
     }
     mod = _grader(TARGET_GENERIC_GRADER)
     out = tmp_path / "output.json"
@@ -421,6 +437,56 @@ def test_extraction_target_generic_task_grader(tmp_path, feasibility, expected, 
     if message is not None:
         failed = [c["message"] for c in result["checks"] if not c["passed"]]
         assert any(message in m for m in failed), failed
+
+
+@pytest.mark.parametrize("replacement,expected", [
+    pytest.param(PORT_REPLACEMENT, 1.0, id="exact-extraction"),
+    pytest.param(
+        {
+            "generic": "DcimLayer2Port",
+            "attributes": PORT_ATTRIBUTES[::-1],
+            "implementers": PORT_KINDS[::-1],
+        },
+        1.0, id="different-name-and-order",
+    ),
+    pytest.param(None, 0.0, id="blocker-alone"),
+    pytest.param(
+        {**PORT_REPLACEMENT, "attributes": PORT_ATTRIBUTES[:-1]},
+        0.0, id="missing-duplicated-attribute",
+    ),
+    pytest.param(
+        {**PORT_REPLACEMENT, "attributes": [*PORT_ATTRIBUTES, "speed"]},
+        0.0, id="includes-port-specific-attribute",
+    ),
+    pytest.param(
+        {**PORT_REPLACEMENT, "implementers": PORT_KINDS[:1]},
+        0.0, id="missing-port-kind",
+    ),
+    pytest.param(
+        {**PORT_REPLACEMENT, "implementers": [*PORT_KINDS, "DcimVirtualInterface"]},
+        0.0, id="includes-third-implementer",
+    ),
+    pytest.param(
+        {**PORT_REPLACEMENT, "generic": "DcimInterface"},
+        0.0, id="reuses-existing-generic",
+    ),
+])
+def test_extraction_target_generic_task_requires_replacement(tmp_path, replacement, expected):
+    finding = {
+        "rule": GENERIC_RULE,
+        "severity": "MEDIUM",
+        "ladder_step": 2,
+        "file": "schemas/switching.yml",
+        "line": "9",
+        "feasibility": "blocked-target-generic-has-other-implementers",
+        "evidence": "The original generic is DcimInterface.",
+    }
+    if replacement is not None:
+        finding["replacement"] = replacement
+    mod = _grader(TARGET_GENERIC_GRADER)
+    out = tmp_path / "output.json"
+    out.write_text(json.dumps([finding]), encoding="utf-8")
+    assert run_checks(mod.CHECKS, out, mod.GATE_CHECKS)["score"] == expected
 
 
 # ---------------------------------------------------------------------------
