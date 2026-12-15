@@ -52,10 +52,10 @@ For each entry in `.infrahub.yml -> artifact_definitions`:
    (`inherit_from` on the node, recursively through any
    parent generics). Assert that `CoreArtifactTarget`
    appears somewhere in the chain.
-4. Do not apply this check to `generator_definitions`.
-   A kind that only a generator targets needs no
-   `CoreArtifactTarget`. Adding it gives the kind an
-   `artifacts` relationship that nothing fills.
+4. Omit generator-only target kinds from findings under
+   this rule at every severity, including INFO. Adding
+   `CoreArtifactTarget` would give those kinds an unused
+   `artifacts` relationship.
 
 ## Common Issues
 
