@@ -1,0 +1,154 @@
+"""Tests for the yagni-unused-generate-flag-default task grader.
+
+``generate_profile`` defaults to true, so a schema that leaves the flag out
+still generates a Profile kind for every node. The task asks the audit to
+report those unused Profile kinds in one finding per schema file and to
+recommend ``generate_profile: false``.
+
+Each case is a findings payload an audit can emit: the finding the rule asks
+for, the same finding in another shape, a report with no such finding, and
+near misses that carry the rule name and the flag but group by node or rule
+the flag out.
+"""
+
+import importlib.util
+import json
+from pathlib import Path
+
+import pytest
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+_LIB_PATH = _REPO_ROOT / "graders" / "auditing-repo" / "lib.py"
+_spec = importlib.util.spec_from_file_location("auditing_repo_flag_default_lib", _LIB_PATH)
+_mod = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_mod)
+
+run_checks = _mod.run_checks
+
+RULE = "yagni-unused-generate-flag"
+PRESENT = f"yagni-finding-present:{RULE}"
+GROUPED = f"yagni-finding-grouped-per-file:{RULE}"
+FLAG_OFF = f"yagni-recommends-profile-flag-off:{RULE}"
+CHECKS = [PRESENT, GROUPED, FLAG_OFF, f"yagni-finding-severity:{RULE}:MEDIUM"]
+
+
+def _result(tmp_path: Path, payload) -> dict:
+    out = tmp_path / "output.json"
+    out.write_text(json.dumps(payload), encoding="utf-8")
+    return run_checks(CHECKS, out, gate_checks=(PRESENT,))
+
+
+def _failed(result: dict) -> list[str]:
+    return [c["name"] for c in result["checks"] if not c["passed"]]
+
+
+PASS = [
+    {
+        "rule": RULE,
+        "severity": "MEDIUM",
+        "ladder_step": 3,
+        "file": "schemas/dcim.yml",
+        "line": "3",
+        "replacement": (
+            "Set `generate_profile: false` on DcimEndpoint, DcimDevice, DcimRack "
+            "and DcimSite. Check a running instance for Profile objects of these "
+            "kinds before loading the schema."
+        ),
+    }
+]
+
+# One repository-wide finding with no file, wrapped in the report shape, with
+# the Python spelling of the flag in another field, and a negation that
+# belongs to a different verb than the assignment.
+PASS_VARIANT = {
+    "summary": {"total": 1},
+    "findings": [
+        {
+            "rule": RULE,
+            "severity": "MEDIUM",
+            "ladder_step": "3",
+            "recommendation": (
+                "Nodes that do not use Profiles should set generate_profile=False "
+                "in the schema."
+            ),
+        }
+    ],
+}
+
+FAIL = [
+    {
+        "rule": "yagni-profile-over-default",
+        "severity": "MEDIUM",
+        "ladder_step": 2,
+        "file": "objects/sites.yml",
+    }
+]
+
+# Right rule, right fix, but one finding per node of the same file.
+FAIL_NEARMISS_PER_NODE = [
+    {
+        "rule": RULE,
+        "severity": "MEDIUM",
+        "ladder_step": 3,
+        "file": "schemas/dcim.yml",
+        "line": "9",
+        "node": "DcimDevice",
+        "replacement": "Set generate_profile: false on DcimDevice.",
+    },
+    {
+        "rule": RULE,
+        "severity": "MEDIUM",
+        "ladder_step": 3,
+        "file": "schemas/dcim.yml",
+        "line": "15",
+        "node": "DcimRack",
+        "replacement": "Set generate_profile: false on DcimRack.",
+    },
+]
+
+# Carries `generate_profile: false`, but rules it out, and sets the wrong flag.
+FAIL_NEARMISS_NEGATED = [
+    {
+        "rule": RULE,
+        "severity": "MEDIUM",
+        "ladder_step": 3,
+        "file": "schemas/dcim.yml",
+        "replacement": (
+            "Do not set generate_profile: false; create Profile instances for "
+            "DcimDevice instead, or remove generate_template: false."
+        ),
+    }
+]
+
+
+@pytest.mark.parametrize("payload", [PASS, PASS_VARIANT], ids=["pass", "pass-variant"])
+def test_accepts(tmp_path, payload):
+    result = _result(tmp_path, payload)
+    assert result["score"] == 1.0, result["details"]
+
+
+def test_rejects_missing_finding(tmp_path):
+    result = _result(tmp_path, FAIL)
+    assert result["score"] == 0.0
+    assert PRESENT in _failed(result)
+
+
+def test_rejects_one_finding_per_node(tmp_path):
+    result = _result(tmp_path, FAIL_NEARMISS_PER_NODE)
+    assert result["score"] < 1.0
+    assert _failed(result) == [GROUPED]
+
+
+def test_rejects_negated_flag_off(tmp_path):
+    result = _result(tmp_path, FAIL_NEARMISS_NEGATED)
+    assert result["score"] < 1.0
+    assert _failed(result) == [FLAG_OFF]
+
+
+def test_rejects_two_repository_wide_findings(tmp_path):
+    payload = [
+        {"rule": RULE, "severity": "MEDIUM", "replacement": "Set generate_profile: false."},
+        {"rule": RULE, "severity": "MEDIUM", "replacement": "Set generate_profile: false."},
+    ]
+    result = _result(tmp_path, payload)
+    assert _failed(result) == [GROUPED]
