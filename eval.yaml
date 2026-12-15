@@ -6538,8 +6538,8 @@ tasks:
       and one on the sub-interface tag (schemas/subinterface.yml or
       objects/subinterface_pool.yml) whose replacement recommends a pool
       with allocation_scope set to parent_interface, because the
-      existing pool has no scope and hands out each tag once across all
-      sub-interfaces. No finding on the HSRP group number, which follows
+      existing pool has no scope and automatically allocates tags from one
+      sequence across all sub-interfaces. No finding on the HSRP group number, which follows
       the VLAN ID by convention. One on the VRF generator or schema whose
       replacement sends a requested VRF ID to the pool with from_pool (or
       attach_to_pool in the SDK), because a request naming its own value

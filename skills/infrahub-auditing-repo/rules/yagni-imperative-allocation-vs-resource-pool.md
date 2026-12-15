@@ -108,9 +108,11 @@ and the SDK's
 7. A number that only has to be unique within a parent (a
    `uniqueness_constraints` entry such as
    `[parent_interface, vlan_id__value]`), allocated from a
-   `CoreNumberPool` with no `allocation_scope`. Such a pool hands out
-   each number once across every object of the kind, so two parents
-   cannot both use tag 100. On Infrahub 1.12 or later, recommend a pool
+   `CoreNumberPool` with no `allocation_scope`. Automatic allocations
+   draw from one pool-wide sequence. Once a pool gives tag 100 to one
+   parent, it skips 100 when allocating for another parent. Both parents
+   can still use an explicitly provided tag 100 when the schema's
+   uniqueness constraints allow it. On Infrahub 1.12 or later, recommend a pool
    with `allocation_scope` set to the parent attributes or
    relationships, when each of them meets the limits of a scope
    element:
