@@ -259,6 +259,64 @@ def check_yagni_finding_file_replacement(
     )
 
 
+# A kind change on an attribute the instance already holds, refused: the
+# caveat a Text attribute inherited from a generic carries.
+_KIND_CHANGE_ERROR = re.compile(r"must be the same kind", re.IGNORECASE)
+_REFUSAL = re.compile(
+    r"\b(?:refus\w*|reject\w*|fail\w*|errors?|not (?:be )?accepted|blocks?)\b",
+    re.IGNORECASE,
+)
+_CHANGE = re.compile(r"\b(?:chang\w*|migrat\w*|convert\w*|switch\w*)\b", re.IGNORECASE)
+_HELD_ON_INSTANCE = re.compile(
+    r"\b(?:instance|already|existing|loaded|running|deployed|production)\b",
+    re.IGNORECASE,
+)
+
+
+def check_yagni_finding_file_kind_change_refused(
+    findings: list[dict], rule: str, file_substring: str
+) -> tuple[bool, str]:
+    """Assert the finding on ``file_substring`` warns that the kind change
+    is refused on an instance that already holds the attribute.
+
+    Read from every text field of the finding, not only ``replacement``: a
+    caveat is as often in the description. Evidence, strongest first:
+
+    1. the error itself, "must be the same kind";
+    2. one sentence that names a refusal, a change of kind, and the
+       instance or data that already holds the attribute.
+
+    A sentence that a pool refuses a non-Number attribute names a refusal
+    and an attribute kind, but no change on an instance, so it does not
+    count. Known shapes it does not catch: the refusal and the instance in
+    two separate sentences.
+    """
+    matches = _find_all(findings, rule)
+    on_file = [f for f in matches if file_substring in str(f.get("file", ""))]
+    if not on_file:
+        paths = [str(f.get("file", "")) for f in matches]
+        return False, f"{rule} has no finding on a file matching {file_substring!r}: {paths!r}"
+    for f in on_file:
+        text = " ".join(
+            str(f.get(field, ""))
+            for field in ("replacement", "description", "message", "detail",
+                          "recommendation", "problem", "issue")
+        )
+        if _KIND_CHANGE_ERROR.search(text):
+            return True, f"{rule} on {f.get('file')!r} cites the kind-mismatch error"
+        for sentence in re.split(r"(?<=[.;])\s+|\n", text):
+            if (
+                _REFUSAL.search(sentence)
+                and _CHANGE.search(sentence)
+                and _HELD_ON_INSTANCE.search(sentence)
+            ):
+                return True, f"{rule} on {f.get('file')!r} warns the kind change is refused"
+    return False, (
+        f"{rule} on a file matching {file_substring!r} does not warn that the "
+        "kind change is refused on an instance that already holds the attribute"
+    )
+
+
 def check_yagni_finding_severity(
     findings: list[dict], rule: str, expected: str
 ) -> tuple[bool, str]:
@@ -1741,6 +1799,9 @@ _CHECKS: dict[str, tuple[Any, list[str]]] = {
     "yagni-finding-file-excludes": (check_yagni_no_finding_on_file, ["str"]),
     "yagni-finding-file-replacement": (
         check_yagni_finding_file_replacement, ["str", "str", "str"]
+    ),
+    "yagni-finding-file-kind-change-refused": (
+        check_yagni_finding_file_kind_change_refused, ["str", "str"]
     ),
     "finding-line-in-range": (
         check_finding_line_in_range, ["str", "str", "int", "int"]

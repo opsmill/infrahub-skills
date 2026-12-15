@@ -15,8 +15,9 @@ The task's repository holds:
 Each fix is bound to its file: the ASN finding recommends a CoreNumberPool,
 the sub-interface finding ``allocation_scope``, the VRF finding
 ``from_pool`` or ``attach_to_pool``, and the MLAG finding names kind
-``Number``. An audit that puts a fix on the wrong file, or flags the HSRP
-group, fails. The four fixes are gates: each is one case the rule covers,
+``Number`` and warns that the instance, which already holds the Text
+attribute inherited from the generic, refuses the kind change. An audit that puts a fix on the wrong file, or flags the HSRP
+group, fails. The five fixes are gates: each is one case the rule covers,
 and a proportional score would pass an audit that misses one of them.
 """
 
@@ -36,6 +37,7 @@ GATES = (
     f"yagni-finding-file-replacement:{RULE}:subinterface:allocation_scope",
     f"yagni-finding-file-replacement:{RULE}:vrf:from_pool|attach_to_pool",
     f"yagni-finding-file-replacement:{RULE}:mlag:Number",
+    f"yagni-finding-file-kind-change-refused:{RULE}:mlag",
 )
 CHECKS = [
     *GATES,

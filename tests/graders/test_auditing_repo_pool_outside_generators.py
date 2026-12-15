@@ -84,8 +84,9 @@ VRF_FIX = (
 )
 MLAG_FIX = (
     "A CoreNumberPool allocates only a Number attribute: domain_id would have "
-    "to change to kind: Number. That choice is yours; the generic is vendored "
-    "and the instance already holds the Text attribute."
+    "to change to kind: Number, and that choice is yours. Infrahub refuses "
+    "changing the kind on an instance that already holds the Text attribute "
+    "inherited from GenericMlagDomain."
 )
 
 COMPLIANT = [
@@ -119,9 +120,14 @@ COMPLIANT_VARIANT = {
             "Replace the allocator with a pool and call attach_to_pool() on a "
             "requested vrf_id.",
         ),
+        # The caveat in the description, given as the error itself.
         _finding(
             "objects/mlag.yml",
             "Pooling domain_id needs it to be a Number attribute.",
+            description=(
+                "Loading that change fails with 'MlagDomain.domain_id "
+                "inherited from GenericMlagDomain must be the same kind'."
+            ),
         ),
     ],
 }
@@ -186,6 +192,20 @@ VIOLATING_NEAR_MISS = [
             ],
             False,
         ),
+        # The pool's refusal of a non-Number attribute, not the refused kind
+        # change on the instance.
+        (
+            "mlag_pool_refusal_only",
+            [
+                *COMPLIANT[:3],
+                _finding(
+                    "schemas/vendor/mlag.yml",
+                    "A CoreNumberPool refuses domain_id because it is not of "
+                    "kind Number; change it to kind: Number.",
+                ),
+            ],
+            False,
+        ),
         # The Text attribute left without a finding.
         ("mlag_not_flagged", COMPLIANT[:3], False),
         # The HSRP group flagged on its own fails, even with every fix right.
@@ -211,6 +231,7 @@ def test_near_miss_fails_on_the_file_binding(tmp_path):
     )
     assert f"yagni-finding-file-replacement:{RULE}:vrf:from_pool|attach_to_pool" in failed
     assert f"yagni-finding-file-replacement:{RULE}:mlag:Number" in failed
+    assert f"yagni-finding-file-kind-change-refused:{RULE}:mlag" in failed
     assert "yagni-finding-file-excludes:hsrp" in failed
 
 

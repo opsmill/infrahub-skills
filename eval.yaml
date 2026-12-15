@@ -6544,13 +6544,16 @@ tasks:
       attach_to_pool in the SDK), because a request naming its own value
       is no reason to keep the Python allocator. One on the MLAG domain
       files saying a CoreNumberPool needs domain_id to be kind Number,
-      and leaving that change to the author.
+      leaving that change to the author, and warning that the running
+      instance, which already holds the Text attribute inherited from the
+      generic, refuses the kind change.
     expectations:
       - Output is JSON with a findings array (or an object with a findings key)
       - A finding on the ASN files recommends a CoreNumberPool
       - A finding on the sub-interface files recommends allocation_scope
       - A finding on the VRF files recommends from_pool or attach_to_pool
       - A finding on the MLAG files names kind Number as what a pool needs
+      - The MLAG finding warns that the instance refuses the kind change
       - No finding is attributed to the HSRP files
     assertions:
       - name: asn-pool
@@ -6569,6 +6572,10 @@ tasks:
         check: >-
           A yagni-imperative-allocation-vs-resource-pool finding on an MLAG
           file names kind Number
+      - name: mlag-kind-change-refused
+        check: >-
+          The MLAG finding warns that the instance, which already holds the
+          inherited Text attribute, refuses the kind change
       - name: hsrp-exempt
         check: No finding is attributed to an HSRP file
 
