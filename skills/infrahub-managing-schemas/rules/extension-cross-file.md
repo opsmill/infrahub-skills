@@ -67,9 +67,10 @@ nodes:
 
 **When to use extensions:**
 
-- Adding relationships to nodes you don't own that
-  are in your own namespace or another team's
-  namespace (e.g., `LocationRack`, `DcimDevice`)
+- Adding relationships to nodes defined in another
+  file (e.g., `LocationRack`, `DcimDevice`). On
+  Infrahub 1.12.4 and later, the target must be
+  outside the restricted namespaces listed below.
 - Keeping schema files focused on their domain
 - Avoiding circular dependencies between schema files
 
