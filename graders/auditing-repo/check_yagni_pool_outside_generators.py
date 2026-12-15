@@ -33,6 +33,8 @@ from lib import run_checks  # noqa: E402
 
 RULE = "yagni-imperative-allocation-vs-resource-pool"
 GATES = (
+    f"yagni-finding-severity:{RULE}:MEDIUM",
+    f"yagni-findings-ladder-step:{RULE}:2",
     f"yagni-finding-file-replacement:{RULE}:asn:CoreNumberPool",
     f"yagni-finding-file-replacement:{RULE}:subinterface:allocation_scope",
     f"yagni-finding-file-replacement:{RULE}:vrf:from_pool|attach_to_pool",

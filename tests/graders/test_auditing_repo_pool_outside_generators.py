@@ -248,6 +248,20 @@ def test_hsrp_finding_fails_even_with_every_fix_present(tmp_path):
     ]
 
 
+@pytest.mark.parametrize(
+    ("field", "value", "check"),
+    [
+        ("severity", "LOW", f"yagni-finding-severity:{RULE}:MEDIUM"),
+        ("ladder_step", 3, f"yagni-findings-ladder-step:{RULE}:2"),
+    ],
+)
+def test_wrong_metadata_on_later_finding_fails(tmp_path, field, value, check):
+    findings = [*COMPLIANT[:-1], {**COMPLIANT[-1], field: value}]
+    result = _run(tmp_path, findings)
+    assert result["score"] == 0.0, result["details"]
+    assert [c["name"] for c in result["checks"] if not c["passed"]] == [check]
+
+
 def test_empty_token_never_matches():
     ok, _ = _mod.check_yagni_finding_file_replacement(COMPLIANT, RULE, "asn", "|")
     assert not ok

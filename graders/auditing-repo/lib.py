@@ -352,6 +352,20 @@ def check_yagni_finding_ladder_step(
     return False, f"{rule} ladder_step={actual}, expected {expected}"
 
 
+def check_yagni_findings_ladder_step(
+    findings: list[dict], rule: str, expected: int
+) -> tuple[bool, str]:
+    """Assert every finding for the named rule carries the expected ladder_step."""
+    matching = _find_all(findings, rule)
+    if not matching:
+        return False, f"{rule} missing, cannot check ladder_step"
+    for finding in matching:
+        ok, message = check_yagni_finding_ladder_step([finding], rule, expected)
+        if not ok:
+            return False, f"{message} on {finding.get('file')!r}"
+    return True, f"{rule} ladder_step={expected} on every finding"
+
+
 def _step_order(value: Any) -> int:
     """A ladder_step as an int for ordering, whatever type it arrived as.
 
@@ -1795,6 +1809,7 @@ _CHECKS: dict[str, tuple[Any, list[str]]] = {
     ),
     "yagni-finding-severity": (check_yagni_finding_severity, ["str", "str"]),
     "yagni-finding-ladder-step": (check_yagni_finding_ladder_step, ["str", "int"]),
+    "yagni-findings-ladder-step": (check_yagni_findings_ladder_step, ["str", "int"]),
     "yagni-finding-file": (check_yagni_finding_file, ["str", "str"]),
     "yagni-finding-file-excludes": (check_yagni_no_finding_on_file, ["str"]),
     "yagni-finding-file-replacement": (

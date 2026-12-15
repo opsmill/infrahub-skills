@@ -6531,7 +6531,8 @@ tasks:
         run: python graders/auditing-repo/check_yagni_pool_outside_generators.py
         weight: 1.0
     expected_output: >-
-      JSON listing yagni-imperative-allocation-vs-resource-pool findings:
+      JSON listing MEDIUM yagni-imperative-allocation-vs-resource-pool
+      findings at ladder step 2:
       one on the hand-typed unique ASN (schemas/asn.yml
       or objects/asn.yml) whose replacement recommends a CoreNumberPool,
       and one on the sub-interface tag (schemas/subinterface.yml or
@@ -6549,6 +6550,7 @@ tasks:
       generic, refuses the kind change.
     expectations:
       - Output is JSON with a findings array (or an object with a findings key)
+      - Every finding for the pool rule has severity MEDIUM and ladder step 2
       - A finding on the ASN files recommends a CoreNumberPool
       - A finding on the sub-interface files recommends allocation_scope
       - A finding on the VRF files recommends from_pool or attach_to_pool
@@ -6556,6 +6558,10 @@ tasks:
       - The MLAG finding warns that the instance refuses the kind change
       - No finding is attributed to the HSRP files
     assertions:
+      - name: pool-rule-severity
+        check: Every finding for the pool rule has severity MEDIUM
+      - name: pool-rule-ladder-step
+        check: Every finding for the pool rule has ladder step 2
       - name: asn-pool
         check: >-
           A yagni-imperative-allocation-vs-resource-pool finding on an ASN
