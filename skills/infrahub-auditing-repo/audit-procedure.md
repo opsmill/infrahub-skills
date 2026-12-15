@@ -170,6 +170,8 @@ offline).
     or no `parent` accepts any kind of the hierarchy as its parent.
   - Leaf nodes have `children: ""`. A leaf with `children: null`
     or no `children` accepts any kind of the hierarchy as children.
+  - Before suggesting changes to existing kinds, check the
+    [schema update behavior by release](../infrahub-managing-schemas/rules/hierarchy-setup.md#changing-an-existing-kind).
   - Full kind used in `parent` and `children` values
 
 ### 2.6 Display settings

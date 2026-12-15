@@ -163,7 +163,9 @@ nodes:
 
 ## Hierarchical Location Schema
 
-Location trees using `hierarchical: true`. Each level defines `parent` and `children`.
+This example defines new kinds with `hierarchical: true` on their generic.
+Each level defines `parent` and `children`. To apply these settings to existing
+kinds, see [Changing an existing kind](./rules/hierarchy-setup.md#changing-an-existing-kind).
 
 ```yaml
 ---
