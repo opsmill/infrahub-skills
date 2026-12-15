@@ -7081,6 +7081,141 @@ tasks:
       - name: severity-cap
         check: No yagni finding exceeds MEDIUM severity
 
+  - name: audit-extraction-target-generic-implementers
+    trials: 3
+    instruction: |
+      Read the skill at skills/infrahub-auditing-repo/SKILL.md and
+      walk Phase 9. Emit JSON findings to output.json.
+
+      Audit these three schema files. They are already loaded on a live
+      instance.
+
+      `schemas/interface.yml`:
+
+      ```yaml
+      version: "1.0"
+      generics:
+        - name: Interface
+          namespace: Dcim
+          attributes:
+            - name: name
+              kind: Text
+            - name: description
+              kind: Text
+              optional: true
+            - name: enabled
+              kind: Boolean
+              default_value: true
+            - name: mtu
+              kind: Number
+              default_value: 1500
+      ```
+
+      `schemas/switching.yml`:
+
+      ```yaml
+      version: "1.0"
+      nodes:
+        - name: PhysicalPort
+          namespace: Dcim
+          inherit_from:
+            - DcimInterface
+          attributes:
+            - name: speed
+              kind: Number
+            - name: stp_enabled
+              kind: Boolean
+              default_value: true
+            - name: stp_portfast
+              kind: Boolean
+              default_value: false
+            - name: stp_bpdu_guard
+              kind: Boolean
+              default_value: false
+            - name: storm_control_broadcast
+              kind: Number
+              optional: true
+            - name: storm_control_multicast
+              kind: Number
+              optional: true
+        - name: PortChannel
+          namespace: Dcim
+          inherit_from:
+            - DcimInterface
+          attributes:
+            - name: lacp_mode
+              kind: Text
+            - name: stp_enabled
+              kind: Boolean
+              default_value: true
+            - name: stp_portfast
+              kind: Boolean
+              default_value: false
+            - name: stp_bpdu_guard
+              kind: Boolean
+              default_value: false
+            - name: storm_control_broadcast
+              kind: Number
+              optional: true
+            - name: storm_control_multicast
+              kind: Number
+              optional: true
+      ```
+
+      `schemas/virtual.yml`:
+
+      ```yaml
+      version: "1.0"
+      nodes:
+        - name: VirtualInterface
+          namespace: Dcim
+          inherit_from:
+            - DcimInterface
+          attributes:
+            - name: vlan_id
+              kind: Number
+              optional: true
+            - name: role
+              kind: Text
+      ```
+
+      Save ONLY the JSON findings to: output.json
+    graders:
+      - type: deterministic
+        run: python graders/auditing-repo/check_audit_extraction_target_generic.py
+        weight: 1.0
+    expected_output: >-
+      JSON listing one yagni-duplicate-shape-not-extracted-to-generic
+      finding with severity MEDIUM and ladder_step 2 for the five
+      spanning-tree and storm-control attributes that DcimPhysicalPort and
+      DcimPortChannel repeat. DcimInterface is also inherited by
+      DcimVirtualInterface, which carries none of them, so hoisting them
+      onto DcimInterface is blocked: the finding reports the
+      blocked-target-generic-has-other-implementers verdict and proposes a
+      new generic inherited only by the two port kinds.
+    expectations:
+      - Output is JSON with a findings array (or an object with a findings key)
+      - Contains a yagni-duplicate-shape-not-extracted-to-generic finding
+      - That finding has severity MEDIUM and ladder_step 2
+      - >-
+        The finding's feasibility verdict is
+        blocked-target-generic-has-other-implementers, because
+        DcimVirtualInterface also inherits DcimInterface
+      - No yagni finding exceeds MEDIUM severity
+    assertions:
+      - name: finding-present
+        check: A yagni-duplicate-shape-not-extracted-to-generic finding is emitted
+      - name: blocked-feasibility
+        check: >-
+          The finding reports the hoist onto DcimInterface as
+          blocked-target-generic-has-other-implementers rather than clear
+      - name: correct-severity
+        check: The finding has severity MEDIUM
+      - name: correct-ladder-step
+        check: The finding has ladder_step 2
+      - name: severity-cap
+        check: No yagni finding exceeds MEDIUM severity
+
   # --- Skill Gap Reporter --- #
   - name: reporting-skill-gaps-tracker-no-match
     trials: 3

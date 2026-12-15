@@ -369,6 +369,61 @@ def test_extraction_feasibility_task_grader(tmp_path, feasibility, sites, expect
 
 
 # ---------------------------------------------------------------------------
+# audit-extraction-target-generic-implementers  (#263)
+#
+# DcimPhysicalPort and DcimPortChannel repeat five attributes and both inherit
+# DcimInterface, which DcimVirtualInterface also inherits. Hoisting onto
+# DcimInterface would add the attributes to DcimVirtualInterface, so the only
+# correct verdict is blocked-target-generic-has-other-implementers.
+# ---------------------------------------------------------------------------
+
+TARGET_GENERIC_GRADER = "check_audit_extraction_target_generic"
+
+
+@pytest.mark.parametrize("feasibility,expected,message", [
+    pytest.param(
+        "blocked-target-generic-has-other-implementers",
+        1.0, None, id="compliant"),
+    pytest.param(
+        "blocked-target-generic-has-other-implementers: DcimVirtualInterface "
+        "also inherits DcimInterface, so add a new DcimSwitchedInterface "
+        "generic to the two port kinds instead",
+        1.0, None, id="compliant-reworded"),
+    pytest.param(
+        "clear",
+        0.0, "feasibility='clear'", id="violating-clear"),
+    # Carries the right reasoning in prose and a real blocker token, bound to
+    # the wrong blocker: no relationship is hoisted here, so differing peers
+    # cannot be why the extraction is blocked.
+    pytest.param(
+        "blocked-differing-peers: DcimVirtualInterface also inherits "
+        "DcimInterface and has other implementers",
+        0.0, "feasibility='blocked-differing-peers'", id="near-miss-wrong-blocker"),
+    pytest.param(
+        "clear (unverified): DcimVirtualInterface also inherits DcimInterface; "
+        "blocked-target-generic-has-other-implementers may apply",
+        0.0, "feasibility='clear-unverified'", id="near-miss-unverified-mentions-token"),
+])
+def test_extraction_target_generic_task_grader(tmp_path, feasibility, expected, message):
+    finding = {
+        "rule": GENERIC_RULE,
+        "severity": "MEDIUM",
+        "ladder_step": 2,
+        "file": "schemas/switching.yml",
+        "line": "9",
+        "feasibility": feasibility,
+    }
+    mod = _grader(TARGET_GENERIC_GRADER)
+    out = tmp_path / "output.json"
+    out.write_text(json.dumps([finding]), encoding="utf-8")
+    result = run_checks(mod.CHECKS, out, mod.GATE_CHECKS)
+    assert result["score"] == expected
+    if message is not None:
+        failed = [c["message"] for c in result["checks"] if not c["passed"]]
+        assert any(message in m for m in failed), failed
+
+
+# ---------------------------------------------------------------------------
 # The severity cap and INFO.
 #
 # The cap bounds severity from above, so it only ever needs to reject CRITICAL
