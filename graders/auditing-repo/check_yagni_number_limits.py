@@ -15,8 +15,13 @@ Three Python checks, two verdicts. The task hands the auditor:
   attribute of the same node, which the rule's "What NOT to flag"
   excludes.
 
-Four checks, so one failure puts the score at 0.75, below the 0.8
-threshold, without a gate.
+The schema also sets limits on ``SecurityZone.zone_id``, which a pool
+allocates and the Python table leaves out. A finding has to list
+``zone_id`` in its ``attributes``, because a table that misses a limit the
+schema sets has already diverged from it.
+
+Five checks: the three rule checks are gates, so a failure of any one of
+them zeroes the score instead of leaving it at 0.8.
 """
 
 from __future__ import annotations
@@ -36,7 +41,14 @@ CHECKS = [
     f"yagni-number-limits:{RULE}:vlan_id:1:4094",
     f"yagni-number-step:{RULE}:stp_priority:0:61440:4096",
     "yagni-finding-file-excludes:check_mtu_by_type",
+    f"yagni-finding-attribute:{RULE}:zone_id",
 ]
 
+GATES = (
+    f"yagni-number-limits:{RULE}:vlan_id:1:4094",
+    f"yagni-number-step:{RULE}:stp_priority:0:61440:4096",
+    f"yagni-finding-attribute:{RULE}:zone_id",
+)
+
 if __name__ == "__main__":
-    print(json.dumps(run_checks(CHECKS, Path("output.json"))))
+    print(json.dumps(run_checks(CHECKS, Path("output.json"), gate_checks=GATES)))

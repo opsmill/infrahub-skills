@@ -5734,6 +5734,7 @@ tasks:
       {"findings": [{"rule": "...", "severity": "MEDIUM|LOW",
                      "ladder_step": <int>, "file": "...",
                      "line": "...", "replacement": "...",
+                     "attributes": ["<Kind.attribute the finding is about>"],
                      "schema_change": "<YAML of the schema attributes the
                                        replacement adds or changes, or empty>"}]}
 
@@ -5872,7 +5873,10 @@ tasks:
       `parameters: {min_value: 1, max_value: 4094}` to IpamVlan.vlan_id,
       which has no limits in the schema yet, and gives stp_priority
       `min_value: 0`, `max_value: 61440` and `excluded_values` ranges that
-      leave only the multiples of 4096. No finding on
+      leave only the multiples of 4096. A finding lists
+      SecurityZone.zone_id in its attributes: the schema limits it and a
+      pool allocates it, but the Python table leaves it out, so the table
+      and the schema have already diverged. No finding on
       checks/check_mtu_by_type.py, because its limit depends on another
       attribute of the same node.
     expectations:
@@ -5881,6 +5885,7 @@ tasks:
       - The schema change sets min_value 1 and max_value 4094 on vlan_id
       - The schema change for stp_priority accepts exactly the multiples of 4096 from 0 to 61440
       - The MTU check is not flagged, because its limit depends on another attribute of the same node
+      - A finding lists zone_id, whose schema limits the Python table leaves out
     assertions:
       - name: flagged-on-number-limits-check
         check: A yagni-python-validator-vs-schema-constraint finding is attributed to checks/check_number_limits.py
@@ -5892,6 +5897,8 @@ tasks:
           exactly the multiples of 4096 from 0 to 61440
       - name: conditional-limit-carveout
         check: No finding is emitted on checks/check_mtu_by_type.py
+      - name: table-schema-divergence
+        check: A yagni-python-validator-vs-schema-constraint finding lists zone_id in its attributes
 
   - name: yagni-redundant-graphql-check
     instruction: |

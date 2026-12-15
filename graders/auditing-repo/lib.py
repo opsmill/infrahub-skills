@@ -1318,6 +1318,40 @@ def check_yagni_number_step(
     )
 
 
+def _attribute_names(value: Any) -> list[str]:
+    """Attribute names from a finding's ``attributes`` field.
+
+    Accepts a list or a comma-separated string of ``Kind.attribute`` or bare
+    ``attribute`` entries, and returns the attribute part of each.
+    """
+    if isinstance(value, str):
+        items = value.split(",")
+    elif isinstance(value, list):
+        items = [v for v in value if isinstance(v, str)]
+    else:
+        return []
+    return [item.strip().rsplit(".", 1)[-1] for item in items if item.strip()]
+
+
+def check_yagni_finding_attribute(
+    findings: list[dict], rule: str, attribute: str
+) -> tuple[bool, str]:
+    """Assert a ``rule`` finding lists ``attribute`` in its ``attributes`` field.
+
+    The field names the attributes a finding is about. A name that appears
+    only in the prose ``replacement``, or only under another rule, does not
+    bind the finding to the attribute.
+    """
+    matches = _find_all(findings, rule)
+    if not matches:
+        return False, f"{rule} missing, cannot check for a finding about {attribute}"
+    for f in matches:
+        if attribute in _attribute_names(f.get("attributes")):
+            return True, f"{rule} finding on {f.get('file')!r} is about {attribute}"
+    listed = [f.get("attributes") for f in matches]
+    return False, f"no {rule} finding lists {attribute} in attributes: {listed!r}"
+
+
 # ---------------------------------------------------------------------------
 # practices-watch-dependencies checks
 # ---------------------------------------------------------------------------
@@ -1840,6 +1874,7 @@ _CHECKS: dict[str, tuple[Any, list[str]]] = {
     "yagni-finding-file-excludes": (check_yagni_no_finding_on_file, ["str"]),
     "yagni-number-limits": (check_yagni_number_limits, ["str", "str", "int", "int"]),
     "yagni-number-step": (check_yagni_number_step, ["str", "str", "int", "int", "int"]),
+    "yagni-finding-attribute": (check_yagni_finding_attribute, ["str", "str"]),
     "finding-line-in-range": (
         check_finding_line_in_range, ["str", "str", "int", "int"]
     ),

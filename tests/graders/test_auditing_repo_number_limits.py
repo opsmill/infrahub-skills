@@ -24,8 +24,8 @@ run_checks = _mod.run_checks
 RULE = "yagni-python-validator-vs-schema-constraint"
 
 
-def _task_checks() -> list[str]:
-    """Read the task grader's CHECKS without importing it.
+def _task_list(name: str) -> list[str]:
+    """Read a list of check names from the task grader without importing it.
 
     Importing the script runs its ``from lib import ...``, which caches this
     library as ``lib`` in ``sys.modules`` and breaks every other grader test
@@ -34,7 +34,7 @@ def _task_checks() -> list[str]:
     tree = ast.parse((_GRADERS / "check_yagni_number_limits.py").read_text(encoding="utf-8"))
     names = {"RULE": RULE}
     for node in tree.body:
-        if isinstance(node, ast.Assign) and [t.id for t in node.targets if isinstance(t, ast.Name)] == ["CHECKS"]:
+        if isinstance(node, ast.Assign) and [t.id for t in node.targets if isinstance(t, ast.Name)] == [name]:
             return [
                 "".join(
                     names[v.value.id] if isinstance(v, ast.FormattedValue) else v.value
@@ -42,17 +42,18 @@ def _task_checks() -> list[str]:
                 ) if isinstance(elt, ast.JoinedStr) else elt.value
                 for elt in node.value.elts
             ]
-    raise AssertionError("CHECKS not found in check_yagni_number_limits.py")
+    raise AssertionError(f"{name} not found in check_yagni_number_limits.py")
 
 
-TASK_CHECKS = _task_checks()
+TASK_CHECKS = _task_list("CHECKS")
+GATES = tuple(_task_list("GATES"))
 
 STP_EXCLUDED = ",".join(f"{n * 4096 + 1}-{n * 4096 + 4095}" for n in range(15))
 
 
-def _finding(file, schema_change, replacement="Move the limits to the schema."):
-    return {
-        "rule": RULE,
+def _finding(file, schema_change, replacement="Move the limits to the schema.", attributes=None, rule=RULE):
+    finding = {
+        "rule": rule,
         "severity": "MEDIUM",
         "ladder_step": 3,
         "file": file,
@@ -60,6 +61,9 @@ def _finding(file, schema_change, replacement="Move the limits to the schema."):
         "replacement": replacement,
         "schema_change": schema_change,
     }
+    if attributes is not None:
+        finding["attributes"] = attributes
+    return finding
 
 
 PASS_LIMITS_YAML = """\
@@ -89,8 +93,11 @@ nodes:
 """
 
 PASS = {"findings": [
-    _finding("checks/check_number_limits.py", PASS_LIMITS_YAML),
-    _finding("checks/check_stp_priority.py", PASS_STP_YAML),
+    _finding(
+        "checks/check_number_limits.py", PASS_LIMITS_YAML,
+        attributes=["IpamVlan.vlan_id", "EvpnL2Vni.vni", "SecurityZone.zone_id"],
+    ),
+    _finding("checks/check_stp_priority.py", PASS_STP_YAML, attributes=["DcimSwitch.stp_priority"]),
 ]}
 
 # Same content, reshaped the ways the traversal could miss: a structured
@@ -104,7 +111,9 @@ PASS_VARIANT = [
     _finding(
         "checks/check_number_limits.py",
         {"IpamVlan": {"attributes": {"vlan_id": {"parameters": {"max_value": 4094, "min_value": 1}}}}},
+        attributes="vlan_id, vni",
     ),
+    _finding("checks/check_number_limits.py", "", attributes=["zone_id"]),
     _finding(
         "checks/check_stp_priority.py",
         "Add this to schemas/network.yml:\n\n```yaml\n- name: stp_priority\n  kind: Number\n"
@@ -141,6 +150,12 @@ FAIL_NEARMISS = {"findings": [
     _finding(
         "checks/check_mtu_by_type.py",
         "- name: mtu\n  parameters:\n    min_value: 68\n    max_value: 9216\n",
+        replacement="Also note SecurityZone.zone_id has limits in the schema.",
+        attributes=["DcimInterface.mtu"],
+    ),
+    _finding(
+        "schemas/network.yml", "", attributes=["SecurityZone.zone_id"],
+        rule="yagni-denormalized-vs-indirect-relationship",
     ),
 ]}
 
@@ -148,7 +163,7 @@ FAIL_NEARMISS = {"findings": [
 def _run(tmp_path: Path, checks, payload) -> dict:
     out = tmp_path / "output.json"
     out.write_text(json.dumps(payload), encoding="utf-8")
-    return run_checks(checks, out)
+    return run_checks(checks, out, gate_checks=GATES)
 
 
 def _failed(result: dict) -> list[str]:
@@ -167,6 +182,7 @@ def test_task_rejects_dropdown_replacement(tmp_path):
     assert _failed(result) == [
         f"yagni-number-limits:{RULE}:vlan_id:1:4094",
         f"yagni-number-step:{RULE}:stp_priority:0:61440:4096",
+        f"yagni-finding-attribute:{RULE}:zone_id",
     ]
 
 
@@ -177,6 +193,7 @@ def test_task_rejects_near_miss(tmp_path):
         f"yagni-number-limits:{RULE}:vlan_id:1:4094",
         f"yagni-number-step:{RULE}:stp_priority:0:61440:4096",
         "yagni-finding-file-excludes:check_mtu_by_type",
+        f"yagni-finding-attribute:{RULE}:zone_id",
     ]
 
 
@@ -222,3 +239,20 @@ def test_step_requires_both_limits(tmp_path):
     )]}
     result = _run(tmp_path, [f"yagni-number-step:{RULE}:stp_priority:0:61440:4096"], payload)
     assert result["score"] == 0.0
+
+
+def test_divergence_alone_zeroes_the_score(tmp_path):
+    """Everything right except zone_id: the gate zeroes the score."""
+    payload = {"findings": [dict(f) for f in PASS["findings"]]}
+    payload["findings"][0]["attributes"] = ["IpamVlan.vlan_id", "EvpnL2Vni.vni"]
+    result = _run(tmp_path, TASK_CHECKS, payload)
+    assert result["score"] == 0.0
+    assert _failed(result) == [f"yagni-finding-attribute:{RULE}:zone_id"]
+
+
+def test_gates_are_task_checks():
+    """Every gate is one of the task's checks, and the grader passes them."""
+    text = (_GRADERS / "check_yagni_number_limits.py").read_text(encoding="utf-8")
+    assert "gate_checks=GATES" in text
+    assert set(GATES) <= set(TASK_CHECKS)
+    assert len(GATES) == 3
