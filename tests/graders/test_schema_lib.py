@@ -1491,3 +1491,21 @@ class TestCheckBuiltinLinkOnOwnNode:
 
     def test_empty_schema_fails(self):
         assert self.check({}) == (False, "No schema content to inspect")
+
+
+def test_restricted_namespaces_match_the_rule():
+    """The grader's copy of RESTRICTED_NAMESPACES matches the list the rule teaches.
+
+    Both directions: a namespace the rule names but the grader lacks lets a
+    violating answer pass, and one the grader holds but the rule omits fails an
+    answer the rule allows.
+    """
+    import re
+
+    rule = (
+        _REPO_ROOT / "skills" / "infrahub-managing-schemas" / "rules" / "extension-cross-file.md"
+    ).read_text(encoding="utf-8")
+    start = rule.index("target a kind in a restricted namespace:")
+    sentence = rule[start : rule.index(".", start)]
+    named = re.findall(r"`([A-Z][A-Za-z]+)`", sentence)
+    assert sorted(named) == sorted(_mod.RESTRICTED_NAMESPACES)

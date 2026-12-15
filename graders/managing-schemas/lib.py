@@ -2141,7 +2141,9 @@ def check_records_marketplace_provenance(
 # `RESTRICTED_NAMESPACES` in opsmill/infrahub
 # `backend/infrahub/core/constants/__init__.py` (infrahub-v1.12.4; unchanged at
 # infrahub-v1.12.6). From 1.12.4 a schema load rejects an `extensions.nodes`
-# entry whose kind is in one of them.
+# entry whose kind is in one of them. The upstream source is outside the
+# sandbox, so tests/graders/test_schema_lib.py pins this copy to the list the
+# rule `extension-cross-file.md` names.
 RESTRICTED_NAMESPACES = (
     "Account",
     "Branch",
