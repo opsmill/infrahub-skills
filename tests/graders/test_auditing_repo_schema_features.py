@@ -202,7 +202,6 @@ nodes:
     namespace: Location
     inherit_from: [LocationPlace]
     parent: LocationSite
-    children: null
 ```
 """,
     },

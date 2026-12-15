@@ -1494,7 +1494,7 @@ def check_yagni_hierarchy(
             root_def.get("parent", "") is None
             and root_def.get("children") == leaf
             and leaf_def.get("parent") == root
-            and leaf_def.get("children", "") is None
+            and leaf_def.get("children") is None
             and all(
                 isinstance(node.get("inherit_from"), list) and generic in node["inherit_from"]
                 for node in (root_def, leaf_def)
