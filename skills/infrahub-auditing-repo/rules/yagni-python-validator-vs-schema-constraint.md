@@ -132,6 +132,11 @@ When emitting JSON findings, use these fields:
 - `attributes` lists the affected attributes as `Kind.attribute` names.
 - `covered_attributes` lists the `Kind.attribute` names whose Python
   table entries can be removed because the schema covers them.
+- `migration` records a caveat alongside the schema change. Use
+  `existing-data-may-block-regex` when adding a List regex to an
+  attribute that already holds data, or `schema-migration-required`
+  for the peer-kind and hierarchy model changes. Explain the caveat
+  in the recommendation.
 
 ## Number limits: report each limit against the schema
 

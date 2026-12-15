@@ -10,6 +10,7 @@ node. ``yagni-list-regex`` applies the proposed regex to each item with
 import ast
 import importlib.util
 import json
+from copy import deepcopy
 from pathlib import Path
 
 import pytest
@@ -47,11 +48,16 @@ def _task_list(name: str) -> list[str]:
 TASK_CHECKS = _task_list("CHECKS")
 GATES = tuple(_task_list("GATES"))
 COMMON_PARENT = f"yagni-common-parent:{RULE}:checks/check_hsrp_interface_device.py:RoutingHsrpGroup:interface:device"
-LIST_REGEX = f"yagni-list-regex:{RULE}:checks/check_route_types.py:route_types:bgp,ospf,static,connected:bgpx,rip,ospf3"
+LIST_REGEX = (
+    f"yagni-list-regex:{RULE}:checks/check_route_types.py:route_types:"
+    "bgp,ospf,static,connected:bgpx,rip,ospf3:existing-data-may-block-regex"
+)
 VNI_CONSTRAINT = (
     f"yagni-existing-generic-unique:{RULE}:checks/check_vni_unique.py:"
     "EvpnGenericVni:vni:EvpnL2Vni.vni,EvpnL3Vni.vni"
 )
+PEER_KIND = f"yagni-peer-kind:{RULE}:checks/check_mirror_target.py:NetworkMirror:target:DcimInterface"
+HIERARCHY = f"yagni-hierarchy:{RULE}:checks/check_rack_container.py:LocationPlace:LocationSite:LocationRack"
 MTU_EXCLUDED = "yagni-finding-file-excludes:check_mtu_by_type"
 
 
@@ -96,6 +102,29 @@ nodes:
           regex: "^(bgp|ospf|static|connected)$"
 """
 
+ROUTE_FINDING = {
+    **_finding("checks/check_route_types.py", ROUTE_YAML),
+    "migration": "existing-data-may-block-regex",
+}
+
+MIRROR_FINDING = {
+    **_finding("checks/check_mirror_target.py", {
+        "nodes": {"NetworkMirror": {"relationships": {"target": {"peer": "DcimInterface"}}}},
+    }),
+    "migration": "schema-migration-required",
+}
+
+RACK_FINDING = {
+    **_finding("checks/check_rack_container.py", {
+        "generics": {"LocationPlace": {"hierarchical": True}},
+        "nodes": {
+            "LocationSite": {"inherit_from": ["LocationPlace"], "parent": None, "children": "LocationRack"},
+            "LocationRack": {"inherit_from": ["LocationPlace"], "parent": "LocationSite", "children": None},
+        },
+    }),
+    "migration": "schema-migration-required",
+}
+
 VNI_FINDING = {
     **_finding("checks/check_vni_unique.py"),
     "replacement": "Delete the Python check. The generic's existing uniqueness covers both kinds.",
@@ -112,8 +141,10 @@ generics:
 
 PASS = {"findings": [
     _finding("checks/check_hsrp_interface_device.py", HSRP_YAML),
-    _finding("checks/check_route_types.py", ROUTE_YAML),
+    ROUTE_FINDING,
     VNI_FINDING,
+    MIRROR_FINDING,
+    RACK_FINDING,
 ]}
 
 # Same answer in the shapes the traversal could miss: relationships as a
@@ -127,16 +158,53 @@ PASS_VARIANT = [
             "device": {"peer": "DcimDevice", "kind": "parent"},
         }}},
     ),
-    _finding(
-        "checks/check_route_types.py",
-        "Change the attribute:\n\n```yaml\n- name: route_types\n  kind: List\n"
+    {
+        **ROUTE_FINDING,
+        "schema_change": "Change the attribute:\n\n```yaml\n- name: route_types\n  kind: List\n"
         "  regex: '(?:bgp|ospf|static|connected)$'\n```\n",
-    ),
+    },
     {
         **VNI_FINDING,
         "attributes": "EvpnL2Vni.vni, EvpnL3Vni.vni",
         "existing_schema": {"EvpnGenericVni": {"attributes": {"vni": {"unique": True}}}},
         "schema_change": None,
+    },
+    {
+        **MIRROR_FINDING,
+        "schema_change": """\
+```yaml
+nodes:
+  - name: Mirror
+    namespace: Network
+    relationships:
+      - name: target
+        peer: DcimInterface
+```
+""",
+    },
+    {
+        **RACK_FINDING,
+        "schema_change": """\
+```yaml
+generics:
+  - name: Place
+    namespace: Location
+    hierarchical: true
+```
+```yaml
+nodes:
+  - name: Site
+    namespace: Location
+    inherit_from: [LocationPlace]
+    parent: null
+    children: LocationRack
+  - name: Rack
+    namespace: Location
+    inherit_from: [LocationPlace]
+    parent: LocationSite
+    children: null
+```
+""",
     },
 ]
 
@@ -164,11 +232,25 @@ FAIL_NEARMISS = {"findings": [
         "      - name: device\n        kind: Parent\n"
         "      - name: interface\n        common_parent: device\n",
     ),
-    _finding(
-        "checks/check_route_types.py",
-        "- name: route_types\n  kind: List\n  parameters:\n    regex: '^(bgp|ospf|static|connected)'\n",
-    ),
+    {
+        **ROUTE_FINDING,
+        "schema_change": "- name: route_types\n  kind: List\n  parameters:\n    regex: '^(bgp|ospf|static|connected)'\n",
+    },
     _finding("checks/check_vni_unique.py", rule="yagni-duplicate-shape-not-extracted-to-generic"),
+    {
+        **MIRROR_FINDING,
+        "schema_change": {"generics": MIRROR_FINDING["schema_change"]["nodes"]},
+    },
+    {
+        **RACK_FINDING,
+        "schema_change": {
+            **RACK_FINDING["schema_change"],
+            "nodes": {
+                **RACK_FINDING["schema_change"]["nodes"],
+                "LocationRack": {"inherit_from": ["LocationPlace"], "parent": "LocationPlace", "children": None},
+            },
+        },
+    },
     _finding("checks/check_mtu_by_type.py", "- name: mtu\n  parameters:\n    max_value: 9216\n"),
 ]}
 
@@ -192,13 +274,13 @@ def test_task_accepts_compliant_findings(tmp_path, payload):
 def test_task_rejects_unflagged_checks(tmp_path):
     result = _run(tmp_path, TASK_CHECKS, FAIL)
     assert result["score"] == 0.0
-    assert _failed(result) == [COMMON_PARENT, LIST_REGEX, VNI_CONSTRAINT]
+    assert _failed(result) == [COMMON_PARENT, LIST_REGEX, VNI_CONSTRAINT, PEER_KIND, HIERARCHY]
 
 
 def test_task_rejects_near_miss(tmp_path):
     result = _run(tmp_path, TASK_CHECKS, FAIL_NEARMISS)
     assert result["score"] == 0.0
-    assert _failed(result) == [COMMON_PARENT, LIST_REGEX, VNI_CONSTRAINT, MTU_EXCLUDED]
+    assert _failed(result) == [COMMON_PARENT, LIST_REGEX, VNI_CONSTRAINT, PEER_KIND, HIERARCHY, MTU_EXCLUDED]
     messages = {c["name"]: c["message"] for c in result["checks"]}
     assert "device kind='Attribute'" in messages[COMMON_PARENT]
     assert "under re.match" in messages[LIST_REGEX]
@@ -229,10 +311,9 @@ def test_common_parent_without_parent_relationship_fails(tmp_path):
 @pytest.mark.parametrize("pattern", ["(bgp|ospf|static|connected", "bgp|ospf|static|connected$"])
 def test_list_regex_rejects_invalid_or_unanchored_patterns(tmp_path, pattern):
     """A pattern that does not compile, or whose $ binds only the last branch."""
-    payload = {"findings": [_finding(
-        "checks/check_route_types.py",
-        {"route_types": {"kind": "List", "parameters": {"regex": pattern}}},
-    )]}
+    payload = {"findings": [{
+        **ROUTE_FINDING, "schema_change": {"route_types": {"kind": "List", "parameters": {"regex": pattern}}},
+    }]}
     assert _run(tmp_path, [LIST_REGEX], payload)["score"] == 0.0
 
 
@@ -241,14 +322,14 @@ def test_list_regex_requires_a_list_attribute(tmp_path, kind):
     schema = {"route_types": {"parameters": {"regex": "^(bgp|ospf|static|connected)$"}}}
     if kind is not None:
         schema["route_types"]["kind"] = kind
-    payload = {"findings": [_finding("checks/check_route_types.py", schema)]}
+    payload = {"findings": [{**ROUTE_FINDING, "schema_change": schema}]}
     assert _run(tmp_path, [LIST_REGEX], payload)["score"] == 0.0
 
 
 def test_schema_proposals_on_the_wrong_checks_fail(tmp_path):
-    hsrp, route, vni = (dict(f) for f in PASS["findings"])
+    hsrp, route, *remaining = (dict(f) for f in PASS["findings"])
     hsrp["schema_change"], route["schema_change"] = route["schema_change"], hsrp["schema_change"]
-    result = _run(tmp_path, TASK_CHECKS, {"findings": [hsrp, route, vni]})
+    result = _run(tmp_path, TASK_CHECKS, {"findings": [hsrp, route, *remaining]})
     assert result["score"] == 0.0
     assert _failed(result) == [COMMON_PARENT, LIST_REGEX]
 
@@ -273,10 +354,49 @@ def test_each_finding_requires_the_rule_severity_and_step(tmp_path, field, value
     {"schema_change": {"EvpnGenericVni": {"attributes": {"vni": {"unique": True}}}}},
 ])
 def test_vni_finding_requires_existing_uniqueness_across_both_kinds(tmp_path, override):
-    findings = [*PASS["findings"][:-1], {**VNI_FINDING, **override}]
+    findings = [{**f, **override} if f is VNI_FINDING else f for f in PASS["findings"]]
     result = _run(tmp_path, TASK_CHECKS, {"findings": findings})
     assert result["score"] == 0.0
     assert _failed(result) == [VNI_CONSTRAINT]
+
+
+@pytest.mark.parametrize(("finding", "check"), [
+    (ROUTE_FINDING, LIST_REGEX),
+    (MIRROR_FINDING, PEER_KIND),
+    (RACK_FINDING, HIERARCHY),
+])
+def test_migration_must_be_on_the_finding_that_proposes_the_edit(tmp_path, finding, check):
+    edit = {key: value for key, value in finding.items() if key != "migration"}
+    caveat = {**finding, "schema_change": ""}
+    payload = {"findings": [*(f for f in PASS["findings"] if f is not finding), edit, caveat]}
+    result = _run(tmp_path, TASK_CHECKS, payload)
+    assert result["score"] == 0.0
+    assert _failed(result) == [check]
+
+
+@pytest.mark.parametrize(("finding", "check", "other_file"), [
+    (MIRROR_FINDING, PEER_KIND, "checks/check_rack_container.py"),
+    (RACK_FINDING, HIERARCHY, "checks/check_mirror_target.py"),
+])
+def test_model_change_on_another_check_does_not_count(tmp_path, finding, check, other_file):
+    findings = [{**f, "file": other_file} if f is finding else f for f in PASS["findings"]]
+    result = _run(tmp_path, TASK_CHECKS, {"findings": findings})
+    assert result["score"] == 0.0
+    assert _failed(result) == [check]
+
+
+@pytest.mark.parametrize(("kind", "key", "value"), [
+    ("LocationSite", "parent", "LocationPlace"),
+    ("LocationRack", "children", "LocationSite"),
+    ("LocationRack", "inherit_from", ["LocationOtherPlace"]),
+])
+def test_hierarchy_requires_valid_root_and_leaf(tmp_path, kind, key, value):
+    rack = deepcopy(RACK_FINDING)
+    rack["schema_change"]["nodes"][kind][key] = value
+    findings = [rack if f is RACK_FINDING else f for f in PASS["findings"]]
+    result = _run(tmp_path, TASK_CHECKS, {"findings": findings})
+    assert result["score"] == 0.0
+    assert _failed(result) == [HIERARCHY]
 
 
 def test_gates_are_task_checks():

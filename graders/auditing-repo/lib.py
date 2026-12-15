@@ -1396,7 +1396,7 @@ def _attribute_defs(node: Any, attribute: str) -> list[dict]:
 
 
 def check_yagni_list_regex(
-    findings: list[dict], rule: str, file: str, attribute: str, accepted: str, refused: str
+    findings: list[dict], rule: str, file: str, attribute: str, accepted: str, refused: str, migration: str
 ) -> tuple[bool, str]:
     """Assert a ``rule`` finding's ``schema_change`` gives ``attribute`` a
     regex that Infrahub would apply per item to accept every value in
@@ -1411,6 +1411,9 @@ def check_yagni_list_regex(
     matching = _find_all(findings, rule, file)
     if not matching:
         return False, f"{rule} missing on {file}, cannot check the regex on {attribute}"
+    matching = [finding for finding in matching if finding.get("migration") == migration]
+    if not matching:
+        return False, f"{rule} on {file} does not disclose {migration}"
     ok_items = [v for v in accepted.split(",") if v]
     bad_items = [v for v in refused.split(",") if v]
     patterns: list[str] = []
@@ -1437,6 +1440,68 @@ def check_yagni_list_regex(
         f"{rule} regex on {attribute} does not accept {ok_items} and refuse "
         f"{bad_items} under re.match: {patterns!r}"
     )
+
+
+def _schema_definitions(finding: dict, section: str) -> dict[str, dict]:
+    """Read qualified kinds from a proposal's nodes or generics section."""
+    definitions = {}
+    for doc in _schema_documents(finding.get("schema_change")):
+        if not isinstance(doc, dict):
+            continue
+        items = doc.get(section)
+        if isinstance(items, list):
+            entries = ((item.get("name"), item) for item in items if isinstance(item, dict))
+        elif isinstance(items, dict):
+            entries = items.items()
+        else:
+            continue
+        for name, definition in entries:
+            if not isinstance(name, str) or not isinstance(definition, dict):
+                continue
+            namespace = definition.get("namespace")
+            kind = namespace + name if isinstance(namespace, str) else name
+            # A second definition makes the final declaration ambiguous.
+            definitions[kind] = {} if kind in definitions else definition
+    return definitions
+
+
+def check_yagni_peer_kind(
+    findings: list[dict], rule: str, file: str, node: str, relationship: str, peer: str
+) -> tuple[bool, str]:
+    """Require the concrete relationship edit and migration on the same finding."""
+    for finding in _find_all(findings, rule, file):
+        definition = _schema_definitions(finding, "nodes").get(node, {})
+        rel = _named_items(definition.get("relationships")).get(relationship, {})
+        if rel.get("peer") == peer and finding.get("migration") == "schema-migration-required":
+            return True, f"{node}.{relationship} restricts its peer to {peer} and requires migration"
+    return False, f"{rule} on {file} must set {node}.{relationship}.peer to {peer} and disclose migration"
+
+
+def check_yagni_hierarchy(
+    findings: list[dict], rule: str, file: str, generic: str, root: str, leaf: str
+) -> tuple[bool, str]:
+    """Require a two-level hierarchy that enforces the leaf's allowed parent."""
+    for finding in _find_all(findings, rule, file):
+        if finding.get("migration") != "schema-migration-required":
+            continue
+        hierarchy = _schema_definitions(finding, "generics").get(generic, {})
+        if hierarchy.get("hierarchical") is not True:
+            continue
+        nodes = _schema_definitions(finding, "nodes")
+        root_def = nodes.get(root, {})
+        leaf_def = nodes.get(leaf, {})
+        if (
+            root_def.get("parent", "") is None
+            and root_def.get("children") == leaf
+            and leaf_def.get("parent") == root
+            and leaf_def.get("children", "") is None
+            and all(
+                isinstance(node.get("inherit_from"), list) and generic in node["inherit_from"]
+                for node in (root_def, leaf_def)
+            )
+        ):
+            return True, f"{generic} binds {leaf} to {root} as its parent and requires migration"
+    return False, f"{rule} on {file} must propose {generic} with {root} as {leaf}'s parent and disclose migration"
 
 
 def _attribute_names(value: Any) -> list[str]:
@@ -2011,7 +2076,9 @@ _CHECKS: dict[str, tuple[Any, list[str]]] = {
     "yagni-finding-attribute": (check_yagni_finding_attribute, ["str", "str", "str", "str"]),
     "yagni-existing-generic-unique": (check_yagni_existing_generic_unique, ["str", "str", "str", "str", "str"]),
     "yagni-common-parent": (check_yagni_common_parent, ["str", "str", "str", "str", "str"]),
-    "yagni-list-regex": (check_yagni_list_regex, ["str", "str", "str", "str", "str"]),
+    "yagni-list-regex": (check_yagni_list_regex, ["str", "str", "str", "str", "str", "str"]),
+    "yagni-peer-kind": (check_yagni_peer_kind, ["str", "str", "str", "str", "str"]),
+    "yagni-hierarchy": (check_yagni_hierarchy, ["str", "str", "str", "str", "str"]),
     "finding-line-in-range": (
         check_finding_line_in_range, ["str", "str", "int", "int"]
     ),
