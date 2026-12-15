@@ -1673,23 +1673,9 @@ def check_audit_extraction_feasibility(
 _SEVERITIES = ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO")
 
 
-def _relationship_refs(value: Any) -> set[tuple[str, str]]:
-    """``(kind, name)`` pairs named by a finding's ``relationship`` field.
-
-    Accepts ``Kind.name``, ``Kind name``, ``Kind/name`` and ``Kind::name``,
-    a list of those, or one string listing several separated by ``,`` or
-    ``;``. Kind and name compare case-insensitively.
-    """
-    refs: set[tuple[str, str]] = set()
-    for text in _flatten_strings(value):
-        for piece in re.split(r"[,;]", text):
-            parts = [p for p in re.split(r"[^A-Za-z0-9_]+", piece) if p]
-            if len(parts) == 2:
-                refs.add((parts[0].lower(), parts[1].lower()))
-    return refs
-
-
-def _parse_ref(ref: str) -> tuple[str, str] | None:
+def _parse_ref(ref: Any) -> tuple[str, str] | None:
+    if not isinstance(ref, str):
+        return None
     match = re.fullmatch(r"([a-z0-9_]+)\.([a-z0-9_]+)", ref.strip().lower())
     if match is None:
         return None
@@ -1704,6 +1690,7 @@ def _severity(finding: dict) -> str:
 
 
 def _findings_on(findings: list[dict], refs: str) -> tuple[list[dict], str | None]:
+    """Validate all relationship fields and return findings on the requested refs."""
     wanted = set()
     for ref in refs.split("|"):
         target = _parse_ref(ref)
@@ -1711,10 +1698,14 @@ def _findings_on(findings: list[dict], refs: str) -> tuple[list[dict], str | Non
             return [], f"invalid relationship reference {ref!r}: expected Kind.name"
         wanted.add(target)
 
-    matches = [
-        f for f in findings
-        if isinstance(f, dict) and _relationship_refs(f.get("relationship")) & wanted
-    ]
+    matches = []
+    for index, finding in enumerate(findings, start=1):
+        relationship = finding.get("relationship") if isinstance(finding, dict) else None
+        target = _parse_ref(relationship)
+        if target is None:
+            return [], f"finding {index}: expected a relationship field in Kind.name format"
+        if target in wanted:
+            matches.append(finding)
     return matches, None
 
 

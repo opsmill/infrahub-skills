@@ -89,10 +89,10 @@ PASS = {
 
 # compliant variant: no finding on ha_config at all, the Parent defect
 # attributed to the Component end of its pair, a bare list instead of a
-# wrapper object, a different reference spelling and severity casing.
+# wrapper object, and different casing in the reference and severity.
 PASS_VARIANT = [
     _finding(
-        "SecurityFirewall / ports",
+        "securityfirewall.PORTS",
         "critical",
         note="Its Parent side SecurityFirewallPort.firewall is optional.",
     ),
@@ -188,16 +188,28 @@ def test_rejects_component_one_with_unreadable_severity(tmp_path):
     assert "no readable severity" in result["checks"][0]["message"]
 
 
-def test_listed_relationships_bind_each_member(tmp_path):
-    """A finding naming several relationships in one field binds to each."""
-    payload = {
-        "findings": [
-            PARENT_CRITICAL,
-            _finding("SecurityFirewall.ports, SecurityFirewall.ha_config", "HIGH"),
-        ]
-    }
+@pytest.mark.parametrize(
+    "malformed_finding",
+    [
+        _finding("schemas/security.yml:SecurityFirewall.ha_config", "HIGH"),
+        _finding("SecurityFirewall.ha_config <-> SecurityHaConfig.firewall", "HIGH"),
+        _finding("SecurityFirewall.ports <-> SecurityFirewallPort.firewall", "CRITICAL"),
+        _finding("SecurityFirewall.ports, SecurityFirewall.ha_config", "HIGH"),
+        _finding(["SecurityFirewall.ha_config", "SecurityHaConfig.firewall"], "HIGH"),
+        _finding("SecurityFirewall / ha_config", "HIGH"),
+        {"severity": "HIGH", "note": "SecurityFirewall.ha_config"},
+        "HIGH SecurityFirewall.ha_config",
+    ],
+    ids=["qualified", "paired", "paired-critical", "delimited", "array", "slash", "missing", "scalar"],
+)
+def test_rejects_malformed_candidate_reference_even_with_valid_critical(tmp_path, malformed_finding):
+    payload = {"findings": [PARENT_CRITICAL, malformed_finding]}
     result = _result(tmp_path, payload)
-    assert not result["checks"][0]["passed"]
+    assert result["score"] == 0.0
+    for check in result["checks"]:
+        assert not check["passed"]
+        assert "finding 2" in check["message"]
+        assert "expected a relationship field in Kind.name format" in check["message"]
 
 
 @pytest.mark.parametrize(
