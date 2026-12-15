@@ -2198,7 +2198,8 @@ def check_builtin_link_on_own_node(
     if not schema:
         return False, "No schema content to inspect"
 
-    bad_extensions: list[str] = []
+    malformed_extensions: list[str] = []
+    restricted_extensions: list[str] = []
     holders: list[tuple[str, dict]] = []
     for node in _all_nodes(schema) + _all_generics(schema):
         if not isinstance(node, dict):
@@ -2207,22 +2208,27 @@ def check_builtin_link_on_own_node(
             holders.append((_full_kind(node), node))
     for ext in _all_extension_nodes(schema):
         if not isinstance(ext, dict):
-            bad_extensions.append(repr(ext))
+            malformed_extensions.append(f"{ext!r} (expected a mapping)")
             continue
         kind = ext.get("kind")
         namespace = _kind_namespace(kind)
         if namespace is None:
-            bad_extensions.append(f"{kind!r} (not a Namespace+Name kind)")
+            malformed_extensions.append(f"{kind!r} (not a Namespace+Name kind)")
         elif namespace in RESTRICTED_NAMESPACES:
-            bad_extensions.append(f"{kind} (namespace '{namespace}')")
+            restricted_extensions.append(f"{kind} (namespace '{namespace}')")
         else:
             holders.append((str(kind), ext))
 
-    if bad_extensions:
-        return False, (
+    errors = []
+    if restricted_extensions:
+        errors.append(
             "Extension targets a kind in a restricted namespace, which Infrahub "
-            f"1.12.4+ rejects: {', '.join(bad_extensions)}"
+            f"1.12.4+ rejects: {', '.join(restricted_extensions)}"
         )
+    if malformed_extensions:
+        errors.append(f"Malformed extensions.nodes entries: {', '.join(malformed_extensions)}")
+    if errors:
+        return False, ". ".join(errors)
 
     links = [
         f"{holder}.{rel.get('name')} -> {rel.get('peer')}"

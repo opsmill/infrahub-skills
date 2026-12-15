@@ -1472,8 +1472,25 @@ class TestCheckBuiltinLinkOnOwnNode:
         schema = yaml.safe_load(_BUILTIN_LINK_NEAR_MISS.replace("kind: CoreAccount", "kind: coreaccount"))
         assert self.check(schema) == (
             False,
+            "Malformed extensions.nodes entries: 'coreaccount' (not a Namespace+Name kind)",
+        )
+
+    def test_non_mapping_extension_entry_fails_closed(self):
+        schema = yaml.safe_load(_BUILTIN_LINK_COMPLIANT)
+        schema["extensions"] = {"nodes": [False]}
+        assert self.check(schema) == (
+            False,
+            "Malformed extensions.nodes entries: False (expected a mapping)",
+        )
+
+    def test_mixed_invalid_extensions_report_both_reasons(self):
+        schema = yaml.safe_load(_BUILTIN_LINK_NEAR_MISS)
+        schema["extensions"]["nodes"].append({"kind": "coreaccount"})
+        assert self.check(schema) == (
+            False,
             "Extension targets a kind in a restricted namespace, which Infrahub "
-            "1.12.4+ rejects: 'coreaccount' (not a Namespace+Name kind)",
+            "1.12.4+ rejects: CoreAccount (namespace 'Core'). "
+            "Malformed extensions.nodes entries: 'coreaccount' (not a Namespace+Name kind)",
         )
 
     def test_no_link_to_builtin_kind_fails(self):
