@@ -826,45 +826,63 @@ def _is_core_artifact_read(call: ast.AST) -> bool:
     return bool(call.args) and _is_core_artifact_kind(call.args[0])
 
 
+def _is_target_id(node: ast.AST, binds: _Bindings, scope: ast.AST | None, depth: int = 0) -> bool:
+    if depth > _MAX_RESOLVE_DEPTH or not isinstance(node, ast.Name):
+        return False
+    sources = binds.resolve(node.id, scope)
+    if not sources:
+        return node.id == "target_id"
+    return all(_is_target_id(value, binds, scope, depth + 1) for value in sources)
+
+
+def _targets_requested_object(call: ast.Call, binds: _Bindings, scope: ast.AST | None) -> bool:
+    for kw in call.keywords:
+        if kw.arg == "object__ids" and isinstance(kw.value, (ast.List, ast.Tuple)):
+            return len(kw.value.elts) == 1 and _is_target_id(kw.value.elts[0], binds, scope)
+    return False
+
+
 def _is_artifact_source(
-    node: ast.AST, binds: _Bindings, scope: ast.AST | None, depth: int = 0
+    node: ast.AST, binds: _Bindings, scope: ast.AST | None, depth: int = 0,
+    *, targeted: bool = False,
 ) -> bool:
     """True if ``node`` evaluates to a ``CoreArtifact`` node or a list of them.
 
     Follows local names, ``x[0]`` and ``for`` targets, the wrappers in
     ``_COLLECTION_WRAPPERS``, and the return values of a function defined in
     the same file. ``artifact.object`` is the *target*, not an artifact, so an
-    attribute access never counts.
+    attribute access never counts. With ``targeted``, the source must also
+    restrict artifacts to the helper's requested object.
     """
     if depth > _MAX_RESOLVE_DEPTH:
         return False
     node = _unwrap(node)
-    if _is_core_artifact_read(node):
-        return True
+    def follows(value: ast.AST, owner: ast.AST | None = scope, view: _Bindings = binds) -> bool:
+        return _is_artifact_source(value, view, owner, depth + 1, targeted=targeted)
+
+    if isinstance(node, ast.Call) and _is_core_artifact_read(node):
+        return not targeted or _targets_requested_object(node, binds, scope)
     if isinstance(node, ast.Subscript):
-        return _is_artifact_source(node.value, binds, scope, depth + 1)
+        return follows(node.value)
     if isinstance(node, ast.Name):
+        if targeted and isinstance(binds, _CompBindings) and node.id in binds.filtered_targets:
+            return _is_artifact_source(node, binds, scope, depth, targeted=False)
         bound = [b for b in binds.resolve(node.id, scope) if not _is_empty_value(b)]
-        return bool(bound) and all(
-            _is_artifact_source(b, binds, binds.scope_of(b) or scope, depth + 1)
-            for b in bound
-        )
+        return bool(bound) and all(follows(b, binds.scope_of(b) or scope) for b in bound)
     if isinstance(node, ast.Call):
         name = _call_name(node)
-        if name in _COLLECTION_WRAPPERS and node.args:
-            return _is_artifact_source(node.args[0], binds, scope, depth + 1)
+        if name in (*_COLLECTION_WRAPPERS, "next", "iter") and node.args:
+            if name == "next" and any(not _is_empty_value(arg) for arg in node.args[1:]):
+                return False
+            return follows(node.args[0])
         returns = binds.returns_of(name) if isinstance(node.func, ast.Name) else []
         values = [r for r in returns if not _is_empty_value(r)]
-        return bool(values) and all(
-            _is_artifact_source(r, binds, binds.scope_of(r), depth + 1) for r in values
-        )
+        return bool(values) and all(follows(r, binds.scope_of(r)) for r in values)
     if isinstance(node, (ast.ListComp, ast.GeneratorExp)):
-        return _is_artifact_source(node.elt, _comp_scope(node, binds), scope, depth + 1)
+        return follows(node.elt, view=_comp_scope(node, binds))
     if isinstance(node, ast.IfExp):
         branches = [b for b in (node.body, node.orelse) if not _is_empty_value(b)]
-        return bool(branches) and all(
-            _is_artifact_source(b, binds, scope, depth + 1) for b in branches
-        )
+        return bool(branches) and all(follows(b) for b in branches)
     return False
 
 
@@ -882,11 +900,28 @@ class _CompBindings(_Bindings):
     def __init__(self, outer: _Bindings, comp: ast.AST) -> None:  # noqa: D107
         self.__dict__.update(outer.__dict__)
         self._extra: dict[str, ast.AST] = {}
+        self.filtered_targets: set[str] = set()
         for gen in getattr(comp, "generators", []):
             if isinstance(gen.target, ast.Name):
                 self._extra[gen.target.id] = ast.Subscript(
                     value=gen.iter, slice=ast.Constant(0), ctx=ast.Load()
                 )
+                scope = outer.scope_of(comp)
+                if any(self._filters_object(test, gen.target.id, outer, scope) for test in gen.ifs):
+                    self.filtered_targets.add(gen.target.id)
+
+    @staticmethod
+    def _filters_object(test: ast.AST, name: str, binds: _Bindings, scope: ast.AST | None) -> bool:
+        if isinstance(test, ast.BoolOp) and isinstance(test.op, ast.And):
+            return any(_CompBindings._filters_object(part, name, binds, scope) for part in test.values)
+        if not isinstance(test, ast.Compare) or len(test.ops) != 1 or not isinstance(test.ops[0], ast.Eq):
+            return False
+        left, right = test.left, test.comparators[0]
+        fields = {f"{name}.object.id", f"{name}.object.peer.id"}
+        return any(
+            ast.unparse(field) in fields and _is_target_id(value, binds, scope)
+            for field, value in ((left, right), (right, left))
+        )
 
     def resolve(self, name: str, scope: ast.AST | None) -> list[ast.AST]:
         if name in self._extra:
@@ -914,7 +949,11 @@ def _is_artifact_id(
         return False
     node = _unwrap(node)
     if isinstance(node, ast.Attribute) and node.attr == "id":
-        return _is_artifact_source(node.value, binds, scope, depth + 1)
+        return _is_artifact_source(node.value, binds, scope, depth + 1, targeted=True)
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "str":
+        return len(node.args) == 1 and _is_artifact_id(node.args[0], binds, scope, depth + 1)
+    if isinstance(node, ast.IfExp):
+        return all(_is_artifact_id(b, binds, scope, depth + 1) for b in (node.body, node.orelse))
     if isinstance(node, ast.Name):
         bound = [b for b in binds.resolve(node.id, scope) if not _is_empty_value(b)]
         return bool(bound) and all(
@@ -942,9 +981,11 @@ def _node_id_elements(
         return [(value.elt, _comp_scope(value, binds))]
     if isinstance(value, ast.IfExp):
         out: list[tuple[ast.AST, _Bindings]] = []
-        for branch in (value.body, value.orelse):
+        for taken, branch in ((True, value.body), (False, value.orelse)):
             got = _node_id_elements(branch, binds, scope, depth + 1)
-            if got is None:
+            if got is None or (
+                not got and not _when_artifact_missing(value.test, binds, scope, branch=taken)
+            ):
                 return None
             out.extend(got)
         return out
@@ -987,6 +1028,12 @@ def _dict_nodes_value(
         return True, values
     if isinstance(node, ast.Call) and _call_name(node) == "dict" and not node.args:
         return True, [kw.value for kw in node.keywords if kw.arg == "nodes"]
+    if isinstance(node, ast.IfExp):
+        branches = [_dict_nodes_value(b, binds, scope, depth + 1) for b in (node.body, node.orelse)]
+        if not all(ok and len(values) <= 1 for ok, values in branches):
+            return False, []
+        body, otherwise = [values[0] if values else ast.List(elts=[]) for _, values in branches]
+        return True, [ast.IfExp(test=node.test, body=body, orelse=otherwise)]
     if isinstance(node, ast.Name):
         bound = binds.resolve(node.id, scope)
         if not bound:
@@ -1074,6 +1121,16 @@ def _when_artifact_missing(
     if isinstance(test, ast.Compare) and len(test.ops) == 1:
         op = test.ops[0]
         left, right = test.left, test.comparators[0]
+        if isinstance(left, ast.Constant):
+            left, right = right, left
+        if (
+            isinstance(left, ast.Call) and _call_name(left) == "len" and len(left.args) == 1
+            and isinstance(right, ast.Constant) and type(right.value) is int and right.value == 0
+        ):
+            return (
+                isinstance(op, ast.Eq if branch else ast.NotEq)
+                and _is_artifact_source(left.args[0], binds, scope, targeted=True)
+            )
         if isinstance(left, ast.Constant) and left.value is None:
             left, right = right, left
         return (
@@ -1083,9 +1140,9 @@ def _when_artifact_missing(
                 (branch and isinstance(op, ast.Is))
                 or (not branch and isinstance(op, ast.IsNot))
             )
-            and _is_artifact_source(left, binds, scope)
+            and _is_artifact_source(left, binds, scope, targeted=True)
         )
-    return not branch and _is_artifact_source(test, binds, scope)
+    return not branch and _is_artifact_source(test, binds, scope, targeted=True)
 
 
 def _request_on_missing_artifact_path(call: ast.Call, binds: _Bindings) -> bool:
@@ -1110,7 +1167,8 @@ def check_generate_nodes_are_artifact_ids(
     ``limit`` filter, which matches existing artifact IDs. A target node's ID
     matches nothing, so the request returns 200 and renders nothing. Every
     ID the answer sends has to be ``.id`` of a ``CoreArtifact`` node it read
-    (``client.get``/``client.filters`` with ``kind="CoreArtifact"``). An empty
+    (``client.get``/``client.filters`` with ``kind="CoreArtifact"``) and restricted
+    to the requested target. An empty
     ``nodes`` is allowed on the "no artifact yet" branch. An answer that only
     ever sends no ``nodes`` regenerates the whole definition and fails.
 
@@ -1139,7 +1197,7 @@ def check_generate_nodes_are_artifact_ids(
             for element, ebinds in elements:
                 if not _is_artifact_id(element, ebinds, scope):
                     return False, (
-                        "`nodes` sends an ID that is not a CoreArtifact's .id "
+                        "`nodes` sends an ID that is not a CoreArtifact's .id for the requested target "
                         f"(`{ast.unparse(element)}`); the endpoint filters on "
                         "artifact IDs, so a target ID regenerates nothing"
                     )
@@ -1155,7 +1213,7 @@ def check_generate_nodes_are_artifact_ids(
             "No request sends the target's artifact ID in `nodes`; the request "
             "regenerates the whole definition instead of the one target"
         )
-    return True, "Every ID sent in `nodes` is a CoreArtifact's .id"
+    return True, "Every ID sent in `nodes` is a CoreArtifact's .id for the requested target"
 
 
 def _mentions_storage_marker(node: ast.AST) -> bool:

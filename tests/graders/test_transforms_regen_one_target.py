@@ -187,8 +187,19 @@ def test_task_grader_accepts(src, tmp_path):
 
 @pytest.mark.parametrize(
     "initial_status, poll_status, new_marker, expected_seconds",
-    [("Ready", "Error", False, 20), ("Error", "Ready", True, 4), ("Ready", "Ready", False, 20)],
-    ids=["persistent-error", "old-error-clears", "unchanged-ready"],
+    [
+        ("Ready", "Error", False, 20),
+        ("Error", "Error", False, 20),
+        ("Error", "Ready", True, 4),
+        ("Ready", "Ready", True, 4),
+        ("Ready", "Ready", False, 20),
+        (None, "Ready", True, 4),
+        (None, None, False, 60),
+    ],
+    ids=[
+        "persistent-error", "old-error-persists", "old-error-clears",
+        "changed-ready", "unchanged-ready", "missing-artifact", "timeout",
+    ],
 )
 def test_one_target_example_grace_period(initial_status, poll_status, new_marker, expected_seconds):
     rule = (
@@ -199,7 +210,7 @@ def test_one_target_example_grace_period(initial_status, poll_status, new_marker
     example = section.split("```python\n", 1)[1].split("```", 1)[0]
     assert ast.dump(ast.parse(example)) == ast.dump(ast.parse(PASS))
     namespace = {}
-    exec(compile(example, str(rule), "exec"), namespace)  # noqa: S102
+    exec(compile(PASS, "<authored regen fixture>", "exec"), namespace)  # noqa: S102
     seconds = 0
 
     async def sleep(interval):
@@ -207,6 +218,8 @@ def test_one_target_example_grace_period(initial_status, poll_status, new_marker
         seconds += interval
 
     def artifact(status, storage_id):
+        if status is None:
+            return None
         return SimpleNamespace(
             id="artifact", status=SimpleNamespace(value=status),
             storage_id=SimpleNamespace(value=storage_id),
@@ -226,9 +239,21 @@ def test_one_target_example_grace_period(initial_status, poll_status, new_marker
     if poll_status == "Error":
         with pytest.raises(RuntimeError, match="device.*Error"):
             asyncio.run(render)
+    elif poll_status is None:
+        with pytest.raises(TimeoutError, match="device"):
+            asyncio.run(render)
     else:
-        assert asyncio.run(render).storage_id.value == current.storage_id.value
+        assert asyncio.run(render) is current
     assert seconds == expected_seconds
+    client._post.assert_awaited_once_with(
+        url="https://infrahub.example/api/artifact/generate/definition?branch=main",
+        payload={"nodes": [] if before is None else ["artifact"]},
+    )
+    for read in client.get.await_args_list:
+        assert read.kwargs == {
+            "kind": "CoreArtifact", "definition__ids": ["definition"],
+            "object__ids": ["device"], "branch": "main", "raise_when_missing": False,
+        }
 
 
 def test_task_grader_rejects_target_id(tmp_path):
@@ -367,6 +392,57 @@ def test_nodes_rejects_mixed_artifact_and_target_ids():
     ok, msg = _nodes(_helper(LOOKUP, "{'nodes': [artifact.id, target_id]}"))
     assert not ok
     assert "`target_id`" in msg
+
+
+ARTIFACT_LIST = """async def regen(client, def_id, target_id, branch):
+    arts = await client.filters(
+        kind="CoreArtifact", definition__ids=[def_id]{target_filter}, branch=branch
+    )
+    url = f"/api/artifact/generate/{{def_id}}"
+"""
+
+
+@pytest.mark.parametrize("ids", ["[a.id for a in arts]", "[arts[0].id]"])
+@pytest.mark.parametrize("target_filter", ["", ", object__ids=[]", ", object__ids=[def_id]"])
+def test_nodes_rejects_reads_without_requested_target(ids, target_filter):
+    src = ARTIFACT_LIST.format(target_filter=target_filter)
+    ok, msg = _nodes(src + f"    await client._post(url, payload={{'nodes': {ids}}})\n")
+    assert not ok
+    assert "target" in msg
+
+
+def test_nodes_accepts_next_and_conditional_payload_with_empty_collection_guard():
+    src = ARTIFACT_LIST.format(target_filter=", object__ids=[target_id]") + """\
+    artifact = next(iter(arts), None)
+    if len(arts) == 0:
+        await client._post(url)
+    else:
+        payload = {"nodes": [str(artifact.id)]} if artifact else {"nodes": []}
+        await client._post(url, payload=payload)
+"""
+    ok, msg = _nodes(src)
+    assert ok, msg
+
+
+@pytest.mark.parametrize("field", ["object.id", "object.peer.id"])
+def test_nodes_accepts_target_filter_in_comprehension(field):
+    src = ARTIFACT_LIST.format(target_filter="") + f"""\
+    ids = [str(art.id) for art in arts if art.{field} == target_id]
+    await client._post(url, payload={{"nodes": ids}})
+"""
+    ok, msg = _nodes(src)
+    assert ok, msg
+
+
+def test_nodes_rejects_empty_payload_for_unrelated_condition():
+    ok, msg = _nodes(_helper(LOOKUP, "{'nodes': [artifact.id] if branch else []}"))
+    assert not ok, msg
+
+
+def test_nodes_accepts_conditional_id_from_targeted_reads():
+    lookup = LOOKUP + LOOKUP.split("    before")[0].replace("artifact =", "other =")
+    ok, msg = _nodes(_helper(lookup, "{'nodes': [artifact.id if artifact else str(other.id)]}"))
+    assert ok, msg
 
 
 def test_storage_accepts_rule_shape():
