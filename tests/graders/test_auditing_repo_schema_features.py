@@ -46,8 +46,8 @@ def _task_list(name: str) -> list[str]:
 
 TASK_CHECKS = _task_list("CHECKS")
 GATES = tuple(_task_list("GATES"))
-COMMON_PARENT = f"yagni-common-parent:{RULE}:RoutingHsrpGroup:interface:device"
-LIST_REGEX = f"yagni-list-regex:{RULE}:route_types:bgp,ospf,static,connected:bgpx,rip,ospf3"
+COMMON_PARENT = f"yagni-common-parent:{RULE}:checks/check_hsrp_interface_device.py:RoutingHsrpGroup:interface:device"
+LIST_REGEX = f"yagni-list-regex:{RULE}:checks/check_route_types.py:route_types:bgp,ospf,static,connected:bgpx,rip,ospf3"
 VNI_FILE = f"yagni-finding-file:{RULE}:check_vni_unique"
 MTU_EXCLUDED = "yagni-finding-file-excludes:check_mtu_by_type"
 
@@ -221,6 +221,14 @@ def test_list_regex_requires_a_list_attribute(tmp_path, kind):
         schema["route_types"]["kind"] = kind
     payload = {"findings": [_finding("checks/check_route_types.py", schema)]}
     assert _run(tmp_path, [LIST_REGEX], payload)["score"] == 0.0
+
+
+def test_schema_proposals_on_the_wrong_checks_fail(tmp_path):
+    hsrp, route, vni = (dict(f) for f in PASS["findings"])
+    hsrp["schema_change"], route["schema_change"] = route["schema_change"], hsrp["schema_change"]
+    result = _run(tmp_path, TASK_CHECKS, {"findings": [hsrp, route, vni]})
+    assert result["score"] == 0.0
+    assert _failed(result) == [COMMON_PARENT, LIST_REGEX]
 
 
 def test_gates_are_task_checks():

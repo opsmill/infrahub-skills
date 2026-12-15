@@ -1341,7 +1341,7 @@ def _schema_nodes(node: Any, key: str | None = None) -> list[tuple[set[str], dic
 
 
 def check_yagni_common_parent(
-    findings: list[dict], rule: str, node_kind: str, relationship: str, parent: str
+    findings: list[dict], rule: str, file: str, node_kind: str, relationship: str, parent: str
 ) -> tuple[bool, str]:
     """Assert a ``rule`` finding's ``schema_change`` gives ``node_kind`` a
     ``relationship`` with ``common_parent: <parent>`` and makes the node's own
@@ -1352,10 +1352,11 @@ def check_yagni_common_parent(
     ``common_parent`` with the node's relationship left as an Attribute is
     no replacement. The two relationships must sit on the same node.
     """
-    if not _find_all(findings, rule):
-        return False, f"{rule} missing, cannot check common_parent on {node_kind}"
+    matching = _find_all(findings, rule, file)
+    if not matching:
+        return False, f"{rule} missing on {file}, cannot check common_parent on {node_kind}"
     seen: list[str] = []
-    for f in _find_all(findings, rule):
+    for f in matching:
         for doc in _schema_documents(f.get("schema_change")):
             for names, node in _schema_nodes(doc):
                 bare = node.get("name") if not node.get("namespace") else None
@@ -1398,7 +1399,7 @@ def _attribute_defs(node: Any, attribute: str) -> list[dict]:
 
 
 def check_yagni_list_regex(
-    findings: list[dict], rule: str, attribute: str, accepted: str, refused: str
+    findings: list[dict], rule: str, file: str, attribute: str, accepted: str, refused: str
 ) -> tuple[bool, str]:
     """Assert a ``rule`` finding's ``schema_change`` gives ``attribute`` a
     regex that Infrahub would apply per item to accept every value in
@@ -1410,12 +1411,13 @@ def check_yagni_list_regex(
     The regex is read from ``parameters.regex``, or from a top-level
     ``regex`` key on the attribute.
     """
-    if not _find_all(findings, rule):
-        return False, f"{rule} missing, cannot check the regex on {attribute}"
+    matching = _find_all(findings, rule, file)
+    if not matching:
+        return False, f"{rule} missing on {file}, cannot check the regex on {attribute}"
     ok_items = [v for v in accepted.split(",") if v]
     bad_items = [v for v in refused.split(",") if v]
     patterns: list[str] = []
-    for f in _find_all(findings, rule):
+    for f in matching:
         for doc in _schema_documents(f.get("schema_change")):
             for definition in _attribute_defs(doc, attribute):
                 if definition.get("kind") != "List":
@@ -1997,8 +1999,8 @@ _CHECKS: dict[str, tuple[Any, list[str]]] = {
     "yagni-number-limits": (check_yagni_number_limits, ["str", "str", "str", "int", "int"]),
     "yagni-number-step": (check_yagni_number_step, ["str", "str", "str", "int", "int", "int"]),
     "yagni-finding-attribute": (check_yagni_finding_attribute, ["str", "str", "str"]),
-    "yagni-common-parent": (check_yagni_common_parent, ["str", "str", "str", "str"]),
-    "yagni-list-regex": (check_yagni_list_regex, ["str", "str", "str", "str"]),
+    "yagni-common-parent": (check_yagni_common_parent, ["str", "str", "str", "str", "str"]),
+    "yagni-list-regex": (check_yagni_list_regex, ["str", "str", "str", "str", "str"]),
     "finding-line-in-range": (
         check_finding_line_in_range, ["str", "str", "int", "int"]
     ),

@@ -32,15 +32,15 @@ from lib import run_checks  # noqa: E402
 RULE = "yagni-python-validator-vs-schema-constraint"
 
 CHECKS = [
-    f"yagni-common-parent:{RULE}:RoutingHsrpGroup:interface:device",
-    f"yagni-list-regex:{RULE}:route_types:bgp,ospf,static,connected:bgpx,rip,ospf3",
+    f"yagni-common-parent:{RULE}:checks/check_hsrp_interface_device.py:RoutingHsrpGroup:interface:device",
+    f"yagni-list-regex:{RULE}:checks/check_route_types.py:route_types:bgp,ospf,static,connected:bgpx,rip,ospf3",
     f"yagni-finding-file:{RULE}:check_vni_unique",
     "yagni-finding-file-excludes:check_mtu_by_type",
 ]
 
 GATES = (
-    f"yagni-common-parent:{RULE}:RoutingHsrpGroup:interface:device",
-    f"yagni-list-regex:{RULE}:route_types:bgp,ospf,static,connected:bgpx,rip,ospf3",
+    f"yagni-common-parent:{RULE}:checks/check_hsrp_interface_device.py:RoutingHsrpGroup:interface:device",
+    f"yagni-list-regex:{RULE}:checks/check_route_types.py:route_types:bgp,ospf,static,connected:bgpx,rip,ospf3",
     f"yagni-finding-file:{RULE}:check_vni_unique",
 )
 

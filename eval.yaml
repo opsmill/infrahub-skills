@@ -6080,10 +6080,10 @@ tasks:
         weight: 1.0
     expected_output: >-
       JSON with yagni-python-validator-vs-schema-constraint findings. The
-      HSRP finding's schema_change gives RoutingHsrpGroup's interface
+      finding on checks/check_hsrp_interface_device.py gives RoutingHsrpGroup's interface
       relationship `common_parent: device` and makes the group's own
       device relationship `kind: Parent`, which Infrahub needs to read the
-      group's parent. The route-types finding's schema_change gives
+      group's parent. The finding on checks/check_route_types.py gives
       the List attribute route_types a regex that Infrahub, applying `re.match` to each item,
       uses to accept bgp, ospf, static and connected and refuse bgpx, rip
       and ospf3; that needs a `$`. A finding on checks/check_vni_unique.py
@@ -6102,11 +6102,11 @@ tasks:
     assertions:
       - name: hsrp-common-parent
         check: >-
-          A finding's schema_change gives RoutingHsrpGroup.interface
+          The finding on checks/check_hsrp_interface_device.py gives RoutingHsrpGroup.interface
           common_parent device and RoutingHsrpGroup.device kind Parent
       - name: route-types-list-regex
         check: >-
-          A finding's schema_change gives the List attribute route_types a regex that accepts
+          The finding on checks/check_route_types.py gives the List attribute route_types a regex that accepts
           bgp, ospf, static and connected and refuses bgpx, rip and ospf3 per item
       - name: vni-generic-uniqueness
         check: A yagni-python-validator-vs-schema-constraint finding is attributed to checks/check_vni_unique.py
