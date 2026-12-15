@@ -450,6 +450,86 @@ def test_storage_accepts_rule_shape():
     assert ok, msg
 
 
+def _polling_helper(body: str, after_loop: str = "") -> str:
+    prefix = _helper(LOOKUP, "{'nodes': [artifact.id]}").split("    while True:")[0]
+    return (
+        prefix
+        + "    start = time.monotonic()\n"
+        + "    while time.monotonic() - start < 60:\n"
+        + "        a = await client.get(kind='CoreArtifact', id=artifact.id, branch=branch)\n"
+        + "        grace = time.monotonic() - start >= 20\n"
+        + body
+        + after_loop
+    )
+
+
+@pytest.mark.parametrize(
+    "extra, after_loop",
+    [
+        ("        if a.status.value == 'Ready':\n            return a\n", ""),
+        ("        if a.status.value == 'Ready':\n            break\n", "    return a\n"),
+        ("", "    return a\n"),
+    ],
+)
+def test_storage_rejects_an_unguarded_return_alongside_a_guarded_one(extra, after_loop):
+    src = _polling_helper(
+        "        if a.storage_id.value != before:\n            return a\n" + extra,
+        after_loop,
+    )
+    ok, msg = _storage(src)
+    assert not ok, msg
+
+
+@pytest.mark.parametrize(
+    "gate",
+    [
+        "a.status.value == 'Ready' and (a.storage_id.value != before or grace)",
+        "ready_to_return(a, before, grace)",
+    ],
+)
+def test_storage_accepts_change_or_clock_based_grace(gate):
+    predicate = (
+        "def ready_to_return(artifact, previous, grace_elapsed):\n"
+        "    return artifact.status.value == 'Ready' and ("
+        "artifact.storage_id.value != previous or grace_elapsed)\n\n"
+    )
+    src = _polling_helper(f"        if {gate}:\n            return a\n")
+    ok, msg = _storage(predicate + src)
+    assert ok, msg
+
+
+def test_storage_accepts_guarded_break():
+    src = _polling_helper(
+        "        if a.storage_id.value != before or grace:\n            break\n",
+        "    else:\n        raise TimeoutError()\n    return a\n",
+    )
+    ok, msg = _storage(src)
+    assert ok, msg
+
+
+@pytest.mark.parametrize(
+    "gate",
+    [
+        "grace",
+        "a.storage_id.value != before or True",
+        "a.storage_id.value != before or time.monotonic() - start >= 0",
+        "grace and (True or a.storage_id.value != before)",
+    ],
+)
+def test_storage_rejects_stale_ready_without_a_useful_change_gate(gate):
+    ok, msg = _storage(_polling_helper(f"        if {gate}:\n            return a\n"))
+    assert not ok, msg
+
+
+def test_storage_rejects_a_snapshot_taken_after_the_request():
+    src = _polling_helper("        if a.storage_id.value != before:\n            return a\n")
+    src = src.replace("    before = artifact.storage_id.value\n", "").replace(
+        "    start =", "    before = artifact.storage_id.value\n    start ="
+    )
+    ok, msg = _storage(src)
+    assert not ok, msg
+
+
 @pytest.mark.parametrize(
     "gate",
     [

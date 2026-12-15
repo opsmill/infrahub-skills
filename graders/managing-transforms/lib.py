@@ -1250,110 +1250,276 @@ def _reads_storage_marker(
     return False
 
 
-def _is_constant_like(node: ast.AST) -> bool:
-    node = _unwrap(node)
-    if isinstance(node, ast.Constant):
-        return True
-    return isinstance(node, (ast.List, ast.Tuple, ast.Dict, ast.Set)) and not (
-        getattr(node, "elts", None) or getattr(node, "keys", None)
+class _PredicateBindings(_Bindings):
+    """Use a simple predicate's call arguments when tracing its return test."""
+
+    def __init__(  # noqa: D107
+        self, outer: _Bindings, scope: ast.AST, call: ast.Call, arguments: dict[str, ast.AST]
+    ) -> None:
+        self.__dict__.update(outer.__dict__)
+        self._predicate_scope = scope
+        self._arguments = arguments
+        self.caller = outer
+        self.call_line = call.lineno
+
+    def resolve(self, name: str, scope: ast.AST | None) -> list[ast.AST]:
+        if scope is self._predicate_scope and name in self._arguments:
+            return [self._arguments[name]]
+        return self.caller.resolve(name, scope)
+
+
+def _predicate_return(
+    call: ast.Call, binds: _Bindings
+) -> tuple[ast.AST, _Bindings] | None:
+    if not isinstance(call.func, ast.Name):
+        return None
+    funcs = binds._functions.get(call.func.id, [])
+    if len(funcs) != 1:
+        return None
+    func = funcs[0]
+    if not isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)) or func.decorator_list:
+        return None
+    body = func.body
+    if ast.get_docstring(func) is not None:
+        body = body[1:]
+    if len(body) != 1 or not isinstance(body[0], ast.Return) or body[0].value is None:
+        return None
+    names = [arg.arg for arg in (*func.args.posonlyargs, *func.args.args)]
+    arguments = dict(zip(names, call.args))
+    arguments.update({kw.arg: kw.value for kw in call.keywords if kw.arg in names})
+    if len(call.args) + len(call.keywords) != len(names) or set(arguments) != set(names):
+        return None
+    return body[0].value, _PredicateBindings(binds, func, call, arguments)
+
+
+class _StorageBindings(_LoopBindings):
+    """Track the first regeneration request in the helper under test."""
+
+    def __init__(self, tree: ast.Module, helper: ast.AST, py_raw: str) -> None:  # noqa: D107
+        super().__init__(tree)
+        self.request_line = min(
+            (call.lineno for call, _ in _generate_requests(tree, py_raw) if self.scope_of(call) is helper),
+            default=None,
+        )
+
+
+def _marker_phases(
+    expr: ast.AST, binds: _Bindings, scope: ast.AST | None, request_line: int, depth: int = 0
+) -> set[bool]:
+    """Identify marker reads made before (True) or after (False) the request."""
+    if depth > _MAX_RESOLVE_DEPTH:
+        return set()
+    if _mentions_storage_marker(expr):
+        line = getattr(expr, "lineno", None)
+        if isinstance(binds, _PredicateBindings) and scope is binds._predicate_scope:
+            line = binds.call_line
+        return {line < request_line} if line is not None else set()
+    phases = set()
+    for sub in ast.walk(expr):
+        if isinstance(sub, ast.Name):
+            for value in binds.resolve(sub.id, scope):
+                phases.update(_marker_phases(value, binds, binds.scope_of(value) or scope, request_line, depth + 1))
+        if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name):
+            if any(_reads_storage_marker(value, binds, binds.scope_of(value)) for value in binds.returns_of(sub.func.id)):
+                phases.add(sub.lineno < request_line)
+    return phases
+
+
+def _is_clock_read(expr: ast.AST) -> bool:
+    return isinstance(expr, ast.Call) and isinstance(expr.func, ast.Attribute) and (
+        expr.func.attr in {"time", "monotonic"}
+        and not expr.args and not expr.keywords
     )
 
 
-def _requires_storage_change(
-    expr: ast.AST, binds: _Bindings, scope: ast.AST | None, *, branch: bool, depth: int = 0
+def _is_positive_duration(expr: ast.AST, binds: _Bindings, scope: ast.AST | None) -> bool:
+    values = binds.resolve(expr.id, scope) if isinstance(expr, ast.Name) else [expr]
+    return bool(values) and all(
+        isinstance(value, ast.Constant)
+        and type(value.value) in (int, float)
+        and 0 < value.value < 60
+        for value in values
+    )
+
+
+def _is_grace_comparison(
+    before: ast.AST, after: ast.AST, op: ast.cmpop, binds: _Bindings,
+    scope: ast.AST | None, *, branch: bool,
 ) -> bool:
-    """Whether taking this branch requires different before and after markers."""
-    if depth > _MAX_RESOLVE_DEPTH:
+    # Normalize to elapsed >= duration (including equivalent inverse guards).
+    if isinstance(op, (ast.Lt, ast.LtE) if branch else (ast.Gt, ast.GtE)):
+        before, after = after, before
+    elif not isinstance(op, (ast.Gt, ast.GtE) if branch else (ast.Lt, ast.LtE)):
         return False
+
+    elapsed = binds.resolve(before.id, scope) if isinstance(before, ast.Name) else [before]
+    if not elapsed or not _is_positive_duration(after, binds, scope):
+        return False
+    for value in elapsed:
+        if not isinstance(value, ast.BinOp) or not isinstance(value.op, ast.Sub):
+            return False
+        if not _is_clock_read(value.left) or not isinstance(value.right, ast.Name):
+            return False
+        start = binds.resolve(value.right.id, binds.scope_of(value) or scope)
+        if not start or not all(_is_clock_read(read) and ast.unparse(read) == ast.unparse(value.left) for read in start):
+            return False
+    return True
+
+
+# The first flag guarantees a changed marker or elapsed grace. The second
+# records whether the predicate can gate completion on a marker comparison.
+_Guard = tuple[bool, bool]
+_NO_GUARD = (False, False)
+
+
+def _completion_guard(  # noqa: PLR0911
+    expr: ast.AST, binds: _Bindings, scope: ast.AST | None, *, branch: bool, depth: int = 0
+) -> _Guard:
+    if depth > _MAX_RESOLVE_DEPTH + 4:
+        return _NO_GUARD
+
+    def trace(value: ast.AST, taken: bool = branch, view: _Bindings = binds) -> _Guard:
+        return _completion_guard(value, view, view.scope_of(value) or scope, branch=taken, depth=depth + 1)
+
     if isinstance(expr, ast.UnaryOp) and isinstance(expr.op, ast.Not):
-        return _requires_storage_change(expr.operand, binds, scope, branch=not branch, depth=depth + 1)
+        return trace(expr.operand, not branch)
     if isinstance(expr, ast.BoolOp):
+        guards = [trace(value) for value in expr.values]
         # A true AND or false OR needs every operand in that direction.
         combine = any if isinstance(expr.op, ast.And) == branch else all
-        return combine(
-            _requires_storage_change(value, binds, scope, branch=branch, depth=depth + 1)
-            for value in expr.values
-        )
+        safe = combine(safe for safe, _ in guards)
+        return safe, safe and any(edge and marker for edge, marker in guards)
     if isinstance(expr, ast.Name):
-        return any(
-            _requires_storage_change(
-                value, binds, binds.scope_of(value) or scope, branch=branch, depth=depth + 1
-            )
-            for value in binds.resolve(expr.id, scope)
-        )
+        values = binds.resolve(expr.id, scope)
+        # A helper parameter can have the same spelling as its argument.
+        if isinstance(binds, _PredicateBindings) and scope is binds._predicate_scope and expr.id in binds._arguments:
+            return trace(binds._arguments[expr.id], view=binds.caller)
+        guards = [trace(value) for value in values]
+        if guards:
+            return all(safe for safe, _ in guards), all(marker for _, marker in guards)
+        return _NO_GUARD
+    if isinstance(expr, ast.Call) and (predicate := _predicate_return(expr, binds)):
+        value, view = predicate
+        return trace(value, view=view)
     if isinstance(expr, ast.Compare) and len(expr.ops) == 1:
         op = expr.ops[0]
-        change_ops = (ast.NotEq, ast.NotIn) if branch else (ast.Eq, ast.In)
         older, newer = expr.left, expr.comparators[0]
-        return (
-            isinstance(op, change_ops)
-            and ast.unparse(older) != ast.unparse(newer)
-            and all(
-                not _is_constant_like(value) and _reads_storage_marker(value, binds, scope)
-                for value in (older, newer)
-            )
-        )
-    return False
+        change_ops = (ast.NotEq, ast.NotIn) if branch else (ast.Eq, ast.In)
+        request_line = getattr(binds, "request_line", None)
+        changed = False
+        if isinstance(op, change_ops) and request_line is not None:
+            left = _marker_phases(older, binds, scope, request_line)
+            right = _marker_phases(newer, binds, scope, request_line)
+            changed = (left, right) in (({True}, {False}), ({False}, {True}))
+        return changed or _is_grace_comparison(older, newer, op, binds, scope, branch=branch), changed
+    return _NO_GUARD
 
 
-def _returns_value(statements: list[ast.stmt]) -> bool:
-    return any(
-        isinstance(node, ast.Return)
-        and node.value is not None
-        and not _is_constant_like(node.value)
-        for stmt in statements
-        for node in ast.walk(stmt)
-    )
+def _extend_guard(guard: _Guard, test: ast.AST, branch: bool, binds: _Bindings) -> _Guard:
+    safe, marker = _completion_guard(test, binds, binds.scope_of(test), branch=branch)
+    return guard[0] or safe, guard[1] or marker
 
 
-def _storage_success_branches(
-    tree: ast.Module, binds: _Bindings
-) -> Iterator[tuple[ast.AST, bool]]:
-    """Conditions on a return path, including a guard that skips a poll."""
-    for node in ast.walk(tree):
-        if isinstance(node, ast.If):
-            if _returns_value(node.body) or (node.orelse and isinstance(node.orelse[-1], ast.Continue)):
-                yield node.test, True
-            if _returns_value(node.orelse) or isinstance(node.body[-1], ast.Continue):
-                yield node.test, False
-        elif isinstance(node, ast.Return) and isinstance(node.value, ast.IfExp):
-            if not _is_constant_like(node.value.body):
-                yield node.value.test, True
-            if not _is_constant_like(node.value.orelse):
-                yield node.value.test, False
-        elif isinstance(node, ast.While):
-            if _returns_value(node.body):
-                yield node.test, True
-            if _returns_value(node.orelse):
-                yield node.test, False
-            parent = binds.parent_of(node)
-            if parent is not None:
-                for _, suite in ast.iter_fields(parent):
-                    if isinstance(suite, list) and node in suite:
-                        if _returns_value(suite[suite.index(node) + 1 :]):
-                            yield node.test, False
+# A statement may pass control to the next statement or leave its current
+# suite. Track each possible outcome without evaluating answer source.
+_Outcome = tuple[str, _Guard]
+
+
+def _polling_paths(
+    statements: list[ast.stmt], guards: set[_Guard], binds: _Bindings
+) -> set[_Outcome]:
+    exits: set[_Outcome] = set()
+    for stmt in statements:
+        outcomes = {
+            outcome for guard in guards for outcome in _polling_step(stmt, guard, binds)
+        }
+        exits.update((kind, guard) for kind, guard in outcomes if kind != "next")
+        guards = {guard for kind, guard in outcomes if kind == "next"}
+        if not guards:
+            break
+    return exits | {("next", guard) for guard in guards}
+
+
+def _test_paths(test: ast.AST, guard: _Guard, binds: _Bindings) -> dict[bool, _Guard]:
+    if isinstance(test, ast.Constant):
+        return {bool(test.value): guard}
+    return {branch: _extend_guard(guard, test, branch, binds) for branch in (True, False)}
+
+
+def _return_paths(value: ast.AST | None, guard: _Guard, binds: _Bindings) -> set[_Outcome]:
+    if isinstance(value, ast.IfExp):
+        return {
+            outcome
+            for branch, edge in _test_paths(value.test, guard, binds).items()
+            for outcome in _return_paths(value.body if branch else value.orelse, edge, binds)
+        }
+    if value is None or isinstance(value, ast.Constant) and value.value is None:
+        return set()
+    return {("return", guard)}
+
+
+def _polling_step(stmt: ast.stmt, guard: _Guard, binds: _Bindings) -> set[_Outcome]:  # noqa: PLR0911
+    if isinstance(stmt, ast.If):
+        return {
+            outcome
+            for branch, edge in _test_paths(stmt.test, guard, binds).items()
+            for outcome in _polling_paths(stmt.body if branch else stmt.orelse, {edge}, binds)
+        }
+    if isinstance(stmt, (ast.While, ast.For, ast.AsyncFor)):
+        edges = _test_paths(stmt.test, guard, binds) if isinstance(stmt, ast.While) else {
+            True: guard, False: guard,
+        }
+        paths = _polling_paths(stmt.body, {edges[True]}, binds) if True in edges else set()
+        exits = _polling_paths(stmt.orelse, {edges[False]}, binds) if False in edges else set()
+        return exits | {
+            ("next" if kind == "break" else kind, edge)
+            for kind, edge in paths if kind in {"return", "break"}
+        }
+    if isinstance(stmt, ast.Return):
+        return _return_paths(stmt.value, guard, binds)
+    if isinstance(stmt, ast.Break):
+        return {("break", guard)}
+    if isinstance(stmt, ast.Continue):
+        return {("continue", guard)}
+    if isinstance(stmt, ast.Raise):
+        return set()
+    if not isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and any(
+        isinstance(node, (ast.Return, ast.Break, ast.Continue)) for node in ast.walk(stmt)
+    ):
+        # Unsupported compound statements with exits cannot establish a guard.
+        return {("return", _NO_GUARD)}
+    return {("next", guard)}
 
 
 def check_regen_compares_storage_id(
-    tree: ast.Module | None = None, **_: Any
+    tree: ast.Module | None = None, py_raw: str = "", **_: Any
 ) -> tuple[bool, str]:
-    """Re-render success must be read from a changed ``storage_id``/``checksum``.
+    """Require every completion path to wait for a changed marker or grace.
 
-    An artifact that already exists keeps ``status`` ``Ready`` through its
-    re-render, so ``status == "Ready"`` returns at once with the old content.
-    The answer has to gate on its ``storage_id`` (or ``checksum``) compared
-    with the value it read before the request. A comparison with a constant
-    (``is not None``, ``!= ""``) is a body-ready test, not a change test.
+    An existing artifact can stay Ready while its re-render is still queued.
+    Verify that each artifact return requires a changed storage_id/checksum
+    or a positive clock-based grace period, and that at least one path uses
+    the marker comparison. Inspect the helper the eval asks the answer to fix.
     """
     if tree is None:
         return False, "No Python source to inspect"
-    binds = _LoopBindings(tree)
-    for test, branch in _storage_success_branches(tree, binds):
-        if _requires_storage_change(test, binds, binds.scope_of(test), branch=branch):
-            return True, "A return path requires storage_id/checksum to differ from the prior value"
+    helpers = [
+        node for node in tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.name == "regenerate_target_and_wait"
+    ]
+    paths = [
+        guard for helper in helpers
+        for kind, guard in _polling_paths(
+            helper.body, {_NO_GUARD}, _StorageBindings(tree, helper, py_raw)
+        )
+        if kind == "return"
+    ]
+    if paths and all(safe for safe, _ in paths) and any(marker for _, marker in paths):
+        return True, "Every success path requires a changed storage_id/checksum or elapsed grace"
     return False, (
-        "No success path requires the artifact's storage_id or checksum to differ from the value "
-        "read before the request; Ready with the same marker can still be the old artifact"
+        "Every success path must wait for a changed storage_id/checksum or elapsed grace "
+        "and the helper must compare against a marker read before the request"
     )
 
 

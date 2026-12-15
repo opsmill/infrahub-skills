@@ -80,7 +80,7 @@
         },
         {
           "name": "regen-compares-storage-id",
-          "check": "A success path requires the artifact's storage_id or checksum to differ from the value read before the request."
+          "check": "Every success path requires a changed storage_id or checksum, or a positive grace period to elapse. At least one path compares the current marker against the value read before the request."
         }
       ]
     },
