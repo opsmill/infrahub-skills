@@ -39,11 +39,9 @@ SDK type generation also collapse to one definition instead of N.
    `status`, `owner`, `notes` — the canonical "common metadata"
    bundle. Move to a `Generic` base.
 3. Two or more nodes already inheriting from the same generic that
-   duplicate *additional* attributes between themselves. Promote the
-   shared additional attributes into that generic only when every kind
-   that inherits it carries them. Otherwise promote them into a new
-   generic that only the duplicating kinds inherit. Gate item 4 below
-   decides which.
+   duplicate *additional* attributes between themselves. Assess hoisting
+   the shared additional attributes onto that existing generic using
+   gate item 4 below.
 4. Pairs of nodes with identical relationship blocks (peer kinds,
    identifiers, cardinality) — the relationship belongs on a shared
    generic.
@@ -86,12 +84,11 @@ sweeping it up with the rest.
 
 ## Feasibility gate
 
-`feasibility` is the finding's verdict on whether the
-extraction it proposes can actually be performed. It
-defaults to `clear (unverified)`. A finding may only
-label itself `clear` once it has checked, and reported,
-each applicable item below. Check item 4 only when
-the target generic already exists.
+`feasibility` is the finding's verdict on the extraction
+being assessed. It defaults to `clear (unverified)`. A finding
+may only label itself `clear` once it has checked and reported
+each applicable item below. Check item 4 only when assessing
+a hoist onto an existing generic.
 
 1. **Every member's `identifier`** for each relationship
    proposed for hoisting.
@@ -102,18 +99,19 @@ the target generic already exists.
    `display_label`, `order_by`) **traverses a
    relationship that is staying put.** If it does, it
    cannot move either.
-4. **The target generic's implementer set**, when the
-   extraction hoists onto a generic that already exists.
-   List every kind that inherits it, including kinds in
-   other schema files, vendored kinds, and Marketplace
-   kinds. Every kind in that list receives what is
+4. **The existing generic's implementer set.** Name the
+   generic being assessed and list every kind that inherits it,
+   including kinds in other schema files, vendored kinds, and
+   Marketplace kinds. Every kind in that list receives what is
    hoisted. If the list holds a kind outside the
    duplicating set, hoisting adds the fields to a kind
    they do not apply to, so the verdict is
-   `blocked-target-generic-has-other-implementers`. The
-   replacement then proposes a new generic that only the
-   duplicating kinds inherit, added to their
-   `inherit_from`. Infrahub 1.12.5 accepts adding a
+   `blocked-target-generic-has-other-implementers` for the
+   existing generic. In the replacement, put the shared fields
+   on a new generic and add it to the `inherit_from` of only the
+   duplicating kinds.
+   The verdict still applies to the existing generic.
+   Infrahub 1.12.5 accepts adding a
    generic to the `inherit_from` of a kind that is
    already loaded; its `inherit_from` validator checks
    only a generic that is removed from the list.
@@ -151,7 +149,7 @@ Verdicts:
 | `blocked-differing-identifiers` | Members declare the relationship under different identifiers |
 | `blocked-differing-peers` | Members point the relationship at different peer kinds |
 | `blocked-setting-traverses-unhoisted-rel` | A hoisted node-level setting traverses a relationship that is staying on the concrete kinds |
-| `blocked-target-generic-has-other-implementers` | The existing generic proposed as the target is inherited by a kind outside the duplicating set |
+| `blocked-target-generic-has-other-implementers` | The existing generic assessed for hoisting is inherited by a kind outside the duplicating set |
 
 **More than one blocker can apply at once, and any of
 them is a correct verdict.** A member set that declares
