@@ -451,6 +451,47 @@ without the skill and 1.00 in three trials with it. The rolling upgrade
 case is covered by the fixtures `pass-mixed` and `fail-nearmiss-mixed`
 of `version_stop`, which guard the check, not the prose.
 
+Taken again, for the event-rule trigger added to § "Execution
+Triggers" in
+`skills/infrahub-managing-generators/rules/architecture-components.md`
+(#227). Three versions of the task `generator-event-trigger`, all run
+with the skill read and the new bullet absent:
+
+- The first version asked for a Generator to run as soon as a site is
+  created, with no proposed change, graded by
+  `generator-runs-on-event`. Four trials were void: three timed out
+  and one hit a grader fault (`python` not on PATH). The fifth scored
+  1.00. The model wrote that the skill does not cover event rules and
+  took the object names from the Infrahub docs.
+- The second version made the provisioning script add new sites to no
+  group. A Generator action runs only for a node that is already in the
+  definition's target group, so the answer has to chain a node trigger
+  rule that adds the site to the group with a group trigger rule that
+  runs the Generator. `event-site-joins-target-group` grades that
+  chain. One trial, 1.00: the model read the Infrahub 1.12.5 source and
+  found the target-group check itself.
+- The third version set `execute_in_proposed_change` and
+  `execute_after_merge` to false and asked that the Generator not run in
+  proposed changes or after merges. `event-generator-flags-stay-off`
+  fails an answer that turns either flag back on. One trial, 1.00: the
+  model kept both flags false and wrote that they control only the
+  proposed-change and merge runs. It took the object names from the docs
+  and its knowledge of the Infrahub schema.
+
+No trial read the grader. The model found the answer without the new
+bullet in each counted trial. The carve-out was a judgment based on
+those runs. The effect of adding the bullet was unmeasured. The
+precondition for the bug is a request to run a Generator on an event.
+That request sends the model to the Infrahub docs and source, which
+describe event rules and Generator actions. The cost the issue reports
+is the detour out of the skill, and a grader that reads the answer
+cannot score a detour.
+
+The task and its task grader script were removed. The three check
+functions remain in `graders/managing-generators/lib.py`.
+`tests/graders/test_generators_lib.py` exercises them with Markdown
+fixtures in `tests/graders/fixtures/generator-event-trigger/`.
+
 The reference-drift remedy was taken once, for
 `skills/infrahub-managing-schemas/rules/relationship-on-delete.md`
 (#190). The rule said an omitted `on_delete` defaults to
