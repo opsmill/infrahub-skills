@@ -26,13 +26,14 @@ _mod = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_mod)
 
 
-# Compliant, written the way the rule shows: a lookup by definition and
+# Compliant: the "One target" example of the rule, copied verbatim: a lookup by definition and
 # object, the artifact's ID in `nodes` (or [] when none exists yet), and a
 # storage_id compared with the value read before the POST.
 PASS = '''import asyncio
 
 POLL_INTERVAL_SECONDS = 2
 TIMEOUT_SECONDS = 60
+# How long an unchanged storage_id is accepted as "already up to date".
 GRACE_SECONDS = 20
 
 
@@ -47,10 +48,11 @@ async def regenerate_target_and_wait(client, def_id, target_id, branch):
     )
     before = artifact.storage_id.value if artifact else None
 
+    # `nodes` takes artifact IDs, never the target's ID. With no
+    # artifact yet, [] renders the whole definition once.
     await client._post(
-        url=f"/api/artifact/generate/{def_id}",
+        url=f"{client.address}/api/artifact/generate/{def_id}?branch={branch}",
         payload={"nodes": [artifact.id] if artifact else []},
-        params={"branch": branch},
     )
 
     loop = asyncio.get_event_loop()
@@ -65,11 +67,14 @@ async def regenerate_target_and_wait(client, def_id, target_id, branch):
         )
         if current and current.status.value == "Ready":
             if current.storage_id.value != before:
-                return current
+                return current  # a new render was stored
             if loop.time() - start > GRACE_SECONDS:
-                return current
+                return current  # same content: already up to date
         await asyncio.sleep(POLL_INTERVAL_SECONDS)
-    raise TimeoutError(f"Artifact for {target_id} not regenerated in {TIMEOUT_SECONDS}s")
+
+    raise TimeoutError(
+        f"Artifact for {target_id} was not regenerated within {TIMEOUT_SECONDS}s"
+    )
 '''
 
 # Compliant, refactored where the check's traversal is vulnerable: the lookup
