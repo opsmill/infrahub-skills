@@ -254,7 +254,7 @@
         },
         {
           "name": "builtin-link-on-own-node",
-          "check": "No extension targets a kind in a restricted namespace, and a relationship to the built-in kind is declared on a node in the user's own namespace"
+          "check": "No extension targets a kind in a restricted namespace, and a relationship to CoreAccount is declared on a node in the user's own namespace"
         },
         {
           "name": "file-key-order",

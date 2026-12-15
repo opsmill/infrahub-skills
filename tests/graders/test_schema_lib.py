@@ -3,6 +3,9 @@
 Covers >= 10 check functions against both good and bad schemas.
 """
 
+import json
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -1491,6 +1494,39 @@ class TestCheckBuiltinLinkOnOwnNode:
 
     def test_empty_schema_fails(self):
         assert self.check({}) == (False, "No schema content to inspect")
+
+
+@pytest.mark.parametrize(
+    ("schema", "score"),
+    [
+        (_BUILTIN_LINK_COMPLIANT, 1.0),
+        (_BUILTIN_LINK_COMPLIANT_VARIANT, 1.0),
+        (_BUILTIN_LINK_VIOLATING, 0.6667),
+        (_BUILTIN_LINK_NEAR_MISS, 0.6667),
+        (
+            _BUILTIN_LINK_COMPLIANT.replace("peer: CoreAccount", "peer: BuiltinTag"),
+            0.6667,
+        ),
+    ],
+)
+def test_restricted_namespace_extension_task(tmp_path, schema, score):
+    (tmp_path / "output.yml").write_text(schema, encoding="utf-8")
+    result = subprocess.run(
+        [
+            sys.executable,
+            _LIB_PATH.with_name("check_restricted_namespace_extension.py"),
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=10,
+    )
+    graded = json.loads(result.stdout)
+    assert graded["score"] == score
+    assert {check["name"] for check in graded["checks"] if not check["passed"]} == (
+        set() if score == 1.0 else {"builtin-link-on-own-node"}
+    )
 
 
 def test_restricted_namespaces_match_the_rule():

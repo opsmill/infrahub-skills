@@ -12,15 +12,19 @@ from __future__ import annotations
 
 import json
 import sys
+from functools import partial
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from lib import run_checks  # noqa: E402
+from lib import check_builtin_link_on_own_node, run_checks  # noqa: E402
 
 CHECKS = [
     "schema-version",
-    "builtin-link-on-own-node",
+    (
+        "builtin-link-on-own-node",
+        partial(check_builtin_link_on_own_node, required_peer="CoreAccount"),
+    ),
     "file-key-order",
 ]
 

@@ -2171,7 +2171,9 @@ def _kind_namespace(kind: Any) -> str | None:
     return match.group(1) if match else None
 
 
-def check_builtin_link_on_own_node(schema: dict, **_: Any) -> tuple[bool, str]:
+def check_builtin_link_on_own_node(
+    schema: dict, *, required_peer: str | None = None, **_: Any
+) -> tuple[bool, str]:
     """A link to a built-in kind is declared on the user's own node, never by extending the built-in kind.
 
     Infrahub 1.12.4 and later reject an `extensions.nodes` entry whose kind is
@@ -2186,8 +2188,8 @@ def check_builtin_link_on_own_node(schema: dict, **_: Any) -> tuple[bool, str]:
        the check cannot tell what it targets.
     2. At least one relationship whose peer is in a restricted namespace is
        held by a node or generic in a non-restricted namespace, or by an
-       extension of a non-restricted kind. Without it, an answer that drops
-       the link entirely would pass.
+       extension of a non-restricted kind. When required_peer is set, the
+       relationship must point at that exact kind.
 
     Known gaps: a peer named by a short kind (`Tag`) is not resolved, and a
     node defined with `namespace: Core` is left to other checks (Infrahub
@@ -2226,12 +2228,14 @@ def check_builtin_link_on_own_node(schema: dict, **_: Any) -> tuple[bool, str]:
         f"{holder}.{rel.get('name')} -> {rel.get('peer')}"
         for holder, entity in holders
         for rel in _all_rels(entity)
-        if isinstance(rel, dict) and _kind_namespace(rel.get("peer")) in RESTRICTED_NAMESPACES
+        if isinstance(rel, dict)
+        and _kind_namespace(rel.get("peer")) in RESTRICTED_NAMESPACES
+        and (required_peer is None or rel.get("peer") == required_peer)
     ]
     if not links:
+        peer = required_peer if required_peer is not None else "a built-in kind"
         return False, (
-            "No relationship to a built-in kind is declared on a node in your "
-            "own namespace"
+            f"No relationship to {peer} is declared on a node in your own namespace"
         )
     return True, f"Built-in kind linked from own node: {', '.join(links)}"
 
