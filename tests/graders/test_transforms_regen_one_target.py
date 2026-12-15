@@ -324,6 +324,45 @@ def test_storage_accepts_rule_shape():
 @pytest.mark.parametrize(
     "gate",
     [
+        "a.storage_id.value == before",
+        "a.storage_id.value in (before,)",
+        "not (a.storage_id.value != before)",
+        "a.storage_id.value != before or a.status.value == 'Ready'",
+    ],
+)
+def test_storage_rejects_unchanged_success(gate):
+    ok, msg = _storage(_helper(LOOKUP, "{'nodes': [artifact.id]}", gate))
+    assert not ok, msg
+
+
+def test_storage_accepts_skipping_unchanged_artifact():
+    src = _helper(LOOKUP, "{'nodes': [artifact.id]}", "same").replace(
+        "        if same:\n            return a",
+        "        same = a.storage_id.value == before\n"
+        "        if same:\n"
+        "            await asyncio.sleep(2)\n"
+        "            continue\n"
+        "        return a",
+    )
+    ok, msg = _storage(src)
+    assert ok, msg
+
+
+def test_storage_accepts_polling_while_marker_is_unchanged():
+    src = _helper(LOOKUP, "{'nodes': [artifact.id]}").split("    while True:")[0] + (
+        "    a = await client.get(kind='CoreArtifact', id=artifact.id, branch=branch)\n"
+        "    while a.storage_id.value == before:\n"
+        "        await asyncio.sleep(2)\n"
+        "        a = await client.get(kind='CoreArtifact', id=artifact.id, branch=branch)\n"
+        "    return a\n"
+    )
+    ok, msg = _storage(src)
+    assert ok, msg
+
+
+@pytest.mark.parametrize(
+    "gate",
+    [
         "a.storage_id.value is not None",
         "a.storage_id.value != ''",
         "a.storage_id.value and a.status.value == 'Ready'",

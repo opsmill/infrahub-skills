@@ -1201,27 +1201,79 @@ def _is_constant_like(node: ast.AST) -> bool:
     )
 
 
-def _compares_storage_before_after(
-    expr: ast.AST, binds: _Bindings, scope: ast.AST | None, depth: int = 0
+def _requires_storage_change(
+    expr: ast.AST, binds: _Bindings, scope: ast.AST | None, *, branch: bool, depth: int = 0
 ) -> bool:
-    """True if ``expr`` compares a storage marker with another storage read."""
+    """Whether taking this branch requires different before and after markers."""
     if depth > _MAX_RESOLVE_DEPTH:
         return False
-    for sub in ast.walk(expr):
-        if isinstance(sub, ast.Compare):
-            operands = [sub.left, *sub.comparators]
-            if any(_is_constant_like(o) for o in operands):
-                continue
-            if not all(isinstance(op, (ast.Eq, ast.NotEq, ast.In, ast.NotIn)) for op in sub.ops):
-                continue
-            readers = [o for o in operands if _reads_storage_marker(o, binds, scope)]
-            if len(readers) >= 2 and len({ast.unparse(o) for o in readers}) >= 2:
-                return True
-        elif isinstance(sub, ast.Name):
-            for b in binds.resolve(sub.id, scope):
-                if _compares_storage_before_after(b, binds, binds.scope_of(b) or scope, depth + 1):
-                    return True
+    if isinstance(expr, ast.UnaryOp) and isinstance(expr.op, ast.Not):
+        return _requires_storage_change(expr.operand, binds, scope, branch=not branch, depth=depth + 1)
+    if isinstance(expr, ast.BoolOp):
+        # A true AND or false OR needs every operand in that direction.
+        combine = any if isinstance(expr.op, ast.And) == branch else all
+        return combine(
+            _requires_storage_change(value, binds, scope, branch=branch, depth=depth + 1)
+            for value in expr.values
+        )
+    if isinstance(expr, ast.Name):
+        return any(
+            _requires_storage_change(
+                value, binds, binds.scope_of(value) or scope, branch=branch, depth=depth + 1
+            )
+            for value in binds.resolve(expr.id, scope)
+        )
+    if isinstance(expr, ast.Compare) and len(expr.ops) == 1:
+        op = expr.ops[0]
+        change_ops = (ast.NotEq, ast.NotIn) if branch else (ast.Eq, ast.In)
+        older, newer = expr.left, expr.comparators[0]
+        return (
+            isinstance(op, change_ops)
+            and ast.unparse(older) != ast.unparse(newer)
+            and all(
+                not _is_constant_like(value) and _reads_storage_marker(value, binds, scope)
+                for value in (older, newer)
+            )
+        )
     return False
+
+
+def _returns_value(statements: list[ast.stmt]) -> bool:
+    return any(
+        isinstance(node, ast.Return)
+        and node.value is not None
+        and not _is_constant_like(node.value)
+        for stmt in statements
+        for node in ast.walk(stmt)
+    )
+
+
+def _storage_success_branches(
+    tree: ast.Module, binds: _Bindings
+) -> Iterator[tuple[ast.AST, bool]]:
+    """Conditions on a return path, including a guard that skips a poll."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.If):
+            if _returns_value(node.body) or (node.orelse and isinstance(node.orelse[-1], ast.Continue)):
+                yield node.test, True
+            if _returns_value(node.orelse) or isinstance(node.body[-1], ast.Continue):
+                yield node.test, False
+        elif isinstance(node, ast.Return) and isinstance(node.value, ast.IfExp):
+            if not _is_constant_like(node.value.body):
+                yield node.value.test, True
+            if not _is_constant_like(node.value.orelse):
+                yield node.value.test, False
+        elif isinstance(node, ast.While):
+            if _returns_value(node.body):
+                yield node.test, True
+            if _returns_value(node.orelse):
+                yield node.test, False
+            parent = binds.parent_of(node)
+            if parent is not None:
+                for _, suite in ast.iter_fields(parent):
+                    if isinstance(suite, list) and node in suite:
+                        if _returns_value(suite[suite.index(node) + 1 :]):
+                            yield node.test, False
 
 
 def check_regen_compares_storage_id(
@@ -1238,13 +1290,12 @@ def check_regen_compares_storage_id(
     if tree is None:
         return False, "No Python source to inspect"
     binds = _LoopBindings(tree)
-    for test in _gate_tests(tree):
-        if _compares_storage_before_after(test, binds, binds.scope_of(test)):
-            return True, "Gate compares storage_id/checksum with the value read before"
+    for test, branch in _storage_success_branches(tree, binds):
+        if _requires_storage_change(test, binds, binds.scope_of(test), branch=branch):
+            return True, "A return path requires storage_id/checksum to differ from the prior value"
     return False, (
-        "No gate compares the artifact's storage_id or checksum with the value "
-        "read before the request; a re-render keeps status Ready, so Ready "
-        "alone returns the old artifact"
+        "No success path requires the artifact's storage_id or checksum to differ from the value "
+        "read before the request; Ready with the same marker can still be the old artifact"
     )
 
 

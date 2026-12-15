@@ -80,7 +80,7 @@
         },
         {
           "name": "regen-compares-storage-id",
-          "check": "A loop or if condition compares the artifact's storage_id or checksum with the value read before the request, not with a constant"
+          "check": "A success path requires the artifact's storage_id or checksum to differ from the value read before the request."
         }
       ]
     },
