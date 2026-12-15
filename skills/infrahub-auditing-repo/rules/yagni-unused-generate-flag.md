@@ -21,11 +21,17 @@ kind for which the repo contains **no consumer**.
   generates a `Profile<Kind>` exactly as one that sets
   `generate_profile: true` does. Only `generate_profile: false`
   turns it off.
+  The [generic schema model][generic-profile-default] defines
+  the default, and [Profile generation][profile-generation]
+  includes generics.
 - **Template kind:** `generate_template` defaults to `false`.
   Only a node that sets `generate_template: true` generates a
   `Template<Kind>`.
 
 The generated kind advertises a feature nobody uses.
+
+[generic-profile-default]: https://github.com/opsmill/infrahub/blob/834a993ac853a4c80d0d74bd35b18c6f4a8fdfa7/backend/infrahub/core/schema/generated/genericnode_schema.py#L16-L20
+[profile-generation]: https://github.com/opsmill/infrahub/blob/834a993ac853a4c80d0d74bd35b18c6f4a8fdfa7/backend/infrahub/core/schema/schema_branch.py#L2649-L2663
 
 ## Why it matters
 
