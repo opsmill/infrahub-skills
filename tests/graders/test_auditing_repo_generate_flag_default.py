@@ -145,6 +145,16 @@ def test_rejects_negated_flag_off(tmp_path):
     assert _failed(result) == [FLAG_OFF]
 
 
+def test_accepts_prose_flag_off(tmp_path):
+    payload = [{**PASS[0], "replacement": "Set `generate_profile` to `false` on DcimDevice."}]
+    assert _failed(_result(tmp_path, payload)) == []
+
+
+def test_rejects_negated_prose_flag_off(tmp_path):
+    payload = [{**PASS[0], "replacement": "Do not set `generate_profile` to `false`."}]
+    assert _failed(_result(tmp_path, payload)) == [FLAG_OFF]
+
+
 def test_rejects_two_repository_wide_findings(tmp_path):
     payload = [
         {"rule": RULE, "severity": "MEDIUM", "replacement": "Set generate_profile: false."},
