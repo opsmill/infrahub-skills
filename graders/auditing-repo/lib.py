@@ -1178,10 +1178,22 @@ _FINDING_TEXT_FIELDS = (
 )
 
 
+def _recommends_profile_flag_off(finding: dict) -> bool:
+    text = " ".join(str(finding.get(field, "")) for field in _FINDING_TEXT_FIELDS)
+    for sentence in re.split(r"(?<=[.;])\s+|\n", text):
+        for hit in _PROFILE_FLAG_OFF.finditer(sentence):
+            # A wider window can read a negation that belongs to another verb:
+            # "nodes that do not use Profiles should set ...".
+            governing = " ".join(sentence[: hit.start()].split()[-3:])
+            if not _FLAG_OFF_NEGATION.search(governing):
+                return True
+    return False
+
+
 def check_yagni_recommends_profile_flag_off(
     findings: list[dict], rule: str
 ) -> tuple[bool, str]:
-    """Assert a finding of the named rule recommends ``generate_profile: false``.
+    """Assert every finding of the named rule recommends ``generate_profile: false``.
 
     A node that leaves ``generate_profile`` out still generates a Profile
     kind, because the flag defaults to true. The fix is to set it to false,
@@ -1192,19 +1204,10 @@ def check_yagni_recommends_profile_flag_off(
     matches = _find_all(findings, rule)
     if not matches:
         return False, f"{rule} missing, cannot check the recommended flag"
-    for f in matches:
-        text = " ".join(str(f.get(field, "")) for field in _FINDING_TEXT_FIELDS)
-        for sentence in re.split(r"(?<=[.;])\s+|\n", text):
-            for hit in _PROFILE_FLAG_OFF.finditer(sentence):
-                # The three words before the assignment are the verb that
-                # governs it ("do not set", "rather than adding"). A wider
-                # window reads a negation that belongs to another verb:
-                # "nodes that do not use Profiles should set ...".
-                governing = " ".join(sentence[: hit.start()].split()[-3:])
-                if _FLAG_OFF_NEGATION.search(governing):
-                    continue
-                return True, f"{rule} recommends generate_profile: false"
-    return False, f"{rule} does not recommend setting generate_profile: false"
+    missing = [f.get("file") or "<repository>" for f in matches if not _recommends_profile_flag_off(f)]
+    if missing:
+        return False, f"{rule} does not recommend setting generate_profile: false in {missing!r}"
+    return True, f"Every {rule} finding recommends generate_profile: false"
 
 
 def check_yagni_no_finding_on_file(

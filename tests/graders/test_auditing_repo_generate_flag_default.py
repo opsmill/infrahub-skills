@@ -161,6 +161,13 @@ def test_rejects_other_keys(tmp_path, key):
     assert _failed(_result(tmp_path, payload)) == [FLAG_OFF]
 
 
+def test_checks_recommendation_in_each_finding(tmp_path):
+    other = {**PASS[0], "file": "schemas/other.yml"}
+    assert _failed(_result(tmp_path, [PASS[0], other])) == []
+    other["replacement"] = "Create a Profile for DcimDevice."
+    assert _failed(_result(tmp_path, [PASS[0], other])) == [FLAG_OFF]
+
+
 def test_rejects_two_repository_wide_findings(tmp_path):
     payload = [
         {"rule": RULE, "severity": "MEDIUM", "replacement": "Set generate_profile: false."},
