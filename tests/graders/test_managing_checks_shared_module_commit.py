@@ -76,8 +76,8 @@ def test_task_grader_runs_the_check():
     assert "shared-module-commit-relative-import" in _task_checks()
     assert _mod.CHECKS["shared-module-commit-relative-import"].func is check
     assert "vlan-plan-registration" in _task_checks()
-    # Three checks: a failure of the core check drops the score under 0.8.
-    assert len(_task_checks()) <= 3
+    # A failure of any check must drop the score under 0.8.
+    assert len(_task_checks()) <= 4
 
 
 @pytest.mark.parametrize("defect", [
@@ -117,6 +117,20 @@ def test_task_grader_requires_the_vlan_plan_setup(tmp_path, defect):
         else "vlan-plan-registration"
     )
     assert any(entry["name"] == failing_check and not entry["passed"] for entry in result["checks"])
+
+
+def test_task_grader_rejects_query_field_on_check_definition(tmp_path):
+    config = yaml.safe_load((_FIXTURES / "output.yml").read_text())
+    config["check_definitions"][0]["query"] = "vlan_pool_state"
+    output = tmp_path / "output.yml"
+    output.write_text(yaml.safe_dump(config))
+
+    result = _mod.run_checks(_task_checks(), output, py_path=_FIXTURES / "pass.py")
+
+    assert result["score"] < 0.8, result
+    assert [
+        entry["name"] for entry in result["checks"] if not entry["passed"]
+    ] == ["no-query-field-in-check-def"]
 
 
 # --- The four fixtures ------------------------------------------------------

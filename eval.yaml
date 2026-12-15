@@ -1660,6 +1660,9 @@ tasks:
         check: >-
           Registers the requested query, check, and transform, watches
           `netdomain` on the transform, and binds the check to `vlan_pool_state`
+      - name: no-query-field-in-check-def
+        check: >-
+          No check_definitions entry contains a `query:` field
 
   - name: check-proposed-change-commit
     trials: 3

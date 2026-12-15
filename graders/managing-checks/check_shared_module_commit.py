@@ -9,8 +9,7 @@ absolute-name fallback for `infrahubctl` and the pytest plugin. The
 `.infrahub.yml` still declares the package under `watch:`, because Infrahub
 never follows imports.
 
-Three checks, so a failure of the core check scores 0.67, under the 0.8
-threshold.
+Four checks, so any failure puts the score below the 0.8 threshold.
 """
 
 from __future__ import annotations
@@ -26,6 +25,7 @@ CHECKS = [
     "shared-module-commit-relative-import",
     "watch-declares-shared-package",
     "vlan-plan-registration",
+    "no-query-field-in-check-def",
 ]
 
 if __name__ == "__main__":
