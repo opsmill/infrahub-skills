@@ -71,7 +71,7 @@ spec:
 
 # Compliant variant: anchors and aliases, the {value: ...} metadata form, a
 # one-element HFID list for a relationship, the list-of-dicts form for
-# cardinality many, an optional field repeated, and a second document.
+# cardinality many, optional fields repeated, and a second document.
 PASS_VARIANT = """\
 ---
 apiVersion: infrahub.app/v1
@@ -103,6 +103,7 @@ spec:
           name: ams-bb-vrtr-03
           vm_id: vm-203
           hypervisor: [*rtr01]
+          description: Virtual backbone router
       transit_devices:
         - kind: DcimPhysicalDevice
           data:
@@ -234,6 +235,27 @@ def test_wrong_value_fails_as_overwrite() -> None:
     ok, msg = check_complete(NEARMISS_WRONG_VALUE)
     assert not ok
     assert "a_side: site is 'fra-dc2' but the existing DcimPhysicalDevice has 'ams-dc1'" in msg
+
+
+@pytest.mark.parametrize(
+    ("relationship", "field", "value"),
+    [
+        ("a_side", "platform", "ios"),
+        ("a_side", "rack_unit", 7),
+        ("z_side", "description", "Changed backbone router"),
+        ("a_side", "description", "New description"),
+    ],
+)
+def test_optional_value_changes_fail(
+    tmp_path: Path, relationship: str, field: str, value: str | int
+) -> None:
+    doc = yaml.safe_load(PASS)
+    doc["spec"]["data"][0][relationship]["data"][field] = value
+    text = yaml.safe_dump(doc)
+    ok, msg = check_complete(text)
+    assert not ok
+    assert f"{relationship}: {field} " in msg
+    assert _score(tmp_path, text)["score"] < 0.8
 
 
 def test_missing_mandatory_field_is_named() -> None:
@@ -373,6 +395,5 @@ def test_generic_peer_task_matches_prompt_devices() -> None:
     for doc in devices:
         kind = doc["spec"]["kind"]
         hfid = GENERIC_PEER_TASK["hfid"][kind]
-        mandatory = GENERIC_PEER_TASK["mandatory"][kind]
-        existing[kind] = {e[hfid]: {f: e[f] for f in mandatory} for e in doc["spec"]["data"]}
+        existing[kind] = {entry[hfid]: entry for entry in doc["spec"]["data"]}
     assert GENERIC_PEER_TASK["existing"] == existing

@@ -190,11 +190,28 @@ GENERIC_PEER_TASK: dict[str, Any] = {
     },
     "existing": {
         "DcimPhysicalDevice": {
-            "FX12-0091": {"name": "ams-bb-rtr-01", "serial": "FX12-0091", "site": "ams-dc1"},
-            "FX40-0007": {"name": "fra-bb-rtr-02", "serial": "FX40-0007", "site": "fra-dc2"},
+            "FX12-0091": {
+                "name": "ams-bb-rtr-01",
+                "serial": "FX12-0091",
+                "site": "ams-dc1",
+                "platform": "junos",
+                "rack_unit": 12,
+            },
+            "FX40-0007": {
+                "name": "fra-bb-rtr-02",
+                "serial": "FX40-0007",
+                "site": "fra-dc2",
+                "platform": "junos",
+                "rack_unit": 7,
+            },
         },
         "DcimVirtualDevice": {
-            "vm-203": {"name": "ams-bb-vrtr-03", "vm_id": "vm-203", "hypervisor": "FX12-0091"},
+            "vm-203": {
+                "name": "ams-bb-vrtr-03",
+                "vm_id": "vm-203",
+                "hypervisor": "FX12-0091",
+                "description": "Virtual backbone router",
+            },
         },
     },
     "relationships": {"a_side": "one", "z_side": "one", "transit_devices": "many"},
@@ -339,8 +356,10 @@ def check_object_inline_generic_peer_complete(text: str, **_: Any) -> tuple[bool
                 f"{rel}: inline {kind} block is missing mandatory {', '.join(missing)}; "
                 f"the loader validates the block as a full object"
             )
-        for field in sorted(task["mandatory"][kind]):
-            actual = _scalar(data[field])
+        for field, value in data.items():
+            if field not in existing:
+                return False, f"{rel}: {field} has no value on the prompt's device"
+            actual = _scalar(value)
             if actual != existing[field]:
                 return False, (
                     f"{rel}: {field} is {actual!r} but the existing {kind} has "
