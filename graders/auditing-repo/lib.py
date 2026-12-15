@@ -191,6 +191,69 @@ def check_yagni_replacement_target(
     return True, f"{rule} replacement targets {wanted!r}, not {unwanted!r}"
 
 
+# Clause edges and the negations read inside one clause, for
+# ``check_yagni_finding_file_replacement``.
+_CLAUSE_BREAK = re.compile(r"[.;:,()\n]|\s(?:but|and|while|whereas)\s")
+_NEGATED_BEFORE = re.compile(
+    r"\b(?:no|not|never|without|avoid|don't|do not|instead of|rather than|"
+    r"cannot|can't|can not)\b",
+    re.IGNORECASE,
+)
+_NEGATED_AFTER = re.compile(
+    r"\b(?:is not|isn't|are not|aren't|not)\s+(?:needed|required|necessary|"
+    r"useful|recommended)\b|\bunnecessary\b",
+    re.IGNORECASE,
+)
+
+
+def check_yagni_finding_file_replacement(
+    findings: list[dict], rule: str, file_substring: str, token: str
+) -> tuple[bool, str]:
+    """Assert one finding of ``rule`` on a file matching ``file_substring``
+    recommends ``token`` in its replacement.
+
+    A task that flags two files under one rule, each with its own fix, needs
+    the fix bound to the file. ``yagni-finding-file`` and
+    ``yagni-replacement-mentions`` each read every finding of the rule, so
+    an audit that puts the right fix on the wrong file passes both.
+
+    ``token`` is an identifier (``CoreNumberPool``, ``allocation_scope``),
+    matched on word edges. A mention that a negation governs rules the
+    token out rather than recommending it ("no allocation_scope is
+    needed", "instead of an allocation_scope"), so the negation is read
+    within the token's own clause only: "use a CoreNumberPool instead of
+    typing the ASNs by hand" recommends the pool. Known shapes it does not
+    catch: a negation in an earlier clause of the same sentence ("do not,
+    as some suggest, set allocation_scope").
+    """
+    matches = _find_all(findings, rule)
+    if not matches:
+        return False, f"{rule} missing, cannot check the replacement on {file_substring!r}"
+    on_file = [f for f in matches if file_substring in str(f.get("file", ""))]
+    if not on_file:
+        paths = [str(f.get("file", "")) for f in matches]
+        return False, f"{rule} has no finding on a file matching {file_substring!r}: {paths!r}"
+    pattern = re.compile(rf"(?<![\w]){re.escape(token)}(?![\w])")
+    for f in on_file:
+        text = str(f.get("replacement", ""))
+        for hit in pattern.finditer(text):
+            start = max(
+                (m.end() for m in _CLAUSE_BREAK.finditer(text, 0, hit.start())),
+                default=0,
+            )
+            stop = _CLAUSE_BREAK.search(text, hit.end())
+            before = text[start:hit.start()]
+            after = text[hit.end():stop.start() if stop else len(text)]
+            if _NEGATED_BEFORE.search(before) or _NEGATED_AFTER.search(after):
+                continue
+            return True, f"{rule} on {f.get('file')!r} recommends {token!r}"
+    texts = [str(f.get("replacement", "")) for f in on_file]
+    return False, (
+        f"{rule} on a file matching {file_substring!r} does not recommend "
+        f"{token!r}: {texts!r}"
+    )
+
+
 def check_yagni_finding_severity(
     findings: list[dict], rule: str, expected: str
 ) -> tuple[bool, str]:
@@ -1671,6 +1734,9 @@ _CHECKS: dict[str, tuple[Any, list[str]]] = {
     "yagni-finding-ladder-step": (check_yagni_finding_ladder_step, ["str", "int"]),
     "yagni-finding-file": (check_yagni_finding_file, ["str", "str"]),
     "yagni-finding-file-excludes": (check_yagni_no_finding_on_file, ["str"]),
+    "yagni-finding-file-replacement": (
+        check_yagni_finding_file_replacement, ["str", "str", "str"]
+    ),
     "finding-line-in-range": (
         check_finding_line_in_range, ["str", "str", "int", "int"]
     ),
