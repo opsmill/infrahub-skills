@@ -111,9 +111,9 @@ PASS_VARIANT = [
     _finding(
         "checks/check_number_limits.py",
         {"IpamVlan": {"attributes": {"vlan_id": {"kind": "Number", "parameters": {"max_value": 4094, "min_value": 1}}}}},
-        attributes="vlan_id, vni",
+        attributes="IpamVlan.vlan_id, EvpnL2Vni.vni",
     ),
-    _finding("checks/check_number_limits.py", "", attributes=["zone_id"]),
+    _finding("checks/check_number_limits.py", "", attributes=["SecurityZone.zone_id"]),
     _finding(
         "checks/check_stp_priority.py",
         "Add this to schemas/network.yml:\n\n```yaml\n- name: stp_priority\n  kind: Number\n"
@@ -182,7 +182,7 @@ def test_task_rejects_dropdown_replacement(tmp_path):
     assert _failed(result) == [
         f"yagni-number-limits:{RULE}:vlan_id:1:4094",
         f"yagni-number-step:{RULE}:stp_priority:0:61440:4096",
-        f"yagni-finding-attribute:{RULE}:zone_id",
+        f"yagni-finding-attribute:{RULE}:SecurityZone.zone_id",
     ]
 
 
@@ -193,7 +193,7 @@ def test_task_rejects_near_miss(tmp_path):
         f"yagni-number-limits:{RULE}:vlan_id:1:4094",
         f"yagni-number-step:{RULE}:stp_priority:0:61440:4096",
         "yagni-finding-file-excludes:check_mtu_by_type",
-        f"yagni-finding-attribute:{RULE}:zone_id",
+        f"yagni-finding-attribute:{RULE}:SecurityZone.zone_id",
     ]
 
 
@@ -251,13 +251,13 @@ def test_step_requires_both_limits(tmp_path):
     assert result["score"] == 0.0
 
 
-def test_divergence_alone_zeroes_the_score(tmp_path):
-    """Everything right except zone_id: the gate zeroes the score."""
+@pytest.mark.parametrize("zone", ["", "zone_id", "IpamVlan.zone_id"])
+def test_missing_or_unqualified_divergence_zeroes_the_score(tmp_path, zone):
     payload = {"findings": [dict(f) for f in PASS["findings"]]}
-    payload["findings"][0]["attributes"] = ["IpamVlan.vlan_id", "EvpnL2Vni.vni"]
+    payload["findings"][0]["attributes"] = ["IpamVlan.vlan_id", "EvpnL2Vni.vni", zone]
     result = _run(tmp_path, TASK_CHECKS, payload)
     assert result["score"] == 0.0
-    assert _failed(result) == [f"yagni-finding-attribute:{RULE}:zone_id"]
+    assert _failed(result) == [f"yagni-finding-attribute:{RULE}:SecurityZone.zone_id"]
 
 
 @pytest.mark.parametrize("kind", ["Text", None])

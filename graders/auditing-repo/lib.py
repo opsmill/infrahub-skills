@@ -1438,7 +1438,7 @@ def _attribute_names(value: Any) -> list[str]:
     """Attribute names from a finding's ``attributes`` field.
 
     Accepts a list or a comma-separated string of ``Kind.attribute`` or bare
-    ``attribute`` entries, and returns the attribute part of each.
+    ``attribute`` entries and preserves their kind qualification.
     """
     if isinstance(value, str):
         items = value.split(",")
@@ -1446,7 +1446,7 @@ def _attribute_names(value: Any) -> list[str]:
         items = [v for v in value if isinstance(v, str)]
     else:
         return []
-    return [item.strip().rsplit(".", 1)[-1] for item in items if item.strip()]
+    return [item.strip() for item in items if item.strip()]
 
 
 def check_yagni_finding_attribute(

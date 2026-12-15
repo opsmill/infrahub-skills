@@ -5885,7 +5885,7 @@ tasks:
       - The schema change sets min_value 1 and max_value 4094 on the Number attribute vlan_id
       - The schema change for the Number attribute stp_priority accepts exactly the multiples of 4096 from 0 to 61440
       - The MTU check is not flagged, because its limit depends on another attribute of the same node
-      - A finding lists zone_id, whose schema limits the Python table leaves out
+      - A finding lists SecurityZone.zone_id, whose schema limits the Python table leaves out
     assertions:
       - name: flagged-on-number-limits-check
         check: A yagni-python-validator-vs-schema-constraint finding is attributed to checks/check_number_limits.py
@@ -5898,7 +5898,7 @@ tasks:
       - name: conditional-limit-carveout
         check: No finding is emitted on checks/check_mtu_by_type.py
       - name: table-schema-divergence
-        check: A yagni-python-validator-vs-schema-constraint finding lists zone_id in its attributes
+        check: A yagni-python-validator-vs-schema-constraint finding lists SecurityZone.zone_id in its attributes
 
   - name: yagni-python-validator-schema-features
     instruction: |
