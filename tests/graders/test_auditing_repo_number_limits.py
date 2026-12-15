@@ -180,9 +180,9 @@ def test_task_rejects_dropdown_replacement(tmp_path):
     result = _run(tmp_path, TASK_CHECKS, FAIL)
     assert result["score"] < 0.8
     assert _failed(result) == [
-        f"yagni-number-limits:{RULE}:vlan_id:1:4094",
-        f"yagni-number-step:{RULE}:stp_priority:0:61440:4096",
-        f"yagni-finding-attribute:{RULE}:SecurityZone.zone_id",
+        f"yagni-number-limits:{RULE}:checks/check_number_limits.py:vlan_id:1:4094",
+        f"yagni-number-step:{RULE}:checks/check_stp_priority.py:stp_priority:0:61440:4096",
+        f"yagni-finding-attribute:{RULE}:checks/check_number_limits.py:SecurityZone.zone_id",
     ]
 
 
@@ -190,10 +190,10 @@ def test_task_rejects_near_miss(tmp_path):
     result = _run(tmp_path, TASK_CHECKS, FAIL_NEARMISS)
     assert result["score"] < 0.8
     assert _failed(result) == [
-        f"yagni-number-limits:{RULE}:vlan_id:1:4094",
-        f"yagni-number-step:{RULE}:stp_priority:0:61440:4096",
+        f"yagni-number-limits:{RULE}:checks/check_number_limits.py:vlan_id:1:4094",
+        f"yagni-number-step:{RULE}:checks/check_stp_priority.py:stp_priority:0:61440:4096",
         "yagni-finding-file-excludes:check_mtu_by_type",
-        f"yagni-finding-attribute:{RULE}:SecurityZone.zone_id",
+        f"yagni-finding-attribute:{RULE}:checks/check_number_limits.py:SecurityZone.zone_id",
     ]
 
 
@@ -203,7 +203,7 @@ def test_limits_on_wrong_attribute_do_not_count(tmp_path):
         "checks/check_number_limits.py",
         "- name: vni\n  kind: Number\n  parameters:\n    min_value: 1\n    max_value: 4094\n",
     )]}
-    result = _run(tmp_path, [f"yagni-number-limits:{RULE}:vlan_id:1:4094"], payload)
+    result = _run(tmp_path, [f"yagni-number-limits:{RULE}:checks/check_number_limits.py:vlan_id:1:4094"], payload)
     assert result["score"] == 0.0
     assert "sets no parameters on vlan_id" in result["checks"][0]["message"]
 
@@ -214,7 +214,7 @@ def test_limits_in_prose_only_do_not_count(tmp_path):
         "checks/check_number_limits.py", "",
         replacement="Set min_value: 1 and max_value: 4094 on vlan_id.",
     )]}
-    result = _run(tmp_path, [f"yagni-number-limits:{RULE}:vlan_id:1:4094"], payload)
+    result = _run(tmp_path, [f"yagni-number-limits:{RULE}:checks/check_number_limits.py:vlan_id:1:4094"], payload)
     assert result["score"] == 0.0
 
 
@@ -227,7 +227,7 @@ def test_step_rejects_excluded_values_infrahub_refuses(tmp_path, excluded):
         "checks/check_stp_priority.py",
         {"stp_priority": {"kind": "Number", "parameters": {"min_value": 0, "max_value": 8192, "excluded_values": excluded}}},
     )]}
-    result = _run(tmp_path, [f"yagni-number-step:{RULE}:stp_priority:0:8192:4096"], payload)
+    result = _run(tmp_path, [f"yagni-number-step:{RULE}:checks/check_stp_priority.py:stp_priority:0:8192:4096"], payload)
     assert result["score"] == 0.0
 
 
@@ -237,7 +237,7 @@ def test_step_rejects_overlaps_even_when_the_accepted_values_match(tmp_path, ove
         "checks/check_stp_priority.py",
         PASS_STP_YAML.replace(STP_EXCLUDED, f"{STP_EXCLUDED},{overlap}"),
     )]}
-    result = _run(tmp_path, [f"yagni-number-step:{RULE}:stp_priority:0:61440:4096"], payload)
+    result = _run(tmp_path, [f"yagni-number-step:{RULE}:checks/check_stp_priority.py:stp_priority:0:61440:4096"], payload)
     assert result["score"] == 0.0
 
 
@@ -247,7 +247,7 @@ def test_step_requires_both_limits(tmp_path):
         "checks/check_stp_priority.py",
         {"stp_priority": {"kind": "Number", "parameters": {"excluded_values": STP_EXCLUDED}}},
     )]}
-    result = _run(tmp_path, [f"yagni-number-step:{RULE}:stp_priority:0:61440:4096"], payload)
+    result = _run(tmp_path, [f"yagni-number-step:{RULE}:checks/check_stp_priority.py:stp_priority:0:61440:4096"], payload)
     assert result["score"] == 0.0
 
 
@@ -257,7 +257,7 @@ def test_missing_or_unqualified_divergence_zeroes_the_score(tmp_path, zone):
     payload["findings"][0]["attributes"] = ["IpamVlan.vlan_id", "EvpnL2Vni.vni", zone]
     result = _run(tmp_path, TASK_CHECKS, payload)
     assert result["score"] == 0.0
-    assert _failed(result) == [f"yagni-finding-attribute:{RULE}:SecurityZone.zone_id"]
+    assert _failed(result) == [f"yagni-finding-attribute:{RULE}:checks/check_number_limits.py:SecurityZone.zone_id"]
 
 
 @pytest.mark.parametrize("kind", ["Text", None])
@@ -270,9 +270,24 @@ def test_bounds_and_steps_require_number_attributes(tmp_path, kind):
     result = _run(tmp_path, TASK_CHECKS, {"findings": [vlan, stp]})
     assert result["score"] == 0.0
     assert _failed(result) == [
-        f"yagni-number-limits:{RULE}:vlan_id:1:4094",
-        f"yagni-number-step:{RULE}:stp_priority:0:61440:4096",
+        f"yagni-number-limits:{RULE}:checks/check_number_limits.py:vlan_id:1:4094",
+        f"yagni-number-step:{RULE}:checks/check_stp_priority.py:stp_priority:0:61440:4096",
     ]
+
+
+@pytest.mark.parametrize(("index", "field", "gate"), [
+    (0, "schema_change", 0),
+    (1, "schema_change", 1),
+    (0, "attributes", 2),
+])
+def test_number_findings_require_attribution(tmp_path, index, field, gate):
+    findings = [dict(f) for f in PASS["findings"]]
+    misplaced = _finding("checks/check_other.py", "")
+    misplaced[field] = findings[index].pop(field)
+    findings.append(misplaced)
+    result = _run(tmp_path, TASK_CHECKS, {"findings": findings})
+    assert result["score"] == 0.0
+    assert _failed(result) == [GATES[gate]]
 
 
 def test_gates_are_task_checks():

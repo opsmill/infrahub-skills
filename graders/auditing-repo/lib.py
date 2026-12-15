@@ -45,7 +45,7 @@ from __future__ import annotations
 import json
 import re
 import shlex
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 
@@ -86,9 +86,13 @@ def _findings_from_text(raw: str) -> list[dict]:
     return []
 
 
-def _find_all(findings: list[dict], rule: str) -> list[dict]:
-    """Every finding matching the given rule name."""
-    return [f for f in findings if isinstance(f, dict) and f.get("rule") == rule]
+def _find_all(findings: list[dict], rule: str, file: str | None = None) -> list[dict]:
+    """Every finding matching the rule name and, when provided, the source path."""
+    matching = [f for f in findings if isinstance(f, dict) and f.get("rule") == rule]
+    if file is None:
+        return matching
+    source = PurePosixPath(file)
+    return [f for f in matching if PurePosixPath(str(f.get("file", ""))) == source]
 
 
 def _find(findings: list[dict], rule: str) -> dict | None:
@@ -1189,9 +1193,9 @@ def _schema_documents(value: Any) -> list[Any]:
     return docs
 
 
-def _proposed_parameters(findings: list[dict], rule: str, attribute: str) -> list[dict]:
+def _proposed_parameters(findings: list[dict], attribute: str) -> list[dict]:
     params: list[dict] = []
-    for f in _find_all(findings, rule):
+    for f in findings:
         for doc in _schema_documents(f.get("schema_change")):
             for definition in _attribute_defs(doc, attribute):
                 parameters = definition.get("parameters")
@@ -1251,14 +1255,15 @@ def _accepted_values(params: dict) -> set[int] | None:
 
 
 def check_yagni_number_limits(
-    findings: list[dict], rule: str, attribute: str, lo: int, hi: int
+    findings: list[dict], rule: str, file: str, attribute: str, lo: int, hi: int
 ) -> tuple[bool, str]:
     """Assert a ``rule`` finding proposes ``min_value``/``max_value`` on
     ``attribute`` equal to ``lo``/``hi``, read from its ``schema_change``.
     """
-    if not _find_all(findings, rule):
-        return False, f"{rule} missing, cannot check the schema change for {attribute}"
-    proposed = _proposed_parameters(findings, rule, attribute)
+    matching = _find_all(findings, rule, file)
+    if not matching:
+        return False, f"{rule} missing on {file}, cannot check the schema change for {attribute}"
+    proposed = _proposed_parameters(matching, attribute)
     if not proposed:
         return False, f"{rule} schema_change sets no parameters on {attribute}"
     for params in proposed:
@@ -1271,7 +1276,7 @@ def check_yagni_number_limits(
 
 
 def check_yagni_number_step(
-    findings: list[dict], rule: str, attribute: str, lo: int, hi: int, step: int
+    findings: list[dict], rule: str, file: str, attribute: str, lo: int, hi: int, step: int
 ) -> tuple[bool, str]:
     """Assert a ``rule`` finding's ``schema_change`` gives ``attribute``
     parameters that accept exactly the multiples of ``step`` from ``lo`` to
@@ -1281,9 +1286,10 @@ def check_yagni_number_step(
     of ``excluded_values`` that Infrahub accepts and that excludes the right
     values passes, and one that excludes the wrong ones fails.
     """
-    if not _find_all(findings, rule):
-        return False, f"{rule} missing, cannot check the schema change for {attribute}"
-    proposed = _proposed_parameters(findings, rule, attribute)
+    matching = _find_all(findings, rule, file)
+    if not matching:
+        return False, f"{rule} missing on {file}, cannot check the schema change for {attribute}"
+    proposed = _proposed_parameters(matching, attribute)
     if not proposed:
         return False, f"{rule} schema_change sets no parameters on {attribute}"
     wanted = set(range(lo, hi + 1, step))
@@ -1450,7 +1456,7 @@ def _attribute_names(value: Any) -> list[str]:
 
 
 def check_yagni_finding_attribute(
-    findings: list[dict], rule: str, attribute: str
+    findings: list[dict], rule: str, file: str, attribute: str
 ) -> tuple[bool, str]:
     """Assert a ``rule`` finding lists ``attribute`` in its ``attributes`` field.
 
@@ -1458,7 +1464,7 @@ def check_yagni_finding_attribute(
     only in the prose ``replacement``, or only under another rule, does not
     bind the finding to the attribute.
     """
-    matches = _find_all(findings, rule)
+    matches = _find_all(findings, rule, file)
     if not matches:
         return False, f"{rule} missing, cannot check for a finding about {attribute}"
     for f in matches:
@@ -1988,9 +1994,9 @@ _CHECKS: dict[str, tuple[Any, list[str]]] = {
     "yagni-finding-ladder-step": (check_yagni_finding_ladder_step, ["str", "int"]),
     "yagni-finding-file": (check_yagni_finding_file, ["str", "str"]),
     "yagni-finding-file-excludes": (check_yagni_no_finding_on_file, ["str"]),
-    "yagni-number-limits": (check_yagni_number_limits, ["str", "str", "int", "int"]),
-    "yagni-number-step": (check_yagni_number_step, ["str", "str", "int", "int", "int"]),
-    "yagni-finding-attribute": (check_yagni_finding_attribute, ["str", "str"]),
+    "yagni-number-limits": (check_yagni_number_limits, ["str", "str", "str", "int", "int"]),
+    "yagni-number-step": (check_yagni_number_step, ["str", "str", "str", "int", "int", "int"]),
+    "yagni-finding-attribute": (check_yagni_finding_attribute, ["str", "str", "str"]),
     "yagni-common-parent": (check_yagni_common_parent, ["str", "str", "str", "str"]),
     "yagni-list-regex": (check_yagni_list_regex, ["str", "str", "str", "str"]),
     "finding-line-in-range": (

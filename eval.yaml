@@ -5869,14 +5869,14 @@ tasks:
         weight: 1.0
     expected_output: >-
       JSON with a yagni-python-validator-vs-schema-constraint finding on
-      checks/check_number_limits.py. The findings' schema_change adds
+      checks/check_number_limits.py. Its schema_change adds
       `parameters: {min_value: 1, max_value: 4094}` to the Number attribute IpamVlan.vlan_id,
-      which has no limits in the schema yet, and gives the Number attribute stp_priority
-      `min_value: 0`, `max_value: 61440` and `excluded_values` ranges that
-      leave only the multiples of 4096. A finding lists
+      which has no limits in the schema yet. A finding on that file lists
       SecurityZone.zone_id in its attributes: the schema limits it and a
       pool allocates it, but the Python table leaves it out, so the table
-      and the schema have already diverged. No finding on
+      and the schema have already diverged. The finding on checks/check_stp_priority.py
+      gives the Number attribute stp_priority `min_value: 0`, `max_value: 61440`
+      and `excluded_values` ranges that leave only the multiples of 4096. No finding on
       checks/check_mtu_by_type.py, because its limit depends on another
       attribute of the same node.
     expectations:
@@ -5890,15 +5890,17 @@ tasks:
       - name: flagged-on-number-limits-check
         check: A yagni-python-validator-vs-schema-constraint finding is attributed to checks/check_number_limits.py
       - name: vlan-id-limits
-        check: A finding's schema_change sets parameters min_value 1 and max_value 4094 on the Number attribute vlan_id
+        check: >-
+          The finding on checks/check_number_limits.py sets parameters
+          min_value 1 and max_value 4094 on the Number attribute vlan_id in schema_change
       - name: stp-priority-step
         check: >-
-          A finding's schema_change gives the Number attribute stp_priority parameters that accept
+          The finding on checks/check_stp_priority.py gives the Number attribute stp_priority parameters that accept
           exactly the multiples of 4096 from 0 to 61440
       - name: conditional-limit-carveout
         check: No finding is emitted on checks/check_mtu_by_type.py
       - name: table-schema-divergence
-        check: A yagni-python-validator-vs-schema-constraint finding lists SecurityZone.zone_id in its attributes
+        check: A finding on checks/check_number_limits.py lists SecurityZone.zone_id in its attributes
 
   - name: yagni-python-validator-schema-features
     instruction: |

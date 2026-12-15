@@ -38,16 +38,16 @@ RULE = "yagni-python-validator-vs-schema-constraint"
 
 CHECKS = [
     f"yagni-finding-file:{RULE}:check_number_limits",
-    f"yagni-number-limits:{RULE}:vlan_id:1:4094",
-    f"yagni-number-step:{RULE}:stp_priority:0:61440:4096",
+    f"yagni-number-limits:{RULE}:checks/check_number_limits.py:vlan_id:1:4094",
+    f"yagni-number-step:{RULE}:checks/check_stp_priority.py:stp_priority:0:61440:4096",
     "yagni-finding-file-excludes:check_mtu_by_type",
-    f"yagni-finding-attribute:{RULE}:SecurityZone.zone_id",
+    f"yagni-finding-attribute:{RULE}:checks/check_number_limits.py:SecurityZone.zone_id",
 ]
 
 GATES = (
-    f"yagni-number-limits:{RULE}:vlan_id:1:4094",
-    f"yagni-number-step:{RULE}:stp_priority:0:61440:4096",
-    f"yagni-finding-attribute:{RULE}:SecurityZone.zone_id",
+    f"yagni-number-limits:{RULE}:checks/check_number_limits.py:vlan_id:1:4094",
+    f"yagni-number-step:{RULE}:checks/check_stp_priority.py:stp_priority:0:61440:4096",
+    f"yagni-finding-attribute:{RULE}:checks/check_number_limits.py:SecurityZone.zone_id",
 )
 
 if __name__ == "__main__":
