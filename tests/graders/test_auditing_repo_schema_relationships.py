@@ -184,3 +184,21 @@ def test_listed_relationships_bind_each_member(tmp_path):
     }
     result = _result(tmp_path, payload)
     assert not result["checks"][0]["passed"]
+
+
+@pytest.mark.parametrize(
+    "ref",
+    ["SecurityFirewall-ha_config", "SecurityFirewall.ha.config", ".ha_config", "SecurityFirewall."],
+)
+def test_rejects_malformed_ceiling_ref(ref):
+    passed, message = _mod.check_relationship_severity_at_most(FAIL["findings"], ref, "INFO")
+    assert not passed
+    assert "expected Kind.name" in message
+
+
+@pytest.mark.parametrize("bad_ref", ["SecurityFirewall-ports", "SecurityFirewall.ports.extra", ""])
+def test_rejects_malformed_required_ref_alongside_matching_ref(bad_ref):
+    refs = f"SecurityFirewallPort.firewall|{bad_ref}"
+    passed, message = _mod.check_relationship_severity_is(PASS["findings"], refs, "CRITICAL")
+    assert not passed
+    assert "expected Kind.name" in message

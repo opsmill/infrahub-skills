@@ -1689,9 +1689,11 @@ def _relationship_refs(value: Any) -> set[tuple[str, str]]:
     return refs
 
 
-def _parse_ref(ref: str) -> tuple[str, str]:
-    kind, _, name = ref.partition(".")
-    return kind.lower(), name.lower()
+def _parse_ref(ref: str) -> tuple[str, str] | None:
+    match = re.fullmatch(r"([a-z0-9_]+)\.([a-z0-9_]+)", ref.strip().lower())
+    if match is None:
+        return None
+    return match[1], match[2]
 
 
 def _severity(finding: dict) -> str:
@@ -1720,11 +1722,13 @@ def check_relationship_severity_at_most(
     fails too: the task's schema always carries a real defect, so an audit
     that reports nothing did not run.
     """
+    target = _parse_ref(ref)
+    if target is None:
+        return False, f"invalid relationship reference {ref!r}: expected Kind.name"
     if not findings:
         return False, "no findings emitted, so the audit cannot be graded"
     ceiling = ceiling.upper()
     limit = _SEVERITIES.index(ceiling)
-    target = _parse_ref(ref)
     for f in _findings_on(findings, [target]):
         sev = _severity(f)
         if not sev:
@@ -1748,7 +1752,12 @@ def check_relationship_severity_is(
     attribute a Parent-side defect to either end of the link.
     """
     expected = expected.upper()
-    targets = [_parse_ref(r) for r in refs.split("|") if r.strip()]
+    targets = []
+    for ref in refs.split("|"):
+        target = _parse_ref(ref)
+        if target is None:
+            return False, f"invalid relationship reference {ref!r}: expected Kind.name"
+        targets.append(target)
     matches = _findings_on(findings, targets)
     if not matches:
         return False, f"no finding names {refs} in its relationship field"
