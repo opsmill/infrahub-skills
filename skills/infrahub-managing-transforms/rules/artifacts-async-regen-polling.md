@@ -243,9 +243,13 @@ async def regenerate_target_and_wait(client, def_id, target_id, branch):
     )
 ```
 
-An ``Error`` status that the artifact already had before the
-request is not a failure of this request. Treat it as one only if
-it is still ``Error`` after the grace period.
+Infrahub can leave a pre-existing ``Error`` status set after a
+successful re-render with the same checksum. This helper raises
+if the artifact still reports ``Error`` after the grace period.
+Report the observed status and say that this request's outcome
+is unconfirmed. The artifact state alone cannot distinguish a
+failed re-render from a successful same-checksum re-render that
+left the old status in place.
 
 ### When this matters
 
