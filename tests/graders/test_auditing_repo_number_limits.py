@@ -231,6 +231,16 @@ def test_step_rejects_excluded_values_infrahub_refuses(tmp_path, excluded):
     assert result["score"] == 0.0
 
 
+@pytest.mark.parametrize("overlap", ["2-14", "4095-4095", "1-4095"])
+def test_step_rejects_overlaps_even_when_the_accepted_values_match(tmp_path, overlap):
+    payload = {"findings": [_finding(
+        "checks/check_stp_priority.py",
+        PASS_STP_YAML.replace(STP_EXCLUDED, f"{STP_EXCLUDED},{overlap}"),
+    )]}
+    result = _run(tmp_path, [f"yagni-number-step:{RULE}:stp_priority:0:61440:4096"], payload)
+    assert result["score"] == 0.0
+
+
 def test_step_requires_both_limits(tmp_path):
     """Excluded values alone leave the attribute unbounded above."""
     payload = {"findings": [_finding(

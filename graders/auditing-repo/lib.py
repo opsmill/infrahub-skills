@@ -1234,8 +1234,7 @@ def _as_int(value: Any) -> int | None:
 def _excluded(params: dict) -> tuple[set[int], list[tuple[int, int]]] | None:
     """Parse ``excluded_values`` the way Infrahub does, or None if invalid.
 
-    Infrahub's pattern allows no spaces and refuses a range whose start is
-    above its end. A value that Infrahub would refuse is no replacement.
+    Infrahub refuses spaces, reversed ranges, and overlapping ranges.
     """
     raw = params.get("excluded_values")
     if raw is None:
@@ -1249,7 +1248,7 @@ def _excluded(params: dict) -> tuple[set[int], list[tuple[int, int]]] | None:
     for part in raw.split(","):
         if "-" in part:
             a, b = (int(x) for x in part.split("-"))
-            if a > b:
+            if a > b or any(a <= end and start <= b for start, end in ranges):
                 return None
             ranges.append((a, b))
         else:
