@@ -784,6 +784,20 @@ class _LoopBindings(_Bindings):
         if isinstance(node, (ast.For, ast.AsyncFor)) and isinstance(node.target, ast.Name):
             element = ast.Subscript(value=node.iter, slice=ast.Constant(0), ctx=ast.Load())
             self._scopes[scope].setdefault(node.target.id, []).append(element)
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, (ast.Tuple, ast.List)):
+                    self._record_unpacking(target, node.value, scope)
+
+    def _record_unpacking(self, target: ast.AST, value: ast.AST, scope: ast.AST) -> None:
+        """``a, b = x, y`` binds pairwise; ``a, b = f()`` binds each name to ``f()``."""
+        pairwise = isinstance(value, (ast.Tuple, ast.List)) and len(value.elts) == len(target.elts)
+        for i, elt in enumerate(target.elts):
+            bound = value.elts[i] if pairwise else value
+            if isinstance(elt, ast.Name):
+                self._scopes[scope].setdefault(elt.id, []).append(bound)
+            elif isinstance(elt, (ast.Tuple, ast.List)):
+                self._record_unpacking(elt, bound, scope)
 
 
 def _is_core_artifact_kind(node: ast.AST) -> bool:
@@ -1123,6 +1137,10 @@ def _reads_storage_marker(
             for b in binds.resolve(sub.id, scope):
                 if _reads_storage_marker(b, binds, binds.scope_of(b) or scope, depth + 1):
                     return True
+        if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name):
+            for r in binds.returns_of(sub.func.id):
+                if _reads_storage_marker(r, binds, binds.scope_of(r), depth + 1):
+                    return True
     return False
 
 
@@ -1146,7 +1164,7 @@ def _compares_storage_before_after(
             operands = [sub.left, *sub.comparators]
             if any(_is_constant_like(o) for o in operands):
                 continue
-            if not all(isinstance(op, (ast.Eq, ast.NotEq)) for op in sub.ops):
+            if not all(isinstance(op, (ast.Eq, ast.NotEq, ast.In, ast.NotIn)) for op in sub.ops):
                 continue
             readers = [o for o in operands if _reads_storage_marker(o, binds, scope)]
             if len(readers) >= 2 and len({ast.unparse(o) for o in readers}) >= 2:

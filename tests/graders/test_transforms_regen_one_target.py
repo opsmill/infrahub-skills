@@ -312,3 +312,120 @@ def test_storage_accepts_checksum_comparison():
     lookup = LOOKUP.replace("storage_id", "checksum")
     ok, msg = _storage(_helper(lookup, "{'nodes': [artifact.id]}", "a.checksum.value != before"))
     assert ok, msg
+
+
+SNAPSHOT_HELPER = (
+    "def _snapshot(a):\n"
+    "    return (a.checksum.value, a.storage_id.value)\n\n\n"
+)
+
+
+@pytest.mark.parametrize(
+    "lookup, gate",
+    [
+        (
+            "    artifact = await client.get(kind='CoreArtifact', id=target_id)\n"
+            "    old_checksum, old_storage = artifact.checksum.value, artifact.storage_id.value\n",
+            "a.checksum.value != old_checksum or a.storage_id.value != old_storage",
+        ),
+        (
+            "    artifact = await client.get(kind='CoreArtifact', id=target_id)\n"
+            "    before = _snapshot(artifact)\n",
+            "_snapshot(a) != before",
+        ),
+        (
+            "    artifact = await client.get(kind='CoreArtifact', id=target_id)\n"
+            "    before = artifact.storage_id.value\n",
+            "a.storage_id.value not in (None, before)",
+        ),
+    ],
+    ids=["tuple-unpacking", "snapshot-helper", "not-in"],
+)
+def test_storage_accepts_refactored_comparisons(lookup, gate):
+    src = SNAPSHOT_HELPER + _helper(lookup, "{'nodes': [artifact.id]}", gate)
+    ok, msg = _storage(src)
+    assert ok, msg
+
+
+def test_storage_rejects_membership_in_constants():
+    gate = "a.storage_id.value not in (None, '')"
+    ok, _ = _storage(_helper(LOOKUP, "{'nodes': [artifact.id]}", gate))
+    assert not ok
+
+
+def test_storage_rejects_snapshot_of_status_only():
+    src = (
+        "def _snapshot(a):\n"
+        "    return a.status.value\n\n\n"
+    ) + _helper(
+        "    artifact = await client.get(kind='CoreArtifact', id=target_id)\n"
+        "    before = _snapshot(artifact)\n",
+        "{'nodes': [artifact.id]}",
+        "_snapshot(a) != before",
+    )
+    ok, _ = _storage(src)
+    assert not ok
+
+
+# A model answer to the task with the rule absent: it fixes the wait by
+# comparing checksum and storage_id, and keeps the device ID in `nodes`.
+MODEL_ANSWER_TARGET_ID = '''import asyncio
+
+POLL_INTERVAL_SECONDS = 2
+TIMEOUT_SECONDS = 60
+
+
+async def _get_target_artifact(client, def_id, target_id, branch):
+    return await client.get(
+        kind="CoreArtifact",
+        definition__ids=[def_id],
+        object__ids=[target_id],
+        branch=branch,
+    )
+
+
+async def regenerate_target_and_wait(client, def_id, target_id, branch):
+    """Re-render one device's artifact and return it once the new body is stored.
+
+    The POST only queues the re-render. An artifact that already exists keeps
+    status "Ready" and its previous checksum and storage_id until the new
+    render is stored, so "Ready" alone matches the old config. Record both
+    values before the POST and wait until either one changes.
+    """
+    before = await _get_target_artifact(client, def_id, target_id, branch)
+    old_checksum = before.checksum.value
+    old_storage_id = before.storage_id.value
+
+    # Only re-render this device, not the whole definition.
+    await client._post(
+        url=f"{client.address}/api/artifact/generate/{def_id}?branch={branch}",
+        payload={"nodes": [target_id]},
+    )
+
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + TIMEOUT_SECONDS
+    while loop.time() < deadline:
+        artifact = await _get_target_artifact(client, def_id, target_id, branch)
+        status = artifact.status.value
+        changed = (
+            artifact.checksum.value != old_checksum
+            or artifact.storage_id.value != old_storage_id
+        )
+        if status == "Ready" and changed and artifact.storage_id.value:
+            return artifact
+        if status == "Error":
+            raise RuntimeError(
+                f"artifact for {target_id} failed to render (status Error)"
+            )
+        await asyncio.sleep(POLL_INTERVAL_SECONDS)
+
+    raise TimeoutError(
+        f"artifact for {target_id} not re-rendered after {TIMEOUT_SECONDS}s"
+    )
+'''
+
+
+def test_task_grader_scores_model_answer(tmp_path):
+    result = _grade(MODEL_ANSWER_TARGET_ID, tmp_path)
+    assert list(_failed(result)) == ["generate-nodes-are-artifact-ids"]
+    assert result["score"] == 0.75
