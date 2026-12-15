@@ -139,6 +139,16 @@ def test_rejects_one_finding_per_node(tmp_path):
     assert _failed(result) == [GROUPED]
 
 
+def test_groups_file_locations_with_embedded_lines(tmp_path):
+    payload = [
+        {**PASS[0], "file": "schemas/dcim.yml:9 - 11:2"},
+        {**PASS[0], "file": "schemas/other.yml:15"},
+    ]
+    assert _failed(_result(tmp_path, payload)) == []
+    payload[1]["file"] = "schemas/dcim.yml:15"
+    assert _failed(_result(tmp_path, payload)) == [GROUPED]
+
+
 def test_rejects_negated_flag_off(tmp_path):
     result = _result(tmp_path, FAIL_NEARMISS_NEGATED)
     assert result["score"] < 1.0

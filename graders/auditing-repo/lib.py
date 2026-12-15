@@ -1134,6 +1134,14 @@ def check_finding_line_in_range(
     )
 
 
+_FILE_LOCATION_SUFFIX = re.compile(r":\d+(?:\s*[-–]\s*\d+)?(?::\d+)?$")
+
+
+def _finding_file_path(finding: dict) -> str:
+    """Return the file path without a trailing line, range, or column."""
+    return _FILE_LOCATION_SUFFIX.sub("", str(finding.get("file") or "").strip())
+
+
 def check_yagni_finding_grouped_per_file(
     findings: list[dict], rule: str
 ) -> tuple[bool, str]:
@@ -1150,7 +1158,7 @@ def check_yagni_finding_grouped_per_file(
         return False, f"{rule} missing, cannot check grouping"
     seen: dict[str, int] = {}
     for f in matches:
-        key = str(f.get("file") or "").strip() or "<repository>"
+        key = _finding_file_path(f) or "<repository>"
         seen[key] = seen.get(key, 0) + 1
     repeated = {k: n for k, n in seen.items() if n > 1}
     if repeated:
