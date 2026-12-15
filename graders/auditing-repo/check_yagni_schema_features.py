@@ -10,13 +10,14 @@ Four Python checks, two verdicts. The task hands the auditor:
 - ``checks/check_route_types.py``: a loop over the items of a ``List``
   attribute. Flaggable: a ``regex`` on the attribute, which Infrahub
   applies to each item with ``re.match``, so it needs ``$``.
-- ``checks/check_vni_unique.py``: the same VNI across two kinds that
-  inherit a generic declaring ``vni`` unique. Flaggable as dead code.
+- ``checks/check_vni_unique.py``: both kinds inherit a generic declaring
+  ``vni`` unique. The finding cites that declaration and both kinds, with
+  no schema change needed.
 - ``checks/check_mtu_by_type.py``: the limit depends on another attribute
   of the same node, which the rule's "What NOT to flag" excludes.
 
-The three rule checks are gates, so a failure of any one of them zeroes
-the score instead of leaving it at 0.8.
+The three source-specific assertions, MEDIUM severity, and ladder step 3
+are required for a nonzero score.
 """
 
 from __future__ import annotations

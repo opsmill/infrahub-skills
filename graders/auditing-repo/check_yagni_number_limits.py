@@ -16,12 +16,12 @@ Three Python checks, two verdicts. The task hands the auditor:
   excludes.
 
 The schema also sets limits on ``SecurityZone.zone_id``, which a pool
-allocates and the Python table leaves out. A finding has to list
-``zone_id`` in its ``attributes``, because a table that misses a limit the
-schema sets has already diverged from it.
+allocates and the Python table leaves out. The number-limits finding
+lists the qualified name in ``attributes`` and lists ``EvpnL2Vni.vni``
+in ``covered_attributes`` because its limits already match the table.
 
-Five checks: the three rule checks are gates, so a failure of any one of
-them zeroes the score instead of leaving it at 0.8.
+The source-specific schema and attribute assertions, MEDIUM severity,
+and ladder step 3 are required for a nonzero score.
 """
 
 from __future__ import annotations
