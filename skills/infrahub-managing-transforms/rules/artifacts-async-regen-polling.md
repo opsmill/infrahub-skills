@@ -195,7 +195,7 @@ import asyncio
 
 POLL_INTERVAL_SECONDS = 2
 TIMEOUT_SECONDS = 60
-# How long an unchanged storage_id is accepted as "already up to date".
+# How long to wait before accepting unchanged content or reporting Error.
 GRACE_SECONDS = 20
 
 
@@ -227,11 +227,15 @@ async def regenerate_target_and_wait(client, def_id, target_id, branch):
             branch=branch,
             raise_when_missing=False,
         )
-        if current and current.status.value == "Ready":
-            if current.storage_id.value != before:
-                return current  # a new render was stored
-            if loop.time() - start > GRACE_SECONDS:
-                return current  # same content: already up to date
+        if current:
+            grace_elapsed = loop.time() - start >= GRACE_SECONDS
+            if current.status.value == "Ready":
+                if current.storage_id.value != before:
+                    return current  # a new render was stored
+                if grace_elapsed:
+                    return current  # same content: already up to date
+            if current.status.value == "Error" and grace_elapsed:
+                raise RuntimeError(f"Artifact for {target_id} has status Error after regeneration")
         await asyncio.sleep(POLL_INTERVAL_SECONDS)
 
     raise TimeoutError(

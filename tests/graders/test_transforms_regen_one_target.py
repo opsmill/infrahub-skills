@@ -8,11 +8,14 @@ keeps ``status`` ``Ready``, so only a changed ``storage_id`` shows it happened.
 """
 
 import ast
+import asyncio
 import importlib.util
 import json
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -33,7 +36,7 @@ PASS = '''import asyncio
 
 POLL_INTERVAL_SECONDS = 2
 TIMEOUT_SECONDS = 60
-# How long an unchanged storage_id is accepted as "already up to date".
+# How long to wait before accepting unchanged content or reporting Error.
 GRACE_SECONDS = 20
 
 
@@ -65,11 +68,15 @@ async def regenerate_target_and_wait(client, def_id, target_id, branch):
             branch=branch,
             raise_when_missing=False,
         )
-        if current and current.status.value == "Ready":
-            if current.storage_id.value != before:
-                return current  # a new render was stored
-            if loop.time() - start > GRACE_SECONDS:
-                return current  # same content: already up to date
+        if current:
+            grace_elapsed = loop.time() - start >= GRACE_SECONDS
+            if current.status.value == "Ready":
+                if current.storage_id.value != before:
+                    return current  # a new render was stored
+                if grace_elapsed:
+                    return current  # same content: already up to date
+            if current.status.value == "Error" and grace_elapsed:
+                raise RuntimeError(f"Artifact for {target_id} has status Error after regeneration")
         await asyncio.sleep(POLL_INTERVAL_SECONDS)
 
     raise TimeoutError(
@@ -176,6 +183,52 @@ def _failed(result: dict) -> dict[str, str]:
 def test_task_grader_accepts(src, tmp_path):
     result = _grade(src, tmp_path)
     assert result["score"] == 1.0, result["details"]
+
+
+@pytest.mark.parametrize(
+    "initial_status, poll_status, new_marker, expected_seconds",
+    [("Ready", "Error", False, 20), ("Error", "Ready", True, 4), ("Ready", "Ready", False, 20)],
+    ids=["persistent-error", "old-error-clears", "unchanged-ready"],
+)
+def test_one_target_example_grace_period(initial_status, poll_status, new_marker, expected_seconds):
+    rule = (
+        _REPO_ROOT
+        / "skills/infrahub-managing-transforms/rules/artifacts-async-regen-polling.md"
+    )
+    section = rule.read_text(encoding="utf-8").split("#### One target\n", 1)[1]
+    example = section.split("```python\n", 1)[1].split("```", 1)[0]
+    assert ast.dump(ast.parse(example)) == ast.dump(ast.parse(PASS))
+    namespace = {}
+    exec(compile(example, str(rule), "exec"), namespace)  # noqa: S102
+    seconds = 0
+
+    async def sleep(interval):
+        nonlocal seconds
+        seconds += interval
+
+    def artifact(status, storage_id):
+        return SimpleNamespace(
+            id="artifact", status=SimpleNamespace(value=status),
+            storage_id=SimpleNamespace(value=storage_id),
+        )
+
+    before = artifact(initial_status, "old")
+    current = artifact(poll_status, "new" if new_marker else "old")
+    client = SimpleNamespace(
+        address="https://infrahub.example",
+        get=AsyncMock(side_effect=lambda **_: current if seconds >= 4 else before),
+        _post=AsyncMock(),
+    )
+    namespace["asyncio"] = SimpleNamespace(
+        get_event_loop=lambda: SimpleNamespace(time=lambda: seconds), sleep=sleep
+    )
+    render = namespace["regenerate_target_and_wait"](client, "definition", "device", "main")
+    if poll_status == "Error":
+        with pytest.raises(RuntimeError, match="device.*Error"):
+            asyncio.run(render)
+    else:
+        assert asyncio.run(render).storage_id.value == current.storage_id.value
+    assert seconds == expected_seconds
 
 
 def test_task_grader_rejects_target_id(tmp_path):
