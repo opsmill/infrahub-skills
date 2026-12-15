@@ -398,6 +398,29 @@ def test_hierarchy_requires_valid_root_and_leaf(tmp_path, kind, key, value):
     assert _failed(result) == [HIERARCHY]
 
 
+def test_model_change_findings_accept_bare_schema_definitions(tmp_path):
+    mirror = {
+        **MIRROR_FINDING,
+        "schema_change": {
+            "name": "Mirror",
+            "namespace": "Network",
+            "relationships": {"target": {"peer": "DcimInterface"}},
+        },
+    }
+    rack = {
+        **RACK_FINDING,
+        "schema_change": [
+            {"name": "Place", "namespace": "Location", "hierarchical": True},
+            {"name": "Site", "namespace": "Location", "inherit_from": ["LocationPlace"],
+             "parent": None, "children": "LocationRack"},
+            {"name": "Rack", "namespace": "Location", "inherit_from": ["LocationPlace"],
+             "parent": "LocationSite", "children": None},
+        ],
+    }
+    result = _run(tmp_path, TASK_CHECKS, {"findings": [ROUTE_FINDING, VNI_FINDING, PASS["findings"][0], mirror, rack]})
+    assert result["score"] == 1.0, result["details"]
+
+
 def test_gates_are_task_checks():
     text = (_GRADERS / "check_yagni_schema_features.py").read_text(encoding="utf-8")
     assert "gate_checks=GATES" in text

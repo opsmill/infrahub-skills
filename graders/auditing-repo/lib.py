@@ -1443,14 +1443,17 @@ def check_yagni_list_regex(
 
 
 def _schema_definitions(finding: dict, section: str) -> dict[str, dict]:
-    """Read qualified kinds from a proposal's nodes or generics section."""
+    """Read qualified kinds from schema sections or bare definitions."""
     definitions = {}
     for doc in _schema_documents(finding.get("schema_change")):
-        if not isinstance(doc, dict):
-            continue
-        items = doc.get(section)
+        if isinstance(doc, dict) and ("nodes" in doc or "generics" in doc):
+            items = doc.get(section)
+        else:
+            items = doc
         if isinstance(items, list):
             entries = ((item.get("name"), item) for item in items if isinstance(item, dict))
+        elif isinstance(items, dict) and isinstance(items.get("name"), str):
+            entries = [(items["name"], items)]
         elif isinstance(items, dict):
             entries = items.items()
         else:
