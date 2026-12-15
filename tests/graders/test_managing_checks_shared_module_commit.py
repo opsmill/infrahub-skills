@@ -212,6 +212,33 @@ def test_relative_import_module_with_package_argument_passes():
     assert ok, msg
 
 
+def test_package_truthiness_cannot_distinguish_nested_check_loads():
+    source = (
+        "if __package__:\n"
+        "    from ..netdomain.allocation import plan\n"
+        "else:\n"
+        "    from netdomain.allocation import plan\n"
+    )
+    ok, msg = _check(source)
+    assert not ok and "same fallback" in msg
+
+
+@pytest.mark.parametrize(("exception", "expected"), [
+    ("ModuleNotFoundError", False),
+    ("ImportError", True),
+    ("(ValueError, ImportError)", True),
+    ("Exception", True),
+    ("BaseException", True),
+])
+def test_fallback_must_catch_beyond_top_level_import_error(exception, expected):
+    source = (
+        "try:\n    from ..netdomain.allocation import plan\n"
+        f"except {exception}:\n    from netdomain.allocation import plan\n"
+    )
+    ok, msg = _check(source)
+    assert ok == expected, msg
+
+
 @pytest.mark.parametrize(("prefix", "name", "expected"), [
     ("__package__", 'f"{prefix}.netdomain.allocation"', False),
     ("__name__.rpartition('.')[0]", 'f"{prefix}.netdomain.allocation"', False),

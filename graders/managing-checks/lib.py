@@ -649,23 +649,33 @@ def _is_import_module_call(node: ast.AST) -> bool:
     return isinstance(func, ast.Name) and func.id == "import_module"
 
 
-def _fallback_branches(tree: ast.Module) -> Iterator[tuple[list[ast.stmt], list[ast.stmt]]]:
+def _fallback_branches(
+    tree: ast.Module, file_depth: int,
+) -> Iterator[tuple[list[ast.stmt], list[ast.stmt]]]:
     """Find explicit alternatives and the documented early-return helper."""
+    def distinguishes_package(test: ast.expr) -> bool:
+        # A check in a directory has a nonempty __package__ in both loaders.
+        if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+            test = test.operand
+        return file_depth == 1 or not (isinstance(test, ast.Name) and test.id == "__package__")
+
     for node in ast.walk(tree):
-        if isinstance(node, ast.If) and node.orelse:
+        if isinstance(node, ast.If) and node.orelse and distinguishes_package(node.test):
             yield node.body, node.orelse
         elif isinstance(node, ast.Try):
             for handler in node.handlers:
                 kinds = handler.type.elts if isinstance(handler.type, ast.Tuple) else [handler.type]
                 if any(
-                    isinstance(kind, ast.Name) and kind.id in {"ImportError", "ModuleNotFoundError"}
+                    isinstance(kind, ast.Name) and kind.id in {"ImportError", "Exception", "BaseException"}
                     for kind in kinds
                 ):
                     yield node.body, handler.body
+                    break
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             for stmt, following in zip(node.body, node.body[1:]):
                 if (
                     isinstance(stmt, ast.If) and not stmt.orelse
+                    and distinguishes_package(stmt.test)
                     and isinstance(stmt.body[-1], ast.Return) and isinstance(following, ast.Return)
                 ):
                     yield stmt.body, [following]
@@ -705,7 +715,8 @@ def check_shared_module_commit_relative_import(
 
     Recognizes try/import-error and if/else pairs, including the documented
     helper's early return, and computed prefixes using rpartition or rsplit.
-    It does not evaluate conditions or read `__import__`.
+    A bare `__package__` test only distinguishes the loaders for root-level
+    files. The check does not evaluate arbitrary conditions or read `__import__`.
     """
     if not py_raw:
         return False, "no Python source found"
@@ -829,7 +840,7 @@ def check_shared_module_commit_relative_import(
 
     branches = [
         (_branch_import_sites(first), _branch_import_sites(second))
-        for first, second in _fallback_branches(tree)
+        for first, second in _fallback_branches(tree, level)
     ]
     for pkg in sorted(shared):
         relative_sites = {id(node) for node in relative[pkg]}
