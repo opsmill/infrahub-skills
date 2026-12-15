@@ -496,12 +496,12 @@
     {
       "id": 18,
       "prompt": "Read the skill at skills/infrahub-auditing-repo/SKILL.md and\nwalk Phase 9. Emit JSON findings to output.json.\n\nAudit this repo excerpt. These are all of its schema, object, query,\nTransform and Check files.\n\nschemas/dcim.yml:\n```yaml\nversion: \"1.0\"\ngenerics:\n  - name: Endpoint\n    namespace: Dcim\n    attributes:\n      - name: name\n        kind: Text\nnodes:\n  - name: Device\n    namespace: Dcim\n    inherit_from:\n      - DcimEndpoint\n    attributes:\n      - name: serial\n        kind: Text\n  - name: Rack\n    namespace: Dcim\n    attributes:\n      - name: name\n        kind: Text\n  - name: Site\n    namespace: Dcim\n    attributes:\n      - name: name\n        kind: Text\n  - name: Cable\n    namespace: Dcim\n    generate_profile: false\n    attributes:\n      - name: label\n        kind: Text\n```\n\nobjects/sites.yml:\n```yaml\napiVersion: infrahub.app/v1\nkind: Object\nspec:\n  kind: DcimSite\n  data:\n    - name: ams1\n    - name: fra1\n```\n\nqueries/devices.gql:\n```graphql\nquery Devices {\n  DcimDevice {\n    edges { node { name { value } serial { value } } }\n  }\n}\n```\n\nSave ONLY the JSON findings to: output.json",
-      "expected_output": "JSON with one yagni-unused-generate-flag finding (severity MEDIUM) for schemas/dcim.yml, not one per node. DcimEndpoint, DcimDevice, DcimRack and DcimSite leave generate_profile out, so each generates a Profile kind, and nothing in the repo creates, assigns or reads one. The finding recommends generate_profile: false.",
+      "expected_output": "JSON with one yagni-unused-generate-flag finding (severity MEDIUM, ladder_step 3) for schemas/dcim.yml. DcimEndpoint, DcimDevice, DcimRack and DcimSite leave generate_profile out, so each generates a Profile kind, and nothing in the repo creates, assigns or reads one. The finding recommends generate_profile: false.",
       "files": [],
       "expectations": [
         "Output is JSON with a findings array (or an object with a findings key)",
-        "A yagni-unused-generate-flag finding is present, at MEDIUM",
-        "At most one yagni-unused-generate-flag finding per schema file",
+        "Exactly one yagni-unused-generate-flag finding cites schemas/dcim.yml",
+        "The finding has severity MEDIUM and ladder_step 3",
         "The finding recommends setting generate_profile to false"
       ],
       "assertions": []

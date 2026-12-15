@@ -7,8 +7,8 @@ audit has to report those Profile kinds when nothing in the repository uses
 them, recommend ``generate_profile: false``, and group the finding per schema
 file instead of emitting one per node.
 
-The presence check is a gate: grouping and the recommendation only mean
-something once the finding exists.
+The task requires one MEDIUM, step 3 finding on the one schema file.
+Each check is a gate so a single mismatch fails the task.
 """
 
 from __future__ import annotations
@@ -22,13 +22,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from lib import run_checks  # noqa: E402
 
 RULE = "yagni-unused-generate-flag"
-PRESENT = f"yagni-finding-present:{RULE}"
-CHECKS = [
-    PRESENT,
+CHECKS = (
     f"yagni-finding-grouped-per-file:{RULE}",
     f"yagni-recommends-profile-flag-off:{RULE}",
     f"yagni-finding-severity:{RULE}:MEDIUM",
-]
+    f"yagni-findings-only-on-file:{RULE}:schemas/dcim.yml",
+    f"yagni-finding-ladder-step:{RULE}:3",
+)
 
 if __name__ == "__main__":
-    print(json.dumps(run_checks(CHECKS, Path("output.json"), gate_checks=(PRESENT,))))
+    print(json.dumps(run_checks(list(CHECKS), Path("output.json"), gate_checks=CHECKS)))

@@ -1139,7 +1139,21 @@ _FILE_LOCATION_SUFFIX = re.compile(r":\d+(?:\s*[-–]\s*\d+)?(?::\d+)?$")
 
 def _finding_file_path(finding: dict) -> str:
     """Return the file path without a trailing line, range, or column."""
-    return _FILE_LOCATION_SUFFIX.sub("", str(finding.get("file") or "").strip())
+    return _FILE_LOCATION_SUFFIX.sub("", str(finding.get("file") or "").strip()).removeprefix("./")
+
+
+def check_yagni_findings_only_on_file(
+    findings: list[dict], rule: str, expected: str
+) -> tuple[bool, str]:
+    """Require every finding for a single-file task to cite the expected file."""
+    matches = _find_all(findings, rule)
+    if not matches:
+        return False, f"{rule} missing, cannot check file attribution"
+    paths = [_finding_file_path(f) for f in matches]
+    unexpected = [path for path in paths if path != expected]
+    if unexpected:
+        return False, f"{rule} cited {unexpected!r}, expected only {expected!r}"
+    return True, f"Every {rule} finding cites {expected!r}"
 
 
 def check_yagni_finding_grouped_per_file(
@@ -1755,6 +1769,7 @@ _CHECKS: dict[str, tuple[Any, list[str]]] = {
     "yagni-finding-severity": (check_yagni_finding_severity, ["str", "str"]),
     "yagni-finding-ladder-step": (check_yagni_finding_ladder_step, ["str", "int"]),
     "yagni-finding-file": (check_yagni_finding_file, ["str", "str"]),
+    "yagni-findings-only-on-file": (check_yagni_findings_only_on_file, ["str", "str"]),
     "yagni-finding-file-excludes": (check_yagni_no_finding_on_file, ["str"]),
     "yagni-finding-grouped-per-file": (check_yagni_finding_grouped_per_file, ["str"]),
     "yagni-recommends-profile-flag-off": (

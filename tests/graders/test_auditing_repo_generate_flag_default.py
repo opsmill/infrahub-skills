@@ -13,6 +13,8 @@ the flag out.
 
 import importlib.util
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -210,3 +212,36 @@ def test_rejects_two_repository_wide_findings(tmp_path):
     ]
     result = _result(tmp_path, payload)
     assert _failed(result) == [GROUPED]
+
+
+def _task_result(tmp_path: Path, payload: list[dict]) -> dict:
+    (tmp_path / "output.json").write_text(json.dumps(payload), encoding="utf-8")
+    task = _LIB_PATH.with_name("check_yagni_unused_generate_flag_default.py")
+    result = subprocess.run([sys.executable, str(task)], cwd=tmp_path, check=True, capture_output=True)
+    return json.loads(result.stdout)
+
+
+def test_task_accepts_expected_file_and_step(tmp_path):
+    payload = [{**PASS[0], "file": "./schemas/dcim.yml:3:2", "ladder_step": "3"}]
+    assert _task_result(tmp_path, payload)["score"] == 1.0
+
+
+@pytest.mark.parametrize(
+    ("changes", "check"),
+    [
+        ({"file": "other/schemas/dcim.yml"}, f"yagni-findings-only-on-file:{RULE}:schemas/dcim.yml"),
+        ({"file": ""}, f"yagni-findings-only-on-file:{RULE}:schemas/dcim.yml"),
+        ({"ladder_step": 2}, f"yagni-finding-ladder-step:{RULE}:3"),
+        ({"ladder_step": None}, f"yagni-finding-ladder-step:{RULE}:3"),
+    ],
+)
+def test_task_requires_expected_file_and_step(tmp_path, changes, check):
+    result = _task_result(tmp_path, [{**PASS[0], **changes}])
+    assert result["score"] < 0.8
+    assert _failed(result) == [check]
+
+
+def test_task_rejects_extra_finding_on_wrong_file(tmp_path):
+    result = _task_result(tmp_path, [PASS[0], {**PASS[0], "file": "schemas/other.yml"}])
+    assert result["score"] < 0.8
+    assert _failed(result) == [f"yagni-findings-only-on-file:{RULE}:schemas/dcim.yml"]

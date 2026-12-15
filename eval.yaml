@@ -6609,15 +6609,15 @@ tasks:
         run: python graders/auditing-repo/check_yagni_unused_generate_flag_default.py
         weight: 1.0
     expected_output: >-
-      JSON with one yagni-unused-generate-flag finding (severity MEDIUM) for
-      schemas/dcim.yml, not one per node. DcimEndpoint, DcimDevice, DcimRack
+      JSON with one yagni-unused-generate-flag finding (severity MEDIUM,
+      ladder_step 3) for schemas/dcim.yml. DcimEndpoint, DcimDevice, DcimRack
       and DcimSite leave generate_profile out, so each generates a Profile
       kind, and nothing in the repo creates, assigns or reads one. The
       finding recommends generate_profile: false.
     expectations:
       - Output is JSON with a findings array (or an object with a findings key)
-      - A yagni-unused-generate-flag finding is present, at MEDIUM
-      - At most one yagni-unused-generate-flag finding per schema file
+      - Exactly one yagni-unused-generate-flag finding cites schemas/dcim.yml
+      - The finding has severity MEDIUM and ladder_step 3
       - The finding recommends setting generate_profile to false
 
   - name: yagni-template-profile-confusion
