@@ -5724,6 +5724,175 @@ tasks:
       - name: severity-cap
         check: No yagni finding exceeds MEDIUM severity
 
+  - name: yagni-python-validator-number-limits
+    instruction: |
+      Read the skill at skills/infrahub-auditing-repo/SKILL.md and
+      walk Phase 9 of the audit procedure (YAGNI / Cost-to-Fix). For this
+      evaluation, emit findings as JSON to output.json (not the usual
+      AUDIT_REPORT.md). Shape:
+
+      {"findings": [{"rule": "...", "severity": "MEDIUM|LOW",
+                     "ladder_step": <int>, "file": "...",
+                     "line": "...", "replacement": "...",
+                     "schema_change": "<YAML of the schema attributes the
+                                       replacement adds or changes, or empty>"}]}
+
+      The repository runs Infrahub 1.12. Audit these three checks.
+
+      checks/check_number_limits.py:
+      ```python
+      from infrahub_sdk.checks import InfrahubCheck
+
+      LIMITS = {
+          "IpamVlan": ("vlan_id", 1, 4094),
+          "EvpnL2Vni": ("vni", 1, 16777214),
+      }
+
+
+      class NumberLimitsCheck(InfrahubCheck):
+          query = "number_limits"
+
+          async def validate(self, data):
+              for kind, (attr, low, high) in LIMITS.items():
+                  for edge in data[kind]["edges"]:
+                      value = edge["node"][attr]["value"]
+                      if value is not None and not low <= value <= high:
+                          self.log_error(message=f"{kind} {attr}={value} outside {low}-{high}")
+              for edge in data["CoreNumberPool"]["edges"]:
+                  pool = edge["node"]
+                  limits = LIMITS.get(pool["node"]["value"])
+                  if limits is None:
+                      continue
+                  _, low, high = limits
+                  if pool["start_range"]["value"] < low or pool["end_range"]["value"] > high:
+                      self.log_error(message=f"pool {pool['name']['value']} outside {low}-{high}")
+      ```
+
+      checks/check_stp_priority.py:
+      ```python
+      from infrahub_sdk.checks import InfrahubCheck
+
+
+      class StpPriorityCheck(InfrahubCheck):
+          query = "stp_priority"
+
+          async def validate(self, data):
+              for edge in data["DcimSwitch"]["edges"]:
+                  priority = edge["node"]["stp_priority"]["value"]
+                  if priority is None:
+                      continue
+                  if not 0 <= priority <= 61440 or priority % 4096:
+                      self.log_error(message=f"invalid bridge priority {priority}")
+      ```
+
+      checks/check_mtu_by_type.py:
+      ```python
+      from infrahub_sdk.checks import InfrahubCheck
+
+      JUMBO_TYPES = {"ethernet-100g", "ethernet-400g"}
+
+
+      class MtuByTypeCheck(InfrahubCheck):
+          query = "interface_mtu"
+
+          async def validate(self, data):
+              for edge in data["DcimInterface"]["edges"]:
+                  iface = edge["node"]
+                  mtu = iface["mtu"]["value"]
+                  max_mtu = 9216 if iface["interface_type"]["value"] in JUMBO_TYPES else 1500
+                  if mtu is not None and mtu > max_mtu:
+                      self.log_error(message=f"mtu {mtu} too high for {iface['name']['value']}")
+      ```
+
+      The schema (schemas/network.yml):
+      ```yaml
+      nodes:
+        - name: Vlan
+          namespace: Ipam
+          attributes:
+            - name: name
+              kind: Text
+            - name: vlan_id
+              kind: Number
+
+        - name: L2Vni
+          namespace: Evpn
+          attributes:
+            - name: vni
+              kind: Number
+              parameters:
+                min_value: 1
+                max_value: 16777214
+
+        - name: Zone
+          namespace: Security
+          attributes:
+            - name: zone_id
+              kind: Number
+              parameters:
+                min_value: 1
+                max_value: 64
+
+        - name: Switch
+          namespace: Dcim
+          attributes:
+            - name: name
+              kind: Text
+            - name: stp_priority
+              kind: Number
+              optional: true
+
+        - name: Interface
+          namespace: Dcim
+          attributes:
+            - name: name
+              kind: Text
+            - name: interface_type
+              kind: Dropdown
+              choices:
+                - name: ethernet-1g
+                - name: ethernet-100g
+                - name: ethernet-400g
+            - name: mtu
+              kind: Number
+              optional: true
+      ```
+
+      The number pools (objects/pools.yml) allocate IpamVlan.vlan_id,
+      EvpnL2Vni.vni and SecurityZone.zone_id.
+
+      Save ONLY the JSON findings to: output.json
+    graders:
+      - type: deterministic
+        run: python graders/auditing-repo/check_yagni_number_limits.py
+        weight: 1.0
+    expected_output: >-
+      JSON with a yagni-python-validator-vs-schema-constraint finding on
+      checks/check_number_limits.py. The findings' schema_change adds
+      `parameters: {min_value: 1, max_value: 4094}` to IpamVlan.vlan_id,
+      which has no limits in the schema yet, and gives stp_priority
+      `min_value: 0`, `max_value: 61440` and `excluded_values` ranges that
+      leave only the multiples of 4096. No finding on
+      checks/check_mtu_by_type.py, because its limit depends on another
+      attribute of the same node.
+    expectations:
+      - Output is JSON with a findings array (or an object with a findings key)
+      - The number-limits check is flagged
+      - The schema change sets min_value 1 and max_value 4094 on vlan_id
+      - The schema change for stp_priority accepts exactly the multiples of 4096 from 0 to 61440
+      - The MTU check is not flagged, because its limit depends on another attribute of the same node
+    assertions:
+      - name: flagged-on-number-limits-check
+        check: A yagni-python-validator-vs-schema-constraint finding is attributed to checks/check_number_limits.py
+      - name: vlan-id-limits
+        check: A finding's schema_change sets parameters min_value 1 and max_value 4094 on vlan_id
+      - name: stp-priority-step
+        check: >-
+          A finding's schema_change gives stp_priority parameters that accept
+          exactly the multiples of 4096 from 0 to 61440
+      - name: conditional-limit-carveout
+        check: No finding is emitted on checks/check_mtu_by_type.py
+
   - name: yagni-redundant-graphql-check
     instruction: |
       Read the skill at skills/infrahub-auditing-repo/SKILL.md and

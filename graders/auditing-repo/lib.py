@@ -1152,6 +1152,173 @@ def check_yagni_no_finding_on_file(
 
 
 # ---------------------------------------------------------------------------
+# Number attribute parameters proposed in a finding's ``schema_change``
+# ---------------------------------------------------------------------------
+#
+# A finding that moves a numeric limit out of Python has to name the schema
+# that replaces it. The task asks for that schema as YAML in the finding's
+# ``schema_change`` field, so the check parses it and reads the attribute's
+# ``parameters`` block instead of matching words in the prose replacement:
+# a replacement that says "min_value does not apply here" names the key and
+# proposes nothing.
+
+_FENCE_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})[^\n]*\n(.*?)^[ \t]*\1[ \t]*$", re.MULTILINE | re.DOTALL)
+_EXCLUDED_RE = re.compile(r"^(\d+(?:-\d+)?)(?:,\d+(?:-\d+)?)*$")
+
+
+def _schema_documents(value: Any) -> list[Any]:
+    """Parse a ``schema_change`` value into YAML documents.
+
+    Accepts an already structured value (dict or list), a YAML string, or a
+    string holding one or more fenced blocks. Every fence is parsed, not only
+    the first. A string that does not parse yields nothing.
+    """
+    if isinstance(value, (dict, list)):
+        return [value]
+    if not isinstance(value, str) or not value.strip():
+        return []
+    import yaml
+
+    fences = [m.group(2) for m in _FENCE_RE.finditer(value)]
+    docs: list[Any] = []
+    for text in fences or [value]:
+        try:
+            docs.extend(d for d in yaml.safe_load_all(text) if d is not None)
+        except yaml.YAMLError:
+            continue
+    return docs
+
+
+def _attribute_parameters(node: Any, attribute: str) -> list[dict]:
+    """Every ``parameters`` mapping proposed for ``attribute`` in ``node``.
+
+    Two shapes name an attribute: a list item ``{name: <attribute>,
+    parameters: {...}}``, as a schema file writes it, and a mapping keyed by
+    the attribute name whose value holds ``parameters``. The walk is
+    recursive, so the attribute may sit under ``nodes`` / ``attributes`` or
+    at the top level.
+    """
+    found: list[dict] = []
+    if isinstance(node, dict):
+        if node.get("name") == attribute and isinstance(node.get("parameters"), dict):
+            found.append(node["parameters"])
+        keyed = node.get(attribute)
+        if isinstance(keyed, dict) and isinstance(keyed.get("parameters"), dict):
+            found.append(keyed["parameters"])
+        for child in node.values():
+            found.extend(_attribute_parameters(child, attribute))
+    elif isinstance(node, list):
+        for child in node:
+            found.extend(_attribute_parameters(child, attribute))
+    return found
+
+
+def _proposed_parameters(findings: list[dict], rule: str, attribute: str) -> list[dict]:
+    params: list[dict] = []
+    for f in _find_all(findings, rule):
+        for doc in _schema_documents(f.get("schema_change")):
+            params.extend(_attribute_parameters(doc, attribute))
+    return params
+
+
+def _as_int(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and value.strip().isdigit():
+        return int(value.strip())
+    return None
+
+
+def _excluded(params: dict) -> tuple[set[int], list[tuple[int, int]]] | None:
+    """Parse ``excluded_values`` the way Infrahub does, or None if invalid.
+
+    Infrahub's pattern allows no spaces and refuses a range whose start is
+    above its end. A value that Infrahub would refuse is no replacement.
+    """
+    raw = params.get("excluded_values")
+    if raw is None:
+        return set(), []
+    if isinstance(raw, int) and not isinstance(raw, bool):
+        raw = str(raw)
+    if not isinstance(raw, str) or not _EXCLUDED_RE.match(raw):
+        return None
+    singles: set[int] = set()
+    ranges: list[tuple[int, int]] = []
+    for part in raw.split(","):
+        if "-" in part:
+            a, b = (int(x) for x in part.split("-"))
+            if a > b:
+                return None
+            ranges.append((a, b))
+        else:
+            singles.add(int(part))
+    return singles, ranges
+
+
+def _accepted_values(params: dict) -> set[int] | None:
+    """The integers the parameters accept, or None if unbounded or invalid."""
+    lo, hi = _as_int(params.get("min_value")), _as_int(params.get("max_value"))
+    if lo is None or hi is None or lo > hi:
+        return None
+    excluded = _excluded(params)
+    if excluded is None:
+        return None
+    singles, ranges = excluded
+    return {
+        v for v in range(lo, hi + 1)
+        if v not in singles and not any(a <= v <= b for a, b in ranges)
+    }
+
+
+def check_yagni_number_limits(
+    findings: list[dict], rule: str, attribute: str, lo: int, hi: int
+) -> tuple[bool, str]:
+    """Assert a ``rule`` finding proposes ``min_value``/``max_value`` on
+    ``attribute`` equal to ``lo``/``hi``, read from its ``schema_change``.
+    """
+    if not _find_all(findings, rule):
+        return False, f"{rule} missing, cannot check the schema change for {attribute}"
+    proposed = _proposed_parameters(findings, rule, attribute)
+    if not proposed:
+        return False, f"{rule} schema_change sets no parameters on {attribute}"
+    for params in proposed:
+        if _as_int(params.get("min_value")) == lo and _as_int(params.get("max_value")) == hi:
+            return True, f"{rule} sets {attribute} min_value={lo}, max_value={hi}"
+    return False, (
+        f"{rule} schema_change does not set {attribute} min_value={lo}, "
+        f"max_value={hi}: {proposed!r}"
+    )
+
+
+def check_yagni_number_step(
+    findings: list[dict], rule: str, attribute: str, lo: int, hi: int, step: int
+) -> tuple[bool, str]:
+    """Assert a ``rule`` finding's ``schema_change`` gives ``attribute``
+    parameters that accept exactly the multiples of ``step`` from ``lo`` to
+    ``hi``: ``min_value``, ``max_value`` and ``excluded_values`` together.
+
+    The accepted set is computed from the parsed parameters, so any spelling
+    of ``excluded_values`` that Infrahub accepts and that excludes the right
+    values passes, and one that excludes the wrong ones fails.
+    """
+    if not _find_all(findings, rule):
+        return False, f"{rule} missing, cannot check the schema change for {attribute}"
+    proposed = _proposed_parameters(findings, rule, attribute)
+    if not proposed:
+        return False, f"{rule} schema_change sets no parameters on {attribute}"
+    wanted = set(range(lo, hi + 1, step))
+    for params in proposed:
+        if _accepted_values(params) == wanted:
+            return True, f"{rule} parameters on {attribute} accept exactly the multiples of {step} in {lo}-{hi}"
+    return False, (
+        f"{rule} parameters on {attribute} do not accept exactly the multiples "
+        f"of {step} in {lo}-{hi}: {proposed!r}"
+    )
+
+
+# ---------------------------------------------------------------------------
 # practices-watch-dependencies checks
 # ---------------------------------------------------------------------------
 #
@@ -1671,6 +1838,8 @@ _CHECKS: dict[str, tuple[Any, list[str]]] = {
     "yagni-finding-ladder-step": (check_yagni_finding_ladder_step, ["str", "int"]),
     "yagni-finding-file": (check_yagni_finding_file, ["str", "str"]),
     "yagni-finding-file-excludes": (check_yagni_no_finding_on_file, ["str"]),
+    "yagni-number-limits": (check_yagni_number_limits, ["str", "str", "int", "int"]),
+    "yagni-number-step": (check_yagni_number_step, ["str", "str", "int", "int", "int"]),
     "finding-line-in-range": (
         check_finding_line_in_range, ["str", "str", "int", "int"]
     ),
