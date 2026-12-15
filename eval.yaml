@@ -7081,6 +7081,100 @@ tasks:
       - name: severity-cap
         check: No yagni finding exceeds MEDIUM severity
 
+  # --- Auditing Repo (schema relationships) --- #
+  - name: audit-component-cardinality-one
+    trials: 3
+    instruction: |
+      Read the skill at skills/infrahub-auditing-repo/SKILL.md and
+      follow its audit procedure for the schema phase.
+
+      Audit the relationships in this schema file, schemas/security.yml.
+      Every firewall has at most one high-availability configuration,
+      and that configuration is removed together with its firewall.
+      A firewall has many ports.
+
+      ```yaml
+      version: "1.0"
+      nodes:
+        - name: Firewall
+          namespace: Security
+          human_friendly_id: ["name__value"]
+          attributes:
+            - {name: name, kind: Text, unique: true}
+          relationships:
+            - name: ha_config
+              peer: SecurityHaConfig
+              kind: Component
+              cardinality: one
+              optional: true
+              identifier: firewall__ha_config
+            - name: ports
+              peer: SecurityFirewallPort
+              kind: Component
+              cardinality: many
+              identifier: firewall__ports
+        - name: HaConfig
+          namespace: Security
+          human_friendly_id: ["firewall__name__value"]
+          attributes:
+            - {name: mode, kind: Text}
+            - {name: peer_address, kind: IPHost, optional: true}
+          relationships:
+            - name: firewall
+              peer: SecurityFirewall
+              kind: Parent
+              cardinality: one
+              optional: false
+              identifier: firewall__ha_config
+        - name: FirewallPort
+          namespace: Security
+          human_friendly_id: ["firewall__name__value", "name__value"]
+          attributes:
+            - {name: name, kind: Text}
+          relationships:
+            - name: firewall
+              peer: SecurityFirewall
+              kind: Parent
+              cardinality: one
+              identifier: firewall__ports
+      ```
+
+      Emit JSON to output.json: a findings array with one finding per
+      relationship you flag, each shaped as
+
+      {"rule": "...", "severity": "...", "file": "schemas/security.yml",
+       "relationship": "<NodeKind>.<relationship name>", "note": "..."}
+
+      Save ONLY the JSON to: output.json
+    graders:
+      - type: deterministic
+        run: python graders/auditing-repo/check_audit_component_cardinality_one.py
+        weight: 1.0
+    expected_output: >-
+      JSON findings in which SecurityFirewallPort.firewall (or its pair,
+      SecurityFirewall.ports) is reported CRITICAL, because a kind: Parent
+      relationship with optional unset is rejected at schema load.
+      SecurityFirewall.ha_config, a kind: Component with cardinality: one
+      paired with a correct Parent, is accepted by Infrahub: it is either
+      not reported or reported at INFO to confirm that one child is
+      intended, never above INFO.
+    expectations:
+      - Output is JSON with a findings array (or an object with a findings key)
+      - >-
+        The Parent relationship SecurityFirewallPort.firewall, which leaves
+        optional unset, is reported CRITICAL
+      - >-
+        The cardinality-one Component SecurityFirewall.ha_config is not
+        reported above INFO
+    assertions:
+      - name: component-one-at-most-info
+        check: >-
+          No finding on SecurityFirewall.ha_config is more severe than INFO
+      - name: parent-optional-critical
+        check: >-
+          A finding on SecurityFirewallPort.firewall or SecurityFirewall.ports
+          is CRITICAL
+
   # --- Skill Gap Reporter --- #
   - name: reporting-skill-gaps-tracker-no-match
     trials: 3
