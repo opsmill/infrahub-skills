@@ -231,6 +231,38 @@ def test_nodes_rejects_whole_definition_payload():
     assert "whole definition" in msg
 
 
+@pytest.mark.parametrize("body", [", payload={'nodes': []}", ", payload={} ", ""])
+def test_nodes_rejects_additional_whole_definition_request(body):
+    src = _helper(LOOKUP, "{'nodes': [artifact.id]}").replace(
+        "    while True:",
+        f"    await client._post(f'/api/artifact/generate/{{def_id}}'{body})\n    while True:",
+    )
+    ok, msg = _nodes(src)
+    assert not ok
+    assert "whole definition" in msg
+
+
+@pytest.mark.parametrize(
+    "branch",
+    [
+        "if artifact:\n        {targeted}\n    else:\n        {whole}",
+        "if artifact is None:\n        {whole}\n    else:\n        {targeted}",
+    ],
+)
+def test_nodes_accepts_separate_no_artifact_fallback(branch):
+    targeted = "await client._post(url, payload={'nodes': [artifact.id]})"
+    whole = "await client._post(url, payload={'nodes': []})"
+    src = (
+        "async def regen(client, def_id, target_id, branch):\n"
+        + LOOKUP.split("    before")[0]
+        + "    url = f'/api/artifact/generate/{def_id}'\n"
+        + "    "
+        + branch.format(targeted=targeted, whole=whole)
+    )
+    ok, msg = _nodes(src)
+    assert ok, msg
+
+
 def test_nodes_rejects_sdk_generate_with_target_id():
     src = (
         "async def regen(client, def_id, target_id, branch):\n"

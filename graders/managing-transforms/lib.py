@@ -369,6 +369,9 @@ class _Bindings:
     def scope_of(self, node: ast.AST) -> ast.AST | None:
         return self._owner.get(id(node))
 
+    def parent_of(self, node: ast.AST) -> ast.AST | None:
+        return self._parent.get(node)
+
     def resolve(self, name: str, scope: ast.AST | None) -> list[ast.AST]:
         """Expressions bound to ``name``, enclosing function first."""
         found: list[ast.AST] = []
@@ -1062,6 +1065,42 @@ def _generate_requests(
     return requests
 
 
+def _when_artifact_missing(
+    test: ast.AST, binds: _Bindings, scope: ast.AST | None, *, branch: bool
+) -> bool:
+    """Whether this branch is the false or None result of an artifact lookup."""
+    if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+        return _when_artifact_missing(test.operand, binds, scope, branch=not branch)
+    if isinstance(test, ast.Compare) and len(test.ops) == 1:
+        op = test.ops[0]
+        left, right = test.left, test.comparators[0]
+        if isinstance(left, ast.Constant) and left.value is None:
+            left, right = right, left
+        return (
+            isinstance(right, ast.Constant)
+            and right.value is None
+            and (
+                (branch and isinstance(op, ast.Is))
+                or (not branch and isinstance(op, ast.IsNot))
+            )
+            and _is_artifact_source(left, binds, scope)
+        )
+    return not branch and _is_artifact_source(test, binds, scope)
+
+
+def _request_on_missing_artifact_path(call: ast.Call, binds: _Bindings) -> bool:
+    scope = binds.scope_of(call)
+    child: ast.AST = call
+    while (parent := binds.parent_of(child)) is not None and parent is not scope:
+        if isinstance(parent, ast.If) and child in (*parent.body, *parent.orelse):
+            if _when_artifact_missing(
+                parent.test, binds, scope, branch=child in parent.body
+            ):
+                return True
+        child = parent
+    return False
+
+
 def check_generate_nodes_are_artifact_ids(
     tree: ast.Module | None = None, py_raw: str = "", **_: Any
 ) -> tuple[bool, str]:
@@ -1072,9 +1111,8 @@ def check_generate_nodes_are_artifact_ids(
     matches nothing, so the request returns 200 and renders nothing. Every
     ID the answer sends has to be ``.id`` of a ``CoreArtifact`` node it read
     (``client.get``/``client.filters`` with ``kind="CoreArtifact"``). An empty
-    ``nodes`` is allowed only beside such a request, as the "no artifact yet"
-    branch. An answer that only ever sends no ``nodes`` regenerates the whole
-    definition and fails.
+    ``nodes`` is allowed on the "no artifact yet" branch. An answer that only
+    ever sends no ``nodes`` regenerates the whole definition and fails.
 
     Known shapes not followed: an ID passed through a function parameter, an
     artifact read through raw GraphQL, and IDs collected with ``.append``.
@@ -1083,13 +1121,17 @@ def check_generate_nodes_are_artifact_ids(
         return False, "No Python source to inspect"
     requests = _generate_requests(tree, py_raw)
     if not requests:
-        return False, "No regeneration request (POST /api/artifact/generate or .generate()) found"
+        return (
+            False,
+            "No regeneration request (POST /api/artifact/generate or .generate()) found",
+        )
     binds = _LoopBindings(tree)
     selects_artifact = False
     for call, values in requests:
         if values is None:
             return False, "Cannot read the request body of a regeneration request"
         scope = binds.scope_of(call)
+        sends_artifact_id = False
         for value in values:
             elements = _node_id_elements(value, binds, scope)
             if elements is None:
@@ -1101,7 +1143,13 @@ def check_generate_nodes_are_artifact_ids(
                         f"(`{ast.unparse(element)}`); the endpoint filters on "
                         "artifact IDs, so a target ID regenerates nothing"
                     )
-                selects_artifact = True
+                sends_artifact_id = True
+        if not sends_artifact_id and not _request_on_missing_artifact_path(call, binds):
+            return False, (
+                "A request without artifact IDs regenerates the whole definition "
+                "outside the no-artifact fallback"
+            )
+        selects_artifact |= sends_artifact_id
     if not selects_artifact:
         return False, (
             "No request sends the target's artifact ID in `nodes`; the request "

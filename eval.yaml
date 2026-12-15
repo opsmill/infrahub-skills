@@ -2206,8 +2206,9 @@ tasks:
       - name: generate-nodes-are-artifact-ids
         check: >-
           Every ID sent in the request's nodes is the .id of a CoreArtifact
-          node the code read, never the target node's ID; a request that
-          sends no nodes at all regenerates the whole definition and fails
+          node the code read, never the target node's ID. A request may omit
+          nodes or send an empty list only when the lookup found no artifact
+          for the target. At least one path must send the artifact ID.
       - name: regen-compares-storage-id
         check: >-
           A loop or if condition compares the artifact's storage_id or
