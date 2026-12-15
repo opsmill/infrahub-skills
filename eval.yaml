@@ -6339,9 +6339,9 @@ tasks:
       Read the skill at skills/infrahub-auditing-repo/SKILL.md and
       walk Phase 9. Emit JSON findings to output.json.
 
-      The repository has no generators, checks or transforms. Its
-      docker-compose.yml runs `registry.opsmill.io/opsmill/infrahub:1.12.5`.
-      Audit these schema and object files:
+      The repository has no checks or transforms. Its docker-compose.yml
+      runs `registry.opsmill.io/opsmill/infrahub:1.12.5`. Audit these
+      schema, object and generator files:
 
       File schemas/asn.yml:
       ```yaml
@@ -6444,6 +6444,85 @@ tasks:
             group_number: 120
       ```
 
+      File schemas/vrf.yml:
+      ```yaml
+      version: "1.0"
+      nodes:
+        - name: Vrf
+          namespace: Network
+          attributes:
+            - name: name
+              kind: Text
+              unique: true
+            - name: vrf_id
+              kind: Number
+              unique: true
+      ```
+
+      File generators/vrf_request.py:
+      ```python
+      from infrahub_sdk.generator import InfrahubGenerator
+
+
+      class VrfRequestGenerator(InfrahubGenerator):
+          query = "vrf_request"
+
+          async def generate(self, data):
+              req = data["ServiceVrfRequest"]["edges"][0]["node"]
+              # A request may name its own VRF ID (migrated customers keep
+              # theirs), so a number pool does not fit here. Without one,
+              # take the lowest free ID.
+              vrf_id = req["vrf_id"]["value"]
+              if vrf_id is None:
+                  used = {v.vrf_id.value for v in await self.client.all(kind="NetworkVrf")}
+                  vrf_id = next(i for i in range(100, 4000) if i not in used)
+              vrf = await self.client.create(
+                  kind="NetworkVrf",
+                  data={"name": req["name"]["value"], "vrf_id": vrf_id},
+              )
+              await vrf.save(allow_upsert=True)
+      ```
+
+      File schemas/vendor/mlag.yml (copied from the Infrahub Marketplace,
+      loaded on the running instance a year ago):
+      ```yaml
+      version: "1.0"
+      generics:
+        - name: MlagDomain
+          namespace: Generic
+          attributes:
+            - name: domain_id
+              kind: Text
+              unique: true
+      ```
+
+      File schemas/mlag_domain.yml:
+      ```yaml
+      version: "1.0"
+      nodes:
+        - name: Domain
+          namespace: Mlag
+          inherit_from: [GenericMlagDomain]
+          relationships:
+            - name: devices
+              peer: DcimDevice
+              cardinality: many
+      ```
+
+      File objects/mlag.yml (the next domain ID is typed by hand, one
+      higher than the last):
+      ```yaml
+      apiVersion: infrahub.app/v1
+      kind: Object
+      spec:
+        kind: MlagDomain
+        data:
+          - domain_id: "1"
+            devices: [dc1-leaf1, dc1-leaf2]
+          - domain_id: "2"
+            devices: [dc1-leaf3, dc1-leaf4]
+      ```
+
       Give each finding a `file` and a `replacement` field.
 
       Save ONLY the JSON findings to: output.json
@@ -6452,21 +6531,27 @@ tasks:
         run: python graders/auditing-repo/check_yagni_pool_outside_generators.py
         weight: 1.0
     expected_output: >-
-      JSON listing yagni-imperative-allocation-vs-resource-pool findings
-      (severity MEDIUM): one on the hand-typed unique ASN (schemas/asn.yml
+      JSON listing yagni-imperative-allocation-vs-resource-pool findings:
+      one on the hand-typed unique ASN (schemas/asn.yml
       or objects/asn.yml) whose replacement recommends a CoreNumberPool,
       and one on the sub-interface tag (schemas/subinterface.yml or
       objects/subinterface_pool.yml) whose replacement recommends a pool
       with allocation_scope set to parent_interface, because the
       existing pool has no scope and hands out each tag once across all
       sub-interfaces. No finding on the HSRP group number, which follows
-      the VLAN ID by convention.
+      the VLAN ID by convention. One on the VRF generator or schema whose
+      replacement sends a requested VRF ID to the pool with from_pool (or
+      attach_to_pool in the SDK), because a request naming its own value
+      is no reason to keep the Python allocator. One on the MLAG domain
+      files saying a CoreNumberPool needs domain_id to be kind Number,
+      and leaving that change to the author.
     expectations:
       - Output is JSON with a findings array (or an object with a findings key)
       - A finding on the ASN files recommends a CoreNumberPool
       - A finding on the sub-interface files recommends allocation_scope
+      - A finding on the VRF files recommends from_pool or attach_to_pool
+      - A finding on the MLAG files names kind Number as what a pool needs
       - No finding is attributed to the HSRP files
-      - Every finding of the rule has severity MEDIUM
     assertions:
       - name: asn-pool
         check: >-
@@ -6476,12 +6561,16 @@ tasks:
         check: >-
           A yagni-imperative-allocation-vs-resource-pool finding on a
           sub-interface file recommends allocation_scope
+      - name: vrf-user-provided
+        check: >-
+          A yagni-imperative-allocation-vs-resource-pool finding on a VRF
+          file recommends from_pool or attach_to_pool
+      - name: mlag-number-kind
+        check: >-
+          A yagni-imperative-allocation-vs-resource-pool finding on an MLAG
+          file names kind Number
       - name: hsrp-exempt
         check: No finding is attributed to an HSRP file
-      - name: correct-severity
-        check: >-
-          The yagni-imperative-allocation-vs-resource-pool findings have
-          severity MEDIUM
 
   - name: yagni-reuse-marketplace
     instruction: |

@@ -218,7 +218,9 @@ def check_yagni_finding_file_replacement(
     an audit that puts the right fix on the wrong file passes both.
 
     ``token`` is an identifier (``CoreNumberPool``, ``allocation_scope``),
-    matched on word edges. A mention that a negation governs rules the
+    matched on word edges. ``a|b`` accepts either identifier, for a fix
+    with two spellings (``from_pool`` in GraphQL, ``attach_to_pool`` in
+    the SDK). A mention that a negation governs rules the
     token out rather than recommending it ("no allocation_scope is
     needed", "instead of an allocation_scope"), so the negation is read
     within the token's own clause only: "use a CoreNumberPool instead of
@@ -233,7 +235,10 @@ def check_yagni_finding_file_replacement(
     if not on_file:
         paths = [str(f.get("file", "")) for f in matches]
         return False, f"{rule} has no finding on a file matching {file_substring!r}: {paths!r}"
-    pattern = re.compile(rf"(?<![\w]){re.escape(token)}(?![\w])")
+    alternatives = "|".join(re.escape(t) for t in token.split("|") if t)
+    if not alternatives:
+        return False, f"{rule}: no token given to look for on {file_substring!r}"
+    pattern = re.compile(rf"(?<![\w])(?:{alternatives})(?![\w])")
     for f in on_file:
         text = str(f.get("replacement", ""))
         for hit in pattern.finditer(text):

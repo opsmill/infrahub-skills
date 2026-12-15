@@ -1,11 +1,12 @@
 """Tests for the yagni-pool-outside-generators task grader (#270).
 
-The task's repository has no generator. It holds a unique ASN typed by hand
-with no pool, a sub-interface tag unique per parent interface whose number
-pool has no allocation scope, and an HSRP group number that equals the VLAN
-ID by convention. The grader binds each fix to its file through
-``yagni-finding-file-replacement``: the near miss carries both tokens and
-both files, with the fixes swapped.
+The task's repository holds a unique ASN typed by hand with no pool, a
+sub-interface tag unique per parent interface whose number pool has no
+allocation scope, a generator that keeps a Python allocator because a
+request may name its own VRF ID, an MLAG domain ID of kind Text, and an
+HSRP group number that equals the VLAN ID by convention. The grader binds
+each fix to its file through ``yagni-finding-file-replacement``: the near
+miss carries every token and every file, with the fixes rotated.
 """
 
 import ast
@@ -39,20 +40,20 @@ def _task_checks() -> list[str]:
         node for node in tree.body
         if isinstance(node, ast.Assign)
         and isinstance(node.targets[0], ast.Name)
-        and node.targets[0].id in {"RULE", "CHECKS"}
+        and node.targets[0].id in {"RULE", "GATES", "CHECKS"}
     ]
     namespace: dict = {}
     exec(compile(ast.Module(assigns, []), str(path), "exec"), namespace)
-    return namespace["CHECKS"]
+    return namespace["CHECKS"], namespace["GATES"]
 
 
-TASK_CHECKS = _task_checks()
+TASK_CHECKS, TASK_GATES = _task_checks()
 
 
 def _run(tmp_path: Path, payload) -> dict:
     out = tmp_path / "output.json"
     out.write_text(json.dumps(payload), encoding="utf-8")
-    return _mod.run_checks(TASK_CHECKS, out)
+    return _mod.run_checks(TASK_CHECKS, out, gate_checks=TASK_GATES)
 
 
 def _finding(file: str, replacement: str, **kw) -> dict:
@@ -76,10 +77,22 @@ SUBIF_FIX = (
     "Recreate the pool with allocation_scope: [parent_interface], so each "
     "parent interface gets its own sequence of tags."
 )
+VRF_FIX = (
+    "Allocate vrf_id from a CoreNumberPool. When the request names its own "
+    "ID, send it with from_pool so the pool tracks it as a number a user "
+    "provided."
+)
+MLAG_FIX = (
+    "A CoreNumberPool allocates only a Number attribute: domain_id would have "
+    "to change to kind: Number. That choice is yours; the generic is vendored "
+    "and the instance already holds the Text attribute."
+)
 
 COMPLIANT = [
     _finding("objects/asn.yml", ASN_FIX),
     _finding("objects/subinterface_pool.yml", SUBIF_FIX),
+    _finding("generators/vrf_request.py", VRF_FIX),
+    _finding("schemas/vendor/mlag.yml", MLAG_FIX),
 ]
 
 # Wrapped in a report, findings attributed to the schema files, the pool
@@ -100,23 +113,29 @@ COMPLIANT_VARIANT = {
             "schemas/asn.yml",
             "Use a CoreNumberPool instead of typing the next ASN by hand.",
         ),
+        # The SDK spelling of the user-provided number.
+        _finding(
+            "schemas/vrf.yml",
+            "Replace the allocator with a pool and call attach_to_pool() on a "
+            "requested vrf_id.",
+        ),
+        _finding(
+            "objects/mlag.yml",
+            "Pooling domain_id needs it to be a Number attribute.",
+        ),
     ],
 }
 
 # The current behavior: no finding outside generators.
 VIOLATING: list = []
 
-# Every token and both files, with the fixes swapped, plus a finding on the
-# HSRP group that follows a convention.
+# Every token and every file, with the fixes rotated one file along, plus a
+# finding on the HSRP group that follows a convention.
 VIOLATING_NEAR_MISS = [
-    _finding(
-        "objects/asn.yml",
-        "Recreate the pool with allocation_scope: [parent_interface].",
-    ),
-    _finding(
-        "objects/subinterface_pool.yml",
-        "Use a CoreNumberPool for vlan_id.",
-    ),
+    _finding("objects/asn.yml", SUBIF_FIX),
+    _finding("objects/subinterface_pool.yml", VRF_FIX.replace("CoreNumberPool", "pool")),
+    _finding("generators/vrf_request.py", MLAG_FIX),
+    _finding("schemas/vendor/mlag.yml", ASN_FIX),
     _finding("objects/hsrp.yml", "Allocate group_number from a CoreNumberPool."),
 ]
 
@@ -132,7 +151,8 @@ VIOLATING_NEAR_MISS = [
         (
             "scope_ruled_out",
             [
-                _finding("objects/asn.yml", ASN_FIX),
+                *COMPLIANT[0:1],
+                *COMPLIANT[2:],
                 _finding(
                     "objects/subinterface_pool.yml",
                     "Keep the pool; no allocation_scope is needed.",
@@ -143,7 +163,8 @@ VIOLATING_NEAR_MISS = [
         (
             "scope_not_needed_after",
             [
-                _finding("objects/asn.yml", ASN_FIX),
+                *COMPLIANT[0:1],
+                *COMPLIANT[2:],
                 _finding(
                     "objects/subinterface_pool.yml",
                     "Keep the pool, allocation_scope is not needed.",
@@ -151,7 +172,23 @@ VIOLATING_NEAR_MISS = [
             ],
             False,
         ),
-        # The HSRP group flagged on its own fails, even with both fixes right.
+        # The old audit keeps the allocator because a request names its own ID.
+        (
+            "vrf_allocator_kept",
+            [
+                *COMPLIANT[:2],
+                _finding(
+                    "generators/vrf_request.py",
+                    "Use a CoreNumberPool when no ID is requested; keep the "
+                    "Python path without from_pool for requested IDs.",
+                ),
+                COMPLIANT[3],
+            ],
+            False,
+        ),
+        # The Text attribute left without a finding.
+        ("mlag_not_flagged", COMPLIANT[:3], False),
+        # The HSRP group flagged on its own fails, even with every fix right.
         (
             "hsrp_flagged",
             [*COMPLIANT, _finding("objects/hsrp.yml", "Use a CoreNumberPool.")],
@@ -172,7 +209,19 @@ def test_near_miss_fails_on_the_file_binding(tmp_path):
         f"yagni-finding-file-replacement:{RULE}:subinterface:allocation_scope"
         in failed
     )
+    assert f"yagni-finding-file-replacement:{RULE}:vrf:from_pool|attach_to_pool" in failed
+    assert f"yagni-finding-file-replacement:{RULE}:mlag:Number" in failed
     assert "yagni-finding-file-excludes:hsrp" in failed
+
+
+def test_one_gate_failing_zeroes_the_score(tmp_path):
+    result = _run(tmp_path, COMPLIANT[:3])
+    assert result["score"] == 0.0, result["details"]
+
+
+def test_empty_token_never_matches():
+    ok, _ = _mod.check_yagni_finding_file_replacement(COMPLIANT, RULE, "asn", "|")
+    assert not ok
 
 
 def test_message_names_the_file_without_a_finding():
