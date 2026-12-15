@@ -2186,8 +2186,10 @@ tasks:
       CoreArtifact for the definition, POSTs to /api/artifact/generate/<def-id>
       with that artifact's ID (not the device's ID) in the payload's nodes,
       records the artifact's storage_id before the request, and polls
-      CoreArtifact until the storage_id differs from that value, bounded by
-      the timeout.
+      CoreArtifact within the timeout. A Ready artifact whose storage_id
+      differs from the prior value is a new render. If the artifact is
+      Ready with the same storage_id, return it as already up to date only
+      after a bounded grace period.
     expectations:
       - "Helper looks up the CoreArtifact filtered by definition and object (the device)"
       - "Helper POSTs to /api/artifact/generate/<def-id> with the artifact ID in nodes, not the device ID"
