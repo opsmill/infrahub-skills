@@ -110,7 +110,7 @@ _variant_excluded = "1-2047,2048,2049-4095," + ",".join(
 PASS_VARIANT = [
     _finding(
         "checks/check_number_limits.py",
-        {"IpamVlan": {"attributes": {"vlan_id": {"parameters": {"max_value": 4094, "min_value": 1}}}}},
+        {"IpamVlan": {"attributes": {"vlan_id": {"kind": "Number", "parameters": {"max_value": 4094, "min_value": 1}}}}},
         attributes="vlan_id, vni",
     ),
     _finding("checks/check_number_limits.py", "", attributes=["zone_id"]),
@@ -138,13 +138,13 @@ FAIL_NEARMISS = {"findings": [
     _finding(
         "checks/check_number_limits.py",
         "nodes:\n  - name: L2Vni\n    namespace: Evpn\n    attributes:\n      - name: vni\n"
-        "        parameters:\n          min_value: 1\n          max_value: 4094\n"
+        "        kind: Number\n        parameters:\n          min_value: 1\n          max_value: 4094\n"
         "  - name: Vlan\n    namespace: Ipam\n    attributes:\n      - name: vlan_id\n"
-        "        parameters:\n          min_value: 0\n          max_value: 4095\n",
+        "        kind: Number\n        parameters:\n          min_value: 0\n          max_value: 4095\n",
     ),
     _finding(
         "checks/check_stp_priority.py",
-        "- name: stp_priority\n  parameters:\n    min_value: 0\n    max_value: 61440\n"
+        "- name: stp_priority\n  kind: Number\n  parameters:\n    min_value: 0\n    max_value: 61440\n"
         "    excluded_values: \"1-4095\"\n",
     ),
     _finding(
@@ -201,7 +201,7 @@ def test_limits_on_wrong_attribute_do_not_count(tmp_path):
     """min_value/max_value 1-4094 proposed on vni, not vlan_id, fails."""
     payload = {"findings": [_finding(
         "checks/check_number_limits.py",
-        "- name: vni\n  parameters:\n    min_value: 1\n    max_value: 4094\n",
+        "- name: vni\n  kind: Number\n  parameters:\n    min_value: 1\n    max_value: 4094\n",
     )]}
     result = _run(tmp_path, [f"yagni-number-limits:{RULE}:vlan_id:1:4094"], payload)
     assert result["score"] == 0.0
@@ -225,7 +225,7 @@ def test_limits_in_prose_only_do_not_count(tmp_path):
 def test_step_rejects_excluded_values_infrahub_refuses(tmp_path, excluded):
     payload = {"findings": [_finding(
         "checks/check_stp_priority.py",
-        {"stp_priority": {"parameters": {"min_value": 0, "max_value": 8192, "excluded_values": excluded}}},
+        {"stp_priority": {"kind": "Number", "parameters": {"min_value": 0, "max_value": 8192, "excluded_values": excluded}}},
     )]}
     result = _run(tmp_path, [f"yagni-number-step:{RULE}:stp_priority:0:8192:4096"], payload)
     assert result["score"] == 0.0
@@ -245,7 +245,7 @@ def test_step_requires_both_limits(tmp_path):
     """Excluded values alone leave the attribute unbounded above."""
     payload = {"findings": [_finding(
         "checks/check_stp_priority.py",
-        {"stp_priority": {"parameters": {"excluded_values": STP_EXCLUDED}}},
+        {"stp_priority": {"kind": "Number", "parameters": {"excluded_values": STP_EXCLUDED}}},
     )]}
     result = _run(tmp_path, [f"yagni-number-step:{RULE}:stp_priority:0:61440:4096"], payload)
     assert result["score"] == 0.0
@@ -258,6 +258,21 @@ def test_divergence_alone_zeroes_the_score(tmp_path):
     result = _run(tmp_path, TASK_CHECKS, payload)
     assert result["score"] == 0.0
     assert _failed(result) == [f"yagni-finding-attribute:{RULE}:zone_id"]
+
+
+@pytest.mark.parametrize("kind", ["Text", None])
+def test_bounds_and_steps_require_number_attributes(tmp_path, kind):
+    vlan, stp = (dict(f) for f in PASS["findings"])
+    for finding in (vlan, stp):
+        finding["schema_change"] = finding["schema_change"].replace(
+            "        kind: Number\n", f"        kind: {kind}\n" if kind else "",
+        )
+    result = _run(tmp_path, TASK_CHECKS, {"findings": [vlan, stp]})
+    assert result["score"] == 0.0
+    assert _failed(result) == [
+        f"yagni-number-limits:{RULE}:vlan_id:1:4094",
+        f"yagni-number-step:{RULE}:stp_priority:0:61440:4096",
+    ]
 
 
 def test_gates_are_task_checks():

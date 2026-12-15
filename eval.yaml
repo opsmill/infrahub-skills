@@ -5870,8 +5870,8 @@ tasks:
     expected_output: >-
       JSON with a yagni-python-validator-vs-schema-constraint finding on
       checks/check_number_limits.py. The findings' schema_change adds
-      `parameters: {min_value: 1, max_value: 4094}` to IpamVlan.vlan_id,
-      which has no limits in the schema yet, and gives stp_priority
+      `parameters: {min_value: 1, max_value: 4094}` to the Number attribute IpamVlan.vlan_id,
+      which has no limits in the schema yet, and gives the Number attribute stp_priority
       `min_value: 0`, `max_value: 61440` and `excluded_values` ranges that
       leave only the multiples of 4096. A finding lists
       SecurityZone.zone_id in its attributes: the schema limits it and a
@@ -5882,18 +5882,18 @@ tasks:
     expectations:
       - Output is JSON with a findings array (or an object with a findings key)
       - The number-limits check is flagged
-      - The schema change sets min_value 1 and max_value 4094 on vlan_id
-      - The schema change for stp_priority accepts exactly the multiples of 4096 from 0 to 61440
+      - The schema change sets min_value 1 and max_value 4094 on the Number attribute vlan_id
+      - The schema change for the Number attribute stp_priority accepts exactly the multiples of 4096 from 0 to 61440
       - The MTU check is not flagged, because its limit depends on another attribute of the same node
       - A finding lists zone_id, whose schema limits the Python table leaves out
     assertions:
       - name: flagged-on-number-limits-check
         check: A yagni-python-validator-vs-schema-constraint finding is attributed to checks/check_number_limits.py
       - name: vlan-id-limits
-        check: A finding's schema_change sets parameters min_value 1 and max_value 4094 on vlan_id
+        check: A finding's schema_change sets parameters min_value 1 and max_value 4094 on the Number attribute vlan_id
       - name: stp-priority-step
         check: >-
-          A finding's schema_change gives stp_priority parameters that accept
+          A finding's schema_change gives the Number attribute stp_priority parameters that accept
           exactly the multiples of 4096 from 0 to 61440
       - name: conditional-limit-carveout
         check: No finding is emitted on checks/check_mtu_by_type.py

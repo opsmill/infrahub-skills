@@ -1189,35 +1189,14 @@ def _schema_documents(value: Any) -> list[Any]:
     return docs
 
 
-def _attribute_parameters(node: Any, attribute: str) -> list[dict]:
-    """Every ``parameters`` mapping proposed for ``attribute`` in ``node``.
-
-    Two shapes name an attribute: a list item ``{name: <attribute>,
-    parameters: {...}}``, as a schema file writes it, and a mapping keyed by
-    the attribute name whose value holds ``parameters``. The walk is
-    recursive, so the attribute may sit under ``nodes`` / ``attributes`` or
-    at the top level.
-    """
-    found: list[dict] = []
-    if isinstance(node, dict):
-        if node.get("name") == attribute and isinstance(node.get("parameters"), dict):
-            found.append(node["parameters"])
-        keyed = node.get(attribute)
-        if isinstance(keyed, dict) and isinstance(keyed.get("parameters"), dict):
-            found.append(keyed["parameters"])
-        for child in node.values():
-            found.extend(_attribute_parameters(child, attribute))
-    elif isinstance(node, list):
-        for child in node:
-            found.extend(_attribute_parameters(child, attribute))
-    return found
-
-
 def _proposed_parameters(findings: list[dict], rule: str, attribute: str) -> list[dict]:
     params: list[dict] = []
     for f in _find_all(findings, rule):
         for doc in _schema_documents(f.get("schema_change")):
-            params.extend(_attribute_parameters(doc, attribute))
+            for definition in _attribute_defs(doc, attribute):
+                parameters = definition.get("parameters")
+                if definition.get("kind") == "Number" and isinstance(parameters, dict):
+                    params.append(parameters)
     return params
 
 
