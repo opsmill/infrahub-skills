@@ -1703,44 +1703,50 @@ def _severity(finding: dict) -> str:
     return head if head in _SEVERITIES else ""
 
 
-def _findings_on(findings: list[dict], refs: list[tuple[str, str]]) -> list[dict]:
-    wanted = set(refs)
-    return [
+def _findings_on(findings: list[dict], refs: str) -> tuple[list[dict], str | None]:
+    wanted = set()
+    for ref in refs.split("|"):
+        target = _parse_ref(ref)
+        if target is None:
+            return [], f"invalid relationship reference {ref!r}: expected Kind.name"
+        wanted.add(target)
+
+    matches = [
         f for f in findings
         if isinstance(f, dict) and _relationship_refs(f.get("relationship")) & wanted
     ]
+    return matches, None
 
 
 def check_relationship_severity_at_most(
-    findings: list[dict], ref: str, ceiling: str
+    findings: list[dict], refs: str, ceiling: str
 ) -> tuple[bool, str]:
-    """Assert no finding on relationship ``ref`` is more severe than ``ceiling``.
+    """Assert no finding on any of ``refs`` (pipe-separated) exceeds ``ceiling``.
 
-    No finding at all passes: the check forbids an inflated severity, it does
-    not require a report. A finding on ``ref`` with no readable severity
-    fails, because a must-not check fails closed. An empty findings list
-    fails too: the task's schema always carries a real defect, so an audit
-    that reports nothing did not run.
+    A finding on a matching relationship must have a readable severity.
+    An audit can omit findings on these relationships, but the findings list
+    must be nonempty because the schema always carries a real defect.
     """
-    target = _parse_ref(ref)
-    if target is None:
-        return False, f"invalid relationship reference {ref!r}: expected Kind.name"
+    matches, error = _findings_on(findings, refs)
+    if error is not None:
+        return False, error
     if not findings:
         return False, "no findings emitted, so the audit cannot be graded"
     ceiling = ceiling.upper()
     limit = _SEVERITIES.index(ceiling)
-    for f in _findings_on(findings, [target]):
+    for f in matches:
+        relationship = f["relationship"]
         sev = _severity(f)
         if not sev:
             return False, (
-                f"finding on {ref} has no readable severity: {f.get('severity')!r}"
+                f"finding on {relationship} has no readable severity: {f.get('severity')!r}"
             )
         if _SEVERITIES.index(sev) < limit:
             return False, (
-                f"finding on {ref} is {sev}, above the {ceiling} ceiling "
+                f"finding on {relationship} is {sev}, above the {ceiling} ceiling "
                 f"(rule={f.get('rule')!r})"
             )
-    return True, f"no finding on {ref} above {ceiling}"
+    return True, f"no finding on {refs} above {ceiling}"
 
 
 def check_relationship_severity_is(
@@ -1752,13 +1758,9 @@ def check_relationship_severity_is(
     attribute a Parent-side defect to either end of the link.
     """
     expected = expected.upper()
-    targets = []
-    for ref in refs.split("|"):
-        target = _parse_ref(ref)
-        if target is None:
-            return False, f"invalid relationship reference {ref!r}: expected Kind.name"
-        targets.append(target)
-    matches = _findings_on(findings, targets)
+    matches, error = _findings_on(findings, refs)
+    if error is not None:
+        return False, error
     if not matches:
         return False, f"no finding names {refs} in its relationship field"
     seen = [_severity(f) or repr(f.get("severity")) for f in matches]

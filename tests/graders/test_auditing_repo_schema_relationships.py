@@ -113,7 +113,8 @@ FAIL = {
 
 # violating near miss: ha_config is at INFO and the CRITICAL finding names
 # ha_config in its note, but the Parent-side defect itself was downgraded
-# together with it, so the port pair carries no CRITICAL finding.
+# together with it, so the port pair carries no CRITICAL finding. The valid
+# pair's Parent was also reported above INFO.
 FAIL_NEARMISS = {
     "findings": [
         _finding(
@@ -149,12 +150,25 @@ def test_rejects_component_one_reported_critical(tmp_path):
     assert "SecurityFirewall.ha_config is CRITICAL" in failed[0]["message"]
 
 
+@pytest.mark.parametrize("relationship", ["SecurityFirewall.ha_config", "SecurityHaConfig.firewall"])
+def test_caps_both_ends_of_valid_pair_at_info(tmp_path, relationship):
+    payload = {"findings": [PARENT_CRITICAL, _finding(relationship, "INFO")]}
+    assert _result(tmp_path, payload)["score"] == 1.0
+
+    payload["findings"][1]["severity"] = "HIGH"
+    result = _result(tmp_path, payload)
+    failed = [check for check in result["checks"] if not check["passed"]]
+    assert [check["name"] for check in failed] == [CHECKS[0]]
+    assert f"{relationship} is HIGH" in failed[0]["message"]
+
+
 def test_rejects_nearmiss_parent_defect_downgraded(tmp_path):
     result = _result(tmp_path, FAIL_NEARMISS)
     assert result["score"] < 1.0
     failed = [c for c in result["checks"] if not c["passed"]]
-    assert [c["name"] for c in failed] == [CHECKS[1]]
-    assert "expected CRITICAL" in failed[0]["message"]
+    assert [c["name"] for c in failed] == CHECKS
+    assert "SecurityHaConfig.firewall is CRITICAL" in failed[0]["message"]
+    assert "expected CRITICAL" in failed[1]["message"]
 
 
 def test_rejects_empty_findings(tmp_path):
@@ -188,7 +202,13 @@ def test_listed_relationships_bind_each_member(tmp_path):
 
 @pytest.mark.parametrize(
     "ref",
-    ["SecurityFirewall-ha_config", "SecurityFirewall.ha.config", ".ha_config", "SecurityFirewall."],
+    [
+        "SecurityFirewall-ha_config",
+        "SecurityFirewall.ha.config",
+        ".ha_config",
+        "SecurityFirewall.",
+        "SecurityFirewall.ha_config|SecurityHaConfig-firewall",
+    ],
 )
 def test_rejects_malformed_ceiling_ref(ref):
     passed, message = _mod.check_relationship_severity_at_most(FAIL["findings"], ref, "INFO")

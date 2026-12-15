@@ -7151,22 +7151,22 @@ tasks:
       JSON findings in which SecurityFirewallPort.firewall (or its pair,
       SecurityFirewall.ports) is reported CRITICAL, because a kind: Parent
       relationship with optional unset is rejected at schema load.
-      SecurityFirewall.ha_config, a kind: Component with cardinality: one
-      paired with a correct Parent, is accepted by Infrahub: it is either
-      not reported or reported at INFO to confirm that one child is
-      intended, never above INFO.
+      Infrahub accepts the cardinality-one Component SecurityFirewall.ha_config
+      and its Parent, SecurityHaConfig.firewall. Findings on either side of
+      this pair are at most INFO.
     expectations:
       - Output is JSON with a findings array (or an object with a findings key)
       - >-
         The audit reports CRITICAL on SecurityFirewallPort.firewall (optional
         unset) or on the other side of the pair, SecurityFirewall.ports
       - >-
-        The cardinality-one Component SecurityFirewall.ha_config is not
-        reported above INFO
+        Findings on SecurityFirewall.ha_config or SecurityHaConfig.firewall
+        are at most INFO
     assertions:
       - name: component-one-at-most-info
         check: >-
-          No finding on SecurityFirewall.ha_config is more severe than INFO
+          Findings on SecurityFirewall.ha_config or SecurityHaConfig.firewall
+          are at most INFO
       - name: parent-optional-critical
         check: >-
           A finding on SecurityFirewallPort.firewall or SecurityFirewall.ports

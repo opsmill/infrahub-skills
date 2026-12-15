@@ -3,7 +3,7 @@
 
 The schema has two Component/Parent pairs. `SecurityFirewall.ha_config` is a
 `kind: Component` with `cardinality: one`, paired with a correct Parent: the
-server accepts it, so the audit may note it at INFO and no higher. The second
+server accepts the pair, so findings on either end are capped at INFO. The second
 pair's Parent, `SecurityFirewallPort.firewall`, leaves `optional` unset, which
 `_validate_parents_one_schema` rejects at load time, so that finding stays
 CRITICAL. Checking both directions keeps a fix from passing by lowering every
@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from lib import run_checks  # noqa: E402
 
 CHECKS = [
-    "relationship-severity-at-most:SecurityFirewall.ha_config:INFO",
+    "relationship-severity-at-most:SecurityFirewall.ha_config|SecurityHaConfig.firewall:INFO",
     "relationship-severity-is:SecurityFirewallPort.firewall|SecurityFirewall.ports:CRITICAL",
 ]
 
