@@ -106,9 +106,24 @@ Two constraints:
   `from netdomain.pools import ...` fails in the worker
   for the same reason as above.
 
-A file one directory deeper (`checks/vlan/check_x.py`)
-needs one more dot, or one more `rpartition`, to reach
-the commit.
+Use one leading dot plus one for each directory between
+the file and the repository root. A file under
+`checks/` needs two dots. A file under `checks/vlan/`
+needs three. For a computed prefix, remove one component
+of `__package__` for each of those directories.
+
+For a file at the repository root, the worker loads
+`commits.<sha>.check_allocation`. One dot reaches
+`commits.<sha>.netdomain`. Use the absolute fallback
+for local runs:
+
+```python
+# check_allocation.py
+try:
+    from .netdomain.allocation import plan
+except ImportError:
+    from netdomain.allocation import plan
+```
 
 ### The alternative: install the package in a custom image
 
@@ -304,11 +319,12 @@ ship.
   transform on the stock image. It passes locally and
   fails in the worker, which has only the repository
   directory on `sys.path`.
-- A bare `from ..netdomain import ...` with no fallback.
+- A commit-relative import with no absolute fallback.
   It works in the worker and fails in `infrahubctl` and
   the pytest plugin.
-- A single dot, `from .netdomain import ...`, which looks
-  inside the check's own directory.
+- A single dot from a subdirectory, such as
+  `from .netdomain import ...` in a file under `checks/`.
+  It looks for the package inside that subdirectory.
 - Editing `sys.path` instead of importing relative to
   the commit.
 - In the image pattern: omitting `--inexact` and
