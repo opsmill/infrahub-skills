@@ -155,6 +155,31 @@ def test_rejects_negated_flag_off(tmp_path):
     assert _failed(result) == [FLAG_OFF]
 
 
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        "Do not, under any circumstances, set generate_profile: false.",
+        "Never set the schema flag generate_profile: false.",
+    ],
+)
+def test_rejects_flag_off_negated_across_modifiers(tmp_path, replacement):
+    payload = [{**PASS[0], "replacement": replacement}]
+    assert _failed(_result(tmp_path, payload)) == [FLAG_OFF]
+
+
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        "Instead of creating unused Profiles, set generate_profile: false.",
+        "The repo does not use this Profile kind, so set generate_profile: false.",
+        "Nodes that do not use Profiles should set generate_profile: false.",
+    ],
+)
+def test_accepts_flag_off_with_negation_in_another_clause(tmp_path, replacement):
+    payload = [{**PASS[0], "replacement": replacement}]
+    assert _failed(_result(tmp_path, payload)) == []
+
+
 def test_accepts_prose_flag_off(tmp_path):
     payload = [{**PASS[0], "replacement": "Set `generate_profile` to `false` on DcimDevice."}]
     assert _failed(_result(tmp_path, payload)) == []

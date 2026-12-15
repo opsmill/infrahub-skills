@@ -1176,10 +1176,11 @@ _PROFILE_FLAG_OFF = re.compile(
 # A negator on the verb that governs the assignment rules it out: "do not
 # set generate_profile: false" is the opposite recommendation.
 _FLAG_OFF_NEGATION = re.compile(
-    r"\b(?:do not|don't|never|not|avoid|must not|should not|shouldn't|"
-    r"instead of|rather than|without)\b",
+    r"\b(?:not|never|avoid|(?:do|should|must)n['’]t|instead of|rather than|without)\b",
     re.IGNORECASE,
 )
+_FLAG_OFF_ASIDE = re.compile(r"(\b(?:not|never|(?:do|should|must)n['’]t)\b),[^,]+,", re.IGNORECASE)
+_FLAG_OFF_CLAUSE_BOUNDARY = re.compile(r",\s*|\b(?:but|however|so|should|must)\s+", re.IGNORECASE)
 
 _FINDING_TEXT_FIELDS = (
     "replacement", "recommendation", "fix", "description", "message", "detail",
@@ -1187,12 +1188,13 @@ _FINDING_TEXT_FIELDS = (
 
 
 def _recommends_profile_flag_off(finding: dict) -> bool:
-    text = " ".join(str(finding.get(field, "")) for field in _FINDING_TEXT_FIELDS)
-    for sentence in re.split(r"(?<=[.;])\s+|\n", text):
+    text = "\n\n".join(str(finding.get(field, "")) for field in _FINDING_TEXT_FIELDS)
+    for sentence in re.split(r"(?<=[.;])\s+|\n\s*\n", text):
         for hit in _PROFILE_FLAG_OFF.finditer(sentence):
-            # A wider window can read a negation that belongs to another verb:
-            # "nodes that do not use Profiles should set ...".
-            governing = " ".join(sentence[: hit.start()].split()[-3:])
+            # Keep "do not, under any circumstances, set" in one clause.
+            # A new clause or modal can start a separate recommendation.
+            before = _FLAG_OFF_ASIDE.sub(r"\1 ", sentence[: hit.start()])
+            governing = _FLAG_OFF_CLAUSE_BOUNDARY.split(before)[-1]
             if not _FLAG_OFF_NEGATION.search(governing):
                 return True
     return False
@@ -1206,8 +1208,7 @@ def check_yagni_recommends_profile_flag_off(
     A node that leaves ``generate_profile`` out still generates a Profile
     kind, because the flag defaults to true. The fix is to set it to false,
     not to remove a key that is not there. This reads the finding's own text
-    fields and accepts an assignment only when no negator in the three words
-    before it rules it out.
+    fields and accepts an assignment when its clause does not rule it out.
     """
     matches = _find_all(findings, rule)
     if not matches:
