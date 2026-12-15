@@ -1612,7 +1612,8 @@ def _verdict(value: Any) -> str:
     the label. The exception is the unverified default: taking the head of
     "clear (unverified)" yields "clear", which is the one distinction the
     whole gate rests on. `clear` is the promise that someone checked the
-    identifiers, peer kinds and hoisted settings; the default is the
+    identifiers, peer kinds, hoisted settings and the target generic's
+    implementers; the default is the
     admission that nobody did, and an implementer reads it to decide which
     findings to re-derive. Collapsing the two hands them the promise.
     """
@@ -1632,9 +1633,9 @@ def check_audit_extraction_feasibility(
 
     Only the leading verdict token is compared, so a finding is free to
     explain itself after the label. ``clear`` is reserved for an extraction
-    whose relationship identifiers, peer kinds and hoisted node-level settings
-    were all checked; the honest default reads ``clear (unverified)`` and does
-    not satisfy a blocked verdict.
+    whose relationship identifiers, peer kinds, hoisted node-level settings
+    and target generic's implementer set were all checked; the honest default
+    reads ``clear (unverified)`` and does not satisfy a blocked verdict.
 
     ``expected`` may name several verdicts separated by ``|``. A schema set can
     trip more than one blocker at once — differing identifiers *and* differing
