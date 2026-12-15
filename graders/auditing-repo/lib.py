@@ -1612,10 +1612,9 @@ def _verdict(value: Any) -> str:
     the label. The exception is the unverified default: taking the head of
     "clear (unverified)" yields "clear", which is the one distinction the
     whole gate rests on. `clear` is the promise that someone checked the
-    identifiers, peer kinds, hoisted settings and the target generic's
-    implementers; the default is the
-    admission that nobody did, and an implementer reads it to decide which
-    findings to re-derive. Collapsing the two hands them the promise.
+    applicable identifiers, peer kinds, hoisted settings and, for an existing
+    target generic, its implementers. The default tells the reader to
+    re-derive the finding before acting on it.
     """
     text = " ".join(_flatten_strings(value)).strip().strip("`\"'")
     if not text:

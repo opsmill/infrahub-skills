@@ -90,7 +90,8 @@ sweeping it up with the rest.
 extraction it proposes can actually be performed. It
 defaults to `clear (unverified)`. A finding may only
 label itself `clear` once it has checked, and reported,
-all four of:
+each applicable item below. Check item 4 only when
+the target generic already exists.
 
 1. **Every member's `identifier`** for each relationship
    proposed for hoisting.
@@ -145,8 +146,8 @@ Verdicts:
 
 | `feasibility` | Meaning |
 | ------------- | ------- |
-| `clear (unverified)` | Default. The four checks above were not run, so the reader must re-derive the finding before acting on it |
-| `clear` | All four ran and the extraction is performable as described |
+| `clear (unverified)` | Default. One or more applicable checks were skipped or unreported, so the reader must re-derive the finding before acting on it |
+| `clear` | All applicable checks ran and were reported, and the extraction is performable as described |
 | `blocked-differing-identifiers` | Members declare the relationship under different identifiers |
 | `blocked-differing-peers` | Members point the relationship at different peer kinds |
 | `blocked-setting-traverses-unhoisted-rel` | A hoisted node-level setting traverses a relationship that is staying on the concrete kinds |
