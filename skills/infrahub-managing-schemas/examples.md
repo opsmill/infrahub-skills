@@ -233,7 +233,7 @@ nodes:
       - LocationGeneric
     include_in_menu: false
     icon: "carbon:cics-region-target"
-    parent: null                   # Root of hierarchy
+    parent: ""                     # Root of hierarchy: no parent allowed
     children: LocationSite
     uniqueness_constraints:
       - ["name__value"]
@@ -293,7 +293,7 @@ nodes:
     include_in_menu: false
     icon: mdi:server
     parent: LocationRoom
-    # No children - leaf of hierarchy
+    children: ""                   # Leaf of hierarchy: no children allowed
     uniqueness_constraints:
       - ["name__value", "parent"]
     human_friendly_id:
@@ -318,9 +318,9 @@ nodes:
 **Key patterns:**
 
 - Generic has `hierarchical: true`
-- Region has `parent: null` (root)
+- Region (root) has `parent: ""`; `null` or no `parent` would allow any kind of the hierarchy as its parent
 - Each level specifies `parent` and `children`
-- Rack (leaf) has no `children`
+- Rack (leaf) has `children: ""`; `null` or no `children` would allow any kind of the hierarchy as its children
 - `uniqueness_constraints` scoped to parent: `["name__value", "parent"]`
 - `human_friendly_id` traverses parent chain: `parent__name__value`
 

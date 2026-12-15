@@ -238,7 +238,7 @@ Before running `infrahubctl schema check`, verify:
 - [ ] No node has more than one `kind: Parent`
   relationship
 - [ ] All hierarchical nodes inherit from a `hierarchical: true` generic
-- [ ] Root hierarchical nodes have `parent: null`
+- [ ] Root hierarchical nodes have `parent: ""` and leaf hierarchical nodes have `children: ""` (not `null`, not omitted)
 - [ ] All Dropdown attributes have `choices` defined
 - [ ] `human_friendly_id` is set on user-facing nodes
 - [ ] `uniqueness_constraints` use `__value` for attributes

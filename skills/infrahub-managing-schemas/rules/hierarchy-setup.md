@@ -24,10 +24,15 @@ location tree UI shows a flat list and `parent`
 queries return nothing. The kind references use the
 full `Namespace + Name` form for the same reason
 `peer` does: short names cause "node not found" at
-load. Roots are marked with `parent: null` and
-leaves with `children: null` (or omitted) so the
-loader knows where the chain terminates rather than
-searching for a missing parent kind.
+load. A root sets `parent: ""` and a leaf sets
+`children: ""`. That empty string is the only value
+that allows no node on that side. A `parent` or
+`children` that is `null` or left out does not end
+the chain: Infrahub fills it with the hierarchical
+generic, so a root then accepts a parent of any kind
+of the hierarchy, and a leaf accepts children of any
+kind. Nothing raises an error. This applies to every
+Infrahub release.
 
 ### Step 1: Generic with hierarchical: true
 
@@ -59,7 +64,7 @@ nodes:
   - name: Region
     namespace: Location
     inherit_from: [LocationGeneric]
-    parent: null                   # Root of hierarchy (no parent)
+    parent: ""                     # Root of hierarchy: no parent allowed
     children: LocationSite         # Expected child kind
 
   - name: Site
@@ -78,7 +83,7 @@ nodes:
     namespace: Location
     inherit_from: [LocationGeneric]
     parent: LocationRoom
-    children: null                 # Leaf of hierarchy (no children)
+    children: ""                   # Leaf of hierarchy: no children allowed
 ```
 
 **Incorrect -- missing any of the three requirements:**
@@ -94,13 +99,33 @@ generics:
 nodes:
   - name: Region
     namespace: Location
-    parent: null                   # Will fail without hierarchical generic
+    parent: ""                     # Will fail without hierarchical generic
 ```
 
 **Key rules:**
 
-- Root nodes: `parent: null`
-- Leaf nodes: `children: null` (or omit)
+- Root nodes: `parent: ""`. Not `null`, and not left
+  out: both allow any kind of the hierarchy as parent.
+- Leaf nodes: `children: ""`. Not `null`, and not left
+  out: both allow any kind of the hierarchy as children.
 - Use full kind for `parent` and `children` values: `LocationSite` not `Site`
+
+### Changing an existing kind to `""`
+
+Setting `parent: ""` or `children: ""` on a kind that
+is already loaded with another value behaves
+differently by release:
+
+- Infrahub 1.12.5 and later saves the empty value. The
+  schema load is refused when objects of that kind
+  already have a parent (for `parent`) or children
+  (for `children`). Move or delete those objects
+  first, then load the schema again.
+- Before 1.12.5, the empty value removes the old value
+  instead of saving `""`. The kind then accepts any
+  kind of its hierarchy on that side, the same as
+  `null`. On those releases, a schema load cannot turn
+  a kind that is already loaded without `""` on that
+  side into a root or a leaf.
 
 Reference: [Infrahub Schema Docs](https://docs.infrahub.app)
