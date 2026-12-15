@@ -715,7 +715,7 @@ def _fallback_branches(
         elif isinstance(node, ast.Try):
             for handler in node.handlers:
                 kinds = handler.type.elts if isinstance(handler.type, ast.Tuple) else [handler.type]
-                if any(
+                if handler.type is None or any(
                     isinstance(kind, ast.Name) and kind.id in {"ImportError", "Exception", "BaseException"}
                     for kind in kinds
                 ):

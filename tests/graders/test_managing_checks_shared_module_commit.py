@@ -255,6 +255,18 @@ def test_fallback_must_catch_beyond_top_level_import_error(exception, expected):
     assert ok == expected, msg
 
 
+def test_bare_except_catches_the_local_import_error(tmp_path):
+    source = (
+        "try:\n    from ..netdomain import allocation\n"
+        "except:\n    from netdomain import allocation\n"
+    )
+    worker, local = _load_in_both_contexts(tmp_path, source)
+    assert worker.stdout.strip() == "commits.sample.netdomain.allocation", worker.stderr
+    assert local.stdout.strip() == "netdomain.allocation", local.stderr
+    ok, msg = _check(source)
+    assert ok, msg
+
+
 @pytest.mark.parametrize(("prefix", "name", "expected"), [
     ("__package__", 'f"{prefix}.netdomain.allocation"', False),
     ("__name__.rpartition('.')[0]", 'f"{prefix}.netdomain.allocation"', False),
