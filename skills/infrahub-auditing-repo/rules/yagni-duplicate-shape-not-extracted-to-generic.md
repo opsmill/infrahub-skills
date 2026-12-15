@@ -111,10 +111,14 @@ a hoist onto an existing generic.
    on a new generic and add it to the `inherit_from` of only the
    duplicating kinds.
    The verdict still applies to the existing generic.
-   Infrahub 1.12.5 accepts adding a
-   generic to the `inherit_from` of a kind that is
-   already loaded; its `inherit_from` validator checks
-   only a generic that is removed from the list.
+   On Infrahub 1.12.5, a test with identical field definitions
+   preserved stored values when the kinds inherited the new generic
+   and their local definitions were marked `state: absent`.
+   For an already-loaded schema, run `infrahubctl schema check`
+   on a test branch with representative existing data. Review the
+   output for migration errors before running `infrahubctl schema load`
+   on that branch. Verify the resulting inheritance and stored values
+   before recommending the replacement.
 
 **Differing identifiers or differing peers make the
 relationship non-hoistable.** One generic edge means one
