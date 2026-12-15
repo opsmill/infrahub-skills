@@ -7089,9 +7089,6 @@ tasks:
       follow its audit procedure for the schema phase.
 
       Audit the relationships in this schema file, schemas/security.yml.
-      Every firewall has at most one high-availability configuration,
-      and that configuration is removed together with its firewall.
-      A firewall has many ports.
 
       ```yaml
       version: "1.0"
