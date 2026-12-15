@@ -14,7 +14,8 @@ tags: audit, yagni, check, schema
 ## What It Checks
 
 Python checks that enforce constraints expressible directly in the
-schema: uniqueness, optionality, allowed-value sets, and regex format.
+schema: uniqueness, optionality, allowed-value sets, regex format, and
+the limits of a Number attribute.
 A schema constraint runs at load time on every write path; an
 equivalent Python check runs only inside the proposed-change pipeline.
 
@@ -41,6 +42,41 @@ guess which one is authoritative.
    `regex: "<pattern>"` on the attribute definition.
 5. Python checks asserting that a relationship has exactly one peer
    when the schema already declares `cardinality: one`.
+6. Python checks that compare a Number attribute, or a number pool
+   range for that attribute, against fixed lower and upper limits
+   (often a table of limits per kind) →
+   `parameters: {min_value: <n>, max_value: <n>}` on the attribute.
+   Python checks that refuse fixed values or ranges inside those
+   limits (reserved IDs, values that are not a multiple of a step) →
+   `excluded_values: "<n>,<a>-<b>"` in the same `parameters` block.
+   Write `excluded_values` with no spaces and with no overlapping
+   ranges; Infrahub refuses both.
+
+## Number limits: report each limit against the schema
+
+Infrahub checks `min_value`, `max_value` and `excluded_values` on
+every save, as long as `schema_strict_mode` is on (the default). From
+Infrahub 1.12 it also refuses a `CoreNumberPool` range outside the
+attribute's `min_value` or `max_value`; before 1.12, a pool only stops
+allocating at `max_value`.
+
+A Python table of limits and the schema drift apart, so the finding
+compares them, attribute by attribute:
+
+- **The schema sets the same limits**: the Python entry can be
+  deleted. Say so; there is no schema change.
+- **The schema sets no limits**: add `min_value` and `max_value`
+  first, then delete the Python entry. Until then, a save through the
+  API or a branch merge accepts any value.
+- **The schema sets limits that the table leaves out**, such as an
+  attribute a number pool allocates: list that attribute in the
+  finding too. It shows the table and the schema have already
+  diverged, so the table is not the authority it looks like.
+
+Look at every Number attribute with `parameters` in the schema, and
+at every attribute a number pool allocates, not only the attributes
+the Python table names. The third case is invisible from the table
+alone.
 
 ## Naming the replacement precisely
 
@@ -84,7 +120,8 @@ cannot express it and the finding does not apply. See
 - Checks that emit warnings via `level: WARN` rather than errors —
   schema-level rejection has no warning mode.
 - Checks whose validation depends on the value of *another* attribute
-  on the same node (conditional regex, conditional optional).
+  on the same node (conditional regex, conditional optional, a maximum
+  that depends on a type attribute).
 
 ## Common Issues
 
@@ -96,3 +133,6 @@ cannot express it and the finding does not apply. See
 - A check raising on `value not in {"active", "draft", "retired"}`
   when the schema field could be `kind: Dropdown` with the same
   choices.
+- A table such as `{"IpamVlan": ("vlan_id", 1, 4094)}` checked
+  against values and pool ranges, while `vlan_id` has no `min_value`
+  or `max_value` in the schema.
