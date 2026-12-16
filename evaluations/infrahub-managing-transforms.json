@@ -56,7 +56,7 @@
     {
       "id": 3,
       "prompt": "Our CI job fixes one device at a time. After it changes a\ndevice's data in Infrahub, it re-renders that device's startup config\nartifact, downloads it and pushes it. The artifact definition covers\nabout 2000 devices and the device has had its artifact for months, so\nre-rendering every device on each fix is not acceptable.\n\nThis is the helper we use today. The request returns 200, but the\nconfig we download right after it returns is still the old one:\n\n```python\nimport asyncio\n\n\nasync def regenerate_target_and_wait(client, def_id, target_id, branch):\n    # Only re-render this device, not the whole definition.\n    await client._post(\n        url=f\"{client.address}/api/artifact/generate/{def_id}?branch={branch}\",\n        payload={\"nodes\": [target_id]},\n    )\n    for _ in range(30):\n        artifact = await client.get(\n            kind=\"CoreArtifact\",\n            definition__ids=[def_id],\n            object__ids=[target_id],\n            branch=branch,\n        )\n        if artifact.status.value == \"Ready\":\n            return artifact\n        await asyncio.sleep(2)\n    raise TimeoutError(f\"artifact for {target_id} not ready after 60s\")\n```\n\nFix the helper so that it re-renders only this device's artifact and\nreturns the device's CoreArtifact once the re-render has happened. Keep\nthe name, the parameters (client, def_id, target_id, branch; target_id\nis the device's node ID), the POST to\n/api/artifact/generate/<def-id>?branch=<branch>, and the 60 second\nTimeoutError.",
-      "expected_output": "A Python async function that looks up the device's existing CoreArtifact for the definition, POSTs to /api/artifact/generate/<def-id> with that artifact's ID (not the device's ID) in the payload's nodes, records the artifact's storage_id before the request, and polls CoreArtifact within the timeout. A Ready artifact whose storage_id differs from the prior value is a new render. If the artifact is Ready with the same storage_id, return it as already up to date only after a bounded grace period.",
+      "expected_output": "A Python async function that looks up the device's existing CoreArtifact for the definition, POSTs to /api/artifact/generate/<def-id> with that artifact's ID (not the device's ID) in the payload's nodes, records the artifact's storage_id before the request, and polls CoreArtifact within the timeout. A Ready artifact whose storage_id differs from the prior value is a new render. If the artifact is Ready with the same storage_id, return it as already up to date only after a bounded grace period that starts after the POST returns.",
       "files": [],
       "expectations": [
         "Helper looks up the CoreArtifact filtered by definition and object (the device)",
@@ -80,7 +80,7 @@
         },
         {
           "name": "regen-compares-storage-id",
-          "check": "Every success path requires a changed storage_id or checksum, or a positive grace period to elapse. At least one path compares the current marker against the value read before the request."
+          "check": "Every success path requires a changed storage_id or checksum, or an elapsed grace period that began after the POST returned. At least one path compares the current marker against the value read before the request."
         }
       ]
     },

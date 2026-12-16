@@ -186,22 +186,25 @@ def test_task_grader_accepts(src, tmp_path):
 
 
 @pytest.mark.parametrize(
-    "initial_status, poll_status, new_marker, expected_seconds",
+    "initial_status, poll_status, new_marker, post_seconds, expected_seconds",
     [
-        ("Ready", "Error", False, 20),
-        ("Error", "Error", False, 20),
-        ("Error", "Ready", True, 4),
-        ("Ready", "Ready", True, 4),
-        ("Ready", "Ready", False, 20),
-        (None, "Ready", True, 4),
-        (None, None, False, 60),
+        ("Ready", "Error", False, 0, 20),
+        ("Error", "Error", False, 0, 20),
+        ("Error", "Ready", True, 0, 4),
+        ("Ready", "Ready", True, 0, 4),
+        ("Ready", "Ready", False, 0, 20),
+        ("Ready", "Ready", False, 25, 45),
+        (None, "Ready", True, 0, 4),
+        (None, None, False, 0, 60),
     ],
     ids=[
         "persistent-error", "old-error-persists", "old-error-clears",
-        "changed-ready", "unchanged-ready", "missing-artifact", "timeout",
+        "changed-ready", "unchanged-ready", "slow-post", "missing-artifact", "timeout",
     ],
 )
-def test_one_target_example_grace_period(initial_status, poll_status, new_marker, expected_seconds):
+def test_one_target_example_grace_period(
+    initial_status, poll_status, new_marker, post_seconds, expected_seconds
+):
     rule = (
         _REPO_ROOT
         / "skills/infrahub-managing-transforms/rules/artifacts-async-regen-polling.md"
@@ -217,6 +220,9 @@ def test_one_target_example_grace_period(initial_status, poll_status, new_marker
         nonlocal seconds
         seconds += interval
 
+    async def post(**_):
+        await sleep(post_seconds)
+
     def artifact(status, storage_id):
         if status is None:
             return None
@@ -229,8 +235,8 @@ def test_one_target_example_grace_period(initial_status, poll_status, new_marker
     current = artifact(poll_status, "new" if new_marker else "old")
     client = SimpleNamespace(
         address="https://infrahub.example",
-        get=AsyncMock(side_effect=lambda **_: current if seconds >= 4 else before),
-        _post=AsyncMock(),
+        get=AsyncMock(side_effect=lambda **_: current if seconds >= post_seconds + 4 else before),
+        _post=AsyncMock(side_effect=post),
     )
     namespace["asyncio"] = SimpleNamespace(
         get_event_loop=lambda: SimpleNamespace(time=lambda: seconds), sleep=sleep
@@ -505,6 +511,19 @@ def test_storage_accepts_guarded_break():
     )
     ok, msg = _storage(src)
     assert ok, msg
+
+
+def test_storage_rejects_grace_started_before_the_request():
+    src = _polling_helper(
+        "        if a.status.value == 'Ready' and (a.storage_id.value != before or grace):\n"
+        "            return a\n"
+    )
+    clock_start = "    start = time.monotonic()\n"
+    before_post = src.replace(clock_start, "").replace(
+        "    await client._post", clock_start + "    await client._post"
+    )
+    ok, msg = _storage(before_post)
+    assert not ok, msg
 
 
 @pytest.mark.parametrize(

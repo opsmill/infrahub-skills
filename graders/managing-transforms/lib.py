@@ -1293,12 +1293,16 @@ def _predicate_return(
 
 
 class _StorageBindings(_LoopBindings):
-    """Track the first regeneration request in the helper under test."""
+    """Track regeneration request positions in the helper under test."""
 
     def __init__(self, tree: ast.Module, helper: ast.AST, py_raw: str) -> None:  # noqa: D107
         super().__init__(tree)
-        self.request_line = min(
-            (call.lineno for call, _ in _generate_requests(tree, py_raw) if self.scope_of(call) is helper),
+        requests = [
+            call for call, _ in _generate_requests(tree, py_raw) if self.scope_of(call) is helper
+        ]
+        self.request_line = min((call.lineno for call in requests), default=None)
+        self.request_end = max(
+            ((call.end_lineno, call.end_col_offset) for call in requests),
             default=None,
         )
 
@@ -1346,6 +1350,10 @@ def _is_grace_comparison(
     before: ast.AST, after: ast.AST, op: ast.cmpop, binds: _Bindings,
     scope: ast.AST | None, *, branch: bool,
 ) -> bool:
+    request_end = getattr(binds, "request_end", None)
+    if request_end is None:
+        return False
+
     # Normalize to elapsed >= duration (including equivalent inverse guards).
     if isinstance(op, (ast.Lt, ast.LtE) if branch else (ast.Gt, ast.GtE)):
         before, after = after, before
@@ -1361,7 +1369,12 @@ def _is_grace_comparison(
         if not _is_clock_read(value.left) or not isinstance(value.right, ast.Name):
             return False
         start = binds.resolve(value.right.id, binds.scope_of(value) or scope)
-        if not start or not all(_is_clock_read(read) and ast.unparse(read) == ast.unparse(value.left) for read in start):
+        if not start or not all(
+            _is_clock_read(read)
+            and ast.unparse(read) == ast.unparse(value.left)
+            and (read.lineno, read.col_offset) >= request_end
+            for read in start
+        ):
             return False
     return True
 
@@ -1498,8 +1511,9 @@ def check_regen_compares_storage_id(
 
     An existing artifact can stay Ready while its re-render is still queued.
     Verify that each artifact return requires a changed storage_id/checksum
-    or a positive clock-based grace period, and that at least one path uses
-    the marker comparison. Inspect the helper the eval asks the answer to fix.
+    or a positive clock-based grace period started after the request, and
+    that at least one path uses the marker comparison. Inspect the helper
+    the eval asks the answer to fix.
     """
     if tree is None:
         return False, "No Python source to inspect"
@@ -1516,9 +1530,9 @@ def check_regen_compares_storage_id(
         if kind == "return"
     ]
     if paths and all(safe for safe, _ in paths) and any(marker for _, marker in paths):
-        return True, "Every success path requires a changed storage_id/checksum or elapsed grace"
+        return True, "Every success path requires a changed storage_id/checksum or elapsed post-request grace"
     return False, (
-        "Every success path must wait for a changed storage_id/checksum or elapsed grace "
+        "Every success path must wait for a changed storage_id/checksum or elapsed post-request grace "
         "and the helper must compare against a marker read before the request"
     )
 

@@ -190,6 +190,8 @@ value read before the request.
 
 #### One target
 
+Start the grace period after the regeneration POST returns.
+
 ```python
 import asyncio
 
