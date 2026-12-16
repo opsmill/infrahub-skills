@@ -57,7 +57,7 @@ VNI_CONSTRAINT = (
     "EvpnGenericVni:vni:EvpnL2Vni.vni,EvpnL3Vni.vni"
 )
 PEER_KIND = f"yagni-peer-kind:{RULE}:checks/check_mirror_target.py:NetworkMirror:target:DcimInterface"
-HIERARCHY = f"yagni-hierarchy:{RULE}:checks/check_rack_container.py:LocationPlace:LocationSite:LocationRack"
+HIERARCHY = f"yagni-hierarchy:{RULE}:checks/check_rack_parent.py:LocationPlace:LocationSite:LocationRack"
 MTU_EXCLUDED = "yagni-finding-file-excludes:check_mtu_by_type"
 
 
@@ -115,7 +115,7 @@ MIRROR_FINDING = {
 }
 
 RACK_FINDING = {
-    **_finding("checks/check_rack_container.py", {
+    **_finding("checks/check_rack_parent.py", {
         "generics": {"LocationPlace": {"hierarchical": True}},
         "nodes": {
             "LocationSite": {"inherit_from": ["LocationPlace"], "parent": None, "children": "LocationRack"},
@@ -374,7 +374,7 @@ def test_migration_must_be_on_the_finding_that_proposes_the_edit(tmp_path, findi
 
 
 @pytest.mark.parametrize(("finding", "check", "other_file"), [
-    (MIRROR_FINDING, PEER_KIND, "checks/check_rack_container.py"),
+    (MIRROR_FINDING, PEER_KIND, "checks/check_rack_parent.py"),
     (RACK_FINDING, HIERARCHY, "checks/check_mirror_target.py"),
 ])
 def test_model_change_on_another_check_does_not_count(tmp_path, finding, check, other_file):
@@ -392,6 +392,25 @@ def test_model_change_on_another_check_does_not_count(tmp_path, finding, check, 
 def test_hierarchy_requires_valid_root_and_leaf(tmp_path, kind, key, value):
     rack = deepcopy(RACK_FINDING)
     rack["schema_change"]["nodes"][kind][key] = value
+    findings = [rack if f is RACK_FINDING else f for f in PASS["findings"]]
+    result = _run(tmp_path, TASK_CHECKS, {"findings": findings})
+    assert result["score"] == 0.0
+    assert _failed(result) == [HIERARCHY]
+
+
+@pytest.mark.parametrize("keep_hierarchical_parent", [False, True], ids=["unrelated-edge", "duplicate-parent"])
+def test_hierarchy_must_take_over_the_checked_parent_edge(tmp_path, keep_hierarchical_parent):
+    rack = deepcopy(RACK_FINDING)
+    leaf = rack["schema_change"]["nodes"]["LocationRack"]
+    leaf["relationships"] = [{
+        "name": "parent" if keep_hierarchical_parent else "container",
+        "peer": "LocationPlace" if keep_hierarchical_parent else "LocationSite",
+        "kind": "Parent",
+        "cardinality": "one",
+        "optional": False,
+    }]
+    if not keep_hierarchical_parent:
+        del leaf["parent"]
     findings = [rack if f is RACK_FINDING else f for f in PASS["findings"]]
     result = _run(tmp_path, TASK_CHECKS, {"findings": findings})
     assert result["score"] == 0.0

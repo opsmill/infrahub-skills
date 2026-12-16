@@ -6018,15 +6018,15 @@ tasks:
                       self.log_error(message="Mirror target must be a physical interface")
       ```
 
-      checks/check_rack_container.py:
+      checks/check_rack_parent.py:
       ```python
       from infrahub_sdk.checks import InfrahubCheck
-      class RackContainerCheck(InfrahubCheck):
-          query = "rack_containers"
+      class RackParentCheck(InfrahubCheck):
+          query = "rack_parents"
           async def validate(self, data):
               for edge in data["LocationRack"]["edges"]:
-                  container = edge["node"]["container"]["node"]
-                  if container["__typename"] != "LocationSite":
+                  parent = edge["node"]["parent"]["node"]
+                  if parent["__typename"] != "LocationSite":
                       self.log_error(message="A rack must sit directly under a site")
       ```
 
@@ -6107,8 +6107,8 @@ tasks:
           namespace: Location
           inherit_from: [LocationPlace]
           relationships:
-            - name: container
-              kind: Attribute
+            - name: parent
+              kind: Parent
               peer: LocationPlace
               cardinality: one
               optional: false
@@ -6165,8 +6165,9 @@ tasks:
       existing-data-may-block-regex because the attribute has stored values.
       The finding on checks/check_mirror_target.py sets NetworkMirror.target's
       peer to DcimInterface on the concrete node. The finding on
-      checks/check_rack_container.py makes LocationPlace hierarchical and
-      makes LocationSite the root and LocationRack its leaf. Both findings
+      checks/check_rack_parent.py makes LocationPlace hierarchical, makes
+      LocationSite the root, and replaces the explicit LocationRack.parent
+      relationship with the hierarchy's parent pointing to LocationSite. Both findings
       record schema-migration-required. A finding on checks/check_vni_unique.py
       says the check is dead code: the EvpnGenericVni generic declares vni
       unique, which Infrahub enforces across both kinds. The finding cites
@@ -6185,7 +6186,7 @@ tasks:
         and refuses bgpx, rip and ospf3 under re.match. The finding warns
         that existing data can cause schema validation to refuse the regex.
       - The mirror target points to DcimInterface on NetworkMirror and the finding discloses migration
-      - LocationRack has LocationSite as its hierarchical parent and the finding discloses migration
+      - The hierarchy takes over LocationRack.parent, restricts it to LocationSite, and the finding discloses migration
       - The VNI check is redundant because EvpnGenericVni.vni is already unique across both kinds
       - The MTU check is not flagged
     assertions:
@@ -6202,10 +6203,11 @@ tasks:
         check: >-
           The finding on checks/check_mirror_target.py sets NetworkMirror.target's peer to DcimInterface
           on the concrete node and records schema-migration-required in migration
-      - name: rack-container-hierarchy
+      - name: rack-parent-hierarchy
         check: >-
-          The finding on checks/check_rack_container.py proposes the LocationPlace hierarchy with
-          LocationSite as root and LocationRack as its child, and records schema-migration-required in migration
+          The finding on checks/check_rack_parent.py proposes the LocationPlace hierarchy with LocationSite as
+          root and replaces the explicit LocationRack.parent with the hierarchical parent, and records
+          schema-migration-required in migration
       - name: vni-generic-uniqueness
         check: >-
           A finding on checks/check_vni_unique.py cites the existing unique declaration for

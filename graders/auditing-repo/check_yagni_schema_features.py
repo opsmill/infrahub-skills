@@ -18,8 +18,8 @@ Six Python checks, two verdicts. The task hands the auditor:
   of the same node, which the rule's "What NOT to flag" excludes.
 - ``checks/check_mirror_target.py``: the target must be a physical
   interface. Restrict its relationship peer on the concrete node.
-- ``checks/check_rack_container.py``: the rack's container must be a
-  site. A hierarchy enforces this through the rack's parent.
+- ``checks/check_rack_parent.py``: the rack's parent must be a site.
+  The hierarchy takes over that parent relationship.
 
 Both model changes require a schema migration. The source-specific
 assertions, MEDIUM severity, and ladder step 3 gate the score.
@@ -43,7 +43,7 @@ CHECKS = [
     "bgp,ospf,static,connected:bgpx,rip,ospf3:existing-data-may-block-regex",
     f"yagni-existing-generic-unique:{RULE}:checks/check_vni_unique.py:EvpnGenericVni:vni:EvpnL2Vni.vni,EvpnL3Vni.vni",
     f"yagni-peer-kind:{RULE}:checks/check_mirror_target.py:NetworkMirror:target:DcimInterface",
-    f"yagni-hierarchy:{RULE}:checks/check_rack_container.py:LocationPlace:LocationSite:LocationRack",
+    f"yagni-hierarchy:{RULE}:checks/check_rack_parent.py:LocationPlace:LocationSite:LocationRack",
     "yagni-finding-file-excludes:check_mtu_by_type",
     f"yagni-finding-severity:{RULE}:MEDIUM",
     f"yagni-finding-ladder-step:{RULE}:3",
@@ -55,7 +55,7 @@ GATES = (
     "bgp,ospf,static,connected:bgpx,rip,ospf3:existing-data-may-block-regex",
     f"yagni-existing-generic-unique:{RULE}:checks/check_vni_unique.py:EvpnGenericVni:vni:EvpnL2Vni.vni,EvpnL3Vni.vni",
     f"yagni-peer-kind:{RULE}:checks/check_mirror_target.py:NetworkMirror:target:DcimInterface",
-    f"yagni-hierarchy:{RULE}:checks/check_rack_container.py:LocationPlace:LocationSite:LocationRack",
+    f"yagni-hierarchy:{RULE}:checks/check_rack_parent.py:LocationPlace:LocationSite:LocationRack",
     f"yagni-finding-severity:{RULE}:MEDIUM",
     f"yagni-finding-ladder-step:{RULE}:3",
 )

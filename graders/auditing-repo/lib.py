@@ -1483,7 +1483,7 @@ def check_yagni_peer_kind(
 def check_yagni_hierarchy(
     findings: list[dict], rule: str, file: str, generic: str, root: str, leaf: str
 ) -> tuple[bool, str]:
-    """Require a two-level hierarchy that enforces the leaf's allowed parent."""
+    """Require the hierarchy to take over the leaf's parent relationship."""
     for finding in _find_all(findings, rule, file):
         if finding.get("migration") != "schema-migration-required":
             continue
@@ -1498,13 +1498,17 @@ def check_yagni_hierarchy(
             and root_def.get("children") == leaf
             and leaf_def.get("parent") == root
             and leaf_def.get("children") is None
+            and "parent" not in _named_items(leaf_def.get("relationships"))
             and all(
                 isinstance(node.get("inherit_from"), list) and generic in node["inherit_from"]
                 for node in (root_def, leaf_def)
             )
         ):
             return True, f"{generic} binds {leaf} to {root} as its parent and requires migration"
-    return False, f"{rule} on {file} must propose {generic} with {root} as {leaf}'s parent and disclose migration"
+    return False, (
+        f"{rule} on {file} must replace {leaf}.parent with the {generic} hierarchy's "
+        f"parent targeting {root} and disclose migration"
+    )
 
 
 def _attribute_names(value: Any) -> list[str]:
