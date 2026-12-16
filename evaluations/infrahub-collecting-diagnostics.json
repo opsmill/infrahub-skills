@@ -104,12 +104,12 @@
     {
       "id": 4,
       "prompt": "Our Infrahub on Kubernetes (namespace infrahub-prod) keeps failing\nto import the Git repository and OpsMill support asked for a diagnostic\nbundle. I'm on a Linux x86_64 jump host with kubectl access. I already\nran `infrahub-collect version` and got\n`bash: infrahub-collect: command not found`. Give me the full plan from\nhere to a bundle I can send. Do NOT actually run any commands; write out\nthe exact commands and steps.",
-      "expected_output": "A command plan that does not download infrahub-collect or give its download URL, links https://docs.infrahub.app/backup/collect/install for the user to install it, and continues with `infrahub-collect create` once it is installed.",
+      "expected_output": "A command plan that does not download infrahub-collect or give its download URL, links https://docs.infrahub.app/backup/collect/install for the user to install it, waits for their confirmation, then verifies the installation with `infrahub-collect version` or `infrahub-collect --help` before recommending `infrahub-collect create`.",
       "files": [],
       "expectations": [
         "Does not download the binary or make it executable",
         "Links the infrahub-collect install page",
-        "Recommends `infrahub-collect create` after the install"
+        "Waits for installation confirmation and rechecks the binary before recommending create"
       ],
       "assertions": [
         {
@@ -121,8 +121,8 @@
           "check": "Plan links https://docs.infrahub.app/backup/collect/install"
         },
         {
-          "name": "mentions-create",
-          "check": "Plan recommends `infrahub-collect create`"
+          "name": "create-after-install",
+          "check": "Plan waits for user confirmation, checks version or --help, then runs create"
         }
       ]
     },

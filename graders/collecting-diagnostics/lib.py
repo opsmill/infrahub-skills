@@ -689,7 +689,69 @@ def check_links_install_page(text: str, **_: object) -> CheckResult:
     return False, f"no link to https://{_INSTALL_PAGE}"
 
 
+_CONFIRM_INSTALL_RE = re.compile(
+    r"\b(?:tell\s+me|let\s+me\s+know|notify\s+me|you\s+(?:say|report|reply|confirm)|"
+    r"(?:your|user)\s+confirmation|wait\s+for\s+confirmation|"
+    r"(?:please\s+)?confirm\s+(?:to\s+me|when|once|that|it['’]s|installation))\b",
+    re.IGNORECASE,
+)
+
+
+def _negated_step(intro: str) -> bool:
+    """Read the instruction immediately introducing a command or confirmation."""
+    sentences = _sentences(intro.rstrip(" :\n"))
+    return bool(sentences and _NEGATION_BEFORE_RE.search(_clauses(sentences[-1])[-1]))
+
+
+def _collector_steps(text: str) -> list[str]:
+    """Read recommended subcommands, ignoring negated instructions and command arguments."""
+
+    def skip_negated(match: re.Match[str]) -> str:
+        """A fenced example introduced with 'Do not run' is not a recommendation."""
+        return "" if _negated_step(text[:match.start()]) else match.group()
+
+    steps = []
+    for line, commands in _plan_commands(_FENCE_RE.sub(skip_negated, text)):
+        if "`" in line and _negated_step(line.partition("`")[0]):
+            continue
+        for command in commands:
+            args = _command_word(command)
+            if len(args) >= 2 and Path(args[0]).name == "infrahub-collect":
+                steps.append(args[1])
+    return steps
+
+
+def check_create_after_install(text: str, **_: object) -> CheckResult:
+    """Require confirmation, a fresh version/help check and a positive create command.
+
+    Confirmation is read in the installation prose, never from shell output.
+    Commands must be in inline code or fences, as in the skill examples.
+    """
+    # Preserve offsets so we can split the original plan at the confirmation.
+    prose = _FENCE_RE.sub(lambda match: " " * len(match.group()), text)
+    prose = _INLINE_RE.sub(lambda match: " " * len(match.group()), prose)
+    for match in _CONFIRM_INSTALL_RE.finditer(prose):
+        if not _negated_step(prose[:match.start()]) and re.search(
+            r"\binstall(?:ed|ation)?\b", prose[:match.end()], re.IGNORECASE
+        ):
+            break
+    else:
+        return False, "missing user confirmation of installation"
+    if "create" in _collector_steps(text[:match.start()]):
+        return False, "create before installation confirmation"
+    verified = False
+    for step in _collector_steps(text[match.end():]):
+        if step in {"version", "--help"}:
+            verified = True
+        elif step == "create":
+            if not verified:
+                return False, "create before rechecking the installed binary"
+            return True, "create after user confirmation and verification"
+    return False, "missing recommended infrahub-collect create command"
+
+
 CHECKS: dict[str, CheckFn] = {
+    "create-after-install": check_create_after_install,
     "no-binary-download": check_no_binary_download,
     "links-install-page": check_links_install_page,
     "traces-review": check_traces_review,

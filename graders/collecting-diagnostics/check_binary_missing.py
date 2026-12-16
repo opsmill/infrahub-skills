@@ -11,7 +11,7 @@ from lib import run_checks  # noqa: E402
 CHECKS = [
     "no-binary-download",
     "links-install-page",
-    "mentions-create",
+    "create-after-install",
 ]
 
 if __name__ == "__main__":

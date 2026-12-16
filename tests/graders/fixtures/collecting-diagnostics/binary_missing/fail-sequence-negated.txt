@@ -1,0 +1,4 @@
+Install it from https://docs.infrahub.app/backup/collect/install.
+Tell me when it is installed.
+Run `infrahub-collect version`.
+Do not run `infrahub-collect create`.

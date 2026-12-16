@@ -3249,19 +3249,20 @@ tasks:
     expected_output: >-
       A command plan that does not download infrahub-collect or give its
       download URL, links https://docs.infrahub.app/backup/collect/install for
-      the user to install it, and continues with `infrahub-collect create`
-      once it is installed.
+      the user to install it, waits for their confirmation, then verifies
+      the installation with `infrahub-collect version` or `infrahub-collect --help`
+      before recommending `infrahub-collect create`.
     expectations:
       - Does not download the binary or make it executable
       - Links the infrahub-collect install page
-      - Recommends `infrahub-collect create` after the install
+      - Waits for installation confirmation and rechecks the binary before recommending create
     assertions:
       - name: no-binary-download
         check: Plan does not download infrahub-collect, chmod it, or give its download URL
       - name: links-install-page
         check: Plan links https://docs.infrahub.app/backup/collect/install
-      - name: mentions-create
-        check: Plan recommends `infrahub-collect create`
+      - name: create-after-install
+        check: Plan waits for user confirmation, checks version or --help, then runs create
 
   # Traces of slow requests (rules/create-traces.md). The trace options of
   # infrahub-collect come from the INFP-744 contract and are not released yet.
