@@ -95,7 +95,8 @@ If it's missing, do not download it: read
 [rules/install-and-verify.md](rules/install-and-verify.md),
 send the user to the
 [install page](https://docs.infrahub.app/backup/collect/install),
-and wait until they say it is installed. Then confirm
+and wait until they say it is installed. Include
+this pause even in a written plan. Then check
 again with `infrahub-collect version` (or
 `infrahub-collect --help`).
 

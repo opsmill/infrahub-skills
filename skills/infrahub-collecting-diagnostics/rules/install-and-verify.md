@@ -53,6 +53,13 @@ If the command is not found:
    `infrahub-collect version` again and continue
    with environment detection.
 
+When writing a plan, include the pause explicitly.
+Ask the user to tell you once they have installed
+the tool. Put the version check and all later
+commands under a heading such as "After you confirm
+installation". A local version check alone cannot
+tell you that the user is ready to continue.
+
 **Airgapped environments.** If the user's network
 cannot reach the install page's downloads, they need
 to obtain the binary through their own channel
