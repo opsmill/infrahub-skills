@@ -129,6 +129,9 @@ When emitting JSON findings, use these fields:
 
 - `schema_change` holds the YAML to add or change. Leave it empty
   when the existing schema already enforces the rule.
+- `existing_schema` holds the YAML showing the existing constraint
+  that makes the Python check redundant, such as a generic's
+  uniqueness declaration. Leave it empty when no such constraint applies.
 - `attributes` lists the affected attributes as `Kind.attribute` names.
 - `covered_attributes` lists the `Kind.attribute` names whose Python
   table entries can be removed because the schema covers them.
