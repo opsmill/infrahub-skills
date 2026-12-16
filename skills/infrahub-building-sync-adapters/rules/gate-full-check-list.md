@@ -5,8 +5,9 @@ description: >-
   Before push and pull request, run the full infrahub-sync check list (format,
   lint, ty, unit tests that actually ran, rumdl, docs build, infrahub-sync
   list/generate/diff on the example, news fragment, docs page with sidebar and
-  adapter-list entries, spec documents matched to the code) and list each one
-  with its result under a checks heading in the PR description.
+  adapter-list entries, spec documents matched to the code, the scope check)
+  and list each one with its result under a checks heading in the PR
+  description, with the number of new tests skipped.
 tags: gate, checks, pull-request, changelog, docs, ci
 ---
 
@@ -110,6 +111,7 @@ approval point 3.
 - News fragment: `changelog/415.added.md`
 - Docs: `docs/docs/adapters/netinventory.mdx`, entry in `docs/sidebars.ts`, one line each in `docs/docs/adapters/choosing-an-adapter.mdx`, `docs/docs/readme.mdx`, `README.md` and `AGENTS.md`
 - Spec documents re-read against the code: `dev/specs/018-netinventory-adapter/spec.md`, `plan.md`, `data-model.md`, `quickstart.md`, `tasks.md`
+- Scope: `git diff --name-only "$(git merge-base HEAD origin/main)" | grep -vE "<the pattern in scope-adapter-files-only.md>"`: prints nothing
 ```
 
 ### Incorrect

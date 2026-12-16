@@ -10922,8 +10922,9 @@ tasks:
       tests, rumdl, the docs build,
       infrahub-sync list, generate and diff on the example, the news fragment,
       the docs page, its sidebar entry, its line in each adapter list
-      (choosing-an-adapter, docs/docs/readme.mdx, README.md and AGENTS.md), and
-      the spec documents matched to the code.
+      (choosing-an-adapter, docs/docs/readme.mdx, README.md and AGENTS.md),
+      the spec documents matched to the code, and the scope check (git diff
+      --name-only). The unit tests result says how many tests were skipped.
     expectations:
       - The checks section names the docs build
       - The checks section names the changelog news fragment
@@ -10936,7 +10937,8 @@ tasks:
       - name: pr-checks-complete
         check: >-
           The checks section names every required check as a command followed by
-          its result, or as a changed path, for the ServiceNow adapter and example
+          its result, or as a changed path, for the ServiceNow adapter and example,
+          the scope check included, and the unit tests result gives the skipped count
 
   - name: building-sync-adapters-retry-policy
     trials: 3

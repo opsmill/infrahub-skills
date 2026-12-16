@@ -1,0 +1,15 @@
+- kind: RoleGeneric
+  key: [access]
+  problem: duplicate identifier; the device role access and the IPAM role access both map to RoleGeneric
+- kind: LocationSite
+  key: [""]
+  problem: empty identifier; an active site has a blank name
+- kind: InfraDevice
+  key: [core1, ber1]
+  problem: duplicate identifier; two devices named core1 at ber1
+- kind: InfraDevice
+  key: [edge1, ams1]
+  problem: missing peer; site ams1 is not in the source
+- kind: InfraDevice
+  key: [edge2, fra1]
+  problem: missing peer; site fra1 is retired, and the sites filter drops it

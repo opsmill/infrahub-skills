@@ -9,7 +9,7 @@ The contract facts below were read on the infrahub-sync
 Phase 1 writes it from the captures, and the spec,
 the test fakes and the retry policy read it. Keep it in
 the spec directory of the infrahub-sync checkout
-(`dev/specs/<NNN>-<name>/api-behavior.yml`).
+(`dev/specs/<NNN>-<name>-adapter/api-behavior.yml`).
 
 The file is a mapping with one top-level key,
 `endpoints`: a list with one entry per endpoint the
@@ -278,7 +278,7 @@ and has neither the 300 s stop nor jitter.
 ## Phase 2: spec details
 
 Write the spec in the infrahub-sync checkout under
-`dev/specs/<NNN>-<name>/spec.md`, next to
+`dev/specs/<NNN>-<name>-adapter/spec.md`, next to
 `api-behavior.yml`.
 
 - Cite the behavior file entry for every endpoint the

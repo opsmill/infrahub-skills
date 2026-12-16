@@ -11,7 +11,7 @@ New source adapter for the ServiceNow Table API.
 | Formatting | `uv run invoke format` | clean |
 | Lint | `uv run invoke lint` | clean |
 | Types | `uv run ty check .` | clean |
-| Unit tests | `uv run pytest tests/adapters/test_servicenow.py -v` | 42 passed |
+| Unit tests | `uv run pytest tests/adapters/test_servicenow.py -v` | 42 passed, 0 skipped |
 | Markdown | `uv run rumdl check .` | clean |
 | Docs build | `cd docs && npm run build` | built |
 | Examples load | `infrahub-sync list --directory examples/` | lists from-servicenow |
@@ -22,3 +22,4 @@ New source adapter for the ServiceNow Table API.
 | Adapter table | `docs/docs/adapters/choosing-an-adapter.mdx` | row added |
 | Adapter lists | `docs/docs/readme.mdx`, `README.md`, `AGENTS.md` | one line each |
 | Spec | `dev/specs/017-servicenow-adapter/tasks.md` | matches the code |
+| Scope | `git diff --stat origin/main` | adapter files only |

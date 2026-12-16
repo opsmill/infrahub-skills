@@ -2,8 +2,8 @@
 name: infrahub-managing-sync-configs
 description: >-
   Writes, changes and debugs an infrahub-sync config.yml in the customer's repository for a source adapter that already exists, and validates it with a sync to an Infrahub branch.
-  TRIGGER when: writing, changing or debugging an infrahub-sync config.yml or sync project, choosing the identifiers of a schema_mapping entry, mapping source fields to Infrahub attributes and relationships, adding an attribute for a source system's stable ID to the destination schema for a sync, running infrahub-sync generate, diff or sync, validating a sync against an Infrahub branch, a sync that merges records or stops on one bad record.
-  DO NOT TRIGGER when: the source system has no infrahub-sync adapter, or the adapter has a bug or is missing a feature (use infrahub-building-sync-adapters), designing a new destination model (use infrahub-designing-models, then infrahub-managing-schemas), a one-off CSV import (use infrahub-importing-data), a destination other than Infrahub, the infrahub-sync feature/v3-develop branch.
+  TRIGGER when: writing, changing or debugging an infrahub-sync config.yml or sync project, choosing the identifiers of a schema_mapping entry, mapping source fields to Infrahub attributes and relationships, adding an attribute for the source's stable ID to the destination schema, running infrahub-sync generate, diff or sync, validating a sync against an Infrahub branch, a sync that merges records or stops on one bad record.
+  DO NOT TRIGGER when: the source has no infrahub-sync adapter, or the adapter needs a fix or a feature (use infrahub-building-sync-adapters), designing the destination model (use infrahub-designing-models, then infrahub-managing-schemas), a CSV import (use infrahub-importing-data), NetBox device types (use infrahub-converting-netbox-device-types), a destination other than Infrahub, infrahub-sync feature/v3-develop.
 argument-hint: "[sync-project]"
 metadata:
   version: 1.4.0
@@ -163,9 +163,13 @@ Check, and stop with a message at the first failure:
    `infrahub-building-sync-adapters` handed over an
    infrahub-sync checkout, import the adapter from that
    checkout, not from the installed package, which may
-   not have it yet. If there is no adapter, or the user
-   reports an adapter bug, hand off to
-   `infrahub-building-sync-adapters`.
+   not have it yet. This check covers the adapters
+   infrahub-sync ships. A custom adapter, loaded from
+   `source.adapter`, `adapters_path`, `--adapter-path`,
+   `INFRAHUB_SYNC_ADAPTER_PATHS` or an entry point, skips
+   it: the first `generate` loads it. If there is no
+   adapter, or the user reports an adapter bug, hand off
+   to `infrahub-building-sync-adapters`.
 3. **Infrahub is reachable** (`infrahubctl info`) and its
    token is in the `INFRAHUB_API_TOKEN` environment
    variable.

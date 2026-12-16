@@ -82,6 +82,7 @@ MAX_RETRY_AFTER = 300  # seconds; a longer Retry-After stops the run
 BACKOFF_BASE = 2.0
 BACKOFF_CAP = 60.0
 RESET_HEADER = "X-RateLimit-Reset"  # rate_limit.reset_header, or None when the API sends none
+HEADERS = {"Accept": "application/json"}  # api-behavior.yml: required_headers
 
 
 class RateLimitWaitTooLongError(RuntimeError):
@@ -121,7 +122,7 @@ class NetinventoryClient:
         attempt = 0
         while True:
             try:
-                response = self.session.get(url, params=params, timeout=self.timeout)
+                response = self.session.get(url, params=params, headers=HEADERS, timeout=self.timeout)
             except requests.exceptions.SSLError:
                 raise  # certificate or TLS protocol error: a retry cannot fix it
             except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as exc:

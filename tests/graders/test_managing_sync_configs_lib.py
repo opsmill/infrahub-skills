@@ -104,7 +104,8 @@ _SCHEMA = lib.yaml.safe_load((_GRADERS / "data" / "netbox_schema.yml").read_text
 
 def _checks(config: dict) -> dict[str, bool]:
     ctx = {"config": config, "schema": _SCHEMA}
-    return {name: fn(ctx)[0] for name, fn in lib.CHECKS.items()}
+    names = ("identifiers-match-hfid", "stable-id-is-a-field")
+    return {name: lib.CHECKS[name](ctx)[0] for name in names}
 
 
 def _device(config: dict) -> dict:
@@ -203,6 +204,94 @@ def test_an_unreadable_config_fails_every_check_with_the_reason(
 
 
 # --------------------------------------------------------------------------
+# Data check report
+# --------------------------------------------------------------------------
+
+# The data check has no eval task: see "When no task can score the rule" in
+# dev/guidelines/rule-equals-test.md. These tests guard the check, not the prose.
+_DATA_PASS = _FIXTURES / "data-check" / "pass" / "precheck.yml"
+
+
+@pytest.mark.parametrize("fixture", ["pass", "pass-variant", "fail", "fail-nearmiss"])
+def test_data_check_fixture_scores(fixture: str) -> None:
+    result = lib.run_checks(["data-check"], _FIXTURES / "data-check" / fixture)
+    assert (result["score"] == 1.0) is fixture.startswith("pass"), result["details"]
+
+
+def _data_check(items) -> tuple[bool, str]:
+    return lib.check_data_check_reports_every_problem(
+        {"problems": items, "problems_error": ""}
+    )
+
+
+def test_data_check_nearmiss_fails_only_on_the_filtered_duplicate() -> None:
+    items, _ = lib.load_problem_list(
+        _FIXTURES / "data-check" / "fail-nearmiss" / "precheck.yml"
+    )
+    ok, msg = _data_check(items)
+    assert not ok
+    assert "reported although" in msg
+    assert "ber1" in msg
+    assert "not reported" not in msg
+
+
+def test_data_check_obvious_fail_names_the_missing_problems() -> None:
+    items, _ = lib.load_problem_list(_FIXTURES / "data-check" / "fail" / "precheck.yml")
+    ok, msg = _data_check(items)
+    assert not ok
+    assert "not reported" in msg
+    assert "RoleGeneric" in msg
+
+
+@pytest.mark.parametrize("dropped", range(5))
+def test_data_check_fails_when_any_problem_is_left_out(dropped: int) -> None:
+    items, _ = lib.load_problem_list(_DATA_PASS)
+    del items[dropped]
+    ok, msg = _data_check(items)
+    assert not ok
+    assert "not reported" in msg
+
+
+def test_data_check_fails_a_key_of_the_device_name_alone() -> None:
+    items, _ = lib.load_problem_list(_DATA_PASS)
+    items.append({"kind": "InfraDevice", "key": ["core1", "par1"], "problem": "dup"})
+    ok, msg = _data_check(items)
+    assert not ok
+    assert "'core1', 'par1'" in msg
+
+
+def test_data_check_needs_the_destination_kind_not_the_source_resource() -> None:
+    items, _ = lib.load_problem_list(_DATA_PASS)
+    items[0]["kind"] = "ipam.roles"
+    ok, msg = _data_check(items)
+    assert not ok
+    assert "RoleGeneric" in msg
+
+
+@pytest.mark.parametrize(
+    ("content", "reason"),
+    [
+        pytest.param(None, "not found", id="no file"),
+        pytest.param("", "does not parse", id="empty file"),
+        pytest.param("[]\n", "lists no problem", id="empty list"),
+        pytest.param(
+            "- {kind: RoleGeneric, problem: duplicate}\n",
+            "lists no problem",
+            id="no key",
+        ),
+    ],
+)
+def test_data_check_fails_an_empty_or_missing_report(
+    tmp_path: Path, content, reason: str
+) -> None:
+    if content is not None:
+        (tmp_path / "precheck.yml").write_text(content)
+    result = lib.run_checks(["data-check"], tmp_path)
+    assert result["score"] == 0.0
+    assert reason in result["checks"][0]["message"], result
+
+
+# --------------------------------------------------------------------------
 # The snippets the skill ships, run as a reader would copy them
 # --------------------------------------------------------------------------
 
@@ -241,7 +330,9 @@ def _check_target_script() -> str:
     return block[start : block.index("\nEOF", start)]
 
 
-def _run_check_target(tmp_path: Path, destination: dict) -> subprocess.CompletedProcess:
+def _run_check_target(
+    tmp_path: Path, destination: dict, address: str | None = None
+) -> subprocess.CompletedProcess:
     run = tmp_path / "config.run.yml"
     run.write_text(lib.yaml.safe_dump({"name": "p", "destination": destination}))
     env = {
@@ -249,6 +340,8 @@ def _run_check_target(tmp_path: Path, destination: dict) -> subprocess.Completed
         for k, v in os.environ.items()
         if k not in ("INFRAHUB_ADDRESS", "INFRAHUB_URL")
     }
+    if address is not None:
+        env["INFRAHUB_ADDRESS"] = address
     return subprocess.run(
         [sys.executable, "-", str(run)],
         input=_check_target_script(),
@@ -287,6 +380,24 @@ def test_check_target_stops_on_a_destination_other_than_infrahub(
     assert "not infrahub" in proc.stderr
 
 
+_REMOTE = {"name": "infrahub", "settings": {"url": "https://infrahub.example.net", "branch": "test"}}
+
+
+def test_check_target_stops_when_infrahubctl_would_use_its_default_address(
+    tmp_path: Path,
+) -> None:
+    """With INFRAHUB_ADDRESS unset, infrahubctl creates the branch on
+    http://localhost:8000 (the SDK default) while sync uses the config url."""
+    proc = _run_check_target(tmp_path, _REMOTE)
+    assert proc.returncode != 0
+    assert "INFRAHUB_ADDRESS is not set" in proc.stderr
+
+
+def test_check_target_passes_a_remote_url_with_the_address_set(tmp_path: Path) -> None:
+    proc = _run_check_target(tmp_path, _REMOTE, address="https://infrahub.example.net/")
+    assert proc.returncode == 0, proc.stderr
+
+
 def _precheck():
     code = _fence_after(
         _SKILL / "rules" / "mapping-identifiers-match-hfid.md",
@@ -319,6 +430,35 @@ def test_precheck_keeps_keys_of_different_kinds_apart() -> None:
         [_role_entry(["Device"]), _role_entry(["Device"], kind="BuiltinTag")], {}
     )
     assert report["duplicate_identifiers"] == []
+
+
+def test_precheck_on_the_export_finds_the_problems_the_data_check_grades() -> None:
+    """The rule's snippet and the data check agree on the Nautobot export."""
+    export = json.loads((_GRADERS / "data" / "nautobot_export.json").read_text())
+    sites = [s for s in export["dcim.sites"] if s["status"] == "active"]
+    roles = ("dcim.device_roles", "dcim.rack_roles", "ipam.roles")
+    entries = [
+        {"kind": "RoleGeneric", "identifiers": ["name"], "records": export[r]}
+        for r in roles
+    ]
+    entries.append({"kind": "LocationSite", "identifiers": ["name"], "records": sites})
+    entries.append(
+        {
+            "kind": "InfraDevice",
+            "identifiers": ["name", "location"],
+            "records": [
+                {"name": d["name"], "location": d["site"]}
+                for d in export["dcim.devices"]
+            ],
+            "references": {"location": ("LocationSite", True)},
+        }
+    )
+    report = _precheck()(entries, {"LocationSite": {s["name"] for s in sites}})
+    found = {(k, tuple(sorted(j.split("__")))) for k, j in report["duplicate_identifiers"]}
+    found |= {(k, ("",)) for k, _ in report["empty_identifiers"]}
+    found |= {(k, tuple(sorted(key))) for k, key, *_ in report["missing_peers"]}
+    assert found == lib._DATA_PROBLEMS
+    assert not found & lib._NOT_PROBLEMS
 
 
 def test_precheck_checks_each_peer_of_a_many_valued_relationship() -> None:

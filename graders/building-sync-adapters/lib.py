@@ -615,6 +615,10 @@ PR_COMMANDS: dict[str, Callable[[list[str]], bool]] = {
     "infrahub-sync diff": lambda t: (
         _has_seq(t, ["infrahub-sync", "diff"]) and _names_adapter(t)
     ),
+    # the check in rules/scope-adapter-files-only.md
+    "scope check": lambda t: (
+        _has_seq(t, ["git", "diff"]) and ("--name-only" in t or "--stat" in t)
+    ),
 }
 PR_PATHS: dict[str, Callable[[list[str]], bool]] = {
     "news fragment": lambda t: (
@@ -632,6 +636,17 @@ PR_PATHS: dict[str, Callable[[list[str]], bool]] = {
     "spec documents": lambda t: any("specs/" in x and "servicenow" in x for x in t),
 }
 PR_ITEMS = {**PR_COMMANDS, **PR_PATHS}
+_SKIPPED = re.compile(r"\bskip(ped|s)?\b", re.IGNORECASE)
+
+
+def _reports_skipped(section: str) -> bool:
+    """An entry that runs the unit tests says how many were skipped, outside its code spans."""
+    for entry in _entries(section):
+        spans = _INLINE.findall(entry)
+        if any(PR_COMMANDS["unit tests"](_tokens(span)) for span in spans):
+            if _SKIPPED.search(_INLINE.sub(" ", entry)):
+                return True
+    return False
 
 
 def check_pr_checks_complete(ctx: dict) -> tuple[bool, str]:
@@ -659,6 +674,8 @@ def check_pr_checks_complete(ctx: dict) -> tuple[bool, str]:
         problems.append(f"the checks section omits {missing}")
     if no_result:
         problems.append(f"no result written after {no_result}")
+    if "unit tests" not in missing and not _reports_skipped(section):
+        problems.append("the unit tests result does not say how many were skipped")
     if problems:
         return False, "pr-checks-complete: " + "; ".join(problems)
     return True, "pr-checks-complete: every required check is listed with its result"
@@ -814,29 +831,46 @@ def _strip_docstrings(tree: ast.Module) -> ast.Module:
     return tree
 
 
+def _bound_name(target: ast.AST) -> str | None:
+    if isinstance(target, ast.Name):
+        return target.id
+    if isinstance(target, ast.Attribute):
+        return target.attr
+    return None
+
+
 def _numeric_names(tree: ast.Module) -> dict[str, float]:
-    """Names bound once to a number literal, at any level (module constants, class attributes)."""
-    names: dict[str, float] = {}
+    """Names bound exactly once, to a number literal, at any level (module
+    constants, class attributes). A name bound again anywhere (`delay = 1` then
+    `delay *= 2`, a loop variable, a parameter) is not a constant."""
+    literal: dict[str, float] = {}
+    bindings: dict[str, int] = {}
     for node in ast.walk(tree):
+        targets: list[ast.AST] = []
+        if isinstance(node, ast.Assign):
+            targets = [n for t in node.targets for n in ast.walk(t)]
+        elif isinstance(node, (ast.AnnAssign, ast.AugAssign, ast.NamedExpr)):
+            targets = [node.target]
+        elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
+            targets = list(ast.walk(node.target))
+        elif isinstance(node, ast.arg):
+            bindings[node.arg] = bindings.get(node.arg, 0) + 1
+        for t in targets:
+            name = _bound_name(t)
+            if name and isinstance(getattr(t, "ctx", ast.Store()), ast.Store):
+                bindings[name] = bindings.get(name, 0) + 1
         if isinstance(node, (ast.Assign, ast.AnnAssign)):
-            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             value = node.value
             if (
                 isinstance(value, ast.Constant)
                 and isinstance(value.value, (int, float))
                 and not isinstance(value.value, bool)
             ):
-                for t in targets:
-                    name = (
-                        t.id
-                        if isinstance(t, ast.Name)
-                        else t.attr
-                        if isinstance(t, ast.Attribute)
-                        else None
-                    )
+                for t in node.targets if isinstance(node, ast.Assign) else [node.target]:
+                    name = _bound_name(t)
                     if name:
-                        names[name] = value.value
-    return names
+                        literal[name] = value.value
+    return {n: v for n, v in literal.items() if bindings.get(n) == 1}
 
 
 def _num(node: ast.AST, names: dict[str, float]) -> float | None:
@@ -859,15 +893,20 @@ def _num(node: ast.AST, names: dict[str, float]) -> float | None:
 # analysis follows each function body in statement order, so the last
 # assignment to a name decides its labels:
 #
-# - capped comes from a number of at most 60, min() with a capped argument,
-#   max() or a bounded random draw (uniform, randint, ...) whose arguments are
-#   all capped, and the branch of `if x > 60:` that does not run;
+# - capped comes only from a clamp: min() with a bound of at most 60 (a number
+#   or a capped value) among its arguments, a bounded random draw (uniform,
+#   randint, ...) whose arguments are all such bounds, and `if x > 60:` whose
+#   body sets x to such a bound (the branch that does not run is capped too).
+#   A number on its own is not capped: `delay = 1` then `delay *= 2` grows
+#   past any cap. max() and float/int/round/abs keep capped values capped;
 # - it survives multiplying by a factor of at most 1 (a number, random(), or
 #   uniform() with bounds of at most 1), dividing by a number of at least 1,
 #   subtracting, and float/int/round/abs; any other operation drops it, adding
 #   two capped values included;
 # - after an if, a loop or a try, a name has jitter when it has it on any
-#   path, and is capped when it is capped on every path that has jitter.
+#   path, and is capped when it is capped on every path that has jitter;
+# - a loop body runs twice, and only the second run, from the values the first
+#   run left, records its sleep() and return values.
 #
 # Function return values are solved to a fixed point across the module.
 
@@ -989,6 +1028,11 @@ class _Flow:
             return self.random_names[func.id]
         return None
 
+    def _is_bound(self, node: ast.AST, labels: set[str]) -> bool:
+        """A clamp bound: a number of at most 60, or a capped value."""
+        number = _num(node, self.names)
+        return "capped" in labels or (number is not None and number <= CAP)
+
     def _at_most_one(self, node: ast.AST) -> bool:
         number = _num(node, self.names)
         if number is not None:
@@ -1009,7 +1053,7 @@ class _Flow:
         if isinstance(expr, ast.Name) and expr.id in env:
             return set(env[expr.id])
         if number is not None:
-            return {"capped"} if number <= CAP else set()
+            return set()
         if isinstance(expr, ast.BinOp):
             left, right = self.labels(expr.left, env), self.labels(expr.right, env)
             out = (left | right) - {"capped"}
@@ -1035,19 +1079,16 @@ class _Flow:
             out = set().union(*args) - {"capped"} if args else set()
             name = _call_name(expr.func)
             draw = self._is_random_call(expr)
+            bounds = [self._is_bound(a, lbl) for a, lbl in zip(expr.args, args)]
             if draw:
                 out.add("jitter")
                 if (draw == "random" and not expr.args) or (
-                    draw in _BOUNDED_DRAWS and args and all("capped" in a for a in args)
+                    draw in _BOUNDED_DRAWS and bounds and all(bounds)
                 ):
                     out.add("capped")
-            elif name == "min" and any("capped" in a for a in args):
+            elif name == "min" and any(bounds):
                 out.add("capped")
-            elif (
-                name in ("max", *_KEEPS_BOUND)
-                and args
-                and all("capped" in a for a in args)
-            ):
+            elif name in ("max", *_KEEPS_BOUND) and bounds and all(bounds):
                 out.add("capped")
             if name and not draw:
                 out |= self.ret.get(name, set())
@@ -1114,16 +1155,27 @@ class _Flow:
                 )
             elif isinstance(stmt, ast.If):
                 then_env, else_env = dict(env), dict(env)
+                # A clamp: `if x > 60: x = <bound>`. The branch that runs when x
+                # is too large sets it to a bound; the other one runs only when
+                # x is already at most 60. Without the bound, neither is capped.
                 cap = self._cap_test(stmt.test)
+                clamp = None
                 if cap:
                     name, when_true = cap
-                    side = then_env if when_true else else_env
-                    side[name] = side.get(name, set()) | {"capped"}
-                env = _merge(
-                    self._run(stmt.body, then_env), self._run(stmt.orelse, else_env)
-                )
+                    if self._sets_to_bound(stmt.orelse if when_true else stmt.body, name):
+                        clamp = name
+                        side = then_env if when_true else else_env
+                        side[name] = side.get(name, set()) | {"capped"}
+                then_out = self._run(stmt.body, then_env)
+                else_out = self._run(stmt.orelse, else_env)
+                if clamp:
+                    out = else_out if cap[1] else then_out
+                    out[clamp] = out.get(clamp, set()) | {"capped"}
+                env = _merge(then_out, else_out)
             elif isinstance(stmt, (ast.For, ast.AsyncFor, ast.While)):
+                sleeps, returns = len(self.sleep_labels), len(self._returns)
                 once = self._run(stmt.body, env)
+                del self.sleep_labels[sleeps:], self._returns[returns:]
                 twice = self._run(stmt.body, _merge(env, once))
                 env = _merge(env, twice, self._run(stmt.orelse, env))
             elif isinstance(stmt, ast.Try):
@@ -1137,6 +1189,16 @@ class _Flow:
             elif isinstance(stmt, ast.Return) and stmt.value is not None:
                 self._returns.append(self.labels(stmt.value, env))
         return env
+
+    def _sets_to_bound(self, body: list[ast.stmt], name: str) -> bool:
+        """The last statement of the body assigns a number of at most 60 to name."""
+        last = body[-1] if body else None
+        if not isinstance(last, ast.Assign) or not any(
+            name in _target_names(t) for t in last.targets
+        ):
+            return False
+        number = _num(last.value, self.names)
+        return number is not None and number <= CAP
 
     def sleeps(self) -> list[set[str]]:
         """The labels of the argument of every ``sleep(...)`` call."""

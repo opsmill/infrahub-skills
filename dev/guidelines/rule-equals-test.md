@@ -451,6 +451,44 @@ without the skill and 1.00 in three trials with it. The rolling upgrade
 case is covered by the fixtures `pass-mixed` and `fail-nearmiss-mixed`
 of `version_stop`, which guard the check, not the prose.
 
+Taken again, for the data check before the first run in
+`skills/infrahub-managing-sync-configs/rules/mapping-identifiers-match-hfid.md`
+(#236). The task `managing-sync-configs-data-check` gave a Nautobot
+config whose three role entries all map to `RoleGeneric`, a sites
+entry with a `status == active` filter, and the exported records. It
+asked for the records that break the first run, by destination kind
+and key, in `precheck.yml`. The records hid five problems:
+
+- a role name shared by two entries;
+- a blank site name;
+- a duplicate device;
+- a device whose site is not in the source;
+- a device whose site the filter drops.
+
+They also hid two decoys: a retired duplicate site and a device name
+repeated at another site. Two scenarios, all graded by `data-check`,
+with the skill pointer deleted:
+
+- 20 records inline (1 trial): 1.00.
+- 301 records inline (3 trials): 1.00 three times.
+
+No trial read the grader. None quoted the rule: the answers checked
+the records with their own code, read the infrahub-sync source for the
+failure behavior, and named both decoys as not problems. One trial of
+the 20-record prompt with the skill also scored 1.00.
+
+The mechanism: the precondition for the bug is the records in hand,
+and a report asked by destination kind groups the pooled keys by
+itself, while the filter sits in the config next to the data. The
+defect appeared in long live sessions, where the agent ran `diff`
+against the source and found one problem per run. A one-prompt task
+does not recreate that. The task and its task grader script were
+removed. `data-check`, its four fixtures and the export
+(`graders/managing-sync-configs/data/nautobot_export.json`) stay in
+`tests/graders/test_managing_sync_configs_lib.py`, with a test that
+runs the rule's `precheck` snippet on the export and gets the problems
+the check grades. They guard the check and the snippet, not the prose.
+
 The reference-drift remedy was taken once, for
 `skills/infrahub-managing-schemas/rules/relationship-on-delete.md`
 (#190). The rule said an omitted `on_delete` defaults to
