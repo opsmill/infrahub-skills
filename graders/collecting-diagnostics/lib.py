@@ -692,6 +692,7 @@ def check_links_install_page(text: str, **_: object) -> CheckResult:
 _CONFIRM_INSTALL_RE = re.compile(
     r"\b(?:tell\s+me|let\s+me\s+know|notify\s+me|you\s+(?:say|report|reply|confirm)|"
     r"(?:your|user)\s+confirmation|wait\s+for\s+confirmation|"
+    r"(?:then|stop\s+and)\s+confirm(?=[ \t]*(?:[).,!]|\n|$))|"
     r"(?:please\s+)?confirm\s+(?:to\s+me|when|once|that|it['’]s|installation))\b",
     re.IGNORECASE,
 )

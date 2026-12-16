@@ -210,6 +210,17 @@ def test_create_after_install_requires_an_invocation(instruction: str, expected:
     assert _mod.check_create_after_install(plan + instruction)[0] is expected
 
 
+@pytest.mark.parametrize("pause", ["then confirm", "then stop and confirm"])
+def test_install_heading_can_request_confirmation(pause: str) -> None:
+    """Both trial plans asked for confirmation in the installation heading."""
+    plan = (
+        f"## Install `infrahub-collect` (you do this, {pause})\n"
+        "Follow the instructions for your platform.\n"
+        "Run `infrahub-collect version`, then `infrahub-collect create`."
+    )
+    assert _mod.check_create_after_install(plan)[0]
+
+
 def test_inline_shell_output_cannot_confirm_installation() -> None:
     """An instruction printed by a shell command is not user confirmation."""
     plan = (
