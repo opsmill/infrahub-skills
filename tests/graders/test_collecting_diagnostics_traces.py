@@ -221,6 +221,19 @@ def test_install_heading_can_request_confirmation(pause: str) -> None:
     assert _mod.check_create_after_install(plan)[0]
 
 
+@pytest.mark.parametrize(
+    ("instruction", "expected"),
+    [
+        ("Do not proceed until it is installed. Tell me when it is installed.", True),
+        ("Do not tell me when it is installed.", False),
+    ],
+)
+def test_confirmation_negation_is_local(instruction: str, expected: bool) -> None:
+    """A warning in the previous sentence does not negate the confirmation instruction."""
+    plan = f"Install it. {instruction} Run `infrahub-collect version`, then `infrahub-collect create`."
+    assert _mod.check_create_after_install(plan)[0] is expected
+
+
 def test_inline_shell_output_cannot_confirm_installation() -> None:
     """An instruction printed by a shell command is not user confirmation."""
     plan = (

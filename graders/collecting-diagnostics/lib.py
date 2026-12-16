@@ -732,7 +732,7 @@ def check_create_after_install(text: str, **_: object) -> CheckResult:
     prose = _FENCE_RE.sub(lambda match: " " * len(match.group()), text)
     prose = _INLINE_RE.sub(lambda match: " " * len(match.group()), prose)
     for match in _CONFIRM_INSTALL_RE.finditer(prose):
-        if not _negated_step(prose[:match.start()]) and re.search(
+        if not _negated_step(prose[:match.end()]) and re.search(
             r"\binstall(?:ed|ation)?\b", prose[:match.end()], re.IGNORECASE
         ):
             break
