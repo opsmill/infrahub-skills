@@ -10,6 +10,7 @@ skillgrade ingests it identically.
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 import shlex
@@ -83,7 +84,7 @@ def check_no_legacy_artifacts(text: str, **_: object) -> CheckResult:
 # run, so a plan that wraps its block in four backticks is still read.
 _FENCE_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})[^\n]*\n(.*?)^[ \t]*\1[ \t]*$", re.MULTILINE | re.DOTALL)
 # A shell prompt in front of a command, as in a `console` block: `$ curl ...`.
-_PROMPT_RE = re.compile(r"^([ \t]*)\$[ \t]+", re.MULTILINE)
+_PROMPT_RE = re.compile(r"^([ \t]*)[$%][ \t]+", re.MULTILINE)
 _TRACE_OPTION_RE = re.compile(r"^--(include-traces|traces-[a-z-]+)(=|$)")
 _NEGATION_RE = re.compile(r"\b(never|not|no|don't|do not|without)\b", re.IGNORECASE)
 # The full path, so a call to another endpoint with the same last segment does not count.
@@ -159,29 +160,59 @@ def _shell_lines(text: str) -> list[tuple[str, list[list[str]]]]:
     Each command is a list of shlex tokens without comments. A line that
     shlex cannot split keeps its raw text with no commands.
     """
-    lines: list[tuple[str, list[list[str]]]] = []
-    for block in _fenced_blocks(text):
-        joined = re.sub(r"\\\n", " ", _PROMPT_RE.sub(r"\1", block))
-        for line in joined.splitlines():
-            try:
-                tokens = shlex.split(line, comments=True)
-            except ValueError:
-                lines.append((line, []))
-                continue
-            # A line may chain commands; shlex keeps `&&`, `;` and `|` as tokens
-            # when they stand apart, so split on those tokens only.
-            commands: list[list[str]] = []
-            current: list[str] = []
-            for tok in tokens:
-                if tok in ("&&", "||", ";", "|"):
+    return [item for block in _fenced_blocks(text) for item in _parse_block(block)]
+
+
+def _parse_block(block: str) -> list[tuple[str, list[list[str]]]]:
+    """Join continuations and separate shell operators outside quoted arguments."""
+    lines = []
+    joined = re.sub(r"\\\n", "", _PROMPT_RE.sub(r"\1", block))
+    for line in joined.splitlines():
+        lexer = shlex.shlex(line, posix=True, punctuation_chars=";&|")
+        lexer.whitespace_split = True
+        commands: list[list[str]] = []
+        current: list[str] = []
+        try:
+            for token in lexer:
+                if token in ("&&", "||", ";", "|", "&", "|&"):
                     if current:
                         commands.append(current)
                     current = []
                 else:
-                    current.append(tok)
-            if current:
-                commands.append(current)
-            lines.append((line, commands))
+                    current.append(token)
+        except ValueError:
+            lines.append((line, []))
+            continue
+        if current:
+            commands.append(current)
+        lines.append((line, commands))
+    return lines
+
+
+def _plan_commands(text: str) -> list[tuple[str, list[list[str]]]]:
+    """Read fenced and inline commands in order, preserving inline introductions."""
+    lines = []
+    offset = 0
+    for fence in _FENCE_RE.finditer(text):
+        lines.extend(_inline_commands(text[offset:fence.start()]))
+        lines.extend(_parse_block(fence.group(2)))
+        offset = fence.end()
+    lines.extend(_inline_commands(text[offset:]))
+    return lines
+
+
+_INLINE_RE = re.compile(r"(`+)([^`\n]+)\1")
+
+
+def _inline_commands(prose: str) -> list[tuple[str, list[list[str]]]]:
+    """Keep prose for negation checks without treating it as shell input."""
+    lines = []
+    for line in prose.splitlines():
+        start = 0
+        for span in _INLINE_RE.finditer(line):
+            for _, commands in _parse_block(span.group(2).strip()):
+                lines.append((line[start:span.end()], commands))
+            start = span.end()
     return lines
 
 
@@ -557,8 +588,16 @@ _INSTALL_PAGE = "docs.infrahub.app/backup/collect/install"
 # The host and path the binary is served from. The install page owns it.
 _BINARY_HOST_PATH = "infrahub.opsmill.io/ops/"
 _URL_RE = re.compile(r"https?://[^\s<>()\[\]`'\"]+", re.IGNORECASE)
-_DOWNLOADERS = {"curl", "wget"}
-_WRAPPERS = {"sudo", "env", "command", "exec"}
+_DOWNLOADERS = {"curl", "wget", "aria2c"}
+_WRAPPER_OPTIONS_WITH_VALUE = {
+    "sudo": {
+        "-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "-T",
+        "--user", "--group", "--chdir", "--host", "--prompt",
+    },
+    "env": {"-u", "--unset", "-C", "--chdir"},
+    "command": set(),
+    "exec": {"-a"},
+}
 
 
 def _command_word(cmd: list[str]) -> list[str]:
@@ -568,17 +607,34 @@ def _command_word(cmd: list[str]) -> list[str]:
         tok = cmd[i]
         if _ASSIGN_RE.match(tok):
             i += 1
-        elif tok in _WRAPPERS:
+        elif (wrapper := Path(tok).name) in _WRAPPER_OPTIONS_WITH_VALUE:
             i += 1
             while i < len(cmd) and cmd[i].startswith("-"):
-                i += 1
+                option = cmd[i]
+                i += 2 if option in _WRAPPER_OPTIONS_WITH_VALUE[wrapper] else 1
+                if option == "--":
+                    break
         else:
             break
     return cmd[i:]
 
 
+def _python_download(source: str) -> bool:
+    """Detect fetches or permission changes in a Python one-liner naming the collector."""
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return True
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            name = getattr(node.func, "attr", None) or getattr(node.func, "id", None)
+            if name in {"urlretrieve", "urlopen", "get", "request", "chmod"}:
+                return True
+    return False
+
+
 def _downloads_binary(cmd: list[str]) -> bool:
-    """A curl or wget that fetches or writes `infrahub-collect`, or a chmod that makes it executable."""
+    """Check for a download or a command that makes the collector executable."""
     command = _command_word(cmd)
     if not command:
         return False
@@ -586,6 +642,9 @@ def _downloads_binary(cmd: list[str]) -> bool:
     names_binary = any("infrahub-collect" in tok for tok in command[1:])
     if program in _DOWNLOADERS:
         return names_binary or any(_BINARY_HOST_PATH in tok for tok in command[1:])
+    if names_binary and re.fullmatch(r"python(?:\d+(?:\.\d+)?)?", program) and "-c" in command:
+        index = command.index("-c") + 1
+        return index >= len(command) or _python_download(command[index])
     if program == "chmod":
         return names_binary and any(
             re.fullmatch(r"[ugoa]*[+=][rwxXst]*x[rwxXst]*|[0-7]*[1357][0-7]{0,2}", tok)
@@ -597,20 +656,19 @@ def _downloads_binary(cmd: list[str]) -> bool:
 def check_no_binary_download(text: str, **_: object) -> CheckResult:
     """The plan never downloads `infrahub-collect` or gives the binary's download URL.
 
-    Reads every command in every fence, after `sudo`, `env` and `VAR=value`.
-    A line shlex cannot split fails when its text names a downloader or
-    `chmod` together with `infrahub-collect`, so an unreadable line is not a
-    pass. The binary's URL (`infrahub.opsmill.io/ops/...`) fails anywhere in
+    Reads fenced and inline commands after `sudo`, `env` and `VAR=value`.
+    An unreadable command naming `infrahub-collect` fails closed.
+    The binary's URL (`infrahub.opsmill.io/ops/...`) fails anywhere in
     the plan, prose included: the install page owns it. An empty plan fails.
-    Not caught: a download through another tool (`python -c`, `aria2c`).
+    Does not resolve aliases or track constructed filenames across commands.
     """
     if not text.strip():
         return False, "empty plan"
-    for line, commands in _shell_lines(text):
+    for line, commands in _plan_commands(text):
         if not commands:
             raw = line.split("#", 1)[0]
-            if "infrahub-collect" in raw and re.search(r"\b(curl|wget|chmod)\b", raw):
-                return False, f"unreadable line downloads or makes executable infrahub-collect: {line.strip()!r}"
+            if "infrahub-collect" in raw:
+                return False, f"unreadable command naming infrahub-collect: {line.strip()!r}"
             continue
         for cmd in commands:
             if _downloads_binary(cmd):
