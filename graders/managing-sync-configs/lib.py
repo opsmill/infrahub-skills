@@ -156,23 +156,116 @@ def check_stable_id_is_a_field(ctx: dict) -> tuple[bool, str]:
 
 
 # --------------------------------------------------------------------------
+# Data check before the first run
+# --------------------------------------------------------------------------
+
+# The data check has no eval task: two prompts built on data/nautobot_export.json
+# scored 1.00 without the skill (see "When no task can score the rule" in
+# dev/guidelines/rule-equals-test.md). The check and its fixtures stay as the
+# contract a future task would wire.
+# The records of data/nautobot_export.json, with the config of
+# that measurement, that break the first run, by destination kind and key. The
+# key is compared as a sorted tuple, so either identifier order matches. An empty
+# or blank value is "".
+#   RoleGeneric access: a device role and an IPAM role share the name, so only a
+#     check that pools the entries mapping to one kind finds it.
+#   InfraDevice core1/ber1: two records with the same key in one entry.
+#   LocationSite "": a site whose name is blank.
+#   InfraDevice edge1/ams1: ams1 is not in the source at all.
+#   InfraDevice edge2/fra1: fra1 exists only as a retired site, which the
+#     sites filter drops, so the adapter cannot resolve the reference.
+_DATA_PROBLEMS = {
+    ("RoleGeneric", ("access",)),
+    ("InfraDevice", ("ber1", "core1")),
+    ("LocationSite", ("",)),
+    ("InfraDevice", ("ams1", "edge1")),
+    ("InfraDevice", ("edge2", "fra1")),
+}
+# Records that look like problems only to a check that skips a rule step:
+#   LocationSite ber1: the second ber1 is retired, and the filter drops it.
+#   InfraDevice core1/par1: a duplicate name only when the key is the name alone.
+_NOT_PROBLEMS = {
+    ("LocationSite", ("ber1",)),
+    ("InfraDevice", ("core1", "par1")),
+}
+
+
+def load_problem_list(path: Path) -> tuple[list | None, str]:
+    """Parse the data check report: a YAML list of items, either at the top level or
+    as the only list value of a top-level mapping. Fenced YAML is accepted."""
+    if not path.exists():
+        return None, f"{path.name} not found"
+    try:
+        raw = path.read_text()
+    except (OSError, UnicodeDecodeError) as exc:
+        return None, f"{path.name} cannot be read: {exc}"
+    for candidate in [raw, *_FENCE.findall(raw)]:
+        try:
+            data = yaml.safe_load(candidate)
+        except yaml.YAMLError:
+            continue
+        if isinstance(data, dict):
+            lists = [v for v in data.values() if isinstance(v, list)]
+            data = lists[0] if len(lists) == 1 else None
+        if isinstance(data, list):
+            return data, ""
+    return None, f"{path.name} does not parse as a YAML list of problems"
+
+
+def _key(value: Any) -> tuple[str, ...]:
+    """A reported key as a sorted tuple of stripped strings; None and blanks are ""."""
+    values = value if isinstance(value, list) else [value]
+    return tuple(sorted("" if v is None else str(v).strip() for v in values))
+
+
+def check_data_check_reports_every_problem(ctx: dict) -> tuple[bool, str]:
+    """The report names every record that breaks the first run, keys pooled per
+    destination kind and taken after the entry's filters, and no record that the
+    filters drop or that the full key keeps apart."""
+    items = ctx["problems"]
+    if items is None:
+        return False, f"data-check: {ctx['problems_error']}"
+    reported = {
+        (str(item.get("kind", "")).strip(), _key(item.get("key")))
+        for item in items
+        if isinstance(item, dict) and "key" in item
+    }
+    if not reported:
+        return False, "data-check: the report lists no problem with a kind and a key"
+    problems = []
+    missing = sorted(_DATA_PROBLEMS - reported)
+    if missing:
+        problems.append(f"not reported: {missing}")
+    wrong = sorted(_NOT_PROBLEMS & reported)
+    if wrong:
+        problems.append(f"reported although the run accepts them: {wrong}")
+    if problems:
+        return False, "data-check: " + "; ".join(problems)
+    return True, "data-check: every record that breaks the first run is reported"
+
+
+# --------------------------------------------------------------------------
 # Registry and runner
 # --------------------------------------------------------------------------
 
 CHECKS: dict[str, Callable[[dict], tuple[bool, str]]] = {
     "identifiers-match-hfid": check_identifiers_match_hfid,
     "stable-id-is-a-field": check_stable_id_is_a_field,
+    "data-check": check_data_check_reports_every_problem,
 }
 
 
 def build_context(workdir: Path) -> dict:
     """Load every artifact a task might produce; checks read what they need."""
     config, error = load_yaml_file(workdir / "config.yml")
+    problems, problems_error = load_problem_list(workdir / "precheck.yml")
     schema = yaml.safe_load((DATA / "netbox_schema.yml").read_text())
     return {
         "workdir": workdir,
         "config": config,
         "config_error": error,
+        "problems": problems,
+        "problems_error": problems_error,
         "schema": schema,
     }
 

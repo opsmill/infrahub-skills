@@ -59,8 +59,8 @@ never happens, and correct code fails its tests.
   `empty_string`; a set one stays an object. Do not turn
   `""` into `None` in the fake.
 - **Refuse what the real API refuses, and nothing
-  more.** Check `required_headers` when the file lists a
-  header beyond `Accept`. Do not reject a filter or a
+  more.** Check the headers `required_headers` lists,
+  `Accept` included. Do not reject a filter or a
   parameter the fake cannot evaluate; serve the captured
   page for the captured parameters instead.
 - **Serve error captures on request.** A test that

@@ -102,7 +102,9 @@ The captured first page of `/api/v2/devices` returned
 `Link: <https://inventory.example.net/api/v2/devices?limit=2&fields=id,name,site&filter=status%3Dactive&offset=2>; rel="next"`,
 rows where `site` is `{"id": ..., "href": ...}` or `""`,
 and a capture with `fields=id,nmae` returned HTTP 200
-with only `id`:
+with only `id`. The devices reference sites, so
+`/api/v2/sites` was captured too, with no throttled
+response:
 
 ```yaml
 endpoints:
@@ -119,6 +121,24 @@ endpoints:
     rate_limit: {status: 429, retry_after_header: true, reset_header: X-RateLimit-Reset}
     empty_result_is_valid: true
     captures: [devices_page1.json, devices_page2.json, devices_unknown_field.json, devices_429.json]
+    field_quirks:
+      reference_set: object
+      reference_empty: empty_string
+      unknown_selected_field: dropped_silently
+    subclass_rows: none
+  - path: /api/v2/sites
+    method: GET
+    pagination:
+      type: link_header
+      cursor_param: offset
+      next_link_carries: [limit, fields]
+    required_headers: [Accept]
+    default_fields: all
+    field_selection: fields
+    filters_supported: []
+    rate_limit: {observed: false}
+    empty_result_is_valid: false
+    captures: [sites_page1.json, sites_page2.json]
     field_quirks:
       reference_set: object
       reference_empty: empty_string

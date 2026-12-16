@@ -17,6 +17,8 @@ failure and tell the user what failed.
 ! grep -rn "BUILTIN_ADAPTER_CAPABILITIES" "$(python -c 'import infrahub_sync, os; print(os.path.dirname(infrahub_sync.__file__))')"
 
 # The source adapter imports in the environment that runs generate and diff.
+# Only for an adapter infrahub-sync ships: skip this line for a custom adapter
+# (see below the block).
 # "No module named 'infrahub_sync.adapters.<source-name>'": there is no adapter.
 # Another ModuleNotFoundError names an SDK that infrahub-sync does not install
 # (pynetbox for netbox, pynautobot for nautobot): install it in this
@@ -32,9 +34,24 @@ The adapters on `main` are `aci`, `genericrestapi`,
 `infrahub`, `ipfabricsync`, `msgraphsync`, `nautobot`,
 `netbox`, `peeringmanager`, `prometheus`, `slurpitsync`
 and `webex`. `source.name` in the config is the module
-name, `<source-name>` above. A source that is not in the
-list, or a request for a new endpoint, goes to
-`infrahub-building-sync-adapters`. For an adapter in an
+name, `<source-name>` above.
+
+A custom adapter is loaded another way, and the import
+line does not apply to it. infrahub-sync `main` loads
+`source.adapter` when it is set (a file path or a dotted
+module path, then `:Class`, as in
+[`examples/custom_adapter/config.yml`](https://github.com/opsmill/infrahub-sync/blob/main/examples/custom_adapter/config.yml)).
+Otherwise it resolves `source.name` among the
+adapters it ships, then in the directories listed in
+`adapters_path`, `--adapter-path` and
+`INFRAHUB_SYNC_ADAPTER_PATHS`, then in the
+`infrahub_sync.adapters` entry points. When the config
+or the environment sets any of these, skip the import
+line: the first `generate` loads the adapter and reports
+a load error.
+
+A source that is none of these, or a request for a new
+endpoint, goes to `infrahub-building-sync-adapters`. For an adapter in an
 infrahub-sync checkout, prefix the `python` line with
 `uv run --project "<infrahub-sync-checkout>"`, as the
 [live validation commands](#live-validation-commands) do.
@@ -171,6 +188,8 @@ print(f"generate reads the schema from {url} on branch {branch}")
 print(f"diff and sync use {env or url} on branch {branch}")
 if not branch:
     sys.exit("no destination branch in the run config: stop")
+if not env and url.rstrip("/") != "http://localhost:8000":
+    sys.exit(f"INFRAHUB_ADDRESS is not set: the branch and schema would go to the SDK default http://localhost:8000, not {url}. Export INFRAHUB_ADDRESS={url}")
 if env and env.rstrip("/") != url.rstrip("/"):
     sys.exit("INFRAHUB_ADDRESS and destination.settings.url differ: stop")
 EOF

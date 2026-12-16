@@ -9,6 +9,7 @@ script and the library together.
 
 import importlib.util
 import json
+import re
 import subprocess
 import shutil
 import sys
@@ -120,6 +121,31 @@ def test_pr_checks_require_every_docs_item(dropped: str, item: str) -> None:
     ok, details = lib.check_pr_checks_complete({"pr_text": text.replace(dropped, "")})
     assert not ok
     assert item in details
+
+
+def test_pr_checks_require_the_scope_check() -> None:
+    text = _PASS_PR.read_text()
+    line = next(x for x in text.splitlines() if x.startswith("- Scope:"))
+    ok, details = lib.check_pr_checks_complete({"pr_text": text.replace(line + "\n", "")})
+    assert not ok
+    assert "scope check" in details
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        "passed; the new tests ran: 42 passed",
+        # "skipped" inside the command's own code span is not a count
+        "passed; `pytest -rs --skipped`: 42 passed",
+    ],
+)
+def test_pr_checks_require_the_skipped_count(result: str) -> None:
+    text = _PASS_PR.read_text()
+    old = "passed; the new tests ran: 42 passed, none skipped"
+    assert old in text
+    ok, details = lib.check_pr_checks_complete({"pr_text": text.replace(old, result)})
+    assert not ok
+    assert "skipped" in details
 
 
 def test_pr_checks_require_a_result_after_each_command() -> None:
@@ -336,6 +362,48 @@ _RETRY_MUTATIONS = {
         "backoff-capped-jitter",
     ),
 }
+
+# Review of PR #236 (third round on this check): a delay that starts small and
+# doubles in the retry loop is never capped, whatever its first value.
+_DOUBLING = (
+    ("        attempt = 0\n", "        attempt = 0\n        delay = START\n"),
+    (
+        "                time.sleep(self._backoff(attempt))\n",
+        "                time.sleep(delay * random.uniform(0.5, 1.0))\n                delay *= 2\n",
+    ),
+    (
+        "                wait = self._backoff(attempt)\n",
+        "                wait = delay * random.uniform(0.5, 1.0)\n                delay *= 2\n",
+    ),
+)
+_RETRY_LOOP_MUTATIONS = {
+    "delay starts at a number and doubles": "1",
+    "delay starts at a capped value and doubles": "min(BACKOFF_CAP, 1)",
+}
+
+
+@pytest.mark.parametrize("case", list(_RETRY_LOOP_MUTATIONS))
+def test_backoff_check_fails_a_delay_doubled_in_the_loop(tmp_path: Path, case: str) -> None:
+    source = _RETRY_PASS
+    for old, new in _DOUBLING:
+        assert source.count(old) == 1
+        source = source.replace(old, new.replace("START", _RETRY_LOOP_MUTATIONS[case]))
+    results = _retry_checks(tmp_path, source)
+    assert results["backoff-capped-jitter"] is False, results
+    assert all(v for k, v in results.items() if k != "backoff-capped-jitter"), results
+
+
+def test_backoff_check_fails_an_if_that_sets_the_delay_above_the_cap(tmp_path: Path) -> None:
+    source = _RETRY_PASS.replace(
+        "        return min(BACKOFF_CAP, 2 ** attempt) * random.uniform(0.5, 1.0)",
+        "        delay = 2 ** attempt * random.uniform(0.5, 1.0)\n"
+        "        if delay > BACKOFF_CAP:\n"
+        "            delay = 90\n"
+        "        return delay",
+    )
+    assert source != _RETRY_PASS
+    assert _retry_checks(tmp_path, source)["backoff-capped-jitter"] is False
+
 
 # Compliant clients written another way: every retry check passes.
 _RETRY_PASS_VARIANTS = {
@@ -709,3 +777,63 @@ def test_scope_rule_allows_an_existing_adapters_own_docs_and_example() -> None:
 )
 def test_scope_rule_keeps_the_path_boundaries(name: str, doc: str, path: str) -> None:
     assert _scope_check_outside(name, doc, [path]) == [path]
+
+
+_BUILDER_RULES = _REPO_ROOT / "skills" / "infrahub-building-sync-adapters" / "rules"
+
+
+def _python_fence_after(path: Path, heading: str) -> str:
+    """The first ```python block after `heading` in `path`."""
+    text = path.read_text()
+    after = text[text.index(heading) :]
+    start = after.index("```python\n") + len("```python\n")
+    return after[start : after.index("\n```", start)]
+
+
+def test_reference_retry_client_runs_against_the_correct_fake(tmp_path: Path) -> None:
+    """The retry rule says to test the client against the fake from the fakes rule:
+    the two examples, run together, serve a captured page and a captured 429."""
+    tests = tmp_path / "tests"
+    (tests / "adapters").mkdir(parents=True)
+    (tests / "fixtures" / "netinventory").mkdir(parents=True)
+    page = {
+        "status": 200,
+        "request": {"path": "/api/v1/devices"},
+        "headers": {},
+        "body": {"items": [{"id": "1", "name": "edge-01"}]},
+    }
+    throttled = {"status": 429, "request": {"path": "/api/v1/devices"}, "headers": {"Retry-After": "2"}, "body": {}}
+    (tests / "fixtures" / "netinventory" / "devices.json").write_text(json.dumps(page))
+    (tests / "fixtures" / "netinventory" / "devices-429.json").write_text(json.dumps(throttled))
+    (tests / "adapters" / "netinventory_fakes.py").write_text(
+        _python_fence_after(_BUILDER_RULES / "test-fakes-from-captures.md", "### Correct")
+    )
+    (tmp_path / "netinventory_client.py").write_text(
+        _python_fence_after(_BUILDER_RULES / "retry-default-policy.md", "### Reference implementation")
+    )
+    script = (
+        "import sys, time\n"
+        f"sys.path[:0] = [{str(tmp_path)!r}, {str(tests / 'adapters')!r}]\n"
+        "import netinventory_client as c, netinventory_fakes as f\n"
+        "slept = []\n"
+        "c.time.sleep = slept.append\n"
+        "session = f.make_fake_session()\n"
+        "session.queued.append(session.errors[429])\n"
+        "rows = c.NetinventoryClient(session).get('https://inv.example/api/v1/devices').json()['items']\n"
+        "assert rows == [{'id': '1', 'name': 'edge-01'}], rows\n"
+        "assert slept == [2.0], slept\n"
+    )
+    run = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=60)
+    assert run.returncode == 0, run.stderr
+
+
+def test_every_spec_path_in_the_skill_passes_the_scope_check() -> None:
+    """The skill names one spec directory; the scope check must allow every file in it."""
+    skill = _REPO_ROOT / "skills" / "infrahub-building-sync-adapters"
+    paths = set()
+    for md in skill.rglob("*.md"):
+        for m in re.finditer(r"dev/specs/<(?:NNN|number)>-<name>[^`\s)]*", md.read_text()):
+            paths.add(m.group(0).replace("<NNN>", "017").replace("<number>", "017").replace("<name>", "servicenow"))
+    assert paths, "the skill names no spec path"
+    concrete = [p if not p.endswith("/") else p + "spec.md" for p in paths]
+    assert _scope_check_outside("servicenow", "servicenow", concrete) == []

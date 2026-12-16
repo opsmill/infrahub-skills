@@ -16,3 +16,4 @@ Adds `servicenow`, a source adapter that reads network gear and locations from t
 - News fragment: `changelog/412.added.md`
 - Docs page `docs/docs/adapters/servicenow.mdx`, entry in `docs/sidebars.ts`, row in `docs/docs/adapters/choosing-an-adapter.mdx`, one line each in `docs/docs/readme.mdx`, `README.md` and `AGENTS.md`
 - Spec documents re-read against the code: `dev/specs/017-servicenow-adapter/spec.md`, `plan.md`, `tasks.md`
+- Scope: `git diff --name-only origin/main | grep -vE "$ADAPTER_FILES"`: prints nothing
