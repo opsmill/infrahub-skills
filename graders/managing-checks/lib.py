@@ -563,58 +563,195 @@ def _local_check_module(config: dict) -> str:
     return "checks.check_x"
 
 
-def _import_bindings(tree: ast.Module) -> dict[ast.AST, dict[str, ast.expr]]:
-    """Track preceding simple assignments in each statement block."""
-    bindings: dict[ast.AST, dict[str, ast.expr]] = {}
+_ImportBindings = dict[str, Any]
+_ImportFailure = tuple[type[Exception] | None, _ImportBindings]
+_IMPORT_PARAMETER = object()
+_IMPORT_EXCEPTIONS = {
+    error.__name__: error for error in (
+        ImportError, ModuleNotFoundError, IndexError, KeyError, OverflowError, TypeError, ValueError, RuntimeError,
+    )
+}
 
-    def visit(node: ast.AST, names: dict[str, ast.expr]) -> None:
-        bindings[node] = names
-        for _, field in ast.iter_fields(node):
-            if isinstance(field, ast.AST):
-                visit(field, names)
-            elif isinstance(field, list):
-                block_names = names
-                for child in field:
-                    if not isinstance(child, ast.AST):
-                        continue
-                    visit(child, block_names)
-                    if isinstance(child, ast.Assign):
-                        block_names = {
-                            **block_names,
-                            **{target.id: child.value for target in child.targets if isinstance(target, ast.Name)},
-                        }
 
-    visit(tree, {})
-    return bindings
+def _merge_import_bindings(paths: list[_ImportBindings | None]) -> _ImportBindings | None:
+    """Keep values that agree on every continuing path."""
+    continuing = [path for path in paths if path is not None]
+    if not continuing:
+        return None
+    result = dict.fromkeys(name for path in continuing for name in path)
+    for name in continuing[0]:
+        value = continuing[0][name]
+        if all(path.get(name) == value for path in continuing[1:]):
+            result[name] = value
+    return result
+
+
+def _walk_import_bindings(
+    tree: ast.Module,
+    bindings: dict[ast.AST, _ImportBindings],
+    evaluate: Callable[[ast.AST, _ImportBindings], Any],
+    check_import: Callable[[ast.Import | ast.ImportFrom], bool],
+) -> None:
+    """Record the bindings in one loader at each import-name expression."""
+
+    def record(node: ast.AST, names: _ImportBindings) -> None:
+        for child in ast.walk(node):
+            previous = bindings.get(child)
+            bindings[child] = names if previous is None else _merge_import_bindings([previous, names]) or {}
+
+    def try_paths(
+        statement: ast.Try, names: _ImportBindings,
+    ) -> tuple[_ImportBindings | None, list[_ImportFailure]]:
+        success, failures = block(statement.body, names)
+        success, outgoing = block(statement.orelse, success)
+        paths = [success]
+        for handler in statement.handlers:
+            kinds = handler.type.elts if isinstance(handler.type, ast.Tuple) else [handler.type]
+            catches = {kind.id for kind in kinds if isinstance(kind, ast.Name)}
+            matched, remaining = [], []
+            for error, before in failures:
+                # An unknown exception may take a typed handler or continue.
+                caught = handler.type is None or (
+                    error is not None and any(cls.__name__ in catches for cls in error.__mro__)
+                )
+                if caught or error is None:
+                    matched.append(before)
+                if not caught:
+                    remaining.append((error, before))
+            entry = _merge_import_bindings(matched)
+            if entry is not None and handler.name is not None:
+                entry[handler.name] = None
+            handled, handler_failures = block(handler.body, entry)
+            if handled is not None and handler.name is not None:
+                handled = {**handled, handler.name: None}
+            paths.append(handled)
+            outgoing.extend(handler_failures)
+            failures = remaining
+        outgoing.extend(failures)
+        merged = _merge_import_bindings(paths)
+        if not statement.finalbody:
+            return merged, outgoing
+
+        completed, final_failures = block(statement.finalbody, merged)
+        # Visit finally on exceptional paths too. Its bindings may reach an outer handler.
+        by_error: dict[type[Exception] | None, list[_ImportBindings]] = {}
+        for error, before in outgoing:
+            by_error.setdefault(error, []).append(before)
+        for error, entries in by_error.items():
+            after, raised = block(statement.finalbody, _merge_import_bindings(entries))
+            final_failures.extend(raised)
+            if after is not None:
+                final_failures.append((error, after))
+        return completed, final_failures
+
+    def block(
+        statements: list[ast.stmt], names: _ImportBindings | None,
+    ) -> tuple[_ImportBindings | None, list[_ImportFailure]]:
+        failures: list[_ImportFailure] = []
+        for statement in statements:
+            if names is None:
+                break
+            before = names
+            try:
+                if isinstance(statement, ast.If):
+                    record(statement.test, names)
+                    test = evaluate(statement.test, names)
+                    if test is None:
+                        failures.append((None, before))
+                    paths = []
+                    if test is None or test:
+                        after, raised = block(statement.body, names)
+                        paths.append(after)
+                        failures.extend(raised)
+                    if test is None or not test:
+                        after, raised = block(statement.orelse, names)
+                        paths.append(after)
+                        failures.extend(raised)
+                    names = _merge_import_bindings(paths)
+                elif isinstance(statement, ast.Try):
+                    names, raised = try_paths(statement, names)
+                    failures.extend(raised)
+                elif isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    args = statement.args
+                    parameters = [*args.posonlyargs, *args.args, *args.kwonlyargs]
+                    block(statement.body, {**names, **{arg.arg: _IMPORT_PARAMETER for arg in parameters}})
+                    names = {**names, statement.name: None}
+                elif isinstance(statement, (ast.Assign, ast.AnnAssign)) and statement.value is not None:
+                    record(statement.value, names)
+                    value = evaluate(statement.value, names)
+                    if value is None:
+                        failures.append((None, before))
+                    targets = statement.targets if isinstance(statement, ast.Assign) else [statement.target]
+                    names = dict(names)
+                    for target in targets:
+                        if isinstance(target, ast.Name):
+                            names[target.id] = value
+                        else:
+                            names.update(dict.fromkeys(
+                                node.id for node in ast.walk(target)
+                                if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)
+                            ))
+                elif isinstance(statement, ast.Raise):
+                    exception = statement.exc
+                    if isinstance(exception, ast.Call):
+                        exception = exception.func
+                    error = _IMPORT_EXCEPTIONS.get(exception.id) if isinstance(exception, ast.Name) else None
+                    failures.append((error, names))
+                    names = None
+                elif isinstance(statement, (ast.Import, ast.ImportFrom)):
+                    if not check_import(statement):
+                        failures.append((None, before))
+                    names = {
+                        **names, **dict.fromkeys(alias.asname or alias.name.split(".")[0] for alias in statement.names)
+                    }
+                elif isinstance(statement, ast.Return):
+                    record(statement, names)
+                    names = None
+                else:
+                    record(statement, names)
+                    writes = {
+                        node.id for node in ast.walk(statement)
+                        if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del))
+                    }
+                    names = {**names, **dict.fromkeys(writes)}
+                    if not isinstance(statement, ast.Pass):
+                        failures.append((None, before))
+            except (ImportError, IndexError, OverflowError, TypeError, ValueError) as error:
+                failures.append((type(error), before))
+                names = None
+        return names, failures
+
+    block(tree.body, {})
 
 
 def _import_expression_reader(
-    module: str, bindings: dict[ast.AST, dict[str, ast.expr]],
+    tree: ast.Module, module: str, shared_packages: set[str], *, worker: bool,
 ) -> Callable[[ast.AST], Any]:
     """Read the supported AST expressions using one loader's module names."""
     package = module.rpartition(".")[0]
+    bindings: dict[ast.AST, _ImportBindings] = {}
     string_methods = {
         "split": str.split, "rsplit": str.rsplit, "rpartition": str.rpartition,
         "join": str.join, "startswith": str.startswith,
     }
 
-    @cache
-    def read(node: ast.AST) -> Any:
-        try:
-            value = read_supported(node)
-        except (IndexError, OverflowError, TypeError, ValueError):
-            return None
+    def evaluate(node: ast.AST, names: _ImportBindings) -> Any:
+        value = read_supported(node, names)
         if isinstance(value, str) and len(value) > 1024:
             return None
         return value
 
-    def read_supported(node: ast.AST) -> Any:
+    def read_supported(node: ast.AST, names: _ImportBindings) -> Any:
+        def read(child: ast.AST) -> Any:
+            return evaluate(child, names)
+
         match node:
             case ast.Constant(value=value) if type(value) in (str, int, bool):
                 return value
             case ast.Name(id=name):
-                if name in bindings[node]:
-                    return read(bindings[node][name])
+                if name in names:
+                    value = names[name]
+                    return None if value is _IMPORT_PARAMETER else value
                 return {"__package__": package, "__name__": module}.get(name)
             case ast.Attribute(value=ast.Name(id="__spec__"), attr=attr):
                 return {"parent": package, "name": module}.get(attr)
@@ -649,7 +786,11 @@ def _import_expression_reader(
                     if isinstance(value, ast.FormattedValue) and value.conversion == -1 and value.format_spec is None:
                         part = read(value.value)
                         # The documented helper takes the submodule as a parameter.
-                        if part is None and isinstance(value.value, ast.Name) and parts and parts[-1].endswith("."):
+                        if (
+                            part is None and isinstance(value.value, ast.Name)
+                            and names.get(value.value.id) is _IMPORT_PARAMETER
+                            and parts and parts[-1].endswith(".")
+                        ):
                             part = "_submodule"
                     else:
                         part = read(value)
@@ -665,6 +806,15 @@ def _import_expression_reader(
                 parts = [read(item) if item is not None else None for item in (lower, upper, step)]
                 if all(item is None or type(part) is int for item, part in zip((lower, upper, step), parts)):
                     return slice(*parts)
+            case ast.Call(
+                func=ast.Attribute(
+                    value=ast.Attribute(value=ast.Name(id="importlib"), attr="util"), attr="resolve_name",
+                ),
+                args=[relative_name, relative_package], keywords=[],
+            ):
+                name, base = read(relative_name), read(relative_package)
+                if isinstance(name, str) and isinstance(base, str):
+                    return importlib.util.resolve_name(name, base)
             case ast.Call(func=ast.Attribute(value=receiver, attr=method), args=args, keywords=[]):
                 target = read(receiver)
                 arguments = [read(arg) for arg in args]
@@ -672,7 +822,38 @@ def _import_expression_reader(
                     return string_methods[method](target, *arguments)
         return None
 
-    return read
+    def check_import(node: ast.Import | ast.ImportFrom) -> bool:
+        """Check probes of the shared package. Other imports can take either path."""
+        if isinstance(node, ast.Import):
+            targets = [alias.name for alias in node.names]
+        elif node.level:
+            names = [node.module] if node.module else [alias.name for alias in node.names]
+            targets = [importlib.util.resolve_name("." * node.level + name, package) for name in names]
+        else:
+            targets = [node.module] if node.module else []
+
+        commit = ".".join(module.split(".")[:2]) + "." if worker else ""
+        known = True
+        for target in targets:
+            package_name = target.removeprefix(commit).split(".")[0]
+            if package_name not in shared_packages:
+                known = False
+            elif worker and not target.startswith(commit):
+                raise ModuleNotFoundError(target)
+        return known
+
+    _walk_import_bindings(tree, bindings, evaluate, check_import)
+
+    @cache
+    def value_at(node: ast.AST) -> Any:
+        if node not in bindings:
+            return None
+        try:
+            return evaluate(node, bindings[node])
+        except (ImportError, IndexError, OverflowError, TypeError, ValueError):
+            return None
+
+    return value_at
 
 
 def _import_module_target(
@@ -763,7 +944,8 @@ def check_shared_module_commit_relative_import(
 
     Recognizes try/import-error and if/else pairs, the documented early return,
     and conditional expressions that select a module name. For import_module,
-    it reads the supported AST expressions against both loaders' module names.
+    it reads the supported AST expressions and tracks their bindings across
+    conditional and exception paths using both loaders' module names.
     It does not import candidate files or read `__import__`.
     """
     if not py_raw:
@@ -786,9 +968,9 @@ def check_shared_module_commit_relative_import(
     local_module = _local_check_module(config)
     commit_root = "commits._sample_commit"
     level = local_module.count(".") + 1
-    bindings = _import_bindings(tree)
-    worker_value = _import_expression_reader(f"{commit_root}.{local_module}", bindings)
-    local_value = _import_expression_reader(local_module, bindings)
+    shared_packages = {expected_package} if expected_package is not None else watched
+    worker_value = _import_expression_reader(tree, f"{commit_root}.{local_module}", shared_packages, worker=True)
+    local_value = _import_expression_reader(tree, local_module, shared_packages, worker=False)
     # Nodes that run unconditionally when the module loads: every node of a
     # module-level statement that is not a branch, a try, or a definition.
     guarded = (

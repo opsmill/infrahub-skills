@@ -351,6 +351,99 @@ def test_import_module_can_choose_the_name_in_a_ternary(tmp_path, assign_name):
     assert ok, msg
 
 
+@pytest.mark.parametrize(("statements", "passes", "local_loads"), [
+    pytest.param(
+        "if prefix:\n    name = worker_name\nelse:\n    name = local_name\n",
+        True, True, id="if-else",
+    ),
+    pytest.param(
+        "name = local_name\nif prefix:\n    name = worker_name\n",
+        True, True, id="conditional-override",
+    ),
+    pytest.param(
+        "try:\n    name = importlib.util.resolve_name('..netdomain.allocation', __package__)\n"
+        "except ImportError:\n    name = local_name\n",
+        True, True, id="resolve-name-fallback",
+    ),
+    pytest.param(
+        "try:\n    from ..netdomain import allocation\n    name = worker_name\n"
+        "except ImportError:\n    name = local_name\n",
+        True, True, id="import-fallback",
+    ),
+    pytest.param(
+        "try:\n    import netdomain\n    name = local_name\n"
+        "except ModuleNotFoundError:\n    name = worker_name\n",
+        True, True, id="absolute-import-probe",
+    ),
+    pytest.param(
+        "try:\n    if not prefix:\n        raise ImportError\n"
+        "except ImportError:\n    name = local_name\n"
+        "else:\n    name = worker_name\n"
+        "finally:\n    selected = name\n"
+        "name = selected\n",
+        True, True, id="try-else-finally",
+    ),
+    pytest.param(
+        "try:\n    try:\n        name = importlib.util.resolve_name('..netdomain.allocation', __package__)\n"
+        "    finally:\n        fallback = local_name\n"
+        "except ImportError:\n    name = fallback\n",
+        True, True, id="finally-before-outer-handler",
+    ),
+    pytest.param(
+        "if prefix:\n    name = worker_name\n",
+        False, False, id="missing-local-binding",
+    ),
+    pytest.param(
+        "try:\n    name = importlib.util.resolve_name('..netdomain.allocation', __package__)\n"
+        "except ImportError:\n    pass\n",
+        False, False, id="missing-handler-binding",
+    ),
+    pytest.param(
+        "def choose():\n    return True\n"
+        "if choose():\n    name = worker_name if prefix else local_name\n"
+        "else:\n    name = 'other_package'\n",
+        False, True, id="ambiguous-name",
+    ),
+    pytest.param(
+        "def choose():\n    return True\n"
+        "name = worker_name if prefix else local_name\n"
+        "if choose():\n    name = name\nelse:\n    name = 'other_package'\n",
+        False, True, id="ambiguous-overwrite",
+    ),
+    pytest.param(
+        "def choose():\n    return False\n"
+        "try:\n    if choose():\n        raise ImportError\n"
+        "    name = worker_name if prefix else local_name\n"
+        "except ImportError:\n    name = 'other_package'\n",
+        False, True, id="ambiguous-handler-binding",
+    ),
+    pytest.param(
+        "def choose():\n    return True\n"
+        "name = worker_name if prefix else local_name\n"
+        "if choose():\n    selected = name\nelse:\n    selected = name\n"
+        "name = selected\n",
+        True, True, id="convergent-branches",
+    ),
+])
+def test_import_module_name_flows_across_branches(tmp_path, statements, passes, local_loads):
+    source = (
+        "import importlib\nimport importlib.util\n"
+        "prefix = __package__.rpartition('.')[0]\n"
+        "worker_name = f'{prefix}.netdomain.allocation'\n"
+        "local_name = 'netdomain.allocation'\n"
+        + statements
+        + "allocation = importlib.import_module(name)\n"
+    )
+    worker, local = _load_in_both_contexts(tmp_path, source)
+    assert worker.stdout.strip() == "commits.sample.netdomain.allocation", worker.stderr
+    if local_loads:
+        assert local.stdout.strip() == "netdomain.allocation", local.stderr
+    else:
+        assert "NameError" in local.stderr
+    ok, msg = _check(source)
+    assert ok == passes, msg
+
+
 def test_import_module_resolves_dots_against_the_actual_package_argument(tmp_path):
     source = (
         "import importlib\n"
