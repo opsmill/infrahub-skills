@@ -4,7 +4,7 @@ title: Diagnostics Collector
 
 Skill: `infrahub-collecting-diagnostics`
 
-The Diagnostics Collector guides you through producing a support bundle with OpsMill's [`infrahub-collect`](https://docs.infrahub.app/backup/collect/install) tool when Infrahub is misbehaving. It installs and verifies the binary, detects your Docker Compose or Kubernetes deployment, runs `infrahub-collect create` with the flags that match your symptom, explains how to review the bundle before you share it, and hands off, without diagnosing root cause or filing anything on your behalf.
+The Diagnostics Collector guides you through producing a support bundle with OpsMill's [`infrahub-collect`](https://docs.infrahub.app/backup/collect/install) tool when Infrahub is misbehaving. It checks that the binary is installed (and sends you to the install page when it is not), detects your Docker Compose or Kubernetes deployment, runs `infrahub-collect create` with the flags that match your symptom, explains how to review the bundle before you share it, and hands off, without diagnosing root cause or filing anything on your behalf.
 
 ## When to use
 
@@ -29,7 +29,7 @@ infrahub-reporting-issues"]
 
 ## What it produces
 
-- The correct `infrahub-collect` command sequence for your deployment: install/verify → `environment detect` → `create`
+- The correct `infrahub-collect` command sequence for your deployment: `version` → `environment detect` → `create`
 - Symptom-appropriate flags (e.g. `--benchmark` for performance, `--include-queries` for database issues, `--include-backup` for reproduction, and `--include-traces` with a time window for slow requests once you agree)
 - A review-before-sharing checklist: the tool masks only key names, so you scan the bundle for anything else sensitive before it leaves your machine
 - A hand-off to OpsMill support, cross-linking the Issue Reporter if you also want to file a public issue
@@ -70,15 +70,10 @@ The bundle itself is written by `infrahub-collect` (by default under `./infrahub
 
 ## Running it
 
-The skill produces these commands. Install and verify the binary, confirm detection, then create the bundle:
+The skill produces these commands. It checks that the binary is installed, confirms detection, then creates the bundle. If `infrahub-collect` is not installed, the skill does not download it: it sends you to the [install page](https://docs.infrahub.app/backup/collect/install) and waits until you have installed it.
 
 ```bash
-# Install the binary for your OS/architecture
-curl https://infrahub.opsmill.io/ops/$(uname -s)/$(uname -m)/infrahub-collect -o infrahub-collect
-chmod +x infrahub-collect
-sudo mv infrahub-collect /usr/local/bin/   # optional
-
-# Verify
+# Verify the binary is installed
 infrahub-collect version
 
 # Confirm the tool sees your deployment

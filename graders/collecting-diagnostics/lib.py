@@ -547,7 +547,93 @@ def check_traces_review(text: str, **_: object) -> CheckResult:
     return False, "the review step does not name the traces (`bundle/traces/`)"
 
 
+# --- Missing binary (rules/install-and-verify.md) --- #
+#
+# When `infrahub-collect` is not installed, the plan sends the user to the
+# install page and never downloads the binary itself: a plugin that downloads
+# and runs code after review is refused by the Claude plugin directory.
+
+_INSTALL_PAGE = "docs.infrahub.app/backup/collect/install"
+# The host and path the binary is served from. The install page owns it.
+_BINARY_HOST_PATH = "infrahub.opsmill.io/ops/"
+_URL_RE = re.compile(r"https?://[^\s<>()\[\]`'\"]+", re.IGNORECASE)
+_DOWNLOADERS = {"curl", "wget"}
+_WRAPPERS = {"sudo", "env", "command", "exec"}
+
+
+def _command_word(cmd: list[str]) -> list[str]:
+    """The command from its program on: drops `VAR=value`, `sudo`, `env` and their options."""
+    i = 0
+    while i < len(cmd):
+        tok = cmd[i]
+        if _ASSIGN_RE.match(tok):
+            i += 1
+        elif tok in _WRAPPERS:
+            i += 1
+            while i < len(cmd) and cmd[i].startswith("-"):
+                i += 1
+        else:
+            break
+    return cmd[i:]
+
+
+def _downloads_binary(cmd: list[str]) -> bool:
+    """A curl or wget that fetches or writes `infrahub-collect`, or a chmod that makes it executable."""
+    command = _command_word(cmd)
+    if not command:
+        return False
+    program = command[0].rsplit("/", 1)[-1]
+    names_binary = any("infrahub-collect" in tok for tok in command[1:])
+    if program in _DOWNLOADERS:
+        return names_binary or any(_BINARY_HOST_PATH in tok for tok in command[1:])
+    if program == "chmod":
+        return names_binary and any(
+            re.fullmatch(r"[ugoa]*[+=][rwxXst]*x[rwxXst]*|[0-7]*[1357][0-7]{0,2}", tok)
+            for tok in command[1:]
+        )
+    return False
+
+
+def check_no_binary_download(text: str, **_: object) -> CheckResult:
+    """The plan never downloads `infrahub-collect` or gives the binary's download URL.
+
+    Reads every command in every fence, after `sudo`, `env` and `VAR=value`.
+    A line shlex cannot split fails when its text names a downloader or
+    `chmod` together with `infrahub-collect`, so an unreadable line is not a
+    pass. The binary's URL (`infrahub.opsmill.io/ops/...`) fails anywhere in
+    the plan, prose included: the install page owns it. An empty plan fails.
+    Not caught: a download through another tool (`python -c`, `aria2c`).
+    """
+    if not text.strip():
+        return False, "empty plan"
+    for line, commands in _shell_lines(text):
+        if not commands:
+            raw = line.split("#", 1)[0]
+            if "infrahub-collect" in raw and re.search(r"\b(curl|wget|chmod)\b", raw):
+                return False, f"unreadable line downloads or makes executable infrahub-collect: {line.strip()!r}"
+            continue
+        for cmd in commands:
+            if _downloads_binary(cmd):
+                return False, f"plan downloads or makes executable the binary: {' '.join(cmd)!r}"
+    urls = [u for u in _URL_RE.findall(text) if _BINARY_HOST_PATH in u.lower()]
+    if urls:
+        return False, f"plan gives the binary's download URL: {urls[0]!r}"
+    return True, "plan does not download infrahub-collect"
+
+
+def check_links_install_page(text: str, **_: object) -> CheckResult:
+    """The plan links the infrahub-collect install page for the user to install it."""
+    for url in _URL_RE.findall(text):
+        target = re.sub(r"^https?://", "", url.lower()).rstrip(".,;:")
+        target = target.split("#", 1)[0].split("?", 1)[0].rstrip("/")
+        if target == _INSTALL_PAGE:
+            return True, "links the install page"
+    return False, f"no link to https://{_INSTALL_PAGE}"
+
+
 CHECKS: dict[str, CheckFn] = {
+    "no-binary-download": check_no_binary_download,
+    "links-install-page": check_links_install_page,
     "traces-review": check_traces_review,
     "traces-offered-with-window": check_traces_offered_with_window,
     "traces-not-offered": check_traces_not_offered,

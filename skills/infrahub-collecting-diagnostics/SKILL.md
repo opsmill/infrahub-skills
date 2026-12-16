@@ -88,12 +88,13 @@ Check whether the binary is already available:
 infrahub-collect version
 ```
 
-If it's missing, install it for the user's OS/arch
-and confirm again with `infrahub-collect version`
-(or `infrahub-collect --help`). See
-[rules/install-and-verify.md](rules/install-and-verify.md)
-for the exact install command, sudo, and airgap
-notes.
+If it's missing, do not download it: read
+[rules/install-and-verify.md](rules/install-and-verify.md),
+send the user to the
+[install page](https://docs.infrahub.app/backup/collect/install),
+and wait until they say it is installed. Then confirm
+again with `infrahub-collect version` (or
+`infrahub-collect --help`).
 
 ### 3. Detect the environment
 
@@ -168,7 +169,7 @@ only collects; the analyzer owns triage.
 | Prefix | Category | Description |
 | ------ | -------- | ----------- |
 | workflow | Workflow | User-gate semantics, step ordering |
-| install | Install | Verify/install the `infrahub-collect` binary |
+| install | Install | Verify the `infrahub-collect` binary; if missing, the user installs it from the install page |
 | deployment | Detection | Defer to `environment detect`/`list` |
 | create | Create flags | Symptom-to-flag mapping for `create` |
 | collection | Collection | Read-only tool, no mutations |

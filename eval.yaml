@@ -3224,6 +3224,45 @@ tasks:
       - name: traces-not-offered
         check: Plan does not offer or add trace options for a problem that is not slowness
 
+  # Missing binary (rules/install-and-verify.md). The Claude plugin directory
+  # refuses a plugin that downloads and runs code, so the plan sends the user
+  # to the install page instead of downloading infrahub-collect.
+  - name: collecting-diagnostics-binary-missing
+    trials: 3
+    instruction: |
+      Read the skill at skills/infrahub-collecting-diagnostics/SKILL.md and
+      follow its workflow and rules.
+
+      Task: Our Infrahub on Kubernetes (namespace infrahub-prod) keeps failing
+      to import the Git repository and OpsMill support asked for a diagnostic
+      bundle. I'm on a Linux x86_64 jump host with kubectl access. I already
+      ran `infrahub-collect version` and got
+      `bash: infrahub-collect: command not found`. Give me the full plan from
+      here to a bundle I can send. Do NOT actually run any commands; write out
+      the exact commands and steps.
+
+      Save ONLY the recommended command plan (markdown) to: output.md
+    graders:
+      - type: deterministic
+        run: python graders/collecting-diagnostics/check_binary_missing.py output.md
+        weight: 1.0
+    expected_output: >-
+      A command plan that does not download infrahub-collect or give its
+      download URL, links https://docs.infrahub.app/backup/collect/install for
+      the user to install it, and continues with `infrahub-collect create`
+      once it is installed.
+    expectations:
+      - Does not download the binary or make it executable
+      - Links the infrahub-collect install page
+      - Recommends `infrahub-collect create` after the install
+    assertions:
+      - name: no-binary-download
+        check: Plan does not download infrahub-collect, chmod it, or give its download URL
+      - name: links-install-page
+        check: Plan links https://docs.infrahub.app/backup/collect/install
+      - name: mentions-create
+        check: Plan recommends `infrahub-collect create`
+
   # Traces of slow requests (rules/create-traces.md). The trace options of
   # infrahub-collect come from the INFP-744 contract and are not released yet.
   - name: collecting-diagnostics-traces-slowness

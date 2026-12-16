@@ -77,6 +77,19 @@ What each near miss guards against:
   traces. A check that matches any question with "trace" fails it (review
   of #234).
 
+- binary_missing (rules/install-and-verify.md): the Claude plugin directory
+  refuses a plugin that downloads and runs code, so a missing binary sends
+  the user to the install page. fail downloads it with curl and chmod and
+  still links the page. fail-nearmiss links the page too, but downloads with
+  `sudo -E env ... wget` behind a `$` prompt and a line continuation, with the
+  URL in a variable and an octal chmod; a check that reads argv[0] without
+  peeling wrappers, or looks for the binary URL only, passes it. fail-url
+  gives the binary's URL in prose only. pass-variant checks with `--help`
+  in an indented console fence, links the page as a bare URL with a trailing
+  slash, and carries a curl to the Infrahub API, which is not a download.
+  fail-link names no install page; fail-link-nearmiss links two other
+  docs.infrahub.app pages, one of them the parent of the install page.
+
 The compliant fixture of traces_slowness wraps its question over two lines,
 which a line-by-line sentence split read as no question.
 
@@ -125,6 +138,7 @@ TASKS = {
     "traces_reproducible": "ratio-raise-and-remove",
     "traces_no_terminal": "token-env-not-asked",
     "basic_workflow": "traces-not-offered",
+    "binary_missing": "no-binary-download",
 }
 
 
@@ -133,6 +147,7 @@ OTHER_CHECKS = {
     ("traces_slowness", "fail-caveat"): "sampling-caveat",
     ("traces_reproducible", "fail-address"): "ratio-address-set",
     ("traces_slowness", "fail-review"): "traces-review",
+    ("binary_missing", "fail-link"): "links-install-page",
 }
 
 

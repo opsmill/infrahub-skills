@@ -4,8 +4,9 @@
    user-gates: review-before-sharing and hand-off.
 
 2. **Install (install-)** -- HIGH. Verify the
-   `infrahub-collect` binary is present before
-   installing; install per OS/arch when it's missing.
+   `infrahub-collect` binary is present; when it's
+   missing, send the user to the install page and
+   never download it.
 
 3. **Detection (deployment-)** -- HIGH. Defer to
    `infrahub-collect environment detect`/`list`;
