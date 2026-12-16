@@ -444,6 +444,175 @@ def test_import_module_name_flows_across_branches(tmp_path, statements, passes, 
     assert ok == passes, msg
 
 
+@pytest.mark.parametrize("body", ["for _ in (0,):", "while True:", "with nullcontext():"])
+def test_computed_import_can_use_bindings_inside_a_loop_or_context(tmp_path, body):
+    source = (
+        "import importlib\nfrom contextlib import nullcontext\ndef shared():\n"
+        f"    {body}\n"
+        "        prefix = __package__.rpartition('.')[0]\n"
+        "        if prefix:\n"
+        "            return importlib.import_module(f'{prefix}.netdomain.allocation')\n"
+        "        else:\n"
+        "            return importlib.import_module('netdomain.allocation')\n"
+        "allocation = shared()\n"
+    )
+    worker, local = _load_in_both_contexts(tmp_path, source)
+    assert worker.stdout.strip() == "commits.sample.netdomain.allocation", worker.stderr
+    assert local.stdout.strip() == "netdomain.allocation", local.stderr
+    ok, msg = _check(source)
+    assert ok, msg
+
+
+@pytest.mark.parametrize("body", ["for _ in (0,):", "while True:", "with nullcontext():"])
+def test_one_import_inside_a_loop_or_context_can_resolve_in_both_loaders(tmp_path, body):
+    source = (
+        "import importlib\nfrom contextlib import nullcontext\n"
+        f"{body}\n"
+        "    prefix = __package__.rpartition('.')[0]\n"
+        "    name = f'{prefix}.netdomain.allocation' if prefix else 'netdomain.allocation'\n"
+        "    allocation = importlib.import_module(name)\n"
+    )
+    if body.startswith("while"):
+        source += "    break\n"
+    worker, local = _load_in_both_contexts(tmp_path, source)
+    assert worker.stdout.strip() == "commits.sample.netdomain.allocation", worker.stderr
+    assert local.stdout.strip() == "netdomain.allocation", local.stderr
+    ok, msg = _check(source)
+    assert ok, msg
+
+
+def test_conditional_pair_inside_a_module_level_context(tmp_path):
+    source = (
+        "import importlib\nfrom contextlib import nullcontext\n"
+        "with nullcontext():\n"
+        "    prefix = __package__.rpartition('.')[0]\n"
+        "    if prefix:\n"
+        "        allocation = importlib.import_module(f'{prefix}.netdomain.allocation')\n"
+        "    else:\n"
+        "        allocation = importlib.import_module('netdomain.allocation')\n"
+    )
+    worker, local = _load_in_both_contexts(tmp_path, source)
+    assert worker.stdout.strip() == "commits.sample.netdomain.allocation", worker.stderr
+    assert local.stdout.strip() == "netdomain.allocation", local.stderr
+    ok, msg = _check(source)
+    assert ok, msg
+
+
+def test_import_must_have_a_consistent_name_across_visits_to_a_loop_body(tmp_path):
+    source = (
+        "import importlib\n"
+        "prefix = __package__.rpartition('.')[0]\n"
+        "good_name = f'{prefix}.netdomain.allocation' if prefix else 'netdomain.allocation'\n"
+        "for name in (good_name, 'netdomain_do_not_import'):\n"
+        "    allocation = importlib.import_module(name)\n"
+    )
+    worker, local = _load_in_both_contexts(tmp_path, source)
+    assert "ModuleNotFoundError" in worker.stderr
+    assert "ModuleNotFoundError" in local.stderr
+    ok, msg = _check(source)
+    assert not ok, msg
+
+
+@pytest.mark.parametrize(("statements", "passes", "error"), [
+    pytest.param(
+        "for _ in range(2):\n    name = qualified\n",
+        True, "", id="for-definite-iteration",
+    ),
+    pytest.param(
+        "for current in ('netdomain', qualified):\n    name = current\n",
+        True, "", id="for-last-binding",
+    ),
+    pytest.param(
+        "for current in (0, 1):\n"
+        "    if not current:\n        previous = qualified\n        continue\n"
+        "    name = previous\n",
+        True, "", id="for-binding-from-previous-iteration",
+    ),
+    pytest.param(
+        "attempt = 0\nwhile attempt < 2:\n    attempt += 1\n"
+        "    if attempt == 1:\n        previous = qualified\n        continue\n"
+        "    name = previous\n",
+        True, "", id="while-binding-from-previous-iteration",
+    ),
+    pytest.param(
+        "while True:\n    name = qualified\n    break\nelse:\n    name = 'other_package'\n",
+        True, "", id="break-skips-else",
+    ),
+    pytest.param(
+        "for _ in ():\n    name = 'other_package'\nelse:\n    name = qualified\n",
+        True, "", id="zero-iterations-run-else",
+    ),
+    pytest.param(
+        "def items():\n    return ()\n"
+        "name = qualified\nfor _ in items():\n    name = qualified\n",
+        True, "", id="unknown-iterations-agree",
+    ),
+    pytest.param(
+        "for _ in ():\n    name = qualified\n",
+        False, "NameError", id="zero-iterations-missing-name",
+    ),
+    pytest.param(
+        "while False:\n    name = qualified\n",
+        False, "NameError", id="while-zero-iterations",
+    ),
+    pytest.param(
+        "for _ in (0,):\n    break\n    name = qualified\n",
+        False, "NameError", id="break-before-assignment",
+    ),
+    pytest.param(
+        "for _ in (0,):\n    continue\n    name = qualified\n",
+        False, "NameError", id="continue-before-assignment",
+    ),
+    pytest.param(
+        "for _ in (0,):\n    try:\n        break\n    finally:\n        name = qualified\n",
+        True, "", id="finally-runs-before-break",
+    ),
+    pytest.param(
+        "def items():\n    return (0,)\nfor _ in items():\n    name = qualified\n",
+        False, "", id="unknown-iterations-may-skip-binding",
+    ),
+    pytest.param(
+        "def choose():\n    return False\n"
+        "name = qualified\nfor _ in (0,):\n    if choose():\n        name = 'other_package'\n",
+        False, "", id="conflicting-loop-bindings",
+    ),
+    pytest.param(
+        "with nullcontext():\n    name = qualified\n",
+        True, "", id="with-definite-assignment",
+    ),
+    pytest.param(
+        "with nullcontext(qualified) as name:\n    pass\n",
+        True, "", id="with-context-binding",
+    ),
+    pytest.param(
+        "with suppress(ImportError):\n    raise ImportError\n    name = qualified\n",
+        False, "NameError", id="suppressed-error-skips-assignment",
+    ),
+    pytest.param(
+        "def choose():\n    return False\n"
+        "with suppress(ImportError):\n    if choose():\n        raise ImportError\n    name = qualified\n",
+        False, "", id="suppressed-error-may-skip-assignment",
+    ),
+])
+def test_import_module_name_flows_across_iterations_and_exits(tmp_path, statements, passes, error):
+    source = (
+        "import importlib\nfrom contextlib import nullcontext, suppress\n"
+        "prefix = __package__.rpartition('.')[0]\n"
+        "qualified = f'{prefix}.netdomain.allocation' if prefix else 'netdomain.allocation'\n"
+        + statements
+        + "allocation = importlib.import_module(name)\n"
+    )
+    worker, local = _load_in_both_contexts(tmp_path, source)
+    if error:
+        assert error in worker.stderr
+        assert error in local.stderr
+    else:
+        assert worker.stdout.strip() == "commits.sample.netdomain.allocation", worker.stderr
+        assert local.stdout.strip() == "netdomain.allocation", local.stderr
+    ok, msg = _check(source)
+    assert ok == passes, msg
+
+
 def test_import_module_resolves_dots_against_the_actual_package_argument(tmp_path):
     source = (
         "import importlib\n"
