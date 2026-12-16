@@ -69,8 +69,11 @@ Do not trigger when:
 
 ## Workflow
 
-Follow these steps in order. Two user-gates;
-everything else is automatic.
+Follow these steps in order. If `infrahub-collect`
+is missing, pause for installation at step 2.
+Always wait for the user's response at both
+[review and hand-off](rules/workflow-user-gates.md)
+(steps 5 and 6).
 
 ### 1. Capture the problem
 
