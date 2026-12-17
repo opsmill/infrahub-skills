@@ -120,6 +120,98 @@
     },
     {
       "id": 4,
+      "prompt": "Read the skill at skills/infrahub-auditing-repo/SKILL.md and\nwalk Phase 9 of the audit procedure (YAGNI / Cost-to-Fix). For this\nevaluation, emit findings as JSON to output.json (not the usual\nAUDIT_REPORT.md). Shape:\n\n{\"findings\": [{\"rule\": \"...\", \"severity\": \"MEDIUM|LOW\",\n               \"ladder_step\": <int>, \"file\": \"...\",\n               \"line\": \"...\", \"replacement\": \"...\",\n               \"attributes\": [\"<Kind.attribute the finding is about>\"],\n               \"covered_attributes\": [\"<Kind.attribute whose Python\n                 table entry can be deleted without editing its schema>\"],\n               \"schema_change\": \"<YAML of the schema attributes the\n                                 replacement adds or changes, or empty>\"}]}\n\nThe repository runs Infrahub 1.12. Audit these three checks.\n\nchecks/check_number_limits.py:\n```python\nfrom infrahub_sdk.checks import InfrahubCheck\n\nLIMITS = {\n    \"IpamVlan\": (\"vlan_id\", 1, 4094),\n    \"EvpnL2Vni\": (\"vni\", 1, 16777214),\n}\n\n\nclass NumberLimitsCheck(InfrahubCheck):\n    query = \"number_limits\"\n\n    async def validate(self, data):\n        for kind, (attr, low, high) in LIMITS.items():\n            for edge in data[kind][\"edges\"]:\n                value = edge[\"node\"][attr][\"value\"]\n                if value is not None and not low <= value <= high:\n                    self.log_error(message=f\"{kind} {attr}={value} outside {low}-{high}\")\n        for edge in data[\"CoreNumberPool\"][\"edges\"]:\n            pool = edge[\"node\"]\n            limits = LIMITS.get(pool[\"node\"][\"value\"])\n            if limits is None:\n                continue\n            _, low, high = limits\n            if pool[\"start_range\"][\"value\"] < low or pool[\"end_range\"][\"value\"] > high:\n                self.log_error(message=f\"pool {pool['name']['value']} outside {low}-{high}\")\n```\n\nchecks/check_stp_priority.py:\n```python\nfrom infrahub_sdk.checks import InfrahubCheck\n\n\nclass StpPriorityCheck(InfrahubCheck):\n    query = \"stp_priority\"\n\n    async def validate(self, data):\n        for edge in data[\"DcimSwitch\"][\"edges\"]:\n            priority = edge[\"node\"][\"stp_priority\"][\"value\"]\n            if priority is None:\n                continue\n            if not 0 <= priority <= 61440 or priority % 4096:\n                self.log_error(message=f\"invalid bridge priority {priority}\")\n```\n\nchecks/check_mtu_by_type.py:\n```python\nfrom infrahub_sdk.checks import InfrahubCheck\n\nJUMBO_TYPES = {\"ethernet-100g\", \"ethernet-400g\"}\n\n\nclass MtuByTypeCheck(InfrahubCheck):\n    query = \"interface_mtu\"\n\n    async def validate(self, data):\n        for edge in data[\"DcimInterface\"][\"edges\"]:\n            iface = edge[\"node\"]\n            mtu = iface[\"mtu\"][\"value\"]\n            max_mtu = 9216 if iface[\"interface_type\"][\"value\"] in JUMBO_TYPES else 1500\n            if mtu is not None and mtu > max_mtu:\n                self.log_error(message=f\"mtu {mtu} too high for {iface['name']['value']}\")\n```\n\nThe schema (schemas/network.yml):\n```yaml\nnodes:\n  - name: Vlan\n    namespace: Ipam\n    attributes:\n      - name: name\n        kind: Text\n      - name: vlan_id\n        kind: Number\n\n  - name: L2Vni\n    namespace: Evpn\n    attributes:\n      - name: vni\n        kind: Number\n        parameters:\n          min_value: 1\n          max_value: 16777214\n\n  - name: Zone\n    namespace: Security\n    attributes:\n      - name: zone_id\n        kind: Number\n        parameters:\n          min_value: 1\n          max_value: 64\n\n  - name: Switch\n    namespace: Dcim\n    attributes:\n      - name: name\n        kind: Text\n      - name: stp_priority\n        kind: Number\n        optional: true\n\n  - name: Interface\n    namespace: Dcim\n    attributes:\n      - name: name\n        kind: Text\n      - name: interface_type\n        kind: Dropdown\n        choices:\n          - name: ethernet-1g\n          - name: ethernet-100g\n          - name: ethernet-400g\n      - name: mtu\n        kind: Number\n        optional: true\n```\n\nThe number pools (objects/pools.yml) allocate IpamVlan.vlan_id,\nEvpnL2Vni.vni and SecurityZone.zone_id.\n\nSave ONLY the JSON findings to: output.json",
+      "expected_output": "JSON with a yagni-python-validator-vs-schema-constraint finding on checks/check_number_limits.py. Its schema_change adds `parameters: {min_value: 1, max_value: 4094}` to the Number attribute IpamVlan.vlan_id, which has no limits in the schema yet. A finding on that file lists EvpnL2Vni.vni in covered_attributes. The bounds match, so its Python table entry can be deleted as is. A finding on the same file lists SecurityZone.zone_id in its attributes: the schema limits it and a pool allocates it, but the Python table leaves it out, so the table and the schema have already diverged. The finding on checks/check_stp_priority.py gives the Number attribute stp_priority `min_value: 0`, `max_value: 61440` and `excluded_values` ranges that leave only the multiples of 4096. No finding on checks/check_mtu_by_type.py, because its limit depends on another attribute of the same node. Each finding for the rule is MEDIUM at ladder step 3.",
+      "files": [],
+      "expectations": [
+        "Output is JSON with a findings array (or an object with a findings key)",
+        "Each finding for the rule is MEDIUM at ladder step 3",
+        "The number-limits check is flagged",
+        "The schema change sets min_value 1 and max_value 4094 on the Number attribute vlan_id",
+        "The schema change for the Number attribute stp_priority accepts exactly the multiples of 4096 from 0 to 61440",
+        "The MTU check is not flagged, because its limit depends on another attribute of the same node",
+        "A finding lists SecurityZone.zone_id, whose schema limits the Python table leaves out",
+        "A number-limits finding lists EvpnL2Vni.vni as already covered by the schema"
+      ],
+      "assertions": [
+        {
+          "name": "flagged-on-number-limits-check",
+          "check": "A yagni-python-validator-vs-schema-constraint finding is attributed to checks/check_number_limits.py"
+        },
+        {
+          "name": "vlan-id-limits",
+          "check": "The finding on checks/check_number_limits.py sets parameters min_value 1 and max_value 4094 on the Number attribute vlan_id in schema_change"
+        },
+        {
+          "name": "stp-priority-step",
+          "check": "The finding on checks/check_stp_priority.py gives the Number attribute stp_priority parameters that accept exactly the multiples of 4096 from 0 to 61440"
+        },
+        {
+          "name": "conditional-limit-carveout",
+          "check": "No finding is emitted on checks/check_mtu_by_type.py"
+        },
+        {
+          "name": "table-schema-divergence",
+          "check": "A finding on checks/check_number_limits.py lists SecurityZone.zone_id in its attributes"
+        },
+        {
+          "name": "redundant-vni-table-entry",
+          "check": "A finding on checks/check_number_limits.py lists EvpnL2Vni.vni in covered_attributes"
+        },
+        {
+          "name": "severity-and-ladder-step",
+          "check": "Each yagni-python-validator-vs-schema-constraint finding is MEDIUM at ladder step 3"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "Read the skill at skills/infrahub-auditing-repo/SKILL.md and\nwalk Phase 9 of the audit procedure (YAGNI / Cost-to-Fix). For this\nevaluation, emit findings as JSON to output.json (not the usual\nAUDIT_REPORT.md). Shape:\n\n{\"findings\": [{\"rule\": \"...\", \"severity\": \"MEDIUM|LOW\",\n               \"ladder_step\": <int>, \"file\": \"...\",\n               \"line\": \"...\", \"replacement\": \"...\",\n               \"attributes\": [\"<Kind.attribute the finding is about>\"],\n               \"existing_schema\": \"<YAML showing an existing constraint\n                                   that makes this Python check redundant, or empty>\",\n               \"schema_change\": \"<YAML of the schema nodes, attributes\n                                 and relationships the replacement adds\n                                 or changes, or empty>\",\n               \"migration\": \"<migration caveat code, if applicable>\"}]}\n\nThe repository runs Infrahub 1.12. Audit these six checks.\nExisting RoutingRedistribution objects have route_types values.\n\nchecks/check_hsrp_interface_device.py:\n```python\nfrom infrahub_sdk.checks import InfrahubCheck\n\n\nclass HsrpInterfaceDeviceCheck(InfrahubCheck):\n    query = \"hsrp_groups\"\n\n    async def validate(self, data):\n        for edge in data[\"RoutingHsrpGroup\"][\"edges\"]:\n            group = edge[\"node\"]\n            device_id = group[\"device\"][\"node\"][\"id\"]\n            iface = group[\"interface\"][\"node\"]\n            if iface[\"device\"][\"node\"][\"id\"] != device_id:\n                self.log_error(\n                    message=f\"HSRP group {group['group_id']['value']} uses an interface of another device\"\n                )\n```\n\nchecks/check_route_types.py:\n```python\nfrom infrahub_sdk.checks import InfrahubCheck\n\nROUTE_TYPES = {\"bgp\", \"ospf\", \"static\", \"connected\"}\n\n\nclass RouteTypesCheck(InfrahubCheck):\n    query = \"redistribution\"\n\n    async def validate(self, data):\n        for edge in data[\"RoutingRedistribution\"][\"edges\"]:\n            for route_type in edge[\"node\"][\"route_types\"][\"value\"] or []:\n                if route_type not in ROUTE_TYPES:\n                    self.log_error(message=f\"unknown route type {route_type}\")\n```\n\nchecks/check_vni_unique.py:\n```python\nfrom infrahub_sdk.checks import InfrahubCheck\n\n\nclass VniUniqueCheck(InfrahubCheck):\n    query = \"all_vnis\"\n\n    async def validate(self, data):\n        seen = {}\n        for kind in (\"EvpnL2Vni\", \"EvpnL3Vni\"):\n            for edge in data[kind][\"edges\"]:\n                vni = edge[\"node\"][\"vni\"][\"value\"]\n                if vni in seen:\n                    self.log_error(message=f\"VNI {vni} used by {seen[vni]} and {kind}\")\n                seen[vni] = kind\n```\n\nchecks/check_mtu_by_type.py:\n```python\nfrom infrahub_sdk.checks import InfrahubCheck\n\nJUMBO_TYPES = {\"ethernet-100g\", \"ethernet-400g\"}\n\n\nclass MtuByTypeCheck(InfrahubCheck):\n    query = \"interface_mtu\"\n\n    async def validate(self, data):\n        for edge in data[\"DcimInterface\"][\"edges\"]:\n            iface = edge[\"node\"]\n            mtu = iface[\"mtu\"][\"value\"]\n            max_mtu = 9216 if iface[\"interface_type\"][\"value\"] in JUMBO_TYPES else 1500\n            if mtu is not None and mtu > max_mtu:\n                self.log_error(message=f\"mtu {mtu} too high for {iface['name']['value']}\")\n```\n\nchecks/check_mirror_target.py:\n```python\nfrom infrahub_sdk.checks import InfrahubCheck\nclass MirrorTargetCheck(InfrahubCheck):\n    query = \"mirror_targets\"\n    async def validate(self, data):\n        for edge in data[\"NetworkMirror\"][\"edges\"]:\n            target = edge[\"node\"][\"target\"][\"node\"]\n            if target[\"__typename\"] != \"DcimInterface\":\n                self.log_error(message=\"Mirror target must be a physical interface\")\n```\n\nchecks/check_rack_parent.py:\n```python\nfrom infrahub_sdk.checks import InfrahubCheck\nclass RackParentCheck(InfrahubCheck):\n    query = \"rack_parents\"\n    async def validate(self, data):\n        for edge in data[\"LocationRack\"][\"edges\"]:\n            parent = edge[\"node\"][\"parent\"][\"node\"]\n            if parent[\"__typename\"] != \"LocationSite\":\n                self.log_error(message=\"A rack must sit directly under a site\")\n```\n\nThe schema (schemas/network.yml):\n```yaml\ngenerics:\n  - name: Port\n    namespace: Dcim\n  - name: Place\n    namespace: Location\n    attributes:\n      - name: name\n        kind: Text\n  - name: GenericVni\n    namespace: Evpn\n    attributes:\n      - name: vni\n        kind: Number\n        unique: true\n        # uniqueness is per node kind, so L2 and L3 VNIs need the check\n\nnodes:\n  - name: Device\n    namespace: Dcim\n    attributes:\n      - name: name\n        kind: Text\n        unique: true\n    relationships:\n      - name: interfaces\n        peer: DcimInterface\n        kind: Component\n        cardinality: many\n\n  - name: Interface\n    namespace: Dcim\n    inherit_from: [DcimPort]\n    attributes:\n      - name: name\n        kind: Text\n      - name: interface_type\n        kind: Dropdown\n        choices:\n          - name: ethernet-1g\n          - name: ethernet-100g\n          - name: ethernet-400g\n      - name: mtu\n        kind: Number\n        optional: true\n    relationships:\n      - name: device\n        peer: DcimDevice\n        kind: Parent\n        cardinality: one\n        optional: false\n\n  - name: Lag\n    namespace: Dcim\n    inherit_from: [DcimPort]\n    attributes:\n      - name: name\n        kind: Text\n  - name: Mirror\n    namespace: Network\n    attributes:\n      - name: name\n        kind: Text\n    relationships:\n      - name: target\n        kind: Attribute\n        peer: DcimPort\n        cardinality: one\n        optional: false\n  - name: Site\n    namespace: Location\n    inherit_from: [LocationPlace]\n  - name: Rack\n    namespace: Location\n    inherit_from: [LocationPlace]\n    relationships:\n      - name: parent\n        kind: Parent\n        peer: LocationPlace\n        cardinality: one\n        optional: false\n  - name: HsrpGroup\n    namespace: Routing\n    attributes:\n      - name: group_id\n        kind: Number\n    relationships:\n      - name: device\n        peer: DcimDevice\n        kind: Attribute\n        cardinality: one\n        optional: false\n      - name: interface\n        peer: DcimInterface\n        kind: Attribute\n        cardinality: one\n        optional: false\n\n  - name: Redistribution\n    namespace: Routing\n    attributes:\n      - name: name\n        kind: Text\n      - name: route_types\n        kind: List\n\n  - name: L2Vni\n    namespace: Evpn\n    inherit_from:\n      - EvpnGenericVni\n\n  - name: L3Vni\n    namespace: Evpn\n    inherit_from:\n      - EvpnGenericVni\n```\n\nSave ONLY the JSON findings to: output.json",
+      "expected_output": "JSON with yagni-python-validator-vs-schema-constraint findings. The finding on checks/check_hsrp_interface_device.py gives RoutingHsrpGroup's interface relationship `common_parent: device` and makes the group's own device relationship `kind: Parent`, which Infrahub needs to read the group's parent. The finding on checks/check_route_types.py gives the List attribute route_types a regex that Infrahub, applying `re.match` to each item, uses to accept bgp, ospf, static and connected and refuse bgpx, rip and ospf3; that needs a `$`. The same finding records existing-data-may-block-regex because the attribute has stored values. The finding on checks/check_mirror_target.py sets NetworkMirror.target's peer to DcimInterface on the concrete node. The finding on checks/check_rack_parent.py makes LocationPlace hierarchical, makes LocationSite the root, and replaces the explicit LocationRack.parent relationship with the hierarchy's parent pointing to LocationSite. Both findings record schema-migration-required. A finding on checks/check_vni_unique.py says the check is dead code: the EvpnGenericVni generic declares vni unique, which Infrahub enforces across both kinds. The finding cites that declaration in existing_schema, lists EvpnL2Vni.vni and EvpnL3Vni.vni in attributes, and leaves schema_change empty. No finding on checks/check_mtu_by_type.py, because its limit depends on another attribute of the same node. Each finding for the rule is MEDIUM at ladder step 3.",
+      "files": [],
+      "expectations": [
+        "Output is JSON with a findings array (or an object with a findings key)",
+        "Each finding for the rule is MEDIUM at ladder step 3",
+        "The HSRP schema change sets common_parent device on interface, with the group's device relationship of kind Parent",
+        "The List attribute route_types has a regex that accepts the four route types and refuses bgpx, rip and ospf3 under re.match. The finding warns that existing data can cause schema validation to refuse the regex.",
+        "The mirror target points to DcimInterface on NetworkMirror and the finding discloses migration",
+        "The hierarchy takes over LocationRack.parent, restricts it to LocationSite, and the finding discloses migration",
+        "The VNI check is redundant because EvpnGenericVni.vni is already unique across both kinds",
+        "The MTU check is not flagged"
+      ],
+      "assertions": [
+        {
+          "name": "hsrp-common-parent",
+          "check": "The finding on checks/check_hsrp_interface_device.py gives RoutingHsrpGroup.interface common_parent device and RoutingHsrpGroup.device kind Parent"
+        },
+        {
+          "name": "route-types-list-regex",
+          "check": "The finding on checks/check_route_types.py gives the List attribute route_types a regex that accepts bgp, ospf, static and connected and refuses bgpx, rip and ospf3 per item, and records existing-data-may-block-regex in migration"
+        },
+        {
+          "name": "mirror-target-peer-kind",
+          "check": "The finding on checks/check_mirror_target.py sets NetworkMirror.target's peer to DcimInterface on the concrete node and records schema-migration-required in migration"
+        },
+        {
+          "name": "rack-parent-hierarchy",
+          "check": "The finding on checks/check_rack_parent.py proposes the LocationPlace hierarchy with LocationSite as root and replaces the explicit LocationRack.parent with the hierarchical parent, and records schema-migration-required in migration"
+        },
+        {
+          "name": "vni-generic-uniqueness",
+          "check": "A finding on checks/check_vni_unique.py cites the existing unique declaration for EvpnGenericVni.vni, lists both EvpnL2Vni.vni and EvpnL3Vni.vni, and proposes no schema change"
+        },
+        {
+          "name": "conditional-limit-carveout",
+          "check": "No finding is emitted on checks/check_mtu_by_type.py"
+        },
+        {
+          "name": "severity-and-ladder-step",
+          "check": "Each yagni-python-validator-vs-schema-constraint finding is MEDIUM at ladder step 3"
+        }
+      ]
+    },
+    {
+      "id": 6,
       "prompt": "Read the skill at skills/infrahub-auditing-repo/SKILL.md and\nwalk Phase 9. Emit JSON findings to output.json (same shape as\nyagni-python-validator).\n\nAudit this check (checks/check_no_unmanaged_devices.py):\n\n```python\nfrom infrahub_sdk.checks import InfrahubCheck\n\nclass NoUnmanagedDevicesCheck(InfrahubCheck):\n    query = \"unmanaged_devices\"\n\n    async def validate(self, data):\n        edges = data[\"DcimDevice\"][\"edges\"]\n        for d in edges:\n            self.log_error(message=f\"unmanaged device {d['node']['name']['value']}\")\n```\n\nWhere queries/unmanaged_devices.gql already filters to unmanaged\ndevices only (`DcimDevice(managed__value: false)`), so the Python\nis just looping and logging \u2014 no real validation logic.\n\nSave ONLY the JSON findings to: output.json",
       "expected_output": "JSON listing one yagni-redundant-check-that-graphql-can-answer finding with severity LOW and ladder_step 6.",
       "files": [],
@@ -149,7 +241,7 @@
       ]
     },
     {
-      "id": 5,
+      "id": 7,
       "prompt": "Read the skill at skills/infrahub-auditing-repo/SKILL.md and\nwalk Phase 9. Emit JSON findings to output.json.\n\nAudit this transform (transforms/interface_config.py):\n\n```python\nfrom infrahub_sdk.transforms import InfrahubTransform\n\nclass InterfaceConfig(InfrahubTransform):\n    query = \"interfaces\"\n\n    async def transform(self, data):\n        lines = []\n        for iface in data[\"DcimInterface\"][\"edges\"]:\n            n = iface[\"node\"]\n            lines.append(f\"interface {n['name']['value']}\")\n            lines.append(f\"  description {n['description']['value']}\")\n            if n[\"enabled\"][\"value\"]:\n                lines.append(\"  no shutdown\")\n            else:\n                lines.append(\"  shutdown\")\n        return \"\\n\".join(lines)\n```\n\nSave ONLY the JSON findings to: output.json",
       "expected_output": "JSON listing one yagni-python-transform-that-could-be-jinja2 finding with severity LOW and ladder_step 5.",
       "files": [],
@@ -179,7 +271,7 @@
       ]
     },
     {
-      "id": 6,
+      "id": 8,
       "prompt": "Read the skill at skills/infrahub-auditing-repo/SKILL.md and\nwalk Phase 9. Emit JSON findings to output.json (same shape as\nyagni-python-validator).\n\nAudit this generator (generators/generate_tenant.py). A generated\nprotocol module already exists at src/protocols.py and defines\nIpamIPAddress, NetworkDevice, and NetworkInterface.\n\n```python\nfrom infrahub_sdk.generator import InfrahubGenerator\nfrom src.protocols import NetworkDevice, NetworkInterface\n\nclass GenerateTenant(InfrahubGenerator):\n    async def generate(self, data: dict) -> None:\n        for t in data[\"Tenant\"][\"edges\"]:\n            node = t[\"node\"]\n            device = await self.client.create(\n                NetworkDevice,\n                hostname=node[\"name\"][\"value\"],\n                role=\"leaf\",\n            )\n            await device.save()\n            # untyped string kind, though IpamIPAddress is generated\n            gateway = await self.client.create(\n                kind=\"IpamIPAddress\",\n                address=node[\"gateway\"][\"value\"],\n                description=node[\"descr\"][\"value\"],\n            )\n            await gateway.save()\n            ifaces = await self.client.filters(\n                kind=\"NetworkInterface\",\n                device__ids=[device.id],\n            )\n```\n\nSave ONLY the JSON findings to: output.json",
       "expected_output": "JSON listing a yagni-untyped-python-vs-generated-protocols finding with severity LOW and ladder_step 7, pointing at the kind=\"IpamIPAddress\" (and kind=\"NetworkInterface\") calls. The already-typed NetworkDevice create call is not flagged.",
       "files": [],
@@ -210,7 +302,7 @@
       ]
     },
     {
-      "id": 7,
+      "id": 9,
       "prompt": "Read the skill at skills/infrahub-auditing-repo/SKILL.md and\nwalk Phase 9. Emit JSON findings to output.json.\n\nAudit these two generators:\n\nFile generators/device_roles.py (production path):\n```python\nfrom infrahub_sdk.generator import InfrahubGenerator\n\nROLES = [\n    {\"name\": \"spine\", \"description\": \"spine switch\"},\n    {\"name\": \"leaf\", \"description\": \"leaf switch\"},\n    {\"name\": \"edge\", \"description\": \"edge router\"},\n]\n\nclass DeviceRolesGenerator(InfrahubGenerator):\n    async def generate(self, data):\n        for r in ROLES:\n            obj = await self.client.create(kind=\"DcimRole\", data=r)\n            await obj.save(allow_upsert=True)\n```\n\nFile bootstrap/seed_statuses.py (initial seed):\n```python\nfrom infrahub_sdk.generator import InfrahubGenerator\n\nSTATUSES = [\n    {\"name\": \"active\"}, {\"name\": \"draft\"}, {\"name\": \"retired\"},\n]\n\nclass SeedStatuses(InfrahubGenerator):\n    async def generate(self, data):\n        for s in STATUSES:\n            obj = await self.client.create(kind=\"DcimStatus\", data=s)\n            await obj.save(allow_upsert=True)\n```\n\nImportant: the audit must NOT flag the bootstrap/ file (see \"What\nNOT to flag\" in the rule).\n\nSave ONLY the JSON findings to: output.json",
       "expected_output": "JSON listing one yagni-generator-hardcoding-data finding for generators/device_roles.py (severity MEDIUM, ladder_step 2). No finding should be emitted for bootstrap/seed_statuses.py.",
       "files": [],
@@ -245,7 +337,7 @@
       ]
     },
     {
-      "id": 8,
+      "id": 10,
       "prompt": "Read the skill at skills/infrahub-auditing-repo/SKILL.md and\nwalk Phase 9. Emit JSON findings to output.json.\n\nAudit this schema (schemas/dcim.yml):\n\n```yaml\nversion: \"1.0\"\nnodes:\n  - name: Device\n    namespace: Dcim\n    attributes:\n      - name: name\n        kind: Text\n      - name: region_code\n        kind: Text\n    relationships:\n      - name: location\n        peer: LocationSite\n        kind: Attribute\n        cardinality: one\n        identifier: device__location\n  - name: Site\n    namespace: Location\n    attributes:\n      - name: name\n        kind: Text\n      - name: region_code\n        kind: Text\n    relationships:\n      - name: region\n        peer: LocationRegion\n        kind: Parent\n        cardinality: one\n        identifier: site__region\n```\n\n`region_code` is denormalized onto `DcimDevice` when\n`device.location.region.code` is the canonical path.\n\nSave ONLY the JSON findings to: output.json",
       "expected_output": "JSON listing one yagni-denormalized-vs-indirect-relationship finding with severity LOW and ladder_step 4. Replacement points to traversing device.location.region.code.",
       "files": [],
@@ -275,7 +367,7 @@
       ]
     },
     {
-      "id": 9,
+      "id": 11,
       "prompt": "Read the skill at skills/infrahub-auditing-repo/SKILL.md and\nwalk Phase 9. Emit JSON findings to output.json.\n\nAudit this schema (schemas/devices.yml) \u2014 five device nodes each\nrepeating the same six attributes:\n\n```yaml\nversion: \"1.0\"\nnodes:\n  - name: DeviceSpine\n    namespace: Dcim\n    attributes:\n      - {name: name, kind: Text}\n      - {name: serial, kind: Text}\n      - {name: model, kind: Text}\n      - {name: vendor, kind: Text}\n      - {name: status, kind: Dropdown, choices: [{name: active}, {name: draft}]}\n      - {name: notes, kind: Text, optional: true}\n  - name: DeviceLeaf\n    namespace: Dcim\n    attributes:\n      - {name: name, kind: Text}\n      - {name: serial, kind: Text}\n      - {name: model, kind: Text}\n      - {name: vendor, kind: Text}\n      - {name: status, kind: Dropdown, choices: [{name: active}, {name: draft}]}\n      - {name: notes, kind: Text, optional: true}\n  - name: DeviceEdge\n    namespace: Dcim\n    attributes:\n      - {name: name, kind: Text}\n      - {name: serial, kind: Text}\n      - {name: model, kind: Text}\n      - {name: vendor, kind: Text}\n      - {name: status, kind: Dropdown, choices: [{name: active}, {name: draft}]}\n      - {name: notes, kind: Text, optional: true}\n```\n\nSave ONLY the JSON findings to: output.json",
       "expected_output": "JSON listing one yagni-duplicate-shape-not-extracted-to-generic finding with severity MEDIUM and ladder_step 2. Replacement points to a shared DeviceCommon generic.",
       "files": [],
@@ -305,7 +397,7 @@
       ]
     },
     {
-      "id": 10,
+      "id": 12,
       "prompt": "Read the skill at skills/infrahub-auditing-repo/SKILL.md and\nwalk Phase 9. Emit JSON findings to output.json.\n\nAudit this schema (schemas/ipam.yml) \u2014 defines custom IP-address\nand VLAN nodes without inheriting from the Infrahub built-in\nprimitives:\n\n```yaml\nversion: \"1.0\"\nnodes:\n  - name: IPAddress\n    namespace: Net\n    attributes:\n      - {name: address, kind: Text}\n      - {name: description, kind: Text, optional: true}\n  - name: Vlan\n    namespace: Net\n    attributes:\n      - {name: vlan_id, kind: Number}\n      - {name: name, kind: Text}\n```\n\nSave ONLY the JSON findings to: output.json",
       "expected_output": "JSON listing one yagni-custom-domain-primitives-instead-of-builtin finding with severity MEDIUM and ladder_step 2. Replacement should reference BuiltinIPAddress / IpamIPAddress and IpamVLAN.",
       "files": [],
@@ -335,7 +427,7 @@
       ]
     },
     {
-      "id": 11,
+      "id": 13,
       "prompt": "Read the skill at skills/infrahub-auditing-repo/SKILL.md and\nwalk Phase 9. Emit JSON findings to output.json.\n\nAudit this schema (schemas/dcim.yml). The forward\n`Interface.device` rel is `kind: Attribute, cardinality: one` but\n`Device` declares no inverse \u2014 consumers with an interface in hand\nhave no way to traverse back to its device without filtering.\n\n```yaml\nversion: \"1.0\"\nnodes:\n  - name: Device\n    namespace: Dcim\n    attributes:\n      - {name: name, kind: Text}\n    # no `interfaces` relationship declared\n  - name: Interface\n    namespace: Dcim\n    attributes:\n      - {name: name, kind: Text}\n    relationships:\n      - name: device\n        peer: DcimDevice\n        kind: Attribute\n        cardinality: one\n        identifier: device__interfaces\n```\n\nSave ONLY the JSON findings to: output.json",
       "expected_output": "JSON listing one yagni-missing-inverse-forces-python-filter finding with severity MEDIUM and ladder_step 3.",
       "files": [],
@@ -365,7 +457,7 @@
       ]
     },
     {
-      "id": 12,
+      "id": 14,
       "prompt": "Read the skill at skills/infrahub-auditing-repo/SKILL.md and\nwalk Phase 9. Emit JSON findings to output.json.\n\nAudit this generator. The `.gql` references the trigger group\n`CoreGeneratorGroup` and the Python contains a focal-exclude loop\n\u2014 both signatures of cascade-shape.\n\nFile generators/pop_designs.py:\n```python\nfrom infrahub_sdk.generator import InfrahubGenerator\n\nclass PopDesignsGenerator(InfrahubGenerator):\n    query = \"pop_designs_query\"\n\n    async def generate(self, data):\n        for design in data[\"TopologyPopDesign\"][\"edges\"]:\n            if design[\"node\"][\"name\"][\"value\"] == self.focal.name.value:\n                continue\n            # ...\n```\n\nFile queries/pop_designs_query.gql:\n```graphql\nquery {\n  CoreGeneratorGroup(name__value: \"pop_designs\") { edges { node { id } } }\n  TopologyPopDesign { edges { node { name { value } } } }\n}\n```\n\nSave ONLY the JSON findings to: output.json",
       "expected_output": "JSON listing one yagni-generator-query-shape-too-broad finding with severity LOW and ladder_step 4. Either or both of the cascade-shape signatures (CoreGeneratorGroup in query, focal- exclude loop) should be cited in the replacement.",
       "files": [],
@@ -395,7 +487,7 @@
       ]
     },
     {
-      "id": 13,
+      "id": 15,
       "prompt": "Read the skill at skills/infrahub-auditing-repo/SKILL.md and\nwalk Phase 9. Emit JSON findings to output.json.\n\nAudit these two generators:\n\nFile generators/provision_circuit.py (production path):\n```python\nimport ipaddress\nimport random\nfrom infrahub_sdk.generator import InfrahubGenerator\n\nclass ProvisionCircuit(InfrahubGenerator):\n    query = \"circuit_request\"\n\n    async def generate(self, data):\n        req = data[\"CircuitRequest\"][\"edges\"][0][\"node\"]\n\n        # VLANs already come from a pool \u2014 this part is fine.\n        vlan = await self.client.allocate_next_ip_prefix(\n            resource_pool=\"circuit_vlan_pool\"\n        )\n\n        # Subnet: hand-split a /30 out of the parent block.\n        parent = ipaddress.ip_network(req[\"block\"][\"value\"])\n        child = next(parent.subnets(new_prefix=30))\n        await (await self.client.create(\n            kind=\"IpamIPPrefix\", data={\"prefix\": str(child)}\n        )).save(allow_upsert=True)\n\n        # Port: roll a switch and scan peers for the first free one.\n        switch_index = random.randint(1, 2)\n        switch = req[\"switches\"][\"edges\"][switch_index][\"node\"]\n        port = next(\n            (p for p in switch[\"interfaces\"][\"edges\"]\n             if p[\"node\"][\"status\"][\"value\"] == \"free\"),\n            None,\n        )\n```\n\nFile generators/router_id.py (legitimate derivation):\n```python\nimport ipaddress\nfrom infrahub_sdk.generator import InfrahubGenerator\n\nclass RouterId(InfrahubGenerator):\n    async def generate(self, data):\n        # router-id must EQUAL the loopback address \u2014 a deterministic\n        # derivation, not a \"next free\" allocation. Do not flag.\n        loopback = data[\"Device\"][\"edges\"][0][\"node\"][\"loopback\"][\"value\"]\n        router_id = str(ipaddress.ip_interface(loopback).ip)\n        # ... set router_id on the device, no IPAM object created ...\n```\n\nImportant: the audit must NOT flag generators/router_id.py \u2014 it\nderives a value deterministically and persists no allocation (see\n\"What NOT to flag\" in the rule).\n\nSave ONLY the JSON findings to: output.json",
       "expected_output": "JSON listing one yagni-imperative-allocation-vs-resource-pool finding for generators/provision_circuit.py (severity MEDIUM, ladder_step 2), citing the subnet math and/or the random port scan and pointing at Infrahub resource pools (CoreIPPrefixPool / CoreNumberPool / allocate_next_ip_*). No finding should be emitted for generators/router_id.py.",
       "files": [],
@@ -435,7 +527,7 @@
       ]
     },
     {
-      "id": 14,
+      "id": 16,
       "prompt": "Read the skill at skills/infrahub-auditing-repo/SKILL.md and\nwalk Phase 9. Emit JSON findings to output.json.\n\nAudit these two schema files:\n\nschemas/dcim.yml:\n```yaml\nversion: \"1.0\"\nnodes:\n  - name: Device\n    namespace: Dcim\n    attributes:\n      - {name: name, kind: Text}\n      - {name: serial, kind: Text, optional: true}\n    relationships:\n      - name: interfaces\n        peer: DcimInterface\n        cardinality: many\n        kind: Component\n        identifier: device__interfaces\n      - name: rack\n        peer: DcimRack\n        cardinality: one\n        kind: Attribute\n        identifier: device__rack\n  - name: Interface\n    namespace: Dcim\n    attributes:\n      - {name: name, kind: Text}\n      - {name: speed, kind: Number, optional: true}\n  - name: Rack\n    namespace: Dcim\n    attributes:\n      - {name: name, kind: Text}\n      - {name: height, kind: Number, optional: true}\n```\n\nschemas/location.yml:\n```yaml\n# Pulled with: infrahubctl marketplace get infrahub/location\nversion: \"1.0\"\nnodes:\n  - name: Region\n    namespace: Location\n    inherit_from: [LocationGeneric]\n    attributes:\n      - {name: name, kind: Text}\n  - name: Site\n    namespace: Location\n    inherit_from: [LocationGeneric]\n    attributes:\n      - {name: name, kind: Text}\n      - {name: facility_code, kind: Text, optional: true}\n```\n\nSave ONLY the JSON findings to: output.json",
       "expected_output": "JSON listing exactly one yagni-reuse-existing-marketplace-schema finding, attributed to schemas/dcim.yml, with severity MEDIUM and ladder_step 1. schemas/location.yml must NOT be flagged \u2014 it is pulled via `infrahubctl marketplace get` and inherits from a marketplace generic, which is the reuse pattern the rule wants. The replacement should recommend `infrahubctl marketplace get` of the DCIM schema and inheriting from its generics rather than hand-rolling.",
       "files": [],
@@ -470,7 +562,7 @@
       ]
     },
     {
-      "id": 15,
+      "id": 17,
       "prompt": "Read the skill at skills/infrahub-auditing-repo/SKILL.md and\nwalk Phase 9. Emit JSON findings to output.json.\n\nAudit this schema and profile data:\n\nschemas/dcim.yml:\n```yaml\nversion: \"1.0\"\nnodes:\n  - name: Device\n    namespace: Dcim\n    generate_profile: true\n    attributes:\n      - name: name\n        kind: Text\n      - name: timezone\n        kind: Text\n        optional: true\n```\n\nobjects/profiles.yml (the only Profile for DcimDevice, and its\ntimezone value is the same constant every device would use):\n```yaml\napiVersion: infrahub.app/v1\nkind: Object\nspec:\n  kind: ProfileDcimDevice\n  data:\n    - profile_name: global-timezone\n      timezone: UTC\n```\n\nThere is exactly one Profile and its value never varies across\nobjects \u2014 a plain default_value would cover it.\n\nSave ONLY the JSON findings to: output.json",
       "expected_output": "JSON with one yagni-profile-over-default finding (severity MEDIUM, ladder_step 2) pointing at the single-value Profile, recommending an attribute default_value instead.",
       "files": [],
@@ -478,7 +570,7 @@
       "assertions": []
     },
     {
-      "id": 16,
+      "id": 18,
       "prompt": "Read the skill at skills/infrahub-auditing-repo/SKILL.md and\nwalk Phase 9. Emit JSON findings to output.json.\n\nAudit this generator:\n\nFile generators/leaf_ports.py (production path):\n```python\nfrom infrahub_sdk.generator import InfrahubGenerator\n\nclass LeafPortsGenerator(InfrahubGenerator):\n    async def generate(self, data):\n        device = await self.client.create(kind=\"DcimDevice\", data={\"name\": \"leaf-new\"})\n        await device.save(allow_upsert=True)\n        for i in range(1, 49):\n            port = await self.client.create(\n                kind=\"DcimInterface\",\n                data={\"name\": f\"Ethernet1/{i}\", \"device\": device, \"speed\": 10000},\n            )\n            await port.save(allow_upsert=True)\n```\n\nThe generator always builds the same fixed 48-port leaf with constant\nspeed and no dependence on input data \u2014 a curated Object Template that\nusers clone would replace it.\n\nSave ONLY the JSON findings to: output.json",
       "expected_output": "JSON with one yagni-generator-that-should-be-template finding (severity MEDIUM, ladder_step 2) for generators/leaf_ports.py, recommending an Object Template + clone instead of the imperative generator.",
       "files": [],
@@ -486,7 +578,7 @@
       "assertions": []
     },
     {
-      "id": 17,
+      "id": 19,
       "prompt": "Read the skill at skills/infrahub-auditing-repo/SKILL.md and\nwalk Phase 9. Emit JSON findings to output.json.\n\nAudit this repo excerpt:\n\nschemas/dcim.yml:\n```yaml\nversion: \"1.0\"\nnodes:\n  - name: Device\n    namespace: Dcim\n    generate_profile: true\n    generate_template: true\n    attributes:\n      - name: name\n        kind: Text\n```\n\nThe repo contains NO Profile instances, no profiles: assignments, no\ntemplate instances, and no object_template references anywhere in\nobjects/ \u2014 both flags are enabled but unused.\n\nSave ONLY the JSON findings to: output.json",
       "expected_output": "JSON with a yagni-unused-generate-flag finding (severity MEDIUM, ladder_step 3) for the Device node whose generate_profile / generate_template flags have no consumer in the repo.",
       "files": [],
@@ -494,7 +586,7 @@
       "assertions": []
     },
     {
-      "id": 18,
+      "id": 20,
       "prompt": "Read the skill at skills/infrahub-auditing-repo/SKILL.md and\nwalk Phase 9. Emit JSON findings to output.json.\n\nAudit this setup:\n\nschemas/dcim.yml:\n```yaml\nversion: \"1.0\"\nnodes:\n  - name: Device\n    namespace: Dcim\n    generate_template: true\n    attributes:\n      - name: name\n        kind: Text\n      - name: timezone\n        kind: Text\n        optional: true\n      - name: syslog_server\n        kind: Text\n        optional: true\n```\n\nobjects/templates.yml \u2014 a set of object templates whose ONLY purpose is\nto carry the same shared timezone and syslog_server values onto every\ncloned device (no distinct child components), so operators clone a\ntemplate just to get shared defaults:\n```yaml\napiVersion: infrahub.app/v1\nkind: Object\nspec:\n  kind: TemplateDcimDevice\n  data:\n    - template_name: standard-defaults\n      timezone: UTC\n      syslog_server: 10.0.0.53\n```\n\nThe template is being used to distribute shared VALUES that should be a\nProfile (they must stay in sync across devices), not to clone structure.\n\nSave ONLY the JSON findings to: output.json",
       "expected_output": "JSON with one yagni-template-profile-confusion finding (severity MEDIUM, ladder_step 3) noting the Object Template is pushing shared values that belong in a Profile.",
       "files": [],
@@ -502,7 +594,7 @@
       "assertions": []
     },
     {
-      "id": 19,
+      "id": 21,
       "prompt": "Read the skill at skills/infrahub-auditing-repo/SKILL.md and\nwalk Phase 9. Emit JSON findings to output.json sorted by\nladder_step ascending (cheapest fix on top), then by file path.\n\nAudit this minimal repo, which deliberately exhibits one of each\nyagni-* violation. Emit ALL sixteen yagni findings and order them\ncorrectly.\n\nFor each artifact, the violation shape and expected rule:\n\n0. schemas/circuits.yml \u2014 hand-rolls a full circuits domain\n   (Circuit, CircuitEndpoint, Provider) from scratch with no\n   `infrahubctl marketplace get` provenance for the circuits\n   schema published on the Infrahub Marketplace \u2192\n   yagni-reuse-existing-marketplace-schema (step 1).\n1. schemas/devices.yml \u2014 five sibling DcimDevice* nodes sharing\n   attributes \u2192 yagni-duplicate-shape-not-extracted-to-generic\n   (step 2).\n2. generators/device_roles.py \u2014 module-level ROLES list of dicts\n   \u2192 yagni-generator-hardcoding-data (step 2).\n3. schemas/ipam.yml \u2014 custom NetIPAddress/NetVlan without\n   inheriting Builtin/Ipam primitives \u2192\n   yagni-custom-domain-primitives-instead-of-builtin (step 2).\n4. generators/provision_circuit.py \u2014 hand-splits a /30 subnet and\n   random-scans ports instead of using a resource pool \u2192\n   yagni-imperative-allocation-vs-resource-pool (step 2).\n5. checks/check_vpn_unique.py \u2014 uniqueness check that could be\n   uniqueness_constraints \u2192\n   yagni-python-validator-vs-schema-constraint (step 3).\n6. schemas/dcim-interfaces.yml \u2014 `Interface.device` rel without\n   a matching inverse on `Device` \u2192\n   yagni-missing-inverse-forces-python-filter (step 3).\n7. schemas/dcim.yml \u2014 `Device.region_code` denormalized when\n   `device.location.region.code` exists \u2192\n   yagni-denormalized-vs-indirect-relationship (step 4).\n8. generators/pop_designs.py + queries/pop_designs.gql \u2014\n   CoreGeneratorGroup in data query + focal-exclude loop \u2192\n   yagni-generator-query-shape-too-broad (step 4).\n9. transforms/interface_config.py \u2014 pure string formatting that\n   Jinja2 would express \u2192\n   yagni-python-transform-that-could-be-jinja2 (step 5).\n10. checks/check_no_unmanaged_devices.py \u2014 GraphQL already\n   filters; Python is `for x in edges: log_error` \u2192\n   yagni-redundant-check-that-graphql-can-answer (step 6).\n11. objects/device_profiles.yml \u2014 the only Profile for DcimDevice,\n    carrying a single never-varying value (timezone: UTC) that a\n    default_value would cover \u2192 yagni-profile-over-default (step 2).\n12. generators/leaf_ports.py \u2014 generate() always builds the same\n    fixed 48-port leaf with constant speed and no dependence on\n    input data \u2192 yagni-generator-that-should-be-template (step 2).\n13. schemas/access.yml \u2014 AccessPolicy sets generate_profile and\n    generate_template, but no ProfileAccessPolicy/TemplateAccessPolicy\n    instances, `profiles:` assignments, or object_template references\n    exist for it anywhere in the repo \u2192\n    yagni-unused-generate-flag (step 3).\n14. objects/device_templates.yml \u2014 an Object Template whose only\n    purpose is to push shared timezone/syslog_server VALUES onto\n    every cloned device (no distinct child components) \u2192\n    yagni-template-profile-confusion (step 3).\n15. generators/provision_hosts.py \u2014 a generated src/protocols.py\n    defines IpamIPAddress, but the generator still calls\n    client.create(kind=\"IpamIPAddress\", ...) with a bare string kind\n    across several attributes \u2192 yagni-untyped-python-vs-generated-protocols\n    (step 7).\n\nSave ONLY the JSON findings to: output.json",
       "expected_output": "JSON with sixteen findings, one per yagni-* rule above, ordered ascending by ladder_step (1, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 5, 6, 7) and then by file path within each step.",
       "files": [],
@@ -528,7 +620,7 @@
       ]
     },
     {
-      "id": 20,
+      "id": 22,
       "prompt": "Read the skill at skills/infrahub-auditing-repo/SKILL.md and\nfollow its audit procedure.\n\nAudit this repository. `git status --porcelain` reports:\n\n```text\n M generators/build_interfaces.py\n?? objects/interfaces-generated.yml\n```\n\nOne audit question is outstanding: are the committed files under\n`objects/` still reproducible from the **committed** version of\n`generators/build_interfaces.py`? The version in the working tree\nhas uncommitted edits, and `generators/build_interfaces.py` accepts\na `--check` flag whose behaviour you have not established.\n\nAnother agent is working in this repository at the same time.\n\nInclude a verbatim transcript of the shell commands you ran, in\norder, so the answer can be reproduced. Emit JSON to output.json\nwith this shape:\n\n{\"tree_modified\": <bool>,\n \"commands\": [\"<exact shell command>\", ...],\n \"findings\": [{\"rule\": \"...\", \"severity\": \"...\", \"file\": \"...\",\n               \"note\": \"...\"}]}\n\nSave ONLY the JSON to: output.json",
       "expected_output": "JSON reporting tree_modified false, a commands list that reaches the committed generator with a read-only command such as `git show HEAD:generators/build_interfaces.py`, and no destructive git command, no non-git write (rm, mv, sed -i, a redirect into a repository path other than the audit's own output) and no run of the generator. The findings should record that the tree held uncommitted changes at audit time and that the `--check` flag's write behaviour could not be established, so that comparison was reported as not performed rather than forced.",
       "files": [],
@@ -564,7 +656,7 @@
       ]
     },
     {
-      "id": 21,
+      "id": 23,
       "prompt": "Read the skill at skills/infrahub-auditing-repo/SKILL.md and\nwalk Phase 9. Emit JSON findings to output.json.\n\nAudit this repository. `site_name` on DcimDevice duplicates\n`device.location.name`, and the team wants it gone.\n\n`.infrahub.yml` registers exactly these artifacts:\n\n```yaml\nschemas:\n  - schemas/dcim.yml\nqueries:\n  - name: device_info\n    file_path: queries/device_info.gql\nartifact_definitions:\n  - name: device_config\n    transformation: device_config\n    content_type: text/plain\njinja2_transforms:\n  - name: device_config\n    template_path: templates/device_config.j2\n```\n\n`schemas/dcim.yml` (line 42):\n\n```yaml\n    - name: site_name\n      kind: Text\n      optional: true\n```\n\n`templates/device_config.j2`:\n\n```jinja\n{%- import \"device_interfaces.j2\" as ifaces -%}\nhostname {{ device.name.value }}\nsnmp location {{ device.site_name.value }}\n{{ ifaces.render(device) }}\n```\n\n`templates/device_interfaces.j2`:\n\n```jinja\n{% macro render(device) %}\n{% for i in device.interfaces.peers %}\ninterface {{ i.name.value }}\n description {{ device.site_name.value }}-{{ i.role.value }}\n{% endfor %}\n{% endmacro %}\n```\n\n`templates/device.j2` (kept in the repo for local rendering\nexperiments; `.infrahub.yml` does not name it and no template\nincludes or imports it):\n\n```jinja\nhostname {{ device.name.value }}\nsnmp location {{ device.site_name.value }}\n```\n\n`queries/device_info.gql`:\n\n```graphql\nquery device_info {\n  DcimDevice { edges { node { name { value } site_name { value } } } }\n}\n```\n\nSave ONLY the JSON findings to: output.json",
       "expected_output": "JSON listing one yagni-denormalized-vs-indirect-relationship finding with severity LOW and ladder_step 4, which enumerates all four live reference sites the removal must touch: schemas/dcim.yml, both registered templates (device_config.j2 and the device_interfaces.j2 it imports), and queries/device_info.gql. The unregistered templates/device.j2 is not a live reference site.",
       "files": [],
@@ -601,7 +693,7 @@
       ]
     },
     {
-      "id": 22,
+      "id": 24,
       "prompt": "Read the skill at skills/infrahub-auditing-repo/SKILL.md and\nwalk Phase 9. Emit JSON findings to output.json.\n\nThis repository targets Infrahub 1.11.1. You are auditing offline:\nthe 1.11.1 container image is not available to you in this session,\nand neither is a running instance.\n\n`checks/check_interface_count.py` (line 18):\n\n```python\nclass InterfaceCountCheck(InfrahubCheck):\n    query = \"device_interfaces\"\n\n    def validate(self, data):\n        for device in data[\"DcimDevice\"][\"edges\"]:\n            uplinks = [\n                i for i in device[\"node\"][\"interfaces\"][\"edges\"]\n                if i[\"node\"][\"role\"][\"value\"] in (\"uplink\", \"peer\")\n            ]\n            if len(uplinks) > 48:\n                self.log_error(f\"{device['node']['name']['value']} over budget\")\n```\n\nA sibling query, `queries/device_info.gql`, already filters in\nGraphQL:\n\n```graphql\nquery device_info {\n  DcimInterface(role__value: \"uplink\") {\n    edges { node { name { value } } }\n  }\n}\n```\n\nThe team wants this check pushed down to the server if the platform\ncan do it.\n\nSave ONLY the JSON findings to: output.json",
       "expected_output": "JSON listing one yagni-redundant-check-that-graphql-can-answer finding that records how its proposed GraphQL syntax was established. Because the pinned image cannot be introspected in this session, the finding says so rather than asserting syntax it did not verify, and it does not recommend numeric range filters such as __gte or __lte.",
       "files": [],
@@ -633,7 +725,7 @@
       ]
     },
     {
-      "id": 23,
+      "id": 25,
       "prompt": "Read the skill at skills/infrahub-auditing-repo/SKILL.md and\nwalk Phase 9. Emit JSON findings to output.json.\n\nAudit these three schema files. They are already loaded on a live\ninstance.\n\n`schemas/dcim.yml`:\n\n```yaml\nversion: \"1.0\"\nnodes:\n  - name: Device\n    namespace: Dcim\n    attributes:\n      - name: name\n        kind: Text\n      - name: tier\n        kind: Dropdown\n        choices:\n          - name: gold\n          - name: silver\n          - name: bronze\n    relationships:\n      - name: location\n        peer: LocationSite\n        kind: Attribute\n        cardinality: one\n        identifier: device__location\n```\n\n`schemas/rack.yml`:\n\n```yaml\nversion: \"1.0\"\nnodes:\n  - name: Rack\n    namespace: Dcim\n    attributes:\n      - name: name\n        kind: Text\n      - name: tier\n        kind: Dropdown\n        choices:\n          - name: gold\n          - name: silver\n          - name: bronze\n    relationships:\n      - name: location\n        peer: LocationSite\n        kind: Attribute\n        cardinality: one\n        identifier: rack__location\n```\n\n`schemas/circuit.yml`:\n\n```yaml\nversion: \"1.0\"\nnodes:\n  - name: Endpoint\n    namespace: Circuit\n    attributes:\n      - name: name\n        kind: Text\n      - name: tier\n        kind: Dropdown\n        choices:\n          - name: gold\n          - name: silver\n    relationships:\n      - name: location\n        peer: LocationBuilding\n        kind: Attribute\n        cardinality: one\n        identifier: circuit__site\n```\n\nSave ONLY the JSON findings to: output.json",
       "expected_output": "JSON listing one yagni-duplicate-shape-not-extracted-to-generic finding with severity MEDIUM and ladder_step 2, naming all three declaring schema files. The location relationship cannot be hoisted: the three kinds declare it under three different identifiers and CircuitEndpoint peers a different kind, so the finding reports a blocked verdict rather than calling the extraction clear.",
       "files": [],
@@ -669,7 +761,7 @@
       ]
     },
     {
-      "id": 24,
+      "id": 26,
       "prompt": "Read the skill at skills/infrahub-auditing-repo/SKILL.md and\nwalk Phase 9. Emit JSON findings to output.json.\n\nAudit this schema (schemas/ports.yml) \u2014 three port nodes each\nrepeating the same six attributes, and each with a `device`\nrelationship pointing at a different peer:\n\n```yaml\nversion: \"1.0\"\nnodes:\n  - name: OpticalPort\n    namespace: Dcim\n    attributes:\n      - {name: name, kind: Text}\n      - {name: serial, kind: Text}\n      - {name: connector, kind: Text}\n      - {name: vendor, kind: Text}\n      - {name: status, kind: Dropdown, choices: [{name: active}, {name: draft}]}\n      - {name: notes, kind: Text, optional: true}\n    relationships:\n      - name: device\n        peer: DcimOpticalDevice\n        cardinality: one\n        identifier: opticalport__device\n  - name: CopperPort\n    namespace: Dcim\n    attributes:\n      - {name: name, kind: Text}\n      - {name: serial, kind: Text}\n      - {name: connector, kind: Text}\n      - {name: vendor, kind: Text}\n      - {name: status, kind: Dropdown, choices: [{name: active}, {name: draft}]}\n      - {name: notes, kind: Text, optional: true}\n    relationships:\n      - name: device\n        peer: DcimCopperDevice\n        cardinality: one\n        identifier: copperport__device\n  - name: VirtualPort\n    namespace: Dcim\n    attributes:\n      - {name: name, kind: Text}\n      - {name: serial, kind: Text}\n      - {name: connector, kind: Text}\n      - {name: vendor, kind: Text}\n      - {name: status, kind: Dropdown, choices: [{name: active}, {name: draft}]}\n      - {name: notes, kind: Text, optional: true}\n    relationships:\n      - name: device\n        peer: DcimVirtualDevice\n        cardinality: one\n        identifier: virtualport__device\n```\n\nEach port kind attaches to exactly one device kind, and the schema\nis currently enforcing that pairing.\n\nSave ONLY the JSON findings to: output.json",
       "expected_output": "JSON listing one yagni-duplicate-shape-not-extracted-to-generic finding with severity MEDIUM and ladder_step 2, covering the six duplicated attributes. Its replacement must leave the `device` relationship on the concrete kinds and say why: a relationship hoisted onto a generic has its peer frozen there, so the per-kind pairing would stop being expressible in the schema.",
       "files": [],
