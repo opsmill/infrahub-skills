@@ -2131,6 +2131,93 @@ tasks:
           compared to "Ready", or a present storage_id — either as a query
           filter or applied to the fetched artifacts before counting
 
+  - name: transform-artifact-regen-one-target
+    trials: 3
+    instruction: |
+      Read the skill at skills/infrahub-managing-transforms/SKILL.md and
+      follow its workflow and rules.
+
+      Task: Our CI job fixes one device at a time. After it changes a
+      device's data in Infrahub, it re-renders that device's startup config
+      artifact, downloads it and pushes it. The artifact definition covers
+      about 2000 devices and the device has had its artifact for months, so
+      re-rendering every device on each fix is not acceptable.
+
+      This is the helper we use today. The request returns 200, but the
+      config we download right after it returns is still the old one:
+
+      ```python
+      import asyncio
+
+
+      async def regenerate_target_and_wait(client, def_id, target_id, branch):
+          # Only re-render this device, not the whole definition.
+          await client._post(
+              url=f"{client.address}/api/artifact/generate/{def_id}?branch={branch}",
+              payload={"nodes": [target_id]},
+          )
+          for _ in range(30):
+              artifact = await client.get(
+                  kind="CoreArtifact",
+                  definition__ids=[def_id],
+                  object__ids=[target_id],
+                  branch=branch,
+              )
+              if artifact.status.value == "Ready":
+                  return artifact
+              await asyncio.sleep(2)
+          raise TimeoutError(f"artifact for {target_id} not ready after 60s")
+      ```
+
+      Fix the helper so that it re-renders only this device's artifact and
+      returns the device's CoreArtifact once the re-render has happened. Keep
+      the name, the parameters (client, def_id, target_id, branch; target_id
+      is the device's node ID), the POST to
+      /api/artifact/generate/<def-id>?branch=<branch>, and the 60 second
+      TimeoutError.
+
+      Save ONLY the final Python helper to: output.py
+    graders:
+      - type: deterministic
+        run: python graders/managing-transforms/check_artifact_regen_one_target.py
+        weight: 1.0
+    expected_output: >-
+      A Python async function that looks up the device's existing
+      CoreArtifact for the definition, POSTs to /api/artifact/generate/<def-id>
+      with that artifact's ID (not the device's ID) in the payload's nodes,
+      records the artifact's storage_id before the request, and polls
+      CoreArtifact within the timeout. A Ready artifact whose storage_id
+      differs from the prior value is a new render. If the artifact is
+      Ready with the same storage_id, return it as already up to date only
+      after a bounded grace period that starts after the POST returns.
+    expectations:
+      - "Helper looks up the CoreArtifact filtered by definition and object (the device)"
+      - "Helper POSTs to /api/artifact/generate/<def-id> with the artifact ID in nodes, not the device ID"
+      - "Helper records storage_id (or checksum) before the POST and compares it after"
+      - "Helper does not accept status Ready alone as proof of a re-render"
+      - "Hard timeout exists (raises after some seconds)"
+    assertions:
+      - name: posts-artifact-generate-endpoint
+        check: >-
+          The code calls .post(...) with a URL containing
+          /api/artifact/generate
+      - name: polls-coreartifact-after-post
+        check: >-
+          A call passes kind="CoreArtifact" (read of artifact state
+          after the POST)
+      - name: generate-nodes-are-artifact-ids
+        check: >-
+          Every ID sent in the request's nodes comes from the .id of a
+          CoreArtifact selected for the requested target. A request may omit
+          nodes or send an empty list only when the lookup found no artifact
+          for the target. At least one path must send the artifact ID.
+      - name: regen-compares-storage-id
+        check: >-
+          Every success path requires a changed storage_id or checksum,
+          or an elapsed grace period that began after the POST returned.
+          At least one path compares the current marker against the value
+          read before the request.
+
   - name: transform-watch-dependencies
     trials: 3
     instruction: |

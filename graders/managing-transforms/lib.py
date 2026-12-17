@@ -369,6 +369,9 @@ class _Bindings:
     def scope_of(self, node: ast.AST) -> ast.AST | None:
         return self._owner.get(id(node))
 
+    def parent_of(self, node: ast.AST) -> ast.AST | None:
+        return self._parent.get(node)
+
     def resolve(self, name: str, scope: ast.AST | None) -> list[ast.AST]:
         """Expressions bound to ``name``, enclosing function first."""
         found: list[ast.AST] = []
@@ -759,6 +762,778 @@ def check_artifact_poll_requires_body_ready(
     return False, (
         "Acceptance predicate counts CoreArtifact nodes without requiring a "
         "retrievable body — no status == 'Ready' or storage_id gate"
+    )
+
+
+# ---------------------------------------------------------------------------
+# Single-target regen checks (artifacts-async-regen-polling, "nodes" payload)
+# ---------------------------------------------------------------------------
+
+# Keys a POST helper takes its JSON body under. ``payload`` is the SDK's
+# ``client._post``; ``json`` is httpx/requests/aiohttp.
+_POST_BODY_KEYWORDS = ("payload", "json", "data", "body")
+_MAX_RESOLVE_DEPTH = 6
+
+
+class _LoopBindings(_Bindings):
+    """``_Bindings`` that also binds a ``for`` target to "an element of" its iterable.
+
+    The element is recorded as ``iterable[0]``, a synthetic subscript, so the
+    resolver treats ``for a in artifacts`` the same as ``artifacts[0]``.
+    """
+
+    def _record(self, node: ast.AST, scope: ast.AST) -> None:
+        super()._record(node, scope)
+        if isinstance(node, (ast.For, ast.AsyncFor)) and isinstance(node.target, ast.Name):
+            element = ast.Subscript(value=node.iter, slice=ast.Constant(0), ctx=ast.Load())
+            self._scopes[scope].setdefault(node.target.id, []).append(element)
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, (ast.Tuple, ast.List)):
+                    self._record_unpacking(target, node.value, scope)
+
+    def _record_unpacking(self, target: ast.AST, value: ast.AST, scope: ast.AST) -> None:
+        """``a, b = x, y`` binds pairwise; ``a, b = f()`` binds each name to ``f()``."""
+        pairwise = isinstance(value, (ast.Tuple, ast.List)) and len(value.elts) == len(target.elts)
+        for i, elt in enumerate(target.elts):
+            bound = value.elts[i] if pairwise else value
+            if isinstance(elt, ast.Name):
+                self._scopes[scope].setdefault(elt.id, []).append(bound)
+            elif isinstance(elt, (ast.Tuple, ast.List)):
+                self._record_unpacking(elt, bound, scope)
+
+
+def _is_core_artifact_kind(node: ast.AST) -> bool:
+    """True for ``"CoreArtifact"``, a ``CoreArtifact`` name, or ``x.CoreArtifact``."""
+    if isinstance(node, ast.Constant):
+        return node.value == "CoreArtifact"
+    if isinstance(node, ast.Name):
+        return node.id == "CoreArtifact"
+    if isinstance(node, ast.Attribute):
+        return node.attr == "CoreArtifact"
+    return False
+
+
+def _is_core_artifact_read(call: ast.AST) -> bool:
+    """True for a client read whose ``kind`` is ``CoreArtifact``."""
+    if not isinstance(call, ast.Call):
+        return False
+    if _call_name(call) not in ("get", "filters", "all"):
+        return False
+    for kw in call.keywords:
+        if kw.arg == "kind" and _is_core_artifact_kind(kw.value):
+            return True
+    return bool(call.args) and _is_core_artifact_kind(call.args[0])
+
+
+def _is_target_id(node: ast.AST, binds: _Bindings, scope: ast.AST | None, depth: int = 0) -> bool:
+    if depth > _MAX_RESOLVE_DEPTH or not isinstance(node, ast.Name):
+        return False
+    sources = binds.resolve(node.id, scope)
+    if not sources:
+        return node.id == "target_id"
+    return all(_is_target_id(value, binds, scope, depth + 1) for value in sources)
+
+
+def _targets_requested_object(call: ast.Call, binds: _Bindings, scope: ast.AST | None) -> bool:
+    for kw in call.keywords:
+        if kw.arg == "object__ids" and isinstance(kw.value, (ast.List, ast.Tuple)):
+            return len(kw.value.elts) == 1 and _is_target_id(kw.value.elts[0], binds, scope)
+    return False
+
+
+def _is_artifact_source(
+    node: ast.AST, binds: _Bindings, scope: ast.AST | None, depth: int = 0,
+    *, targeted: bool = False,
+) -> bool:
+    """True if ``node`` evaluates to a ``CoreArtifact`` node or a list of them.
+
+    Follows local names, ``x[0]`` and ``for`` targets, the wrappers in
+    ``_COLLECTION_WRAPPERS``, and the return values of a function defined in
+    the same file. ``artifact.object`` is the *target*, not an artifact, so an
+    attribute access never counts. With ``targeted``, the source must also
+    restrict artifacts to the helper's requested object.
+    """
+    if depth > _MAX_RESOLVE_DEPTH:
+        return False
+    node = _unwrap(node)
+    def follows(value: ast.AST, owner: ast.AST | None = scope, view: _Bindings = binds) -> bool:
+        return _is_artifact_source(value, view, owner, depth + 1, targeted=targeted)
+
+    if isinstance(node, ast.Call) and _is_core_artifact_read(node):
+        return not targeted or _targets_requested_object(node, binds, scope)
+    if isinstance(node, ast.Subscript):
+        return follows(node.value)
+    if isinstance(node, ast.Name):
+        if targeted and isinstance(binds, _CompBindings) and node.id in binds.filtered_targets:
+            return _is_artifact_source(node, binds, scope, depth, targeted=False)
+        bound = [b for b in binds.resolve(node.id, scope) if not _is_empty_value(b)]
+        return bool(bound) and all(follows(b, binds.scope_of(b) or scope) for b in bound)
+    if isinstance(node, ast.Call):
+        name = _call_name(node)
+        if name in (*_COLLECTION_WRAPPERS, "next", "iter") and node.args:
+            if name == "next" and any(not _is_empty_value(arg) for arg in node.args[1:]):
+                return False
+            return follows(node.args[0])
+        returns = binds.returns_of(name) if isinstance(node.func, ast.Name) else []
+        values = [r for r in returns if not _is_empty_value(r)]
+        return bool(values) and all(follows(r, binds.scope_of(r)) for r in values)
+    if isinstance(node, (ast.ListComp, ast.GeneratorExp)):
+        return follows(node.elt, view=_comp_scope(node, binds))
+    if isinstance(node, ast.IfExp):
+        branches = [b for b in (node.body, node.orelse) if not _is_empty_value(b)]
+        return bool(branches) and all(follows(b) for b in branches)
+    return False
+
+
+def _is_empty_value(node: ast.AST) -> bool:
+    """``None``, ``[]``, ``()`` — the "no artifact yet" branch of a lookup."""
+    node = _unwrap(node)
+    if isinstance(node, ast.Constant):
+        return node.value is None
+    return isinstance(node, (ast.List, ast.Tuple)) and not node.elts
+
+
+class _CompBindings(_Bindings):
+    """A view of ``_Bindings`` with a comprehension's targets bound on top."""
+
+    def __init__(self, outer: _Bindings, comp: ast.AST) -> None:  # noqa: D107
+        self.__dict__.update(outer.__dict__)
+        self._extra: dict[str, ast.AST] = {}
+        self.filtered_targets: set[str] = set()
+        for gen in getattr(comp, "generators", []):
+            if isinstance(gen.target, ast.Name):
+                self._extra[gen.target.id] = ast.Subscript(
+                    value=gen.iter, slice=ast.Constant(0), ctx=ast.Load()
+                )
+                scope = outer.scope_of(comp)
+                if any(self._filters_object(test, gen.target.id, outer, scope) for test in gen.ifs):
+                    self.filtered_targets.add(gen.target.id)
+
+    @staticmethod
+    def _filters_object(test: ast.AST, name: str, binds: _Bindings, scope: ast.AST | None) -> bool:
+        if isinstance(test, ast.BoolOp) and isinstance(test.op, ast.And):
+            return any(_CompBindings._filters_object(part, name, binds, scope) for part in test.values)
+        if not isinstance(test, ast.Compare) or len(test.ops) != 1 or not isinstance(test.ops[0], ast.Eq):
+            return False
+        left, right = test.left, test.comparators[0]
+        fields = {f"{name}.object.id", f"{name}.object.peer.id"}
+        return any(
+            ast.unparse(field) in fields and _is_target_id(value, binds, scope)
+            for field, value in ((left, right), (right, left))
+        )
+
+    def resolve(self, name: str, scope: ast.AST | None) -> list[ast.AST]:
+        if name in self._extra:
+            return [self._extra[name]]
+        return super().resolve(name, scope)
+
+    def scope_of(self, node: ast.AST) -> ast.AST | None:
+        return super().scope_of(node)
+
+
+def _comp_scope(comp: ast.AST, binds: _Bindings) -> _Bindings:
+    return _CompBindings(binds, comp)
+
+
+def _is_artifact_id(
+    node: ast.AST, binds: _Bindings, scope: ast.AST | None, depth: int = 0
+) -> bool:
+    """True if ``node`` is the ``.id`` of a ``CoreArtifact`` node.
+
+    ``artifact.object.id`` and ``artifact.object.peer.id`` are the target's
+    ID, which the server's ``limit`` filter never matches, so the ``.id`` has
+    to sit directly on the artifact.
+    """
+    if depth > _MAX_RESOLVE_DEPTH:
+        return False
+    node = _unwrap(node)
+    if isinstance(node, ast.Attribute) and node.attr == "id":
+        return _is_artifact_source(node.value, binds, scope, depth + 1, targeted=True)
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "str":
+        return len(node.args) == 1 and _is_artifact_id(node.args[0], binds, scope, depth + 1)
+    if isinstance(node, ast.IfExp):
+        return all(_is_artifact_id(b, binds, scope, depth + 1) for b in (node.body, node.orelse))
+    if isinstance(node, ast.Name):
+        bound = [b for b in binds.resolve(node.id, scope) if not _is_empty_value(b)]
+        return bool(bound) and all(
+            _is_artifact_id(b, binds, binds.scope_of(b) or scope, depth + 1)
+            for b in bound
+        )
+    return False
+
+
+def _node_id_elements(
+    value: ast.AST, binds: _Bindings, scope: ast.AST | None, depth: int = 0
+) -> list[tuple[ast.AST, _Bindings]] | None:
+    """The ID expressions a ``nodes`` value sends, or ``None`` if unreadable.
+
+    An empty list is ``[]``. A conditional ``[a.id] if a else []`` yields the
+    elements of both branches. A comprehension yields its element expression,
+    resolved with its loop variable bound.
+    """
+    if depth > _MAX_RESOLVE_DEPTH:
+        return None
+    value = _unwrap(value)
+    if isinstance(value, (ast.List, ast.Tuple, ast.Set)):
+        return [(e, binds) for e in value.elts]
+    if isinstance(value, (ast.ListComp, ast.GeneratorExp, ast.SetComp)):
+        return [(value.elt, _comp_scope(value, binds))]
+    if isinstance(value, ast.IfExp):
+        out: list[tuple[ast.AST, _Bindings]] = []
+        for taken, branch in ((True, value.body), (False, value.orelse)):
+            got = _node_id_elements(branch, binds, scope, depth + 1)
+            if got is None or (
+                not got and not _when_artifact_missing(value.test, binds, scope, branch=taken)
+            ):
+                return None
+            out.extend(got)
+        return out
+    if isinstance(value, ast.Call) and _call_name(value) in _COLLECTION_WRAPPERS and value.args:
+        return _node_id_elements(value.args[0], binds, scope, depth + 1)
+    if isinstance(value, ast.Name):
+        bound = binds.resolve(value.id, scope)
+        if not bound:
+            return None
+        out = []
+        for b in bound:
+            got = _node_id_elements(b, binds, binds.scope_of(b) or scope, depth + 1)
+            if got is None:
+                return None
+            out.extend(got)
+        return out
+    if isinstance(value, ast.Constant) and value.value is None:
+        return []
+    return None
+
+
+def _dict_nodes_value(
+    node: ast.AST, binds: _Bindings, scope: ast.AST | None, depth: int = 0
+) -> tuple[bool, list[ast.AST]]:
+    """Resolve a request body to a dict and return ``(readable, nodes values)``.
+
+    ``readable`` is False when the body is not a dict this check can see. An
+    empty values list means the dict has no ``nodes`` key: the request
+    regenerates the whole definition.
+    """
+    if depth > _MAX_RESOLVE_DEPTH:
+        return False, []
+    node = _unwrap(node)
+    if isinstance(node, ast.Dict):
+        values = [
+            v
+            for k, v in zip(node.keys, node.values)
+            if isinstance(k, ast.Constant) and k.value == "nodes"
+        ]
+        return True, values
+    if isinstance(node, ast.Call) and _call_name(node) == "dict" and not node.args:
+        return True, [kw.value for kw in node.keywords if kw.arg == "nodes"]
+    if isinstance(node, ast.IfExp):
+        branches = [_dict_nodes_value(b, binds, scope, depth + 1) for b in (node.body, node.orelse)]
+        if not all(ok and len(values) <= 1 for ok, values in branches):
+            return False, []
+        body, otherwise = [values[0] if values else ast.List(elts=[]) for _, values in branches]
+        return True, [ast.IfExp(test=node.test, body=body, orelse=otherwise)]
+    if isinstance(node, ast.Name):
+        bound = binds.resolve(node.id, scope)
+        if not bound:
+            return False, []
+        values: list[ast.AST] = []
+        for b in bound:
+            ok, got = _dict_nodes_value(b, binds, binds.scope_of(b) or scope, depth + 1)
+            if not ok:
+                return False, []
+            values.extend(got)
+        values.extend(_subscript_assignments(node.id, binds, scope))
+        return True, values
+    return False, []
+
+
+def _subscript_assignments(name: str, binds: _Bindings, scope: ast.AST | None) -> list[ast.AST]:
+    """Values written as ``name["nodes"] = ...`` in ``scope``."""
+    if scope is None:
+        return []
+    out: list[ast.AST] = []
+    for node in ast.walk(scope):
+        if not isinstance(node, ast.Assign):
+            continue
+        for target in node.targets:
+            if (
+                isinstance(target, ast.Subscript)
+                and isinstance(target.value, ast.Name)
+                and target.value.id == name
+                and isinstance(target.slice, ast.Constant)
+                and target.slice.value == "nodes"
+            ):
+                out.append(node.value)
+    return out
+
+
+def _generate_requests(
+    tree: ast.Module, py_raw: str
+) -> list[tuple[ast.Call, list[ast.AST] | None]]:
+    """Every regeneration request with the ``nodes`` values it sends.
+
+    The second element is ``None`` when the body cannot be read, ``[]`` when
+    the request sends no ``nodes`` (whole definition), else the values bound
+    to ``nodes``. Covers a POST to ``/api/artifact/generate`` and the SDK's
+    ``CoreArtifactDefinition.generate(nodes=...)``.
+    """
+    binds = _LoopBindings(tree)
+    requests: list[tuple[ast.Call, list[ast.AST] | None]] = []
+    file_names_path = _ARTIFACT_GENERATE_PATH in py_raw
+    for call in _iter_calls(tree):
+        func = call.func
+        if not isinstance(func, ast.Attribute):
+            continue
+        scope = binds.scope_of(call)
+        if func.attr == "generate":
+            values = [kw.value for kw in call.keywords if kw.arg == "nodes"]
+            if not values and call.args:
+                values = [call.args[0]]
+            requests.append((call, values))
+            continue
+        if not _is_post_like_method(func.attr):
+            continue
+        url_nodes = list(call.args[:1]) + [
+            kw.value for kw in call.keywords if kw.arg in ("url", "path", "endpoint")
+        ]
+        direct = any(_string_contains(u, _ARTIFACT_GENERATE_PATH) for u in url_nodes)
+        if not (direct or file_names_path):
+            continue
+        bodies = [kw.value for kw in call.keywords if kw.arg in _POST_BODY_KEYWORDS]
+        if not bodies and len(call.args) > 1:
+            bodies = [call.args[1]]
+        if not bodies:
+            requests.append((call, []))
+            continue
+        readable, values = _dict_nodes_value(bodies[0], binds, scope)
+        requests.append((call, values if readable else None))
+    return requests
+
+
+def _when_artifact_missing(
+    test: ast.AST, binds: _Bindings, scope: ast.AST | None, *, branch: bool
+) -> bool:
+    """Whether this branch is the false or None result of an artifact lookup."""
+    if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+        return _when_artifact_missing(test.operand, binds, scope, branch=not branch)
+    if isinstance(test, ast.Compare) and len(test.ops) == 1:
+        op = test.ops[0]
+        left, right = test.left, test.comparators[0]
+        if isinstance(left, ast.Constant):
+            left, right = right, left
+        if (
+            isinstance(left, ast.Call) and _call_name(left) == "len" and len(left.args) == 1
+            and isinstance(right, ast.Constant) and type(right.value) is int and right.value == 0
+        ):
+            return (
+                isinstance(op, ast.Eq if branch else ast.NotEq)
+                and _is_artifact_source(left.args[0], binds, scope, targeted=True)
+            )
+        if isinstance(left, ast.Constant) and left.value is None:
+            left, right = right, left
+        return (
+            isinstance(right, ast.Constant)
+            and right.value is None
+            and (
+                (branch and isinstance(op, ast.Is))
+                or (not branch and isinstance(op, ast.IsNot))
+            )
+            and _is_artifact_source(left, binds, scope, targeted=True)
+        )
+    return not branch and _is_artifact_source(test, binds, scope, targeted=True)
+
+
+def _request_on_missing_artifact_path(call: ast.Call, binds: _Bindings) -> bool:
+    scope = binds.scope_of(call)
+    child: ast.AST = call
+    while (parent := binds.parent_of(child)) is not None and parent is not scope:
+        if isinstance(parent, ast.If) and child in (*parent.body, *parent.orelse):
+            if _when_artifact_missing(
+                parent.test, binds, scope, branch=child in parent.body
+            ):
+                return True
+        child = parent
+    return False
+
+
+def check_generate_nodes_are_artifact_ids(
+    tree: ast.Module | None = None, py_raw: str = "", **_: Any
+) -> tuple[bool, str]:
+    """A single-target regen must send the target's *artifact* ID in ``nodes``.
+
+    ``POST /api/artifact/generate/<def-id>`` passes ``nodes`` to the server's
+    ``limit`` filter, which matches existing artifact IDs. A target node's ID
+    matches nothing, so the request returns 200 and renders nothing. Every
+    ID the answer sends has to be ``.id`` of a ``CoreArtifact`` node it read
+    (``client.get``/``client.filters`` with ``kind="CoreArtifact"``) and restricted
+    to the requested target. An empty
+    ``nodes`` is allowed on the "no artifact yet" branch. An answer that only
+    ever sends no ``nodes`` regenerates the whole definition and fails.
+
+    Known shapes not followed: an ID passed through a function parameter, an
+    artifact read through raw GraphQL, and IDs collected with ``.append``.
+    """
+    if tree is None:
+        return False, "No Python source to inspect"
+    requests = _generate_requests(tree, py_raw)
+    if not requests:
+        return (
+            False,
+            "No regeneration request (POST /api/artifact/generate or .generate()) found",
+        )
+    binds = _LoopBindings(tree)
+    selects_artifact = False
+    for call, values in requests:
+        if values is None:
+            return False, "Cannot read the request body of a regeneration request"
+        scope = binds.scope_of(call)
+        sends_artifact_id = False
+        for value in values:
+            elements = _node_id_elements(value, binds, scope)
+            if elements is None:
+                return False, "Cannot read the `nodes` value of a regeneration request"
+            for element, ebinds in elements:
+                if not _is_artifact_id(element, ebinds, scope):
+                    return False, (
+                        "`nodes` sends an ID that is not a CoreArtifact's .id for the requested target "
+                        f"(`{ast.unparse(element)}`); the endpoint filters on "
+                        "artifact IDs, so a target ID regenerates nothing"
+                    )
+                sends_artifact_id = True
+        if not sends_artifact_id and not _request_on_missing_artifact_path(call, binds):
+            return False, (
+                "A request without artifact IDs regenerates the whole definition "
+                "outside the no-artifact fallback"
+            )
+        selects_artifact |= sends_artifact_id
+    if not selects_artifact:
+        return False, (
+            "No request sends the target's artifact ID in `nodes`; the request "
+            "regenerates the whole definition instead of the one target"
+        )
+    return True, "Every ID sent in `nodes` is a CoreArtifact's .id for the requested target"
+
+
+def _mentions_storage_marker(node: ast.AST) -> bool:
+    """True if ``node`` reads ``storage_id`` or ``checksum`` (attribute or key)."""
+    for sub in ast.walk(node):
+        if isinstance(sub, ast.Attribute) and sub.attr in ("storage_id", "checksum"):
+            return True
+        if (
+            isinstance(sub, ast.Subscript)
+            and isinstance(sub.slice, ast.Constant)
+            and sub.slice.value in ("storage_id", "checksum")
+        ):
+            return True
+    return False
+
+
+def _reads_storage_marker(
+    node: ast.AST, binds: _Bindings, scope: ast.AST | None, depth: int = 0
+) -> bool:
+    """``_mentions_storage_marker``, following local names it uses."""
+    if depth > _MAX_RESOLVE_DEPTH:
+        return False
+    if _mentions_storage_marker(node):
+        return True
+    for sub in ast.walk(node):
+        if isinstance(sub, ast.Name):
+            for b in binds.resolve(sub.id, scope):
+                if _reads_storage_marker(b, binds, binds.scope_of(b) or scope, depth + 1):
+                    return True
+        if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name):
+            for r in binds.returns_of(sub.func.id):
+                if _reads_storage_marker(r, binds, binds.scope_of(r), depth + 1):
+                    return True
+    return False
+
+
+class _PredicateBindings(_Bindings):
+    """Use a simple predicate's call arguments when tracing its return test."""
+
+    def __init__(  # noqa: D107
+        self, outer: _Bindings, scope: ast.AST, call: ast.Call, arguments: dict[str, ast.AST]
+    ) -> None:
+        self.__dict__.update(outer.__dict__)
+        self._predicate_scope = scope
+        self._arguments = arguments
+        self.caller = outer
+        self.call_line = call.lineno
+
+    def resolve(self, name: str, scope: ast.AST | None) -> list[ast.AST]:
+        if scope is self._predicate_scope and name in self._arguments:
+            return [self._arguments[name]]
+        return self.caller.resolve(name, scope)
+
+
+def _predicate_return(
+    call: ast.Call, binds: _Bindings
+) -> tuple[ast.AST, _Bindings] | None:
+    if not isinstance(call.func, ast.Name):
+        return None
+    funcs = binds._functions.get(call.func.id, [])
+    if len(funcs) != 1:
+        return None
+    func = funcs[0]
+    if not isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)) or func.decorator_list:
+        return None
+    body = func.body
+    if ast.get_docstring(func) is not None:
+        body = body[1:]
+    if len(body) != 1 or not isinstance(body[0], ast.Return) or body[0].value is None:
+        return None
+    names = [arg.arg for arg in (*func.args.posonlyargs, *func.args.args)]
+    arguments = dict(zip(names, call.args))
+    arguments.update({kw.arg: kw.value for kw in call.keywords if kw.arg in names})
+    if len(call.args) + len(call.keywords) != len(names) or set(arguments) != set(names):
+        return None
+    return body[0].value, _PredicateBindings(binds, func, call, arguments)
+
+
+class _StorageBindings(_LoopBindings):
+    """Track regeneration request positions in the helper under test."""
+
+    def __init__(self, tree: ast.Module, helper: ast.AST, py_raw: str) -> None:  # noqa: D107
+        super().__init__(tree)
+        requests = [
+            call for call, _ in _generate_requests(tree, py_raw) if self.scope_of(call) is helper
+        ]
+        self.request_line = min((call.lineno for call in requests), default=None)
+        self.request_end = max(
+            ((call.end_lineno, call.end_col_offset) for call in requests),
+            default=None,
+        )
+
+
+def _marker_phases(
+    expr: ast.AST, binds: _Bindings, scope: ast.AST | None, request_line: int, depth: int = 0
+) -> set[bool]:
+    """Identify marker reads made before (True) or after (False) the request."""
+    if depth > _MAX_RESOLVE_DEPTH:
+        return set()
+    if _mentions_storage_marker(expr):
+        line = getattr(expr, "lineno", None)
+        if isinstance(binds, _PredicateBindings) and scope is binds._predicate_scope:
+            line = binds.call_line
+        return {line < request_line} if line is not None else set()
+    phases = set()
+    for sub in ast.walk(expr):
+        if isinstance(sub, ast.Name):
+            for value in binds.resolve(sub.id, scope):
+                phases.update(_marker_phases(value, binds, binds.scope_of(value) or scope, request_line, depth + 1))
+        if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name):
+            if any(_reads_storage_marker(value, binds, binds.scope_of(value)) for value in binds.returns_of(sub.func.id)):
+                phases.add(sub.lineno < request_line)
+    return phases
+
+
+def _is_clock_read(expr: ast.AST) -> bool:
+    return isinstance(expr, ast.Call) and isinstance(expr.func, ast.Attribute) and (
+        expr.func.attr in {"time", "monotonic"}
+        and not expr.args and not expr.keywords
+    )
+
+
+def _is_positive_duration(expr: ast.AST, binds: _Bindings, scope: ast.AST | None) -> bool:
+    values = binds.resolve(expr.id, scope) if isinstance(expr, ast.Name) else [expr]
+    return bool(values) and all(
+        isinstance(value, ast.Constant)
+        and type(value.value) in (int, float)
+        and 0 < value.value < 60
+        for value in values
+    )
+
+
+def _is_grace_comparison(
+    before: ast.AST, after: ast.AST, op: ast.cmpop, binds: _Bindings,
+    scope: ast.AST | None, *, branch: bool,
+) -> bool:
+    request_end = getattr(binds, "request_end", None)
+    if request_end is None:
+        return False
+
+    # Normalize to elapsed >= duration (including equivalent inverse guards).
+    if isinstance(op, (ast.Lt, ast.LtE) if branch else (ast.Gt, ast.GtE)):
+        before, after = after, before
+    elif not isinstance(op, (ast.Gt, ast.GtE) if branch else (ast.Lt, ast.LtE)):
+        return False
+
+    elapsed = binds.resolve(before.id, scope) if isinstance(before, ast.Name) else [before]
+    if not elapsed or not _is_positive_duration(after, binds, scope):
+        return False
+    for value in elapsed:
+        if not isinstance(value, ast.BinOp) or not isinstance(value.op, ast.Sub):
+            return False
+        if not _is_clock_read(value.left) or not isinstance(value.right, ast.Name):
+            return False
+        start = binds.resolve(value.right.id, binds.scope_of(value) or scope)
+        if not start or not all(
+            _is_clock_read(read)
+            and ast.unparse(read) == ast.unparse(value.left)
+            and (read.lineno, read.col_offset) >= request_end
+            for read in start
+        ):
+            return False
+    return True
+
+
+# The first flag guarantees a changed marker or elapsed grace. The second
+# records whether the predicate can gate completion on a marker comparison.
+_Guard = tuple[bool, bool]
+_NO_GUARD = (False, False)
+
+
+def _completion_guard(  # noqa: PLR0911
+    expr: ast.AST, binds: _Bindings, scope: ast.AST | None, *, branch: bool, depth: int = 0
+) -> _Guard:
+    if depth > _MAX_RESOLVE_DEPTH + 4:
+        return _NO_GUARD
+
+    def trace(value: ast.AST, taken: bool = branch, view: _Bindings = binds) -> _Guard:
+        return _completion_guard(value, view, view.scope_of(value) or scope, branch=taken, depth=depth + 1)
+
+    if isinstance(expr, ast.UnaryOp) and isinstance(expr.op, ast.Not):
+        return trace(expr.operand, not branch)
+    if isinstance(expr, ast.BoolOp):
+        guards = [trace(value) for value in expr.values]
+        # A true AND or false OR needs every operand in that direction.
+        combine = any if isinstance(expr.op, ast.And) == branch else all
+        safe = combine(safe for safe, _ in guards)
+        return safe, safe and any(edge and marker for edge, marker in guards)
+    if isinstance(expr, ast.Name):
+        values = binds.resolve(expr.id, scope)
+        # A helper parameter can have the same spelling as its argument.
+        if isinstance(binds, _PredicateBindings) and scope is binds._predicate_scope and expr.id in binds._arguments:
+            return trace(binds._arguments[expr.id], view=binds.caller)
+        guards = [trace(value) for value in values]
+        if guards:
+            return all(safe for safe, _ in guards), all(marker for _, marker in guards)
+        return _NO_GUARD
+    if isinstance(expr, ast.Call) and (predicate := _predicate_return(expr, binds)):
+        value, view = predicate
+        return trace(value, view=view)
+    if isinstance(expr, ast.Compare) and len(expr.ops) == 1:
+        op = expr.ops[0]
+        older, newer = expr.left, expr.comparators[0]
+        change_ops = (ast.NotEq, ast.NotIn) if branch else (ast.Eq, ast.In)
+        request_line = getattr(binds, "request_line", None)
+        changed = False
+        if isinstance(op, change_ops) and request_line is not None:
+            left = _marker_phases(older, binds, scope, request_line)
+            right = _marker_phases(newer, binds, scope, request_line)
+            changed = (left, right) in (({True}, {False}), ({False}, {True}))
+        return changed or _is_grace_comparison(older, newer, op, binds, scope, branch=branch), changed
+    return _NO_GUARD
+
+
+def _extend_guard(guard: _Guard, test: ast.AST, branch: bool, binds: _Bindings) -> _Guard:
+    safe, marker = _completion_guard(test, binds, binds.scope_of(test), branch=branch)
+    return guard[0] or safe, guard[1] or marker
+
+
+# A statement may pass control to the next statement or leave its current
+# suite. Track each possible outcome without evaluating answer source.
+_Outcome = tuple[str, _Guard]
+
+
+def _polling_paths(
+    statements: list[ast.stmt], guards: set[_Guard], binds: _Bindings
+) -> set[_Outcome]:
+    exits: set[_Outcome] = set()
+    for stmt in statements:
+        outcomes = {
+            outcome for guard in guards for outcome in _polling_step(stmt, guard, binds)
+        }
+        exits.update((kind, guard) for kind, guard in outcomes if kind != "next")
+        guards = {guard for kind, guard in outcomes if kind == "next"}
+        if not guards:
+            break
+    return exits | {("next", guard) for guard in guards}
+
+
+def _test_paths(test: ast.AST, guard: _Guard, binds: _Bindings) -> dict[bool, _Guard]:
+    if isinstance(test, ast.Constant):
+        return {bool(test.value): guard}
+    return {branch: _extend_guard(guard, test, branch, binds) for branch in (True, False)}
+
+
+def _return_paths(value: ast.AST | None, guard: _Guard, binds: _Bindings) -> set[_Outcome]:
+    if isinstance(value, ast.IfExp):
+        return {
+            outcome
+            for branch, edge in _test_paths(value.test, guard, binds).items()
+            for outcome in _return_paths(value.body if branch else value.orelse, edge, binds)
+        }
+    if value is None or isinstance(value, ast.Constant) and value.value is None:
+        return set()
+    return {("return", guard)}
+
+
+def _polling_step(stmt: ast.stmt, guard: _Guard, binds: _Bindings) -> set[_Outcome]:  # noqa: PLR0911
+    if isinstance(stmt, ast.If):
+        return {
+            outcome
+            for branch, edge in _test_paths(stmt.test, guard, binds).items()
+            for outcome in _polling_paths(stmt.body if branch else stmt.orelse, {edge}, binds)
+        }
+    if isinstance(stmt, (ast.While, ast.For, ast.AsyncFor)):
+        edges = _test_paths(stmt.test, guard, binds) if isinstance(stmt, ast.While) else {
+            True: guard, False: guard,
+        }
+        paths = _polling_paths(stmt.body, {edges[True]}, binds) if True in edges else set()
+        exits = _polling_paths(stmt.orelse, {edges[False]}, binds) if False in edges else set()
+        return exits | {
+            ("next" if kind == "break" else kind, edge)
+            for kind, edge in paths if kind in {"return", "break"}
+        }
+    if isinstance(stmt, ast.Return):
+        return _return_paths(stmt.value, guard, binds)
+    if isinstance(stmt, ast.Break):
+        return {("break", guard)}
+    if isinstance(stmt, ast.Continue):
+        return {("continue", guard)}
+    if isinstance(stmt, ast.Raise):
+        return set()
+    if not isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and any(
+        isinstance(node, (ast.Return, ast.Break, ast.Continue)) for node in ast.walk(stmt)
+    ):
+        # Unsupported compound statements with exits cannot establish a guard.
+        return {("return", _NO_GUARD)}
+    return {("next", guard)}
+
+
+def check_regen_compares_storage_id(
+    tree: ast.Module | None = None, py_raw: str = "", **_: Any
+) -> tuple[bool, str]:
+    """Require every completion path to wait for a changed marker or grace.
+
+    An existing artifact can stay Ready while its re-render is still queued.
+    Verify that each artifact return requires a changed storage_id/checksum
+    or a positive clock-based grace period started after the request, and
+    that at least one path uses the marker comparison. Inspect the helper
+    the eval asks the answer to fix.
+    """
+    if tree is None:
+        return False, "No Python source to inspect"
+    helpers = [
+        node for node in tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.name == "regenerate_target_and_wait"
+    ]
+    paths = [
+        guard for helper in helpers
+        for kind, guard in _polling_paths(
+            helper.body, {_NO_GUARD}, _StorageBindings(tree, helper, py_raw)
+        )
+        if kind == "return"
+    ]
+    if paths and all(safe for safe, _ in paths) and any(marker for _, marker in paths):
+        return True, "Every success path requires a changed storage_id/checksum or elapsed post-request grace"
+    return False, (
+        "Every success path must wait for a changed storage_id/checksum or elapsed post-request grace "
+        "and the helper must compare against a marker read before the request"
     )
 
 
@@ -1642,6 +2417,8 @@ CHECKS: dict[str, Any] = {
     "has-polling-loop": check_has_polling_loop,
     "polls-coreartifact-after-post": check_polls_coreartifact_after_post,
     "artifact-poll-requires-body-ready": check_artifact_poll_requires_body_ready,
+    "generate-nodes-are-artifact-ids": check_generate_nodes_are_artifact_ids,
+    "regen-compares-storage-id": check_regen_compares_storage_id,
     "dry-run-executes-query": check_dry_run_executes_query,
     "dry-run-before-merge": check_dry_run_before_merge,
     "watch-present-on-python-transforms": check_watch_present_on_python_transforms,

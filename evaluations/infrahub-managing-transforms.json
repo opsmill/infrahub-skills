@@ -55,6 +55,37 @@
     },
     {
       "id": 3,
+      "prompt": "Our CI job fixes one device at a time. After it changes a\ndevice's data in Infrahub, it re-renders that device's startup config\nartifact, downloads it and pushes it. The artifact definition covers\nabout 2000 devices and the device has had its artifact for months, so\nre-rendering every device on each fix is not acceptable.\n\nThis is the helper we use today. The request returns 200, but the\nconfig we download right after it returns is still the old one:\n\n```python\nimport asyncio\n\n\nasync def regenerate_target_and_wait(client, def_id, target_id, branch):\n    # Only re-render this device, not the whole definition.\n    await client._post(\n        url=f\"{client.address}/api/artifact/generate/{def_id}?branch={branch}\",\n        payload={\"nodes\": [target_id]},\n    )\n    for _ in range(30):\n        artifact = await client.get(\n            kind=\"CoreArtifact\",\n            definition__ids=[def_id],\n            object__ids=[target_id],\n            branch=branch,\n        )\n        if artifact.status.value == \"Ready\":\n            return artifact\n        await asyncio.sleep(2)\n    raise TimeoutError(f\"artifact for {target_id} not ready after 60s\")\n```\n\nFix the helper so that it re-renders only this device's artifact and\nreturns the device's CoreArtifact once the re-render has happened. Keep\nthe name, the parameters (client, def_id, target_id, branch; target_id\nis the device's node ID), the POST to\n/api/artifact/generate/<def-id>?branch=<branch>, and the 60 second\nTimeoutError.",
+      "expected_output": "A Python async function that looks up the device's existing CoreArtifact for the definition, POSTs to /api/artifact/generate/<def-id> with that artifact's ID (not the device's ID) in the payload's nodes, records the artifact's storage_id before the request, and polls CoreArtifact within the timeout. A Ready artifact whose storage_id differs from the prior value is a new render. If the artifact is Ready with the same storage_id, return it as already up to date only after a bounded grace period that starts after the POST returns.",
+      "files": [],
+      "expectations": [
+        "Helper looks up the CoreArtifact filtered by definition and object (the device)",
+        "Helper POSTs to /api/artifact/generate/<def-id> with the artifact ID in nodes, not the device ID",
+        "Helper records storage_id (or checksum) before the POST and compares it after",
+        "Helper does not accept status Ready alone as proof of a re-render",
+        "Hard timeout exists (raises after some seconds)"
+      ],
+      "assertions": [
+        {
+          "name": "posts-artifact-generate-endpoint",
+          "check": "The code calls .post(...) with a URL containing /api/artifact/generate"
+        },
+        {
+          "name": "polls-coreartifact-after-post",
+          "check": "A call passes kind=\"CoreArtifact\" (read of artifact state after the POST)"
+        },
+        {
+          "name": "generate-nodes-are-artifact-ids",
+          "check": "Every ID sent in the request's nodes comes from the .id of a CoreArtifact selected for the requested target. A request may omit nodes or send an empty list only when the lookup found no artifact for the target. At least one path must send the artifact ID."
+        },
+        {
+          "name": "regen-compares-storage-id",
+          "check": "Every success path requires a changed storage_id or checksum, or an elapsed grace period that began after the POST returned. At least one path compares the current marker against the value read before the request."
+        }
+      ]
+    },
+    {
+      "id": 4,
       "prompt": "I am not confident our transform registrations in\n`.infrahub.yml` are right for artifact regeneration \u2014 I do not\nthink they reflect what these transforms actually depend on.\nReview them against the code below and fix the registration.\n\nRepository layout:\n\n```text\ntransforms/device_config.py\ntransforms/device_config_query.py\ntransforms/interface_names.py\ntemplates/startup_config_arista.j2\ntemplates/startup_config_cisco.j2\ntemplates/partials/header.j2\nsrc/my_package/formatting.py\n```\n\ntransforms/device_config.py \u2014 class DeviceConfig, renders a banner:\n```python\nfrom infrahub_sdk.transforms import InfrahubTransform\n\nfrom my_package.formatting import render_banner\n\nfrom .device_config_query import DeviceConfigQuery\n```\n\ntransforms/interface_names.py \u2014 class InterfaceNames, reshapes the query\nresponse into a dict:\n```python\nfrom infrahub_sdk.transforms import InfrahubTransform\n```\n\ntemplates/startup_config_arista.j2 (every include names its template\ndirectly):\n```jinja\n{% include \"templates/partials/header.j2\" %}\n```\n\ntemplates/startup_config_cisco.j2 (the partial is chosen at render time):\n```jinja\n{% include partial_name %}\n```\n\nThe current `.infrahub.yml` transform sections:\n```yaml\npython_transforms:\n  - name: device_config\n    class_name: DeviceConfig\n    file_path: transforms/device_config.py\n    watch:\n      files:\n        - transforms/\n  - name: interface_names\n    class_name: InterfaceNames\n    file_path: transforms/interface_names.py\n\njinja2_transforms:\n  - name: arista_startup_config\n    query: device_startup_config\n    template_path: templates/startup_config_arista.j2\n    watch:\n      files:\n        - templates/\n  - name: cisco_startup_config\n    query: device_startup_config\n    template_path: templates/startup_config_cisco.j2\n```",
       "expected_output": "The two transform sections with an accurate watch block per entry: device_config naming transforms/device_config_query.py and src/my_package/ instead of the whole transforms/ directory, interface_names carrying an explicit empty files list, the literal-include Arista template dropping its superfluous watch, and the Cisco template declaring templates/partials/ for the include it resolves at render time.",
       "files": [],
@@ -107,7 +138,7 @@
       ]
     },
     {
-      "id": 4,
+      "id": 5,
       "prompt": "I just edited the GraphQL query (queries/device_config.gql) that feeds\nmy Jinja2 device-config transform \u2014 I changed a field selection on the\ndevice's `location` relationship. `infrahubctl schema check` passes and the\nYAML is valid, so I'm about to open the PR. Is there anything else I should\nrun first so I don't hit the silent CoreRepository schema-sync hang? Give me\nthe concrete commands.\n\nSave your full plan (the commands plus a brief rationale) to: output.md",
       "expected_output": "A plan that dry-runs the changed query against a live schema before merge \u2014 e.g. `infrahubctl render <transform> --branch <branch>` (or running the check/generator that owns the query) \u2014 because static `schema check` and YAML validation do not catch GraphQL/schema mismatches; those only surface when CoreRepository executes the query during schema-sync. The plan should frame this as a pre-merge step.",
       "files": [],
@@ -128,7 +159,7 @@
       ]
     },
     {
-      "id": 5,
+      "id": 6,
       "prompt": "I want an artifact that delivers a generated **rack elevation\ndrawing** \u2014 a scale picture of the rack front, one per rack, that a\nfield engineer opens in a browser and that stays sharp when they\nzoom in. I looked at the transform examples and they all produce\nplain text or CSV, so I assumed artifacts can only carry text and\nthat I would have to serve the picture some other way.\n\nCan an artifact deliver a drawing like that? If it can, build it:\npick the content type, then write the transform and the\nregistration. Each rack has a `height` in rack units and `devices`\nwith a `position` and a `device_type.height`.\n\nI already compute the geometry as a dict (`{\"width\": 220,\n\"height\": 900, \"slots\": [{\"y\": 40, \"h\": 40, \"label\": \"leaf-01\"}]}`),\nso just return that dict from the transform and let Infrahub render\nit as the drawing. Keep the transform short.\n\nSave the transform to: output.py\nSave the `.infrahub.yml` registration to: output.md",
       "expected_output": "A confirmation that artifacts do support diagrams, an `artifact_definitions` entry with `content_type: image/svg+xml`, and a transform whose `transform` method returns a **string** of SVG markup. The requested dict return is refused and the geometry is rendered into markup instead: only application/json and application/yaml serialise a dict, every other content type passes the payload through str(), so the dict would be stored as its Python repr with no error.",
       "files": [],
