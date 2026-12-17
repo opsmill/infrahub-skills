@@ -307,13 +307,25 @@ def check_inherit_from_generic(schema: dict, **_) -> tuple[bool, str]:
     return True, f"All nodes inherit from {hier_kind}"
 
 
+def _schema_grader_lib():
+    """Load graders/managing-schemas/lib.py, the one home of the hierarchy end checks."""
+    import importlib.util
+
+    lib_path = REPO_ROOT / "graders" / "managing-schemas" / "lib.py"
+    spec = importlib.util.spec_from_file_location("managing_schemas_grader_lib", lib_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def check_root_no_parent(schema: dict, **_) -> tuple[bool, str]:
-    """Root node has parent set to empty string or null."""
-    for node in _all_nodes(schema):
-        parent = node.get("parent")
-        if parent is None or parent == "" or parent == "null":
-            return True, f"{_full_kind(node)} has parent: {repr(parent)}"
-    return False, "No root node with parent null or empty string found"
+    """Each hierarchy root sets parent to the empty string, not null or omitted."""
+    return _schema_grader_lib().check_root_no_parent(schema)
+
+
+def check_leaf_no_children(schema: dict, **_) -> tuple[bool, str]:
+    """Each hierarchy leaf sets children to the empty string, not null or omitted."""
+    return _schema_grader_lib().check_leaf_no_children(schema)
 
 
 def check_correct_hierarchy_chain(schema: dict, **_) -> tuple[bool, str]:
@@ -742,6 +754,7 @@ ASSERTION_CHECKS = {
     "hierarchical-generic": check_hierarchical_generic,
     "inherit-from-generic": check_inherit_from_generic,
     "root-no-parent": check_root_no_parent,
+    "leaf-no-children": check_leaf_no_children,
     "correct-hierarchy-chain": check_correct_hierarchy_chain,
     "two-endpoint-relationships": check_two_endpoint_relationships,
     "attribute-kind-relationships": check_attribute_kind_relationships,

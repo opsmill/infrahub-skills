@@ -46,8 +46,8 @@ Properties for entries in the `nodes:` list.
 | Property | Type | Default | Description |
 | -------- | ---- | ------- | ----------- |
 | `inherit_from` | list | `[]` | Generic kinds to inherit |
-| `parent` | string | null | Parent kind in hierarchy |
-| `children` | string | null | Child kind in hierarchy |
+| `parent` | string | null | Parent kind in hierarchy. `""` allows no parent (root); `null` allows any kind of the hierarchy |
+| `children` | string | null | Child kind in hierarchy. `""` allows no children (leaf); `null` allows any kind of the hierarchy |
 | `hierarchy` | string | null | Internal (auto-set) |
 
 ### Constraints

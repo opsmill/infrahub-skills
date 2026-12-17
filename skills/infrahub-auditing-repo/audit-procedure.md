@@ -166,8 +166,12 @@ offline).
 - If any node/generic has `hierarchical: true`, verify:
   - A generic exists with `hierarchical: true`
   - Nodes specify `parent` and `children` fields
-  - Root nodes have `parent: null`
-  - Leaf nodes have `children: null`
+  - Root nodes have `parent: ""`. A root with `parent: null`
+    or no `parent` accepts any kind of the hierarchy as its parent.
+  - Leaf nodes have `children: ""`. A leaf with `children: null`
+    or no `children` accepts any kind of the hierarchy as children.
+  - Before suggesting changes to existing kinds, check the
+    [schema update behavior by release](../infrahub-managing-schemas/rules/hierarchy-setup.md#changing-an-existing-kind).
   - Full kind used in `parent` and `children` values
 
 ### 2.6 Display settings
