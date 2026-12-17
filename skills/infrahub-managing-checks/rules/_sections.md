@@ -31,8 +31,8 @@
    relationship-traversal validation (comparing a node
    against a related node's fetched state), and sharing
    one module across checks, generators and transforms
-   (a relative import cannot span artifact directories,
-   so the module must be installed into the worker
-   image).
+   (a package at the repository root, imported relative
+   to the commit with an absolute fallback for local
+   runs, or installed in a custom worker image).
 
 6. **Testing (testing-)** -- HIGH. Resources Testing Framework (YAML-driven pytest tests: smoke, unit, integration), infrahubctl check commands, and which repository commit a proposed change's checks run. Always create tests alongside new checks.

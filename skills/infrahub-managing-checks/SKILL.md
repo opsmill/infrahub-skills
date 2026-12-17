@@ -183,7 +183,8 @@ Follow these steps when creating a check:
    pass on the failure it exists to catch. If the logic
    is shared with a generator or a transform, read
    [rules/patterns-shared-module.md](./rules/patterns-shared-module.md)
-   before reaching for a relative import.
+   before writing the import: the worker loads the check
+   under a different module name than `infrahubctl` does.
 4. **Register in .infrahub.yml** — Add the check under
    `check_definitions`. The query name must match the
    Python class `query` attribute. See

@@ -12,10 +12,13 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import operator
 import re
 import shlex
 import sys
 import textwrap
+from collections.abc import Callable, Iterator
+from functools import cache, partial
 from pathlib import Path
 from typing import Any
 
@@ -399,11 +402,14 @@ def check_separate_local_bounds_branch(
 # ---------------------------------------------------------------------------
 # Shared-module checks
 #
-# A module used by more than one artifact type cannot be reached with a
-# relative import, so it has to be installed into the worker image. The two
-# flags that decide whether that image works are UV_PROJECT_ENVIRONMENT (the
-# base image's virtualenv) and --inexact (without it `uv sync` removes the
-# Infrahub install). Verified against Infrahub 1.11.0 / SDK 1.23.1.
+# The check-shared-module task asks for the custom-image pattern: the shared
+# package is installed into the worker image and imported absolutely, since a
+# relative import would load the commit's copy instead of the installed one.
+# The two flags that decide whether that image works are
+# UV_PROJECT_ENVIRONMENT (the base image's virtualenv) and --inexact (without
+# it `uv sync` removes the Infrahub install). Verified against Infrahub
+# 1.11.0 / SDK 1.23.1. The stock-image pattern, a package imported relative to
+# the commit, is graded by check_shared_module_commit_relative_import below.
 # ---------------------------------------------------------------------------
 
 _WATCHABLE_SECTIONS = ("python_transforms", "generator_definitions")
@@ -469,7 +475,7 @@ def check_shared_module_absolute_import(
     dockerfile_raw: str = "",
     **_: Any,
 ) -> tuple[bool, str]:
-    """The shared module is imported absolutely, never relatively or via sys.path.
+    """In the custom-image pattern, the installed package is imported absolutely.
 
     The imported name has to be the package the rest of the layout declares,
     not any absolute import at all: `import json` alone was satisfying this.
@@ -486,14 +492,17 @@ def check_shared_module_absolute_import(
     ]
     if relative:
         return False, (
-            f"imports {relative} relatively; a relative import cannot reach a "
-            "module outside this artifact's own directory"
+            f"imports {relative} relatively; in the custom-image pattern a "
+            "relative import loads the commit's copy, not the installed package"
         )
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute) and node.attr == "path":
             if isinstance(node.value, ast.Name) and node.value.id == "sys":
-                return False, "edits sys.path; the worker runs from a different directory"
+                return False, (
+                    "edits sys.path; the installed package is already importable "
+                    "from the image's virtualenv"
+                )
 
     absolute = {
         node.module.split(".")[0]
@@ -518,6 +527,800 @@ def check_shared_module_absolute_import(
             "the package the image installs"
         )
     return True, f"imports {sorted(shared)} absolutely"
+
+
+# The worker imports a repository file as `commits.<sha>.<dir>.<file>`, with
+# only the repository directory (the parent of `commits/`) on sys.path
+# (infrahub/git/base.py `extract_repo_file_information`, integrator.py
+# `execute_python_check`, and the SDK's `_importer.import_module` for
+# generators). `infrahubctl` and the pytest plugin import the same file as
+# `<dir>.<file>` with the repository root on sys.path. So a package in the
+# repository is `commits.<sha>.<pkg>` in the worker and `<pkg>` locally.
+# Verified against Infrahub 1.11.4 and 1.12.5.
+
+def _watched_package_roots(config: dict) -> set[str]:
+    """Top-level import names from repository-relative `watch.files` paths."""
+    names: set[str] = set()
+    for section in _WATCHABLE_SECTIONS:
+        for entry in config.get(section) or []:
+            watch = entry.get("watch") if isinstance(entry, dict) else None
+            if not isinstance(watch, dict):
+                continue
+            for path in watch.get("files") or []:
+                parts = Path(str(path)).parts
+                if parts:
+                    root = parts[0].removesuffix(".py")
+                    if root.isidentifier():
+                        names.add(root)
+    return names
+
+
+def _local_check_module(config: dict) -> str:
+    for entry in config.get("check_definitions") or []:
+        if isinstance(entry, dict) and entry.get("file_path"):
+            path = Path(str(entry["file_path"]))
+            if path.name:
+                return ".".join((*path.parent.parts, path.stem))
+    return "checks.check_x"
+
+
+_ImportBindings = dict[str, Any]
+_ImportFailure = tuple[type[Exception] | None, _ImportBindings]
+_IMPORT_PARAMETER = object()
+_NULLCONTEXT = object()
+_CONTEXTLIB = object()
+_IMPORT_EVALUATION_ERRORS = (ImportError, IndexError, OverflowError, TypeError, ValueError)
+_IMPORT_LOOP_LIMIT = 16
+_IMPORT_EXCEPTIONS = {
+    error.__name__: error for error in (
+        ImportError, ModuleNotFoundError, IndexError, KeyError, OverflowError, TypeError, ValueError, RuntimeError,
+    )
+}
+
+
+def _merge_import_bindings(paths: list[_ImportBindings | None]) -> _ImportBindings | None:
+    """Keep values that agree on every continuing path."""
+    continuing = [path for path in paths if path is not None]
+    if not continuing:
+        return None
+    result = dict.fromkeys(name for path in continuing for name in path)
+    for name in continuing[0]:
+        value = continuing[0][name]
+        if all(path.get(name) == value for path in continuing[1:]):
+            result[name] = value
+    return result
+
+
+class _ImportFlow:
+    def __init__(self) -> None:
+        self.names: _ImportBindings | None = None
+        self.failures: list[_ImportFailure] = []
+        self.jumps: dict[type[ast.stmt], list[_ImportBindings]] = {}
+
+    def absorb_exits(self, other: _ImportFlow) -> None:
+        self.failures.extend(other.failures)
+        for kind, paths in other.jumps.items():
+            self.jumps.setdefault(kind, []).extend(paths)
+
+
+class _ImportFlowLimit(Exception):
+    """The candidate exceeded the bounded import analysis."""
+
+
+def _walk_import_bindings(
+    tree: ast.Module,
+    bindings: dict[ast.AST, _ImportBindings],
+    evaluate: Callable[[ast.AST, _ImportBindings], Any],
+    check_import: Callable[[ast.Import | ast.ImportFrom], bool],
+) -> None:
+    """Record the bindings in one loader at each import-name expression."""
+    remaining_steps = 10_000
+
+    def record(node: ast.AST, names: _ImportBindings) -> None:
+        for child in ast.walk(node):
+            previous = bindings.get(child)
+            bindings[child] = names if previous is None else _merge_import_bindings([previous, names]) or {}
+
+    def writes_in(node: ast.AST) -> dict[str, None]:
+        writes: dict[str, None] = {}
+        for child in ast.walk(node):
+            if isinstance(child, ast.Name) and isinstance(child.ctx, (ast.Store, ast.Del)):
+                writes[child.id] = None
+            elif isinstance(child, ast.alias):
+                writes[child.asname or child.name.split(".")[0]] = None
+            elif isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                writes[child.name] = None
+            elif isinstance(child, ast.ExceptHandler) and child.name:
+                writes[child.name] = None
+        return writes
+
+    def assign(names: _ImportBindings, target: ast.expr, value: Any) -> _ImportBindings:
+        if isinstance(target, ast.Name):
+            return {**names, target.id: value}
+        return {**names, **writes_in(target)}
+
+    def apply_finally(flow: _ImportFlow, body: list[ast.stmt]) -> _ImportFlow:
+        if not body:
+            return flow
+        result = block(body, flow.names)
+        # A normal finally exit resumes the incoming exception or jump.
+        by_error: dict[type[Exception] | None, list[_ImportBindings]] = {}
+        for error, before in flow.failures:
+            by_error.setdefault(error, []).append(before)
+        for error, paths in by_error.items():
+            after = block(body, _merge_import_bindings(paths))
+            result.absorb_exits(after)
+            if after.names is not None:
+                result.failures.append((error, after.names))
+        for kind, paths in flow.jumps.items():
+            after = block(body, _merge_import_bindings(paths))
+            result.absorb_exits(after)
+            if after.names is not None:
+                result.jumps.setdefault(kind, []).append(after.names)
+        return result
+
+    def try_paths(statement: ast.Try, names: _ImportBindings) -> _ImportFlow:
+        body = block(statement.body, names)
+        outcome = block(statement.orelse, body.names)
+        for kind, paths in body.jumps.items():
+            outcome.jumps.setdefault(kind, []).extend(paths)
+        paths = [outcome.names]
+        failures = body.failures
+        for handler in statement.handlers:
+            kinds = handler.type.elts if isinstance(handler.type, ast.Tuple) else [handler.type]
+            catches = {kind.id for kind in kinds if isinstance(kind, ast.Name)}
+            matched, remaining = [], []
+            for error, before in failures:
+                # An unknown exception may take a typed handler or continue.
+                caught = handler.type is None or (
+                    error is not None and any(cls.__name__ in catches for cls in error.__mro__)
+                )
+                if caught or error is None:
+                    matched.append(before)
+                if not caught:
+                    remaining.append((error, before))
+            entry = _merge_import_bindings(matched)
+            if entry is not None and handler.name is not None:
+                entry[handler.name] = None
+            handled = block(handler.body, entry)
+            if handler.name is not None:
+                # Python clears the exception target on every exit.
+                clear = {handler.name: None}
+                if handled.names is not None:
+                    handled.names = {**handled.names, **clear}
+                handled.failures = [(error, {**before, **clear}) for error, before in handled.failures]
+                handled.jumps = {
+                    kind: [{**before, **clear} for before in paths] for kind, paths in handled.jumps.items()
+                }
+            paths.append(handled.names)
+            outcome.absorb_exits(handled)
+            failures = remaining
+        outcome.failures.extend(failures)
+        outcome.names = _merge_import_bindings(paths)
+        return apply_finally(outcome, statement.finalbody)
+
+    def loop_paths(statement: ast.For | ast.While, names: _ImportBindings) -> _ImportFlow:
+        outcome = _ImportFlow()
+        breaks: list[_ImportBindings] = []
+        exhausted: list[_ImportBindings] = []
+
+        def iteration(entry: _ImportBindings) -> _ImportBindings | None:
+            after = block(statement.body, entry)
+            breaks.extend(after.jumps.pop(ast.Break, []))
+            back_edges = [after.names, *after.jumps.pop(ast.Continue, [])]
+            outcome.absorb_exits(after)
+            return _merge_import_bindings(back_edges)
+
+        def while_test(entry: _ImportBindings) -> bool:
+            assert isinstance(statement, ast.While)
+            record(statement.test, entry)
+            try:
+                test = evaluate(statement.test, entry)
+            except _IMPORT_EVALUATION_ERRORS as error:
+                outcome.failures.append((type(error), entry))
+                return False
+            if test is None:
+                outcome.failures.append((None, entry))
+            if test is None or not test:
+                exhausted.append(entry)
+            return test is None or bool(test)
+
+        current: _ImportBindings | None = names
+        values = None
+        if isinstance(statement, ast.For):
+            record(statement.iter, names)
+            values = evaluate(statement.iter, names)
+            if values is None:
+                outcome.failures.append((None, names))
+
+        bounded_values = (
+            values[:_IMPORT_LOOP_LIMIT + 1] if isinstance(values, (tuple, list, range, str)) else None
+        )
+        if isinstance(statement, ast.For) and bounded_values is not None and len(bounded_values) <= _IMPORT_LOOP_LIMIT:
+            for value in bounded_values:
+                if current is None:
+                    break
+                current = iteration(assign(current, statement.target, value))
+            if current is not None:
+                exhausted.append(current)
+        else:
+            seen = []
+            while current is not None and current not in seen and len(seen) < _IMPORT_LOOP_LIMIT:
+                seen.append(current)
+                if isinstance(statement, ast.For):
+                    exhausted.append(current)
+                    current = iteration(assign(current, statement.target, None))
+                elif while_test(current):
+                    current = iteration(current)
+                else:
+                    current = None
+            if current is not None and current not in seen:
+                # Widen changing loops. Record an extra body pass so earlier
+                # visits cannot prove an import with a now-unknown value.
+                widened = {**current, **writes_in(statement)}
+                if isinstance(statement, ast.For):
+                    exhausted.append(widened)
+                    iteration(widened)
+                elif while_test(widened):
+                    iteration(widened)
+
+        otherwise = block(statement.orelse, _merge_import_bindings(exhausted))
+        outcome.absorb_exits(otherwise)
+        outcome.names = _merge_import_bindings([otherwise.names, *breaks])
+        return outcome
+
+    def with_paths(statement: ast.With, names: _ImportBindings) -> _ImportFlow:
+        outcome = _ImportFlow()
+        may_suppress = False
+        suppressed = []
+        for item in statement.items:
+            expr = item.context_expr
+            record(expr, names)
+            nullcontext = isinstance(expr, ast.Call) and (
+                isinstance(expr.func, ast.Name) and names.get(expr.func.id) is _NULLCONTEXT
+                or isinstance(expr.func, ast.Attribute) and expr.func.attr == "nullcontext"
+                and isinstance(expr.func.value, ast.Name) and names.get(expr.func.value.id) is _CONTEXTLIB
+            ) and not expr.keywords and len(expr.args) <= 1
+            value = None
+            if nullcontext:
+                try:
+                    if expr.args:
+                        value = evaluate(expr.args[0], names)
+                        if value is None:
+                            outcome.failures.append((None, names))
+                            if may_suppress:
+                                suppressed.append(names)
+                except _IMPORT_EVALUATION_ERRORS as error:
+                    outcome.failures.append((type(error), names))
+                    if may_suppress:
+                        outcome.names = _merge_import_bindings([*suppressed, names])
+                    return outcome
+            else:
+                outcome.failures.append((None, names))
+                if may_suppress:
+                    suppressed.append(names)
+                may_suppress = True
+            if item.optional_vars is not None:
+                names = assign(names, item.optional_vars, value)
+        body = block(statement.body, names)
+        outcome.absorb_exits(body)
+        if may_suppress:
+            suppressed.extend(before for _, before in body.failures)
+            exit_paths = [body.names, *suppressed, *(path for paths in body.jumps.values() for path in paths)]
+            exiting = _merge_import_bindings(exit_paths)
+            if exiting is not None:
+                outcome.failures.append((None, exiting))
+        outcome.names = _merge_import_bindings([body.names, *suppressed])
+        return outcome
+
+    def block(
+        statements: list[ast.stmt], names: _ImportBindings | None,
+    ) -> _ImportFlow:
+        nonlocal remaining_steps
+        outcome = _ImportFlow()
+        for statement in statements:
+            if names is None:
+                break
+            remaining_steps -= 1
+            if remaining_steps < 0:
+                raise _ImportFlowLimit
+            before = names
+            try:
+                if isinstance(statement, ast.If):
+                    record(statement.test, names)
+                    test = evaluate(statement.test, names)
+                    if test is None:
+                        outcome.failures.append((None, before))
+                    paths = []
+                    if test is None or test:
+                        after = block(statement.body, names)
+                        paths.append(after.names)
+                        outcome.absorb_exits(after)
+                    if test is None or not test:
+                        after = block(statement.orelse, names)
+                        paths.append(after.names)
+                        outcome.absorb_exits(after)
+                    names = _merge_import_bindings(paths)
+                elif isinstance(statement, ast.Try):
+                    after = try_paths(statement, names)
+                    names = after.names
+                    outcome.absorb_exits(after)
+                elif isinstance(statement, (ast.For, ast.While)):
+                    after = loop_paths(statement, names)
+                    names = after.names
+                    outcome.absorb_exits(after)
+                elif isinstance(statement, ast.With):
+                    after = with_paths(statement, names)
+                    names = after.names
+                    outcome.absorb_exits(after)
+                elif isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    args = statement.args
+                    parameters = [*args.posonlyargs, *args.args, *args.kwonlyargs]
+                    block(statement.body, {**names, **{arg.arg: _IMPORT_PARAMETER for arg in parameters}})
+                    names = {**names, statement.name: None}
+                elif isinstance(statement, (ast.Assign, ast.AnnAssign)) and statement.value is not None:
+                    record(statement.value, names)
+                    value = evaluate(statement.value, names)
+                    if value is None:
+                        outcome.failures.append((None, before))
+                    targets = statement.targets if isinstance(statement, ast.Assign) else [statement.target]
+                    for target in targets:
+                        names = assign(names, target, value)
+                elif isinstance(statement, ast.AugAssign) and isinstance(statement.target, ast.Name):
+                    record(statement.value, names)
+                    right = evaluate(statement.value, names)
+                    left = names.get(statement.target.id)
+                    value = None
+                    if isinstance(statement.op, ast.Add) and type(left) is type(right) and type(left) in (str, int):
+                        value = left + right
+                    if value is None:
+                        outcome.failures.append((None, before))
+                    names = assign(names, statement.target, value)
+                elif isinstance(statement, ast.Raise):
+                    exception = statement.exc
+                    if isinstance(exception, ast.Call):
+                        exception = exception.func
+                    error = _IMPORT_EXCEPTIONS.get(exception.id) if isinstance(exception, ast.Name) else None
+                    outcome.failures.append((error, names))
+                    names = None
+                elif isinstance(statement, (ast.Import, ast.ImportFrom)):
+                    if not check_import(statement):
+                        outcome.failures.append((None, before))
+                    names = dict(names)
+                    for alias in statement.names:
+                        value = None
+                        if isinstance(statement, ast.Import) and alias.name == "contextlib":
+                            value = _CONTEXTLIB
+                        elif isinstance(statement, ast.ImportFrom) and statement.level == 0:
+                            if statement.module == "contextlib" and alias.name == "nullcontext":
+                                value = _NULLCONTEXT
+                        names[alias.asname or alias.name.split(".")[0]] = value
+                elif isinstance(statement, (ast.Return, ast.Break, ast.Continue)):
+                    record(statement, names)
+                    outcome.jumps.setdefault(type(statement), []).append(names)
+                    names = None
+                else:
+                    record(statement, names)
+                    names = {**names, **writes_in(statement)}
+                    if not isinstance(statement, ast.Pass):
+                        outcome.failures.append((None, before))
+            except _IMPORT_EVALUATION_ERRORS as error:
+                outcome.failures.append((type(error), before))
+                names = None
+        outcome.names = names
+        return outcome
+
+    block(tree.body, {})
+
+
+def _import_expression_reader(
+    tree: ast.Module, module: str, shared_packages: set[str], *, worker: bool,
+) -> Callable[[ast.AST], Any]:
+    """Read the supported AST expressions using one loader's module names."""
+    package = module.rpartition(".")[0]
+    bindings: dict[ast.AST, _ImportBindings] = {}
+    string_methods = {
+        "split": str.split, "rsplit": str.rsplit, "rpartition": str.rpartition,
+        "join": str.join, "startswith": str.startswith,
+    }
+
+    def evaluate(node: ast.AST, names: _ImportBindings) -> Any:
+        value = read_supported(node, names)
+        if isinstance(value, str) and len(value) > 1024:
+            return None
+        return value
+
+    def read_supported(node: ast.AST, names: _ImportBindings) -> Any:
+        def read(child: ast.AST) -> Any:
+            return evaluate(child, names)
+
+        match node:
+            case ast.Constant(value=value) if type(value) in (str, int, bool):
+                return value
+            case ast.Tuple(elts=items) | ast.List(elts=items):
+                if not any(isinstance(item, ast.Starred) for item in items):
+                    return tuple(read(item) for item in items)
+            case ast.Name(id=name):
+                if name in names:
+                    value = names[name]
+                    if value is _IMPORT_PARAMETER or value is _NULLCONTEXT or value is _CONTEXTLIB:
+                        return None
+                    return value
+                return {"__package__": package, "__name__": module}.get(name)
+            case ast.Attribute(value=ast.Name(id="__spec__"), attr=attr):
+                return {"parent": package, "name": module}.get(attr)
+            case ast.IfExp(test=test, body=body, orelse=otherwise):
+                condition = read(test)
+                return read(body if condition else otherwise) if condition is not None else None
+            case ast.BoolOp(op=op, values=values):
+                stop_on = isinstance(op, ast.Or)
+                result = None
+                for value in values:
+                    result = read(value)
+                    if result is None or bool(result) == stop_on:
+                        return result
+                return result
+            case ast.UnaryOp(op=ast.Not(), operand=operand):
+                result = read(operand)
+                return not result if result is not None else None
+            case ast.UnaryOp(op=ast.USub(), operand=operand):
+                result = read(operand)
+                return -result if type(result) is int else None
+            case ast.Compare(left=left, ops=[ast.In() | ast.NotIn() as op], comparators=[right]):
+                needle, haystack = read(left), read(right)
+                if isinstance(needle, str) and isinstance(haystack, str):
+                    return (needle in haystack) == isinstance(op, ast.In)
+            case ast.Compare(left=left, ops=[op], comparators=[right]):
+                first, second = read(left), read(right)
+                comparisons = {
+                    ast.Eq: operator.eq, ast.NotEq: operator.ne, ast.Lt: operator.lt,
+                    ast.LtE: operator.le, ast.Gt: operator.gt, ast.GtE: operator.ge,
+                }
+                compare = comparisons.get(type(op))
+                if compare is not None and type(first) is type(second) and type(first) in (str, int, bool):
+                    return compare(first, second)
+            case ast.BinOp(left=left, op=ast.Add(), right=right):
+                first, second = read(left), read(right)
+                if isinstance(first, str) and isinstance(second, str):
+                    return first + second
+            case ast.JoinedStr(values=values):
+                parts = []
+                for value in values:
+                    if isinstance(value, ast.FormattedValue) and value.conversion == -1 and value.format_spec is None:
+                        part = read(value.value)
+                        # The documented helper takes the submodule as a parameter.
+                        if (
+                            part is None and isinstance(value.value, ast.Name)
+                            and names.get(value.value.id) is _IMPORT_PARAMETER
+                            and parts and parts[-1].endswith(".")
+                        ):
+                            part = "_submodule"
+                    else:
+                        part = read(value)
+                    if not isinstance(part, str):
+                        return None
+                    parts.append(part)
+                return "".join(parts)
+            case ast.Subscript(value=value, slice=index):
+                target, key = read(value), read(index)
+                if isinstance(target, (str, tuple, list)) and isinstance(key, (int, slice)):
+                    return target[key]
+            case ast.Slice(lower=lower, upper=upper, step=step):
+                parts = [read(item) if item is not None else None for item in (lower, upper, step)]
+                if all(item is None or type(part) is int for item, part in zip((lower, upper, step), parts)):
+                    return slice(*parts)
+            case ast.Call(
+                func=ast.Name(id="range"), args=args, keywords=[],
+            ) if "range" not in names and 1 <= len(args) <= 3:
+                arguments = [read(arg) for arg in args]
+                if all(type(arg) is int for arg in arguments):
+                    return range(*arguments)
+            case ast.Call(
+                func=ast.Attribute(
+                    value=ast.Attribute(value=ast.Name(id="importlib"), attr="util"), attr="resolve_name",
+                ),
+                args=[relative_name, relative_package], keywords=[],
+            ):
+                name, base = read(relative_name), read(relative_package)
+                if isinstance(name, str) and isinstance(base, str):
+                    return importlib.util.resolve_name(name, base)
+            case ast.Call(func=ast.Attribute(value=receiver, attr=method), args=args, keywords=[]):
+                target = read(receiver)
+                arguments = [read(arg) for arg in args]
+                if isinstance(target, str) and method in string_methods and None not in arguments:
+                    return string_methods[method](target, *arguments)
+        return None
+
+    def check_import(node: ast.Import | ast.ImportFrom) -> bool:
+        """Check probes of the shared package. Other imports can take either path."""
+        if isinstance(node, ast.Import):
+            targets = [alias.name for alias in node.names]
+        elif node.level:
+            names = [node.module] if node.module else [alias.name for alias in node.names]
+            targets = [importlib.util.resolve_name("." * node.level + name, package) for name in names]
+        else:
+            targets = [node.module] if node.module else []
+
+        commit = ".".join(module.split(".")[:2]) + "." if worker else ""
+        known = True
+        for target in targets:
+            package_name = target.removeprefix(commit).split(".")[0]
+            if package_name not in shared_packages:
+                known = False
+            elif worker and not target.startswith(commit):
+                raise ModuleNotFoundError(target)
+        return known
+
+    try:
+        _walk_import_bindings(tree, bindings, evaluate, check_import)
+    except _ImportFlowLimit:
+        bindings.clear()
+
+    @cache
+    def value_at(node: ast.AST) -> Any:
+        if node not in bindings:
+            return None
+        try:
+            return evaluate(node, bindings[node])
+        except _IMPORT_EVALUATION_ERRORS:
+            return None
+
+    return value_at
+
+
+def _import_module_target(
+    node: ast.Call, read: Callable[[ast.AST], Any],
+) -> tuple[str, str] | None:
+    """Return the spelling and resolved module name without importing anything."""
+    name = read(node.args[0])
+    if not isinstance(name, str) or not name:
+        return None
+    if not name.startswith("."):
+        return name, name
+    package_arg = node.args[1] if len(node.args) > 1 else next(
+        (kw.value for kw in node.keywords if kw.arg == "package"), None
+    )
+    package = read(package_arg) if package_arg is not None else None
+    if isinstance(package, str) and package:
+        try:
+            return name, importlib.util.resolve_name(name, package)
+        except ImportError:
+            pass
+    return None
+
+
+def _is_import_module_call(node: ast.AST) -> bool:
+    if not isinstance(node, ast.Call):
+        return False
+    func = node.func
+    if isinstance(func, ast.Attribute):
+        return func.attr == "import_module"
+    return isinstance(func, ast.Name) and func.id == "import_module"
+
+
+def _fallback_branches(
+    tree: ast.Module,
+) -> Iterator[tuple[list[ast.stmt], list[ast.stmt], ast.expr | None]]:
+    """Find explicit alternatives and the documented early-return helper."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.If) and node.orelse:
+            yield node.body, node.orelse, node.test
+        elif isinstance(node, ast.Try):
+            for handler in node.handlers:
+                kinds = handler.type.elts if isinstance(handler.type, ast.Tuple) else [handler.type]
+                if handler.type is None or any(
+                    isinstance(kind, ast.Name) and kind.id in {"ImportError", "Exception", "BaseException"}
+                    for kind in kinds
+                ):
+                    yield node.body, handler.body, None
+                    break
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for stmt, following in zip(node.body, node.body[1:]):
+                if (
+                    isinstance(stmt, ast.If) and not stmt.orelse
+                    and isinstance(stmt.body[-1], ast.Return) and isinstance(following, ast.Return)
+                ):
+                    yield stmt.body, [following], stmt.test
+
+
+def _branch_import_sites(branch: list[ast.stmt]) -> set[int]:
+    """Imports in this branch, excluding those under another condition or scope."""
+    direct = (ast.Import, ast.ImportFrom, ast.Assign, ast.AnnAssign, ast.Expr, ast.Return)
+    return {id(node) for stmt in branch if isinstance(stmt, direct) for node in ast.walk(stmt)}
+
+
+def _module_import_sites(tree: ast.Module) -> set[int]:
+    """Module-level sites outside an explicit fallback or a definition."""
+    guarded = (
+        ast.If, ast.Try, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef,
+        *((ast.TryStar,) if hasattr(ast, "TryStar") else ()),
+    )
+
+    def sites(node: ast.AST) -> Iterator[int]:
+        if not isinstance(node, guarded):
+            yield id(node)
+            for child in ast.iter_child_nodes(node):
+                yield from sites(child)
+
+    return set(sites(tree))
+
+
+def check_shared_module_commit_relative_import(
+    _config: dict | None = None,
+    *,
+    tree: ast.Module | None = None,
+    py_raw: str = "",
+    expected_package: str | None = None,
+    **_: Any,
+) -> tuple[bool, str]:
+    """The check reaches the shared package relative to the commit, with a local fallback.
+
+    Passes when both hold, for the same package:
+
+    - a commit-relative import: `from ..pkg... import x` at the level that
+      reaches the commit root, `importlib.import_module(...)` whose name is
+      built from the commit-root prefix of `__package__`, `__name__`, or
+      `__spec__` (directly or through an assignment) and names the package, or
+      `import_module("..pkg...", package=__package__)`;
+    - an absolute fallback in the alternative branch or name expression: `import pkg` /
+      `from pkg... import x`, or
+      `import_module("pkg...")` / `import_module(f"pkg.{name}")`.
+
+    Fails on a `sys.path` edit, on a level-1 import of the package (that is
+    `commits.<sha>.checks.pkg`, not the shared copy), and when an unconditional
+    module-level import works in only one environment.
+
+    Recognizes try/import-error and if/else pairs, the documented early return,
+    and conditional expressions that select a module name. For import_module,
+    it reads the supported AST expressions and tracks their bindings across
+    conditional, exception, loop and context-manager paths in both loaders.
+    It does not import candidate files or read `__import__`.
+    """
+    if not py_raw:
+        return False, "no Python source found"
+    if tree is None:
+        return False, "check file has a syntax error"
+    config = _config or {}
+
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Attribute) and node.attr == "path"
+            and isinstance(node.value, ast.Name) and node.value.id == "sys"
+        ):
+            return False, (
+                "edits sys.path; the worker already has the repository directory "
+                "on sys.path, so import the shared package relative to the commit"
+            )
+
+    watched = _watched_package_roots(config)
+    local_module = _local_check_module(config)
+    commit_root = "commits._sample_commit"
+    level = local_module.count(".") + 1
+    shared_packages = {expected_package} if expected_package is not None else watched
+    worker_value = _import_expression_reader(tree, f"{commit_root}.{local_module}", shared_packages, worker=True)
+    local_value = _import_expression_reader(tree, local_module, shared_packages, worker=False)
+    top_level = _module_import_sites(tree)
+    def first_segment(name: str) -> str:
+        return name.lstrip(".").split(".")[0]
+
+    relative: dict[str, list[ast.AST]] = {}
+    absolute: dict[str, list[ast.AST]] = {}
+    too_shallow: list[tuple[str, ast.AST]] = []
+    two_context_imports: dict[str, set[int]] = {}
+    import_module_sites = set()
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            if node.level == 0 and node.module:
+                absolute.setdefault(first_segment(node.module), []).append(node)
+            elif node.level == level:
+                if node.module:
+                    relative.setdefault(first_segment(node.module), []).append(node)
+                else:
+                    for alias in node.names:
+                        relative.setdefault(alias.name, []).append(node)
+            elif node.level == 1:
+                modules = [node.module] if node.module else [alias.name for alias in node.names]
+                too_shallow.extend((f".{module}", node) for module in modules)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                absolute.setdefault(first_segment(alias.name), []).append(node)
+        elif _is_import_module_call(node) and node.args:
+            import_module_sites.add(id(node))
+            worker = _import_module_target(node, worker_value)
+            local = _import_module_target(node, local_value)
+            if local:
+                absolute.setdefault(first_segment(local[1]), []).append(node)
+            if worker and worker != local:
+                spelling, resolved = worker
+                within_commit = resolved.removeprefix(f"{commit_root}.")
+                if level > 1 and spelling.startswith(".") and not spelling.startswith(".."):
+                    too_shallow.append((spelling, node))
+                elif within_commit != resolved and within_commit:
+                    package = first_segment(within_commit)
+                    relative.setdefault(package, []).append(node)
+                    if local and within_commit == local[1]:
+                        two_context_imports.setdefault(package, set()).add(id(node))
+
+    shared = (set(relative) & set(absolute)) - _STDLIB_AND_SDK
+    if watched:
+        shared &= watched
+    if expected_package is not None:
+        shared &= {expected_package}
+    shallow_imports = [
+        name for name, node in too_shallow
+        if not shared or (id(node) in top_level and first_segment(name) in shared)
+    ]
+    if shallow_imports:
+        return False, (
+            f"imports {shallow_imports} with a single dot, which resolves inside the "
+            "check's own directory (commits.<sha>.checks....), not the shared "
+            "package at the commit root"
+        )
+    if not shared:
+        if absolute.keys() - _STDLIB_AND_SDK and not relative:
+            return False, (
+                f"imports {sorted(absolute.keys() - _STDLIB_AND_SDK)} absolutely only; "
+                "the stock worker has only the repository directory on sys.path "
+                "and names the file commits.<sha>.checks.<file>, so import the "
+                "shared package relative to the commit"
+            )
+        if relative and not absolute.keys() - _STDLIB_AND_SDK:
+            return False, (
+                f"reaches {sorted(relative)} only relative to the commit; "
+                "infrahubctl and the pytest plugin import the file as "
+                "checks.<file>, where that import is beyond the top-level "
+                "package, so add an absolute-name fallback"
+            )
+        return False, (
+            "no shared package reached both relative to the commit and by its "
+            f"absolute name (relative: {sorted(relative)}, absolute: "
+            f"{sorted(absolute.keys() - _STDLIB_AND_SDK)})"
+        )
+
+    branches = []
+    for first, second, test in _fallback_branches(tree):
+        first_sites, second_sites = _branch_import_sites(first), _branch_import_sites(second)
+        if test is None:
+            branches.extend(((first_sites, second_sites), (second_sites, first_sites)))
+            continue
+        worker_test, local_test = worker_value(test), local_value(test)
+        if worker_test is None or local_test is None:
+            # Keep structural matching for plain imports under an unknown guard.
+            first_sites -= import_module_sites
+            second_sites -= import_module_sites
+            branches.extend(((first_sites, second_sites), (second_sites, first_sites)))
+        elif bool(worker_test) != bool(local_test):
+            branches.append((first_sites, second_sites) if worker_test else (second_sites, first_sites))
+
+    direct_sites = _branch_import_sites(tree.body)
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.For, ast.While, ast.With)):
+            direct_sites |= _branch_import_sites(node.body)
+        if isinstance(node, (ast.For, ast.While)):
+            direct_sites |= _branch_import_sites(node.orelse)
+
+    for pkg in sorted(shared):
+        relative_sites = {id(node) for node in relative[pkg]}
+        absolute_sites = {id(node) for node in absolute[pkg]}
+        dual_sites = two_context_imports.get(pkg, set())
+        if ((relative_sites | absolute_sites) - dual_sites) & top_level:
+            continue
+        if dual_sites & direct_sites or any(
+            relative_sites & worker_sites and absolute_sites & local_sites
+            for worker_sites, local_sites in branches
+        ):
+            return True, (
+                f"reaches {pkg!r} relative to the commit, with an absolute "
+                "fallback for local runs"
+            )
+    if any(id(node) in top_level for pkg in shared for node in relative[pkg] + absolute[pkg]):
+        return False, (
+            f"imports {sorted(shared)} unconditionally at module level; one of the "
+            "two imports fails at load in either the worker or a local run, so "
+            "guard them (try/except ImportError or a __package__ test)"
+        )
+    return False, f"imports {sorted(shared)} without pairing both imports in the same fallback"
 
 
 def check_dockerfile_targets_base_venv(
@@ -604,6 +1407,51 @@ def check_check_definitions_present(config: dict, **_: Any) -> tuple[bool, str]:
         return False, "No check_definitions entries found"
     names = [d.get("name", "?") for d in defs]
     return True, f"check_definitions: {', '.join(names)}"
+
+
+def check_vlan_plan_registration(
+    config: dict, *, tree: ast.Module | None = None, **_: Any
+) -> tuple[bool, str]:
+    """The stock-image task registers and binds the requested VLAN artifacts."""
+    required = {
+        "queries": {"name": "vlan_pool_state"},
+        "check_definitions": {
+            "file_path": "checks/check_vlan_plan.py", "class_name": "CheckVlanPlan",
+        },
+        "python_transforms": {
+            "name": "render_vlan_plan", "file_path": "transforms/render_vlan_plan.py",
+            "class_name": "RenderVlanPlan",
+        },
+    }
+    for section, fields in required.items():
+        matches = [
+            entry for entry in config.get(section) or []
+            if isinstance(entry, dict)
+            and all(entry.get(key) == value for key, value in fields.items())
+            and all(isinstance(entry.get(key), str) and entry[key].strip() for key in ("name", "file_path"))
+        ]
+        if not matches:
+            return False, f"{section} is missing the registration for {fields}"
+        if section == "python_transforms" and "netdomain" not in _watched_package_roots({section: matches}):
+            return False, "render_vlan_plan must watch the netdomain package"
+
+    for cls in tree.body if tree else []:
+        if not isinstance(cls, ast.ClassDef) or cls.name != "CheckVlanPlan":
+            continue
+        for stmt in cls.body:
+            if isinstance(stmt, ast.Assign):
+                targets = stmt.targets
+            elif isinstance(stmt, ast.AnnAssign):
+                targets = [stmt.target]
+            else:
+                continue
+            if (
+                any(isinstance(target, ast.Name) and target.id == "query" for target in targets)
+                and isinstance(stmt.value, ast.Constant)
+                and stmt.value.value == "vlan_pool_state"
+            ):
+                return True, "registers the requested VLAN plan artifacts and binds the check query"
+    return False, "CheckVlanPlan must bind the vlan_pool_state query"
 
 
 def check_no_query_field_in_check_def(config: dict, **_: Any) -> tuple[bool, str]:
@@ -1204,6 +2052,10 @@ CHECKS: dict[str, Any] = {
     "catches-graphql-error": check_catches_graphql_error,
     "separate-local-bounds-branch": check_separate_local_bounds_branch,
     "shared-module-absolute-import": check_shared_module_absolute_import,
+    "shared-module-commit-relative-import": partial(
+        check_shared_module_commit_relative_import, expected_package="netdomain"
+    ),
+    "vlan-plan-registration": check_vlan_plan_registration,
     "dockerfile-targets-base-venv": check_dockerfile_targets_base_venv,
     "dockerfile-uv-sync-inexact": check_dockerfile_uv_sync_inexact,
     "watch-declares-shared-package": check_watch_declares_shared_package,
