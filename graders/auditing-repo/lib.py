@@ -1660,7 +1660,111 @@ def check_audit_extraction_feasibility(
     )
 
 
+# ---------------------------------------------------------------------------
+# Relationship-scoped severity checks  (#265)
+#
+# A schema audit reports one finding per relationship it flags, and names that
+# relationship as ``<NodeKind>.<relationship name>`` in a ``relationship``
+# field. These checks bind a finding to a relationship through that field only,
+# never through a mention elsewhere in the finding: a CRITICAL finding about one
+# pair routinely names the peer kind of another pair in its note.
+# ---------------------------------------------------------------------------
+
+_SEVERITIES = ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO")
+
+
+def _parse_ref(ref: Any) -> tuple[str, str] | None:
+    if not isinstance(ref, str):
+        return None
+    match = re.fullmatch(r"([a-z0-9_]+)\.([a-z0-9_]+)", ref.strip().lower())
+    if match is None:
+        return None
+    return match[1], match[2]
+
+
+def _severity(finding: dict) -> str:
+    """The finding's severity as one of ``_SEVERITIES``, or ``""``."""
+    text = " ".join(_flatten_strings(finding.get("severity"))).strip().upper()
+    head = re.split(r"[^A-Z]+", text, maxsplit=1)[0] if text else ""
+    return head if head in _SEVERITIES else ""
+
+
+def _findings_on(findings: list[dict], refs: str) -> tuple[list[dict], str | None]:
+    """Validate all relationship fields and return findings on the requested refs."""
+    wanted = set()
+    for ref in refs.split("|"):
+        target = _parse_ref(ref)
+        if target is None:
+            return [], f"invalid relationship reference {ref!r}: expected Kind.name"
+        wanted.add(target)
+
+    matches = []
+    for index, finding in enumerate(findings, start=1):
+        relationship = finding.get("relationship") if isinstance(finding, dict) else None
+        target = _parse_ref(relationship)
+        if target is None:
+            return [], f"finding {index}: expected a relationship field in Kind.name format"
+        if target in wanted:
+            matches.append(finding)
+    return matches, None
+
+
+def check_relationship_severity_at_most(
+    findings: list[dict], refs: str, ceiling: str
+) -> tuple[bool, str]:
+    """Assert no finding on any of ``refs`` (pipe-separated) exceeds ``ceiling``.
+
+    A finding on a matching relationship must have a readable severity.
+    An audit can omit findings on these relationships, but the findings list
+    must be nonempty because the schema always carries a real defect.
+    """
+    matches, error = _findings_on(findings, refs)
+    if error is not None:
+        return False, error
+    if not findings:
+        return False, "no findings emitted, so the audit cannot be graded"
+    ceiling = ceiling.upper()
+    limit = _SEVERITIES.index(ceiling)
+    for f in matches:
+        relationship = f["relationship"]
+        sev = _severity(f)
+        if not sev:
+            return False, (
+                f"finding on {relationship} has no readable severity: {f.get('severity')!r}"
+            )
+        if _SEVERITIES.index(sev) < limit:
+            return False, (
+                f"finding on {relationship} is {sev}, above the {ceiling} ceiling "
+                f"(rule={f.get('rule')!r})"
+            )
+    return True, f"no finding on {refs} above {ceiling}"
+
+
+def check_relationship_severity_is(
+    findings: list[dict], refs: str, expected: str
+) -> tuple[bool, str]:
+    """Assert a finding on one of ``refs`` (``|``-separated) has ``expected`` severity.
+
+    ``refs`` lists both sides of a Component/Parent pair, because an audit may
+    attribute a Parent-side defect to either end of the link.
+    """
+    expected = expected.upper()
+    matches, error = _findings_on(findings, refs)
+    if error is not None:
+        return False, error
+    if not matches:
+        return False, f"no finding names {refs} in its relationship field"
+    seen = [_severity(f) or repr(f.get("severity")) for f in matches]
+    if expected in seen:
+        return True, f"finding on {refs} is {expected}"
+    return False, f"findings on {refs} have severity {seen}, expected {expected}"
+
+
 _CHECKS: dict[str, tuple[Any, list[str]]] = {
+    "relationship-severity-at-most": (
+        check_relationship_severity_at_most, ["str", "str"]
+    ),
+    "relationship-severity-is": (check_relationship_severity_is, ["str", "str"]),
     "yagni-finding-present": (check_yagni_finding_present, ["str"]),
     "yagni-finding-absent": (check_yagni_finding_absent, ["str"]),
     "yagni-replacement-mentions": (check_yagni_replacement_mentions, ["str", "str"]),
