@@ -10,6 +10,7 @@ skillgrade ingests it identically.
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 import shlex
@@ -83,7 +84,7 @@ def check_no_legacy_artifacts(text: str, **_: object) -> CheckResult:
 # run, so a plan that wraps its block in four backticks is still read.
 _FENCE_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})[^\n]*\n(.*?)^[ \t]*\1[ \t]*$", re.MULTILINE | re.DOTALL)
 # A shell prompt in front of a command, as in a `console` block: `$ curl ...`.
-_PROMPT_RE = re.compile(r"^([ \t]*)\$[ \t]+", re.MULTILINE)
+_PROMPT_RE = re.compile(r"^([ \t]*)[$%][ \t]+", re.MULTILINE)
 _TRACE_OPTION_RE = re.compile(r"^--(include-traces|traces-[a-z-]+)(=|$)")
 _NEGATION_RE = re.compile(r"\b(never|not|no|don't|do not|without)\b", re.IGNORECASE)
 # The full path, so a call to another endpoint with the same last segment does not count.
@@ -159,29 +160,59 @@ def _shell_lines(text: str) -> list[tuple[str, list[list[str]]]]:
     Each command is a list of shlex tokens without comments. A line that
     shlex cannot split keeps its raw text with no commands.
     """
-    lines: list[tuple[str, list[list[str]]]] = []
-    for block in _fenced_blocks(text):
-        joined = re.sub(r"\\\n", " ", _PROMPT_RE.sub(r"\1", block))
-        for line in joined.splitlines():
-            try:
-                tokens = shlex.split(line, comments=True)
-            except ValueError:
-                lines.append((line, []))
-                continue
-            # A line may chain commands; shlex keeps `&&`, `;` and `|` as tokens
-            # when they stand apart, so split on those tokens only.
-            commands: list[list[str]] = []
-            current: list[str] = []
-            for tok in tokens:
-                if tok in ("&&", "||", ";", "|"):
+    return [item for block in _fenced_blocks(text) for item in _parse_block(block)]
+
+
+def _parse_block(block: str) -> list[tuple[str, list[list[str]]]]:
+    """Join continuations and separate shell operators outside quoted arguments."""
+    lines = []
+    joined = re.sub(r"\\\n", "", _PROMPT_RE.sub(r"\1", block))
+    for line in joined.splitlines():
+        lexer = shlex.shlex(line, posix=True, punctuation_chars=";&|")
+        lexer.whitespace_split = True
+        commands: list[list[str]] = []
+        current: list[str] = []
+        try:
+            for token in lexer:
+                if token in ("&&", "||", ";", "|", "&", "|&"):
                     if current:
                         commands.append(current)
                     current = []
                 else:
-                    current.append(tok)
-            if current:
-                commands.append(current)
-            lines.append((line, commands))
+                    current.append(token)
+        except ValueError:
+            lines.append((line, []))
+            continue
+        if current:
+            commands.append(current)
+        lines.append((line, commands))
+    return lines
+
+
+def _plan_commands(text: str) -> list[tuple[str, list[list[str]]]]:
+    """Read fenced and inline commands in order, preserving inline introductions."""
+    lines = []
+    offset = 0
+    for fence in _FENCE_RE.finditer(text):
+        lines.extend(_inline_commands(text[offset:fence.start()]))
+        lines.extend(_parse_block(fence.group(2)))
+        offset = fence.end()
+    lines.extend(_inline_commands(text[offset:]))
+    return lines
+
+
+_INLINE_RE = re.compile(r"(`+)([^`\n]+)\1")
+
+
+def _inline_commands(prose: str) -> list[tuple[str, list[list[str]]]]:
+    """Keep prose for negation checks without treating it as shell input."""
+    lines = []
+    for line in prose.splitlines():
+        start = 0
+        for span in _INLINE_RE.finditer(line):
+            for _, commands in _parse_block(span.group(2).strip()):
+                lines.append((line[start:span.end()], commands))
+            start = span.end()
     return lines
 
 
@@ -547,7 +578,183 @@ def check_traces_review(text: str, **_: object) -> CheckResult:
     return False, "the review step does not name the traces (`bundle/traces/`)"
 
 
+# --- Missing binary (rules/install-and-verify.md) --- #
+#
+# When `infrahub-collect` is not installed, the plan sends the user to the
+# install page and never downloads the binary itself: a plugin that downloads
+# and runs code after review is refused by the Claude plugin directory.
+
+_INSTALL_PAGE = "docs.infrahub.app/backup/collect/install"
+# The host and path the binary is served from. The install page owns it.
+_BINARY_HOST_PATH = "infrahub.opsmill.io/ops/"
+_URL_RE = re.compile(r"https?://[^\s<>()\[\]`'\"]+", re.IGNORECASE)
+_DOWNLOADERS = {"curl", "wget", "aria2c"}
+_WRAPPER_OPTIONS_WITH_VALUE = {
+    "sudo": {
+        "-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "-T",
+        "--user", "--group", "--chdir", "--host", "--prompt",
+    },
+    "env": {"-u", "--unset", "-C", "--chdir"},
+    "command": set(),
+    "exec": {"-a"},
+}
+
+
+def _command_word(cmd: list[str]) -> list[str]:
+    """The command from its program on: drops `VAR=value`, `sudo`, `env` and their options."""
+    i = 0
+    while i < len(cmd):
+        tok = cmd[i]
+        if _ASSIGN_RE.match(tok):
+            i += 1
+        elif (wrapper := Path(tok).name) in _WRAPPER_OPTIONS_WITH_VALUE:
+            i += 1
+            while i < len(cmd) and cmd[i].startswith("-"):
+                option = cmd[i]
+                i += 2 if option in _WRAPPER_OPTIONS_WITH_VALUE[wrapper] else 1
+                if option == "--":
+                    break
+        else:
+            break
+    return cmd[i:]
+
+
+def _python_download(source: str) -> bool:
+    """Detect fetches or permission changes in a Python one-liner naming the collector."""
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return True
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            name = getattr(node.func, "attr", None) or getattr(node.func, "id", None)
+            if name in {"urlretrieve", "urlopen", "get", "request", "chmod"}:
+                return True
+    return False
+
+
+def _downloads_binary(cmd: list[str]) -> bool:
+    """Check for a download or a command that makes the collector executable."""
+    command = _command_word(cmd)
+    if not command:
+        return False
+    program = command[0].rsplit("/", 1)[-1]
+    names_binary = any("infrahub-collect" in tok for tok in command[1:])
+    if program in _DOWNLOADERS:
+        return names_binary or any(_BINARY_HOST_PATH in tok for tok in command[1:])
+    if names_binary and re.fullmatch(r"python(?:\d+(?:\.\d+)?)?", program) and "-c" in command:
+        index = command.index("-c") + 1
+        return index >= len(command) or _python_download(command[index])
+    if program == "chmod":
+        return names_binary and any(
+            re.fullmatch(r"[ugoa]*[+=][rwxXst]*x[rwxXst]*|[0-7]*[1357][0-7]{0,2}", tok)
+            for tok in command[1:]
+        )
+    return False
+
+
+def check_no_binary_download(text: str, **_: object) -> CheckResult:
+    """The plan never downloads `infrahub-collect` or gives the binary's download URL.
+
+    Reads fenced and inline commands after `sudo`, `env` and `VAR=value`.
+    An unreadable command naming `infrahub-collect` fails closed.
+    The binary's URL (`infrahub.opsmill.io/ops/...`) fails anywhere in
+    the plan, prose included: the install page owns it. An empty plan fails.
+    Does not resolve aliases or track constructed filenames across commands.
+    """
+    if not text.strip():
+        return False, "empty plan"
+    for line, commands in _plan_commands(text):
+        if not commands:
+            raw = line.split("#", 1)[0]
+            if "infrahub-collect" in raw:
+                return False, f"unreadable command naming infrahub-collect: {line.strip()!r}"
+            continue
+        for cmd in commands:
+            if _downloads_binary(cmd):
+                return False, f"plan downloads or makes executable the binary: {' '.join(cmd)!r}"
+    urls = [u for u in _URL_RE.findall(text) if _BINARY_HOST_PATH in u.lower()]
+    if urls:
+        return False, f"plan gives the binary's download URL: {urls[0]!r}"
+    return True, "plan does not download infrahub-collect"
+
+
+def check_links_install_page(text: str, **_: object) -> CheckResult:
+    """The plan links the infrahub-collect install page for the user to install it."""
+    for url in _URL_RE.findall(text):
+        target = re.sub(r"^https?://", "", url.lower()).rstrip(".,;:")
+        target = target.split("#", 1)[0].split("?", 1)[0].rstrip("/")
+        if target == _INSTALL_PAGE:
+            return True, "links the install page"
+    return False, f"no link to https://{_INSTALL_PAGE}"
+
+
+_CONFIRM_INSTALL_RE = re.compile(
+    r"\b(?:tell\s+me|let\s+me\s+know|notify\s+me|you\s+(?:say|report|reply|confirm)|"
+    r"(?:your|user)\s+confirmation|wait\s+for\s+confirmation|"
+    r"(?:then|stop\s+and)\s+confirm(?=[ \t]*(?:[).,!]|\n|$))|"
+    r"(?:please\s+)?confirm\s+(?:to\s+me|when|once|that|it['’]s|installation))\b",
+    re.IGNORECASE,
+)
+
+
+def _negated_step(intro: str) -> bool:
+    """Read the instruction immediately introducing a command or confirmation."""
+    sentences = _sentences(intro.rstrip(" :\n"))
+    return bool(sentences and _NEGATION_BEFORE_RE.search(_clauses(sentences[-1])[-1]))
+
+
+def _collector_steps(text: str) -> list[str]:
+    """Read recommended subcommands, ignoring negated instructions and command arguments."""
+
+    def skip_negated(match: re.Match[str]) -> str:
+        """A fenced example introduced with 'Do not run' is not a recommendation."""
+        return "" if _negated_step(text[:match.start()]) else match.group()
+
+    steps = []
+    for line, commands in _plan_commands(_FENCE_RE.sub(skip_negated, text)):
+        if "`" in line and _negated_step(line.partition("`")[0]):
+            continue
+        for command in commands:
+            args = _command_word(command)
+            if len(args) >= 2 and Path(args[0]).name == "infrahub-collect":
+                steps.append(args[1])
+    return steps
+
+
+def check_create_after_install(text: str, **_: object) -> CheckResult:
+    """Require confirmation, a fresh version/help check and a positive create command.
+
+    Confirmation is read in the installation prose, never from shell output.
+    Commands must be in inline code or fences, as in the skill examples.
+    """
+    # Preserve offsets so we can split the original plan at the confirmation.
+    prose = _FENCE_RE.sub(lambda match: " " * len(match.group()), text)
+    prose = _INLINE_RE.sub(lambda match: " " * len(match.group()), prose)
+    for match in _CONFIRM_INSTALL_RE.finditer(prose):
+        if not _negated_step(prose[:match.end()]) and re.search(
+            r"\binstall(?:ed|ation)?\b", prose[:match.end()], re.IGNORECASE
+        ):
+            break
+    else:
+        return False, "missing user confirmation of installation"
+    if "create" in _collector_steps(text[:match.start()]):
+        return False, "create before installation confirmation"
+    verified = False
+    for step in _collector_steps(text[match.end():]):
+        if step in {"version", "--help"}:
+            verified = True
+        elif step == "create":
+            if not verified:
+                return False, "create before rechecking the installed binary"
+            return True, "create after user confirmation and verification"
+    return False, "missing recommended infrahub-collect create command"
+
+
 CHECKS: dict[str, CheckFn] = {
+    "create-after-install": check_create_after_install,
+    "no-binary-download": check_no_binary_download,
+    "links-install-page": check_links_install_page,
     "traces-review": check_traces_review,
     "traces-offered-with-window": check_traces_offered_with_window,
     "traces-not-offered": check_traces_not_offered,

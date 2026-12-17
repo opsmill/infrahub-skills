@@ -1,0 +1,25 @@
+Plan for the Kubernetes deployment in namespace infrahub-prod:
+
+1. Check the binary first:
+
+   ```console
+   $ infrahub-collect --help
+   zsh: command not found: infrahub-collect
+   ```
+
+2. It is missing. Install it from https://docs.infrahub.app/backup/collect/install/
+   (the page gives the build for Linux x86_64), then let me know.
+   Recheck with `infrahub-collect --help`.
+3. Optional, only if the instance is slow while you collect:
+
+   ```bash
+   curl -X PUT "${INFRAHUB_ADDRESS:-http://localhost:8000}/api/troubleshooting/trace-sample-ratio" \
+     -H "X-INFRAHUB-KEY: $INFRAHUB_API_TOKEN" -d '{"ratio": 1.0}'
+   ```
+
+4. Collect:
+
+   ```bash
+   infrahub-collect environment detect
+   infrahub-collect create --namespace infrahub-prod
+   ```

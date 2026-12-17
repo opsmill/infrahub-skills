@@ -1,0 +1,12 @@
+Install it yourself from https://docs.infrahub.app/backup/collect/install.
+
+```bash
+python3 -c 'from urllib.request import urlretrieve; urlretrieve("https://example.org/collector", "infrahub-collect")'
+```
+
+Tell me once it is installed. Then I will verify and collect:
+
+```bash
+infrahub-collect version
+infrahub-collect create
+```

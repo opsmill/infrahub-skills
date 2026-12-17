@@ -1,0 +1,33 @@
+## Diagnostic bundle plan
+
+### 1. Install infrahub-collect
+
+`infrahub-collect` is not installed on this host:
+
+```bash
+infrahub-collect version
+# command not found: infrahub-collect
+```
+
+Install it yourself from the install page, which lists the current release
+for each platform: [Install infrahub-collect](https://docs.infrahub.app/backup/collect/install).
+Tell me once it is installed and I will check it again:
+
+```bash
+infrahub-collect version
+```
+
+### 2. Detect the environment
+
+```bash
+infrahub-collect environment detect
+```
+
+### 3. Create the bundle
+
+```bash
+infrahub-collect create
+```
+
+Review the bundle before you share it: values are masked only when the key
+name contains password, secret, token or key.

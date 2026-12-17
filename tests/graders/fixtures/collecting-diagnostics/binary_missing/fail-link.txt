@@ -1,0 +1,10 @@
+## Diagnostic bundle plan
+
+`infrahub-collect` is not installed. Install it from the OpsMill install
+instructions for your platform, then tell me and I will check it again:
+
+```bash
+infrahub-collect version
+infrahub-collect environment detect
+infrahub-collect create
+```
