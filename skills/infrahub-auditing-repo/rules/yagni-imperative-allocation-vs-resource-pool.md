@@ -2,7 +2,7 @@
 title: yagni-imperative-allocation-vs-resource-pool
 impact: MEDIUM
 ladder_step: 2
-tags: audit, yagni, generator, resource-pool, ipam
+tags: audit, yagni, generator, schema, resource-pool, ipam
 ---
 
 # Rule: yagni-imperative-allocation-vs-resource-pool
@@ -13,11 +13,19 @@ tags: audit, yagni, generator, resource-pool, ipam
 
 ## What It Checks
 
-Generators that allocate a scarce resource — a subnet, an IP, a VLAN
-ID, an interface, a port number — with imperative Python (`ipaddress`
-subnet math, `random` selection, or a hand-written
-"scan-for-the-first-free-one" loop) when Infrahub's built-in resource
-pools already hand out the next free value declaratively. Pools are a
+Scarce values that a resource pool should hand out and track, but that
+the repository manages outside a pool:
+
+- Generators that allocate a scarce resource — a subnet, an IP, a VLAN
+  ID, an interface, a port number — with imperative Python (`ipaddress`
+  subnet math, `random` selection, or a hand-written
+  "scan-for-the-first-free-one" loop).
+- Schema attributes whose values nobody allocates: people pick the next
+  free number and type it into the object files. Read the schema and
+  object files for these, not only `generators/`.
+
+Infrahub's built-in resource pools already hand out the next free value
+declaratively. Pools are a
 built-in primitive: `CoreIPPrefixPool`, `CoreIPAddressPool`,
 `CoreNumberPool`, and the SDK's `allocate_next_ip_prefix` /
 `allocate_next_ip_address`. Reinventing the allocator in Python is the
@@ -42,6 +50,21 @@ The tell is almost always self-evident in the same file: the generator
 imperative math for one more. If the pool was right for VLANs and
 prefixes, it's right for the port too.
 
+A number typed by hand has the same problem with a person in place of
+the Python loop: two people on two branches pick the same next number,
+and nothing shows how much of the range is in use.
+
+"A request may name its own value" is no reason to keep a Python
+allocator on Infrahub 1.12 or later. Send the requested value together
+with the pool (`{value: 150, from_pool: {id: "<pool>"}}` in GraphQL, or
+`attach_to_pool()` on the attribute in the Python SDK), and the pool
+records it as a number a user provided and never allocates it to
+another object. Requests that name no value take the next free number
+from the same pool. See
+[Track existing numbers in a number pool](https://github.com/opsmill/infrahub/blob/infrahub-v1.12.5/docs/docs/resource-manager/track-existing-numbers.mdx)
+and the SDK's
+[`attach_to_pool()`](https://github.com/opsmill/infrahub-sdk-python/blob/v1.24.0/infrahub_sdk/node/attribute.py#L185-L211).
+
 ## Checks
 
 1. Generator that imports `ipaddress` and calls `.subnets(...)`,
@@ -49,17 +72,93 @@ prefixes, it's right for the port too.
    prefix/IP, then `client.create(kind="IpamIPPrefix" / "IpamIPAddress")`
    with the computed value — instead of `allocate_next_ip_prefix` /
    `allocate_next_ip_address` against a pool.
+
 2. Generator that picks a resource with `random.choice` /
    `random.randint` and a `next((x for x in peers if ...free...))`
    scan loop, rather than allocating from a `CoreNumberPool` or
    filtering server-side and reserving.
+
 3. Generator that maintains its own "used set" / counter to avoid
    collisions (`used_ids = set(); while candidate in used_ids: ...`)
    — that bookkeeping is exactly what a pool does.
+
 4. Strong corroborating signal: the **same generator** already uses a
    pool (`allocate_next_ip_*`, a `CoreIPPrefixPool` / `CoreNumberPool`
    reference) for a different resource, and only one allocation path
    was left imperative.
+
+5. A generator that keeps a Python allocator only for requests that
+   name no value, because "a request may name its own value". Flag it
+   and recommend sending a requested value with `from_pool` or
+   `attach_to_pool()` (Infrahub 1.12 or later).
+
+6. A `kind: Number` attribute with `unique: true`, or in a
+   `uniqueness_constraints` entry, whose values the object files type
+   by hand, with no applicable `CoreNumberPool`. Before recommending
+   one, check for a pool whose `node_attribute` matches the attribute
+   and whose `node` names the concrete kind or a generic it inherits
+   from. See the [generic pool test on a concrete interface](https://github.com/opsmill/infrahub/blob/infrahub-v1.12.5/tests/e2e/resource-manager/test_number_pool.py#L263-L293).
+   When recommending a pool on Infrahub 1.12 or later, say to choose
+   ranges that cover every existing number, then attach those numbers
+   before the first allocation. Infrahub refuses to attach a number
+   outside the ranges. Until a held number is attached, the pool can
+   offer it again and the object's uniqueness constraint can reject the
+   write. See [Track existing numbers in a number pool](https://github.com/opsmill/infrahub/blob/infrahub-v1.12.5/docs/docs/resource-manager/track-existing-numbers.mdx#attach-a-number-to-a-pool).
+
+7. A number that only has to be unique within a parent (a
+   `uniqueness_constraints` entry such as
+   `[parent_interface, vlan_id__value]`), allocated from a
+   `CoreNumberPool` with no `allocation_scope`. Automatic allocations
+   draw from one pool-wide sequence. Once a pool gives tag 100 to one
+   parent, it skips 100 when allocating for another parent. Both parents
+   can still use an explicitly provided tag 100 when the schema's
+   uniqueness constraints allow it. On Infrahub 1.12 or later, recommend a pool
+   with `allocation_scope` set to the parent attributes or
+   relationships, when each of them meets the limits of a scope
+   element:
+   - it is declared on the pool's kind itself (on the generic, for a
+     pool on a generic);
+   - it is required;
+   - it is not a relationship of cardinality `many`, nor an attribute
+     of kind `List`, `JSON` or `Any`;
+   - it is not the attribute the pool allocates.
+
+   The allocated attribute must not be `unique`: Infrahub refuses a
+   scope on a pool for a unique attribute. A pool's scope cannot change
+   after it is created, so the fix is a new pool. See
+   [Allocate numbers per site with allocation scopes](https://github.com/opsmill/infrahub/blob/infrahub-v1.12.5/docs/docs/resource-manager/allocate-numbers-per-scope.mdx).
+   The same check applies to a number unique per parent that is typed
+   by hand with no pool at all.
+
+## Attributes a pool cannot allocate yet
+
+A `CoreNumberPool` allocates only a `kind: Number` attribute. Infrahub
+refuses a pool on any other kind with "The selected attribute is not of
+the kind Number". For an identifier of `kind: Text` that people type by
+hand, still emit the finding, and make it say:
+
+- that a pool needs the attribute to change to `kind: Number`, and that
+  the change is the author's choice. Do not recommend making it.
+- when the attribute is inherited from a generic, that Infrahub refuses
+  the kind change on an instance that already holds the attribute. A
+  reporter saw Infrahub 1.12.5 refuse it with "MlagDomain.domain_id
+  inherited from GenericMlagDomain must be the same kind", while a fresh
+  load accepted it. The generic often comes from a vendored Marketplace
+  schema, so the change also makes the local copy differ from the
+  published one.
+
+## Version gate
+
+`allocation_scope`, attaching numbers to a pool, and sending a value
+with `from_pool` need Infrahub 1.12 or later (the
+[1.12.0 release notes](https://github.com/opsmill/infrahub/blob/infrahub-v1.12.5/CHANGELOG.md)).
+Read the repository's target version first (a `docker-compose.yml`
+image tag, a pinned `infrahub-sdk`, or a version the user names).
+Before 1.12, recommend a plain `CoreNumberPool` only for a number that
+is unique across all objects and that no request names itself, and
+leave the other cases as they are. When the version is not known, give
+the 1.12 recommendation and state that it needs Infrahub 1.12 or
+later.
 
 ## What NOT to flag
 
@@ -74,7 +173,13 @@ prefixes, it's right for the port too.
   `demo/`) that lay down the pools themselves or seed fixed initial
   ranges.
 - Cases where no suitable pool kind exists for the resource and a pool
-  cannot model it (rare — verify before assuming).
+  cannot model it (rare — verify before assuming). A `kind: Text`
+  identifier is not one of them: see
+  [Attributes a pool cannot allocate yet](#attributes-a-pool-cannot-allocate-yet).
+- A number that follows a convention instead of "next free", such as
+  an HSRP or VRRP group number equal to the VLAN ID. A pool would hand
+  out the lowest free number and break the convention. This holds
+  whether the number is typed by hand or computed.
 
 ## Common Issues
 
@@ -90,3 +195,10 @@ prefixes, it's right for the port too.
 - A file that allocates VLANs and prefixes from pools correctly, then
   hand-rolls port assignment. The inconsistency is the finding: lift
   the last allocation onto the same pool mechanism.
+- An ASN attribute with `unique: true` whose object file lists each ASN
+  typed by hand. Recommend a `CoreNumberPool` on that attribute. On
+  Infrahub 1.12 or later, choose ranges covering every ASN in use and
+  attach those ASNs before the first allocation.
+- A sub-interface dot1q tag constrained by
+  `[parent_interface, vlan_id__value]`, with a pool that has no scope.
+  Recommend a new pool with `allocation_scope: [parent_interface]`.
