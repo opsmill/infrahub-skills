@@ -67,9 +67,42 @@ nodes:
 
 **When to use extensions:**
 
-- Adding relationships to nodes you don't own (e.g., BuiltinTag, CoreRepository)
+- Adding relationships to nodes defined in another
+  file (e.g., `LocationRack`, `DcimDevice`). On
+  Infrahub 1.12.4 and later, the target must be
+  outside the restricted namespaces listed below.
 - Keeping schema files focused on their domain
 - Avoiding circular dependencies between schema files
+
+**Built-in kinds cannot be extended (Infrahub 1.12.4 and later):**
+
+Infrahub 1.12.4 and later: an extension cannot
+target a kind in a restricted namespace: `Account`,
+`Branch`, `Builtin`, `Core`, `Deprecated`, `Diff`,
+`Infrahub`, `Internal`, `Lineage`, `Schema`,
+`Profile`, `Template`. The namespace is the first
+capitalized word of the kind, so `BuiltinTag`,
+`CoreAccount`, `CoreRepository` and
+`TemplateDcimDevice` are all restricted. The schema
+load fails with
+`Restricted namespace '<namespace>' used on extension of '<kind>'`.
+Define the relationship on your own node instead,
+with the built-in kind as the peer:
+
+```yaml
+nodes:
+  - name: Site
+    namespace: Location
+    relationships:
+      - name: accounts
+        peer: CoreAccount          # built-in kind as the peer
+        cardinality: many
+        optional: true
+```
+
+Before 1.12.4: an extension could add attributes
+and relationships to built-in kinds such as
+`BuiltinTag` or `CoreRepository`.
 
 **What `extensions:` cannot do**
 
