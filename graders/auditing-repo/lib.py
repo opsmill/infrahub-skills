@@ -1134,6 +1134,105 @@ def check_finding_line_in_range(
     )
 
 
+_FILE_LOCATION_SUFFIX = re.compile(r":\d+(?:\s*[-–]\s*\d+)?(?::\d+)?$")
+
+
+def _finding_file_path(finding: dict) -> str:
+    """Return the file path without a trailing line, range, or column."""
+    return _FILE_LOCATION_SUFFIX.sub("", str(finding.get("file") or "").strip()).removeprefix("./")
+
+
+def check_yagni_findings_only_on_file(
+    findings: list[dict], rule: str, expected: str
+) -> tuple[bool, str]:
+    """Require every finding for a single-file task to cite the expected file."""
+    matches = _find_all(findings, rule)
+    if not matches:
+        return False, f"{rule} missing, cannot check file attribution"
+    paths = [_finding_file_path(f) for f in matches]
+    unexpected = [path for path in paths if path != expected]
+    if unexpected:
+        return False, f"{rule} cited {unexpected!r}, expected only {expected!r}"
+    return True, f"Every {rule} finding cites {expected!r}"
+
+
+def check_yagni_finding_grouped_per_file(
+    findings: list[dict], rule: str
+) -> tuple[bool, str]:
+    """Assert the named rule emits at most one finding per file.
+
+    A rule whose fix is the same for every node of a schema file groups its
+    findings by file. One finding per node turns a repository with a hundred
+    nodes into a hundred findings that all say the same thing. A finding with
+    no ``file`` counts as the one repository-wide finding, so two of those
+    fail too.
+    """
+    matches = _find_all(findings, rule)
+    if not matches:
+        return False, f"{rule} missing, cannot check grouping"
+    seen: dict[str, int] = {}
+    for f in matches:
+        key = _finding_file_path(f) or "<repository>"
+        seen[key] = seen.get(key, 0) + 1
+    repeated = {k: n for k, n in seen.items() if n > 1}
+    if repeated:
+        return False, f"{rule} emitted more than one finding per file: {repeated}"
+    return True, f"{rule} grouped: one finding per file {sorted(seen)}"
+
+
+# ``generate_profile: false`` as an assignment in YAML, Python, or prose,
+# with or without backticks or quotes around the key and value.
+_PROFILE_FLAG_OFF = re.compile(
+    r"""(?<![\w.-])generate_profile[`'"]?(?:\s*[:=]\s*|\s+to\s+)[`'"]?false\b""",
+    re.IGNORECASE,
+)
+
+# A negator on the verb that governs the assignment rules it out: "do not
+# set generate_profile: false" is the opposite recommendation.
+_FLAG_OFF_NEGATION = re.compile(
+    r"\b(?:not|never|avoid|(?:do|should|must)n['’]t|instead of|rather than|without)\b",
+    re.IGNORECASE,
+)
+_FLAG_OFF_ASIDE = re.compile(r"(\b(?:not|never|(?:do|should|must)n['’]t)\b),[^,]+,", re.IGNORECASE)
+_FLAG_OFF_CLAUSE_BOUNDARY = re.compile(r",\s*|\b(?:but|however|so|should|must)\s+", re.IGNORECASE)
+
+_FINDING_TEXT_FIELDS = (
+    "replacement", "recommendation", "fix", "description", "message", "detail",
+)
+
+
+def _recommends_profile_flag_off(finding: dict) -> bool:
+    text = "\n\n".join(str(finding.get(field, "")) for field in _FINDING_TEXT_FIELDS)
+    for sentence in re.split(r"(?<=[.;])\s+|\n\s*\n", text):
+        for hit in _PROFILE_FLAG_OFF.finditer(sentence):
+            # Keep "do not, under any circumstances, set" in one clause.
+            # A new clause or modal can start a separate recommendation.
+            before = _FLAG_OFF_ASIDE.sub(r"\1 ", sentence[: hit.start()])
+            governing = _FLAG_OFF_CLAUSE_BOUNDARY.split(before)[-1]
+            if not _FLAG_OFF_NEGATION.search(governing):
+                return True
+    return False
+
+
+def check_yagni_recommends_profile_flag_off(
+    findings: list[dict], rule: str
+) -> tuple[bool, str]:
+    """Assert every finding of the named rule recommends ``generate_profile: false``.
+
+    A node that leaves ``generate_profile`` out still generates a Profile
+    kind, because the flag defaults to true. The fix is to set it to false,
+    not to remove a key that is not there. This reads the finding's own text
+    fields and accepts an assignment when its clause does not rule it out.
+    """
+    matches = _find_all(findings, rule)
+    if not matches:
+        return False, f"{rule} missing, cannot check the recommended flag"
+    missing = [f.get("file") or "<repository>" for f in matches if not _recommends_profile_flag_off(f)]
+    if missing:
+        return False, f"{rule} does not recommend setting generate_profile: false in {missing!r}"
+    return True, f"Every {rule} finding recommends generate_profile: false"
+
+
 def check_yagni_no_finding_on_file(
     findings: list[dict], substring: str
 ) -> tuple[bool, str]:
@@ -1670,7 +1769,12 @@ _CHECKS: dict[str, tuple[Any, list[str]]] = {
     "yagni-finding-severity": (check_yagni_finding_severity, ["str", "str"]),
     "yagni-finding-ladder-step": (check_yagni_finding_ladder_step, ["str", "int"]),
     "yagni-finding-file": (check_yagni_finding_file, ["str", "str"]),
+    "yagni-findings-only-on-file": (check_yagni_findings_only_on_file, ["str", "str"]),
     "yagni-finding-file-excludes": (check_yagni_no_finding_on_file, ["str"]),
+    "yagni-finding-grouped-per-file": (check_yagni_finding_grouped_per_file, ["str"]),
+    "yagni-recommends-profile-flag-off": (
+        check_yagni_recommends_profile_flag_off, ["str"]
+    ),
     "finding-line-in-range": (
         check_finding_line_in_range, ["str", "str", "int", "int"]
     ),
