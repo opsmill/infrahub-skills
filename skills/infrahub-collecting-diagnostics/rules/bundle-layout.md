@@ -34,7 +34,7 @@ bundle/
 │   └── <service>/            # one file per replica
 │       └── *.previous.log    # present after container restarts
 ├── database/
-├── message-queue/
+├── message-queue/            # only when the deployment runs a message-queue service
 ├── cache/
 ├── task-worker/
 ├── task-manager/
