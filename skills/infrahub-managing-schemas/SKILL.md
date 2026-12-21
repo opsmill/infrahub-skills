@@ -230,9 +230,9 @@ Follow these steps when creating or modifying a schema:
    per-step undo — the branch does. See
    [rules/workflow-branch-first.md](./rules/workflow-branch-first.md).
    The default branch is only reasonable on a local
-   throwaway instance. When the instance has a Git
-   repository registered, wait for its `sync_status` to
-   be `in-sync` before the schema load, and again before
+   throwaway instance. Wait for every registered
+   repository to report `sync_status` of `in-sync`
+   before the schema load, and again before
    loading objects that use the new schema, per
    [../infrahub-common/rules/deployment-partial-sync-recovery.md](../infrahub-common/rules/deployment-partial-sync-recovery.md#prevention):
    a schema load during a repository import can make the
