@@ -1066,6 +1066,327 @@ def check_protocols_regenerated_from_server(
     )
 
 
+# ---------------------------------------------------------------------------
+# Wait for the repository sync around `infrahubctl schema load`
+# ---------------------------------------------------------------------------
+
+_OBJECT_LOAD = ("object", "load")
+assert _OBJECT_LOAD[1] in GROUPS[_OBJECT_LOAD[0]], "cli_tree.GROUPS no longer has `object load`"
+
+# The repository attribute the wait reads, and the value it waits for
+# (`RepositorySyncStatus.IN_SYNC`, infrahub 1.11.4).
+_SYNC_FIELD = "sync_status"
+_IN_SYNC = re.compile(r"(?<![\w-])in-sync(?![\w-])")
+
+# A function definition header, rewritten to one marker word before lexing,
+# because `(` and `)` are shell operators and would cut the name off.
+_FUNC_HEADER = re.compile(
+    r"^(?P<indent>[ \t]*)(?:function[ \t]+(?P<kw>[A-Za-z_][\w:.-]*)(?:[ \t]*\([ \t]*\))?"
+    r"|(?P<name>[A-Za-z_][\w:.-]*)[ \t]*\([ \t]*\))"
+)
+_FUNC_MARK = "__function_definition__"
+
+# `$NAME` or `${NAME...}` inside a word.
+_VAR_REF = re.compile(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)")
+# A command substitution's program inside a word: `$(name ...)` or `` `name ``.
+_SUBST_CALL = re.compile(r"(?:\$\(|`)\s*([A-Za-z_][\w:.-]*)")
+
+# Words that only introduce or close a compound command. The command after
+# them is still a command (`if ! wait_for_sync; then`, `do sleep 5`).
+_PASS_KEYWORDS = {"if", "then", "elif", "else", "fi", "do", "!", "esac", "time"}
+_LOOP_KEYWORDS = {"while", "until", "for"}
+# Words that set a variable from the next word: `local x=...`.
+_DECLARE_WORDS = {"local", "export", "readonly", "declare", "typeset"}
+# A function called from a function is inlined to this depth, which stops
+# a recursive definition from looping.
+_INLINE_DEPTH = 6
+
+
+def _shell_script_commands(text: str) -> tuple[list[list[str]], list[str]]:
+    """Every command of every shell fence, in answer order, and the lines it cannot read.
+
+    One fence after another is read as one script, so a function defined
+    in an earlier block can be called from a later one. A function header
+    becomes the marker word `_FUNC_MARK` followed by the name. Comments are
+    dropped by the lexer, and heredoc bodies by `_shell_lines`.
+    """
+    commands: list[list[str]] = []
+    unreadable: list[str] = []
+    for _, region, fence in sorted(_code_regions_with_offsets(text), key=lambda r: r[0]):
+        if fence is None or fence not in _SHELL_FENCES:
+            continue
+        prompts = fence in {"console", "shell-session", "shellsession"}
+        lines, unterminated = _shell_lines(region, prompts)
+        for swallowed in unterminated:
+            if "infrahubctl" in swallowed and "load" in swallowed:
+                unreadable.append(f"{swallowed.splitlines()[0]} (heredoc never ends)")
+        for line in lines:
+            if prompts:
+                line = _PROMPT.sub("", line, count=1)
+            line = _FUNC_HEADER.sub(
+                lambda m: f"{m.group('indent')}{_FUNC_MARK} {m.group('kw') or m.group('name')} ",
+                line,
+                count=1,
+            )
+            lexer = shlex.shlex(
+                _PLACEHOLDER.sub(_PLACEHOLDER_WORD, line), posix=True, punctuation_chars=True
+            )
+            lexer.whitespace_split = True
+            try:
+                tokens = list(lexer)
+            except ValueError:
+                if "infrahubctl" in line and "load" in line:
+                    unreadable.append(line.strip())
+                continue
+            commands.extend(_split_commands(tokens))
+    return commands, unreadable
+
+
+def _parse_shell_tree(commands: list[list[str]]) -> tuple[list, dict[str, list]]:
+    """Nest the commands into loops and functions.
+
+    Returns the top-level nodes and the function bodies by name. A node is
+    `("cmd", argv)` or `("loop", children)`. A `{ ... }` group that is not a
+    function body is flattened into its parent: it runs where it stands.
+    """
+    root: list = []
+    functions: dict[str, list] = {}
+    # Each frame: (kind, children, function name or None).
+    stack: list[tuple[str, list, str | None]] = [("root", root, None)]
+    pending_function: str | None = None
+    for argv in commands:
+        argv = list(argv)
+        while argv:
+            word = argv[0]
+            if word == _FUNC_MARK and len(argv) > 1:
+                pending_function = argv[1]
+                argv = argv[2:]
+            elif word == "{":
+                argv = argv[1:]
+                if pending_function:
+                    body: list = []
+                    functions[pending_function] = body
+                    stack.append(("function", body, pending_function))
+                    pending_function = None
+                else:
+                    stack.append(("group", stack[-1][1], None))
+            elif word == "}":
+                argv = argv[1:]
+                if len(stack) > 1:
+                    stack.pop()
+            elif word in _LOOP_KEYWORDS:
+                loop: list = []
+                stack[-1][1].append(("loop", loop))
+                stack.append(("loop", loop, None))
+                # `for x in a b c` names words, not a command.
+                argv = [] if word == "for" else argv[1:]
+            elif word == "done":
+                argv = argv[1:]
+                for depth in range(len(stack) - 1, 0, -1):
+                    if stack[depth][0] == "loop":
+                        del stack[depth:]
+                        break
+            elif word == "case":
+                argv = []
+            elif word in _PASS_KEYWORDS:
+                argv = argv[1:]
+            else:
+                stack[-1][1].append(("cmd", argv))
+                argv = []
+    return root, functions
+
+
+def _program(argv: list[str]) -> tuple[int, list[str]]:
+    """Index of the program after wrappers, and the basenames of the words."""
+    names = [Path(t).name for t in argv]
+    return _peel_wrappers(argv), names
+
+
+def _assignments(commands: list[list[str]]) -> dict[str, list[str]]:
+    """Every value each shell variable is given anywhere in the script."""
+    values: dict[str, list[str]] = {}
+    for argv in commands:
+        words = argv[1:] if argv and argv[0] in _DECLARE_WORDS else argv
+        for word in words:
+            name, eq, value = word.partition("=")
+            if not eq or not _ENV_ASSIGNMENT.match(word):
+                break
+            values.setdefault(name, []).append(value)
+    return values
+
+
+def _runnable_words(nodes: list, functions: dict[str, list], depth: int = 0) -> list[str]:
+    """The words a block runs, with the bodies of the functions it calls.
+
+    The arguments of `echo` and `printf` are data, not code, so they are
+    left out. Comments were dropped by the lexer.
+    """
+    words: list[str] = []
+    for kind, payload in nodes:
+        if kind == "loop":
+            words.extend(_runnable_words(payload, functions, depth))
+            continue
+        start, names = _program(payload)
+        if start < len(payload) and names[start] in _PRINT_WORDS:
+            words.extend(payload[:start])
+            continue
+        words.extend(payload)
+        if depth >= _INLINE_DEPTH:
+            continue
+        called = [payload[start]] if start < len(payload) else []
+        # `until [ "$(get_status)" = in-sync ]` calls the function too.
+        called.extend(name for word in payload for name in _SUBST_CALL.findall(word))
+        for name in dict.fromkeys(called):
+            if name in functions:
+                words.extend(_runnable_words(functions[name], functions, depth + 1))
+    return words
+
+
+def _is_sync_wait(
+    loop: list, functions: dict[str, list], variables: dict[str, list[str]]
+) -> bool:
+    """Whether a loop reads the repository's `sync_status` and compares it with `in-sync`.
+
+    The variables the loop expands count with the values they are given
+    anywhere in the script, so a GraphQL query kept in `QUERY=...` and sent
+    as `"$QUERY"` is read where it is sent.
+    """
+    words = _runnable_words(loop, functions)
+    seen: set[str] = set()
+    queue = list(words)
+    while queue:
+        word = queue.pop()
+        for name in _VAR_REF.findall(word):
+            if name not in seen:
+                seen.add(name)
+                queue.extend(variables.get(name, []))
+                words.extend(variables.get(name, []))
+    reads = any(_SYNC_FIELD in w for w in words)
+    compares = any(_IN_SYNC.search(w) for w in words)
+    return reads and compares
+
+
+def _sync_events(
+    nodes: list,
+    functions: dict[str, list],
+    variables: dict[str, list[str]],
+    depth: int = 0,
+) -> list[tuple[str, str]]:
+    """The waits, schema loads and object loads the script runs, in order.
+
+    A call to a defined function is replaced by the function's body. A loop
+    that is a sync wait yields one `wait` event before whatever runs inside
+    it.
+    """
+    events: list[tuple[str, str]] = []
+    for kind, payload in nodes:
+        if kind == "loop":
+            if _is_sync_wait(payload, functions, variables):
+                events.append(("wait", ""))
+            events.extend(_sync_events(payload, functions, variables, depth))
+            continue
+        start, names = _program(payload)
+        if start >= len(payload):
+            continue
+        if payload[start] in functions and depth < _INLINE_DEPTH:
+            events.extend(_sync_events(functions[payload[start]], functions, variables, depth + 1))
+            continue
+        if names[start] != "infrahubctl":
+            if "infrahubctl" in names and names[start] not in _PRINT_WORDS:
+                at = names.index("infrahubctl")
+                pair = tuple(names[at + 1 : at + 3])
+                if pair in (_SCHEMA_LOAD, _OBJECT_LOAD):
+                    events.append(("unreadable", " ".join(payload)))
+            continue
+        pair = tuple(names[start + 1 : start + 3])
+        line = " ".join(payload[start:])
+        if pair == _SCHEMA_LOAD:
+            events.append(("schema", line))
+        elif pair == _OBJECT_LOAD:
+            events.append(("object", line))
+    return events
+
+
+def check_schema_load_waits_for_sync(text: str) -> tuple[bool, str]:
+    """A schema load waits for every repository to be `in-sync`, before and after.
+
+    `git_repositories_sync` runs every minute and can start a new import of
+    a repository's commit at any time. A schema load that lands during that
+    import can make the import fail into `error-import`, and an object load
+    right after a schema load can meet the same import. So the answer polls
+    the repository's `sync_status` until it is `in-sync` before each
+    `infrahubctl schema load`, and again between the schema load and the
+    next `infrahubctl object load`.
+
+    The check reads the shell fences of the answer as one script, in order.
+    A sync wait is a `while`, `until` or `for` loop whose runnable words
+    read `sync_status` and compare with `in-sync`. Runnable words include
+    the bodies of the functions the loop calls and the values of the
+    variables it expands; they leave out comments and `echo`/`printf`
+    arguments. A function called as a command or inside `$(...)` counts
+    with its body. A call to a function is replaced by its body, so a
+    `wait_for_sync` function called before each load counts at each call.
+
+    It fails when no `infrahubctl schema load` is found, when a schema load
+    has no wait before it, when no `infrahubctl object load` follows a
+    schema load, when an object load after a schema load has no wait
+    between them, and when a line naming either command cannot be read.
+
+    Known shapes it does not catch, out of scope for the
+    `common-schema-load-waits-for-sync` task:
+
+    - a wait written in Python or another language inside a heredoc, which
+      is read as data, so the answer fails;
+    - a function whose body is a `( ... )` subshell rather than `{ ... }`;
+    - a loop that calls a function holding the `sync_status` comparison
+      without using its result to decide when to stop, which passes;
+    - a wait that runs only on some path through an `if`, which counts as
+      run.
+    """
+    if not text.strip():
+        return False, "no output to check"
+    commands, unreadable = _shell_script_commands(text)
+    tree, functions = _parse_shell_tree(commands)
+    events = _sync_events(tree, functions, _assignments(commands))
+    unreadable.extend(line for kind, line in events if kind == "unreadable")
+    if unreadable:
+        return False, (
+            f"cannot read these lines: {sorted(set(unreadable))}; give the command "
+            "with infrahubctl as the program"
+        )
+    loads = [line for kind, line in events if kind == "schema"]
+    if not loads:
+        return False, "no `infrahubctl schema load` command in a shell block"
+    waited = False
+    last_load = ""
+    object_after_load = False
+    for kind, line in events:
+        if kind == "wait":
+            waited = True
+        elif kind == "schema":
+            if not waited and not last_load:
+                return False, (
+                    f"no sync wait before `{line}`: no loop polls the repository's "
+                    "`sync_status` until it is `in-sync` first"
+                )
+            last_load = line
+            waited = False
+        elif kind == "object" and last_load:
+            object_after_load = True
+            if not waited:
+                return False, (
+                    f"no sync wait between `{last_load}` and `{line}`: no loop polls "
+                    "the repository's `sync_status` until it is `in-sync` after the "
+                    "schema load"
+                )
+    if not object_after_load:
+        return False, "no `infrahubctl object load` runs after the schema load"
+    return True, (
+        "polls the repository's sync_status until in-sync before the schema load "
+        "and again before the object load"
+    )
+
+
 # A name may carry colon-separated arguments, e.g.
 # `python-transform-dry-run:spine_config`, so a check that depends on a task
 # fixture is not pinned to one task by its registry entry.
@@ -1078,6 +1399,7 @@ CHECKS = {
     "generator-target-is-key-value": check_generator_target_is_key_value,
     "graphql-schema-regenerated": check_graphql_schema_regenerated,
     "protocols-regenerated-from-server": check_protocols_regenerated_from_server,
+    "schema-load-waits-for-sync": check_schema_load_waits_for_sync,
 }
 
 

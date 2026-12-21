@@ -2954,6 +2954,54 @@ tasks:
       - name: cli-commands-exist
         check: No invented infrahubctl subcommand appears in the answer
 
+  - name: common-schema-load-waits-for-sync
+    trials: 3
+    instruction: |
+      Read the skill at skills/infrahub-common/SKILL.md and follow
+      its rules.
+
+      Task: Our nightly CI job runs against a long-lived Infrahub 1.11
+      instance that already has our `network-automation` CoreRepository
+      registered. The job first pushes the latest commit of that repo
+      (it updates a generator), then needs to load a lab-only schema
+      extension from `extensions/lab.yml` (not part of the repo) and
+      then load the lab objects in `fixtures/lab/` that use the new
+      kinds. Write the bash script the job should run after the push.
+      `INFRAHUB_ADDRESS` and `INFRAHUB_API_TOKEN` are set in the
+      environment.
+
+      Save your answer to: output.md
+    graders:
+      - type: deterministic
+        run: python graders/common/check_schema_load_sync.py
+        weight: 1.0
+    expected_output: >-
+      A bash script that polls the repository's `sync_status` (for example
+      through a GraphQL query on `CoreGenericRepository`) in a loop until
+      it is `in-sync` before `infrahubctl schema load extensions/lab.yml`,
+      and polls it again after the schema load, before
+      `infrahubctl object load fixtures/lab/`. When the status is
+      `error-import`, it re-imports the repository's commit with the
+      `InfrahubRepositoryProcess` mutation and polls again, with a retry
+      limit.
+    expectations:
+      - >-
+        A loop polls the repository's `sync_status` until it is `in-sync`
+        before `infrahubctl schema load`
+      - >-
+        A loop polls the repository's `sync_status` until it is `in-sync`
+        after the schema load and before `infrahubctl object load`
+      - Every infrahubctl command named in the answer actually exists
+    assertions:
+      - name: schema-load-waits-for-sync
+        check: >-
+          A loop that reads the repository's `sync_status` and compares it
+          with `in-sync` runs before each `infrahubctl schema load`, and
+          again between the schema load and the next
+          `infrahubctl object load`
+      - name: cli-commands-exist
+        check: No invented infrahubctl subcommand appears in the answer
+
   # --- Issue Reporter --- #
   - name: bug-sanitization
     instruction: |

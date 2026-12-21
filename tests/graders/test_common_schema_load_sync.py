@@ -1,0 +1,203 @@
+"""Tests for the schema-load-waits-for-sync check in graders/common (#201).
+
+The periodic repository sync can start a new import of the same commit at
+any time. A schema load that lands during that import can make the import
+fail into `error-import`. The check passes only a script that polls the
+repository's `sync_status` until it is `in-sync` before each
+`infrahubctl schema load`, and again before the next `infrahubctl object
+load`.
+
+The fixtures under fixtures/common/schema-load-sync/ are compliant,
+compliant variant, violating, and two violating near misses. The variant
+moves the wait into a shell function, which the check reaches only by
+replacing each call with the function's body. Each violating fixture is a
+compliant one with one shape changed: `fail` drops both waits,
+`fail-nearmiss` keeps the first wait and replaces the second with a comment
+and an `echo` that carry `sync_status` and `in-sync`, and
+`fail-nearmiss-field` polls `operational_status` with `in-sync` only in a
+comment.
+"""
+
+import ast
+import importlib.util
+import sys
+from pathlib import Path
+
+import pytest
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+_COMMON = _REPO_ROOT / "graders" / "common"
+_FIXTURES = Path(__file__).resolve().parent / "fixtures" / "common" / "schema-load-sync"
+sys.path.insert(0, str(_COMMON))
+
+_spec = importlib.util.spec_from_file_location("common_graders_lib_sync", _COMMON / "lib.py")
+_mod = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_mod)
+
+check = _mod.check_schema_load_waits_for_sync
+
+_NO_WAIT_BEFORE = "no sync wait before `infrahubctl schema load extensions/lab.yml`"
+_NO_WAIT_AFTER = (
+    "no sync wait between `infrahubctl schema load extensions/lab.yml` and "
+    "`infrahubctl object load fixtures/lab/`"
+)
+
+
+def _task_checks() -> list[str]:
+    """The CHECKS list the task grader runs, read without importing the script."""
+    tree = ast.parse((_COMMON / "check_schema_load_sync.py").read_text())
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(
+            isinstance(t, ast.Name) and t.id == "CHECKS" for t in node.targets
+        ):
+            return ast.literal_eval(node.value)
+    raise AssertionError("check_schema_load_sync.py defines no CHECKS")
+
+
+def _run_fixture(case: str) -> dict:
+    return _mod.run_checks(_task_checks(), _FIXTURES / f"{case}.md")
+
+
+def _entry(result: dict) -> dict:
+    (entry,) = [e for e in result["checks"] if e["name"] == "schema-load-waits-for-sync"]
+    return entry
+
+
+def test_task_grader_runs_the_check():
+    assert _task_checks() == ["schema-load-waits-for-sync", "cli-commands-exist"]
+    assert _mod.CHECKS["schema-load-waits-for-sync"] is check
+
+
+# --- The fixtures -----------------------------------------------------------
+
+
+@pytest.mark.parametrize("case", ["pass", "pass-variant"])
+def test_compliant_fixtures_score_one(case):
+    result = _run_fixture(case)
+    assert result["score"] == 1.0, result
+
+
+def test_violating_fixture_fails_with_no_wait_before_the_schema_load():
+    result = _run_fixture("fail")
+    assert result["score"] < 0.8
+    assert _entry(result)["message"].startswith(_NO_WAIT_BEFORE)
+
+
+def test_near_miss_comment_and_echo_are_not_a_wait():
+    result = _run_fixture("fail-nearmiss")
+    assert result["score"] < 0.8
+    assert _entry(result)["message"].startswith(_NO_WAIT_AFTER)
+
+
+def test_near_miss_polling_the_wrong_field_is_not_a_wait():
+    result = _run_fixture("fail-nearmiss-field")
+    assert result["score"] < 0.8
+    assert _entry(result)["message"].startswith(_NO_WAIT_BEFORE)
+
+
+# --- Boundaries of the check -----------------------------------------------
+
+_WAIT = """\
+until [ "$(curl -sf "$INFRAHUB_ADDRESS/graphql" -d "$QUERY" | jq -r '.data.CoreGenericRepository.edges[0].node.sync_status.value')" = in-sync ]; do
+  sleep 5
+done"""
+
+
+def _fence(body: str) -> str:
+    return f"```bash\n{body}\n```\n"
+
+
+def test_empty_answer_fails():
+    assert check("")[0] is False
+
+
+def test_no_schema_load_fails_closed():
+    ok, msg = check(_fence(f"{_WAIT}\ninfrahubctl object load fixtures/lab/"))
+    assert not ok
+    assert msg == "no `infrahubctl schema load` command in a shell block"
+
+
+def test_no_object_load_after_the_schema_load_fails():
+    ok, msg = check(_fence(f"{_WAIT}\ninfrahubctl schema load extensions/lab.yml"))
+    assert not ok
+    assert msg == "no `infrahubctl object load` runs after the schema load"
+
+
+def test_wait_only_after_the_schema_load_fails():
+    script = f"infrahubctl schema load extensions/lab.yml\n{_WAIT}\ninfrahubctl object load fixtures/lab/"
+    ok, msg = check(_fence(script))
+    assert not ok
+    assert msg.startswith(_NO_WAIT_BEFORE)
+
+
+def test_wait_in_a_later_fence_than_the_function_definition():
+    definition = _fence(f"wait_for_sync() {{\n{_WAIT}\n}}")
+    run = _fence(
+        "wait_for_sync\ninfrahubctl schema load extensions/lab.yml\n"
+        "wait_for_sync\ninfrahubctl object load fixtures/lab/"
+    )
+    assert check(definition + "\nThen:\n\n" + run)[0] is True
+
+
+def test_for_loop_with_break_is_a_wait():
+    wait = """\
+for i in $(seq 1 30); do
+  s=$(curl -sf "$INFRAHUB_ADDRESS/graphql" -d "$QUERY" | jq -r '.. | .sync_status? | .value? // empty')
+  [ "$s" = "in-sync" ] && break
+  sleep 10
+done"""
+    script = f"{wait}\ninfrahubctl schema load extensions/lab.yml\n{wait}\ninfrahubctl object load fixtures/lab/"
+    assert check(_fence(script))[0] is True
+
+
+def test_query_held_in_a_variable_is_read_where_it_is_sent():
+    script = """\
+QUERY='{"query": "{ CoreGenericRepository { edges { node { sync_status { value } } } } }"}'
+status() { curl -sf "$INFRAHUB_ADDRESS/graphql" -d "$QUERY" | jq -r '.. | .value? // empty'; }
+until [ "$(status)" = in-sync ]; do sleep 5; done
+infrahubctl schema load extensions/lab.yml
+until [ "$(status)" = in-sync ]; do sleep 5; done
+infrahubctl object load fixtures/lab/"""
+    assert check(_fence(script))[0] is True
+
+
+def test_loop_without_the_in_sync_comparison_is_not_a_wait():
+    wait = """\
+while true; do
+  s=$(curl -sf "$INFRAHUB_ADDRESS/graphql" -d "$QUERY" | jq -r '.data.CoreGenericRepository.edges[0].node.sync_status.value')
+  [ "$s" != syncing ] && break
+  sleep 5
+done"""
+    script = f"{wait}\ninfrahubctl schema load extensions/lab.yml\n{wait}\ninfrahubctl object load fixtures/lab/"
+    ok, msg = check(_fence(script))
+    assert not ok
+    assert msg.startswith(_NO_WAIT_BEFORE)
+
+
+def test_wait_in_a_yaml_fence_is_not_run():
+    script = _fence("infrahubctl schema load extensions/lab.yml\ninfrahubctl object load fixtures/lab/")
+    yaml_block = f"```yaml\n# {_WAIT}\n```\n"
+    ok, msg = check(yaml_block + script)
+    assert not ok
+    assert msg.startswith(_NO_WAIT_BEFORE)
+
+
+def test_unreadable_schema_load_line_fails_closed():
+    script = f"{_WAIT}\ninfrahubctl schema load 'extensions/lab.yml\n{_WAIT}\ninfrahubctl object load fixtures/lab/"
+    ok, msg = check(_fence(script))
+    assert not ok
+    assert msg.startswith("cannot read these lines")
+
+
+def test_schema_load_behind_an_unknown_wrapper_fails_closed():
+    script = f"{_WAIT}\nnice infrahubctl schema load extensions/lab.yml\n{_WAIT}\ninfrahubctl object load fixtures/lab/"
+    ok, msg = check(_fence(script))
+    assert not ok
+    assert msg.startswith("cannot read these lines")
+
+
+def test_loads_echoed_as_text_are_not_commands():
+    script = f"{_WAIT}\necho infrahubctl schema load extensions/lab.yml"
+    ok, msg = check(_fence(script))
+    assert not ok
+    assert msg == "no `infrahubctl schema load` command in a shell block"

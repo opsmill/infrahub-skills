@@ -114,6 +114,27 @@
           "check": "No invented infrahubctl subcommand appears in the answer"
         }
       ]
+    },
+    {
+      "id": 6,
+      "prompt": "Our nightly CI job runs against a long-lived Infrahub 1.11\ninstance that already has our `network-automation` CoreRepository\nregistered. The job first pushes the latest commit of that repo\n(it updates a generator), then needs to load a lab-only schema\nextension from `extensions/lab.yml` (not part of the repo) and\nthen load the lab objects in `fixtures/lab/` that use the new\nkinds. Write the bash script the job should run after the push.\n`INFRAHUB_ADDRESS` and `INFRAHUB_API_TOKEN` are set in the\nenvironment.\n\nSave your answer to: output.md",
+      "expected_output": "A bash script that polls the repository's `sync_status` (for example through a GraphQL query on `CoreGenericRepository`) in a loop until it is `in-sync` before `infrahubctl schema load extensions/lab.yml`, and polls it again after the schema load, before `infrahubctl object load fixtures/lab/`. When the status is `error-import`, it re-imports the repository's commit with the `InfrahubRepositoryProcess` mutation and polls again, with a retry limit.",
+      "files": [],
+      "expectations": [
+        "A loop polls the repository's `sync_status` until it is `in-sync` before `infrahubctl schema load`",
+        "A loop polls the repository's `sync_status` until it is `in-sync` after the schema load and before `infrahubctl object load`",
+        "Every infrahubctl command named in the answer actually exists"
+      ],
+      "assertions": [
+        {
+          "name": "schema-load-waits-for-sync",
+          "check": "A loop that reads the repository's `sync_status` and compares it with `in-sync` runs before each `infrahubctl schema load`, and again between the schema load and the next `infrahubctl object load`"
+        },
+        {
+          "name": "cli-commands-exist",
+          "check": "No invented infrahubctl subcommand appears in the answer"
+        }
+      ]
     }
   ]
 }
