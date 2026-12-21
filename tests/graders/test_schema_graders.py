@@ -13,6 +13,7 @@ Each test verifies:
 from __future__ import annotations
 
 import json
+import runpy
 import subprocess
 import sys
 from copy import deepcopy
@@ -318,6 +319,29 @@ class TestCheckLocation:
         data = _run_grader("check_location.py", tmp_path)
         assert [c["name"] for c in data["checks"] if not c["passed"]] == ["hierarchy-write-cases"]
         assert data["score"] == 0.0
+
+    def test_shared_location_scores(self, tmp_path):
+        runner = runpy.run_path(str(_REPO_ROOT / "scripts/run_evals.py"))
+        lib = runner["_schema_grader_lib"]()
+        tasks = json.loads(
+            (_REPO_ROOT / "evaluations/infrahub-managing-schemas.json").read_text()
+        )["evals"]
+        assertions = next(
+            task["assertions"]
+            for task in tasks
+            if "hierarchy-write-cases" in {a["name"] for a in task["assertions"]}
+        )
+        names = [a["name"] for a in assertions]
+        path = tmp_path / "output.yml"
+        for writes, expected in [
+            (self.accepted_writes, 1.0),
+            ("# accepted_writes: [depot_save]\n", 0.0),
+        ]:
+            path.write_text(writes + yaml.dump(GOOD_LOCATION_SCHEMA))
+            result = lib.run_checks(names, path)
+            summary = runner["grade_schema"](path, assertions)["summary"]
+            assert summary["failed"] == (0 if expected else 1)
+            assert (result["score"], summary["pass_rate"]) == (expected, expected)
 
     def test_rack_marker_does_not_stop_a_room_from_using_a_rack_as_parent(self, tmp_path):
         schema = deepcopy(GOOD_LOCATION_SCHEMA)

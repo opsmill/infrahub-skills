@@ -766,7 +766,7 @@ def grade_schema(schema_path: Path, assertions: list[dict]) -> dict:
         }
 
     expectations = []
-    passed_count = 0
+    failed_names = []
     for assertion in assertions:
         name = assertion["name"]
         check_fn = ASSERTION_CHECKS.get(name)
@@ -776,17 +776,18 @@ def grade_schema(schema_path: Path, assertions: list[dict]) -> dict:
             ok, evidence = False, f"No check function for assertion '{name}'"
 
         expectations.append({"text": assertion["check"], "passed": ok, "evidence": evidence})
-        if ok:
-            passed_count += 1
+        if not ok:
+            failed_names.append(name)
 
     total = len(assertions)
+    passed_count = total - len(failed_names)
     return {
         "expectations": expectations,
         "summary": {
             "passed": passed_count,
             "failed": total - passed_count,
             "total": total,
-            "pass_rate": round(passed_count / total, 3) if total else 0.0,
+            "pass_rate": _schema_grader_lib().score_checks(total, failed_names, precision=3),
         },
     }
 

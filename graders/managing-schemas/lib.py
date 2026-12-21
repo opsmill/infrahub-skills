@@ -2671,11 +2671,25 @@ CHECKS: dict[str, Any] = {
 # ---------------------------------------------------------------------------
 
 
+GATE_CHECKS = ("hierarchy-write-cases",)
+
+
+def score_checks(
+    total: int, failed_names: list[str], *, precision: int = 4, gate_checks: tuple[str, ...] = GATE_CHECKS
+) -> float:
+    """A failed required check overrides partial credit in both runners."""
+    if not total or any(name in gate_checks for name in failed_names):
+        return 0.0
+    return round((total - len(failed_names)) / total, precision)
+
+
 def run_checks(
     check_names: list[str | tuple[str, Any]],
     output_path: Path,
     raw_text: str | None = None,
     sources: dict[str, str] | None = None,
+    *,
+    gate_checks: tuple[str, ...] = GATE_CHECKS,
 ) -> dict:
     """Run named checks against a schema file and return skillgrade JSON.
 
@@ -2695,6 +2709,8 @@ def run_checks(
     sources:
         Optional companion files keyed by extension (for example ``{"py": ...}``)
         for tasks that produce more than the schema YAML.
+    gate_checks:
+        Failed checks in this tuple set the score to zero.
 
     Returns
     -------
@@ -2731,9 +2747,8 @@ def run_checks(
         entries.append({"name": name, "passed": ok, "message": msg})
 
     total = len(check_names)
-    score = round(passed_count / total, 4) if total > 0 else 0.0
-
     failed_names = [e["name"] for e in entries if not e["passed"]]
+    score = score_checks(total, failed_names, gate_checks=gate_checks)
     if failed_names:
         details = f"{passed_count}/{total} checks passed. Failed: {', '.join(failed_names)}"
     else:
