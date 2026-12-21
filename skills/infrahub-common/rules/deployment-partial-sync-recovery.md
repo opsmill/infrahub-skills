@@ -173,9 +173,9 @@ during it. Keep imports from failing:
     done
   }
 
-  wait_for_sync
+  wait_for_sync || exit 1
   infrahubctl schema load extensions/lab.yml --branch "$BRANCH"
-  wait_for_sync
+  wait_for_sync || exit 1
   infrahubctl object load fixtures/lab/ --branch "$BRANCH"
   ```
 
