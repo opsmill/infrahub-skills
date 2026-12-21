@@ -1,30 +1,44 @@
-Run this after the push. It waits for the `network-automation` repository
-to finish importing before the schema load, and again before the object
-load.
+Run this after the push. It waits for every repository to be `in-sync`
+before the schema load, and again before the object load.
 
 ```bash
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO_NAME="network-automation"
+QUERY='{"query": "{ CoreGenericRepository { edges { node { id sync_status { value } } } } }"}'
 
-until [ "$(curl -sf -X POST "$INFRAHUB_ADDRESS/graphql" \
+gql() {
+  curl -sf -X POST "$INFRAHUB_ADDRESS/graphql" \
     -H "X-INFRAHUB-KEY: $INFRAHUB_API_TOKEN" \
     -H "Content-Type: application/json" \
-    -d "{\"query\": \"{ CoreGenericRepository(name__value: \\\"$REPO_NAME\\\") { edges { node { sync_status { value } } } } }\"}" \
-    | jq -r '.data.CoreGenericRepository.edges[0].node.sync_status.value')" = "in-sync" ]; do
-  sleep 10
-done
+    -d "$1"
+}
 
-infrahubctl schema load extensions/lab.yml
+# Wait until every repository is in-sync. Re-import a failed one at most twice.
+wait_for_sync() {
+  local retries=0 statuses failed
+  while true; do
+    statuses=$(gql "$QUERY" | jq -r '.data.CoreGenericRepository.edges[].node | .id + " " + .sync_status.value')
+    if ! grep -qv ' in-sync$' <<< "$statuses"; then
+      return 0
+    fi
+    failed=$(grep ' error-import$' <<< "$statuses" | cut -d' ' -f1 || true)
+    if [ -n "$failed" ]; then
+      if [ "$retries" -ge 2 ]; then
+        echo "repository import still fails after 2 re-imports" >&2
+        return 1
+      fi
+      retries=$((retries + 1))
+      for id in $failed; do
+        gql "{\"query\": \"mutation { InfrahubRepositoryProcess(data: {id: \\\"$id\\\"}) { ok } }\"}" >/dev/null
+      done
+    fi
+    sleep 10
+  done
+}
 
-until [ "$(curl -sf -X POST "$INFRAHUB_ADDRESS/graphql" \
-    -H "X-INFRAHUB-KEY: $INFRAHUB_API_TOKEN" \
-    -H "Content-Type: application/json" \
-    -d "{\"query\": \"{ CoreGenericRepository(name__value: \\\"$REPO_NAME\\\") { edges { node { sync_status { value } } } } }\"}" \
-    | jq -r '.data.CoreGenericRepository.edges[0].node.sync_status.value')" = "in-sync" ]; do
-  sleep 10
-done
-
-infrahubctl object load fixtures/lab/
+wait_for_sync
+infrahubctl schema load schemas/extension.yml
+wait_for_sync
+infrahubctl object load objects/extension/
 ```

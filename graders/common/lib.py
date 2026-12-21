@@ -1120,14 +1120,21 @@ def _shell_script_commands(text: str) -> tuple[list[list[str]], list[str]]:
         for swallowed in unterminated:
             if "infrahubctl" in swallowed and "load" in swallowed:
                 unreadable.append(f"{swallowed.splitlines()[0]} (heredoc never ends)")
+        # A quoted string can span lines, as a multi-line `jq` or `awk`
+        # program does. The shell reads it as one word, so a line whose quote
+        # does not close is joined with the lines after it until it does.
+        pending = ""
         for line in lines:
-            if prompts:
+            if prompts and not pending:
                 line = _PROMPT.sub("", line, count=1)
-            line = _FUNC_HEADER.sub(
-                lambda m: f"{m.group('indent')}{_FUNC_MARK} {m.group('kw') or m.group('name')} ",
-                line,
-                count=1,
-            )
+            if pending:
+                line = f"{pending}\n{line}"
+            else:
+                line = _FUNC_HEADER.sub(
+                    lambda m: f"{m.group('indent')}{_FUNC_MARK} {m.group('kw') or m.group('name')} ",
+                    line,
+                    count=1,
+                )
             lexer = shlex.shlex(
                 _PLACEHOLDER.sub(_PLACEHOLDER_WORD, line), posix=True, punctuation_chars=True
             )
@@ -1135,10 +1142,12 @@ def _shell_script_commands(text: str) -> tuple[list[list[str]], list[str]]:
             try:
                 tokens = list(lexer)
             except ValueError:
-                if "infrahubctl" in line and "load" in line:
-                    unreadable.append(line.strip())
+                pending = line
                 continue
+            pending = ""
             commands.extend(_split_commands(tokens))
+        if pending and "infrahubctl" in pending and "load" in pending:
+            unreadable.append(f"{pending.splitlines()[0].strip()} (quote never closes)")
     return commands, unreadable
 
 
@@ -1319,6 +1328,7 @@ def check_schema_load_waits_for_sync(text: str) -> tuple[bool, str]:
     next `infrahubctl object load`.
 
     The check reads the shell fences of the answer as one script, in order.
+    A quoted string that spans lines is one word, as the shell reads it.
     A sync wait is a `while`, `until` or `for` loop whose runnable words
     read `sync_status` and compare with `in-sync`. Runnable words include
     the bodies of the functions the loop calls and the values of the

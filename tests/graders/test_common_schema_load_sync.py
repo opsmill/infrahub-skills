@@ -8,9 +8,11 @@ repository's `sync_status` until it is `in-sync` before each
 load`.
 
 The fixtures under fixtures/common/schema-load-sync/ are compliant,
-compliant variant, violating, and two violating near misses. The variant
-moves the wait into a shell function, which the check reaches only by
-replacing each call with the function's body. Each violating fixture is a
+compliant variant, violating, and two violating near misses. `pass` is the
+example script of skills/infrahub-common/rules/deployment-partial-sync-recovery.md
+copied verbatim: its wait is a shell function, which the check reaches only
+by replacing each call with the function's body. `pass-variant` writes the
+wait as an inline `until` loop before each load. Each violating fixture is a
 compliant one with one shape changed: `fail` drops both waits,
 `fail-nearmiss` keeps the first wait and replaces the second with a comment
 and an `echo` that carry `sync_status` and `in-sync`, and
@@ -201,3 +203,54 @@ def test_loads_echoed_as_text_are_not_commands():
     ok, msg = check(_fence(script))
     assert not ok
     assert msg == "no `infrahubctl schema load` command in a shell block"
+
+
+# A quoted string that spans lines is one word. The shape is from an eval
+# trial: a multi-line `jq` program read the `sync_status`, and the check, which
+# read one physical line at a time, lost it and failed a compliant answer.
+_MULTILINE_WAIT = """\
+QUERY='{"query": "{ CoreGenericRepository { edges { node { id sync_status { value } } } } }"}'
+states() {
+  curl -sf "$INFRAHUB_ADDRESS/graphql" -d "$QUERY" | jq -r '
+    .data.CoreGenericRepository.edges[].node
+    | "\\(.id) \\(.sync_status.value)"'
+}
+wait_for_sync() {
+  while true; do
+    if s=$(states) && awk '
+         $2 != "in-sync" { busy = 1 }
+         END { exit busy }' <<< "$s"; then
+      return 0
+    fi
+    sleep 10
+  done
+}"""
+
+
+def test_quoted_strings_across_lines_are_read_as_one_word():
+    script = (
+        f"{_MULTILINE_WAIT}\nwait_for_sync\ninfrahubctl schema load extensions/lab.yml\n"
+        "wait_for_sync\ninfrahubctl object load fixtures/lab/"
+    )
+    assert check(_fence(script))[0] is True
+
+
+def test_multi_line_echo_carrying_the_tokens_is_not_a_wait():
+    echo = """\
+while true; do
+  echo '
+    sync_status
+    must be in-sync'
+  break
+done"""
+    script = f"{echo}\ninfrahubctl schema load extensions/lab.yml\n{echo}\ninfrahubctl object load fixtures/lab/"
+    ok, msg = check(_fence(script))
+    assert not ok
+    assert msg.startswith(_NO_WAIT_BEFORE)
+
+
+def test_schema_load_after_a_quote_that_never_closes_fails_closed():
+    script = f"{_WAIT}\necho 'unclosed\ninfrahubctl schema load extensions/lab.yml\ninfrahubctl object load fixtures/lab/"
+    ok, msg = check(_fence(script))
+    assert not ok
+    assert msg.startswith("cannot read these lines")
