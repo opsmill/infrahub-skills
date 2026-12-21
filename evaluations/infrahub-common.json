@@ -128,7 +128,7 @@
       "assertions": [
         {
           "name": "schema-load-waits-for-sync",
-          "check": "A loop that reads the repository's `sync_status` and compares it with `in-sync` runs before each `infrahubctl schema load`, and again between the schema load and the next `infrahubctl object load`"
+          "check": "A loop that reads the repository's `sync_status` and compares it with `in-sync` runs before each `infrahubctl schema load`, and again between the schema load and the next `infrahubctl object load`. Schema loads target `extensions/lab.yml` and object loads target `fixtures/lab/`"
         },
         {
           "name": "cli-commands-exist",

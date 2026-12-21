@@ -277,3 +277,19 @@ def test_each_schema_load_requires_a_wait():
     script = f"{_WAIT}\n{schema}\n{schema}\n{_WAIT}\ninfrahubctl object load fixtures/lab/"
     assert check(_fence(script))[1].startswith(_NO_WAIT_BEFORE)
     assert check(_fence(script.replace(schema, f"{_WAIT}\n{schema}")))[0]
+
+
+@pytest.mark.parametrize("target", ["extensions/lab.yml", "fixtures/lab/"])
+def test_wrong_lab_input_fails_task(tmp_path, target):
+    output = tmp_path / "output.md"
+    script = (_FIXTURES / "pass.md").read_text()
+    output.write_text(script.replace(target, f"other.yml --branch {target}"))
+    result = _mod.run_checks(_task_checks(), output)
+    assert result["score"] < 0.8
+    assert target in _entry(result)["message"]
+
+
+def test_lab_paths_in_variables():
+    script = (_FIXTURES / "pass.md").read_text()
+    script = script.replace("extensions/lab.yml", '"$LAB"').replace("fixtures/lab/", "./fixtures/lab")
+    assert check(script.replace("BRANCH=", "LAB=extensions/lab.yml\nBRANCH="))[0]

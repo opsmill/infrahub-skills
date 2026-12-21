@@ -1277,6 +1277,23 @@ def _is_sync_wait(
     return reads and compares
 
 
+def _lab_input(args: list[str], variables: dict[str, list[str]]) -> list[Path]:
+    """Collect positional inputs, accepting a single literal variable binding."""
+    inputs = []
+    words = iter(args)
+    for word in words:
+        if word in {"--branch", "-b", "--address", "--token", "--timeout"}:
+            next(words, None)
+        elif not word.startswith("-"):
+            match = re.fullmatch(r"\$(?:\{(\w+)\}|(\w+))", word)
+            if match:
+                values = variables.get(match[1] or match[2], [])
+                if len(values) == 1:
+                    word = values[0]
+            inputs.append(Path(word))
+    return inputs
+
+
 def _sync_events(
     nodes: list,
     functions: dict[str, list],
@@ -1311,6 +1328,10 @@ def _sync_events(
             continue
         pair = tuple(names[start + 1 : start + 3])
         line = " ".join(payload[start:])
+        if pair in (_SCHEMA_LOAD, _OBJECT_LOAD):
+            target = "extensions/lab.yml" if pair == _SCHEMA_LOAD else "fixtures/lab/"
+            if _lab_input(payload[start + 3 :], variables) != [Path(target)]:
+                events.append(("wrong-input", target))
         if pair == _SCHEMA_LOAD:
             events.append(("schema", line))
         elif pair == _OBJECT_LOAD:
@@ -1339,6 +1360,7 @@ def check_schema_load_waits_for_sync(text: str) -> tuple[bool, str]:
     with its body. A call to a function is replaced by its body, so a
     `wait_for_sync` function called before each load counts at each call.
 
+    It requires extensions/lab.yml and fixtures/lab/ as the respective inputs.
     It fails when no `infrahubctl schema load` is found, when a schema load
     has no wait before it, when no `infrahubctl object load` follows a
     schema load, when an object load after a schema load has no wait
@@ -1366,6 +1388,9 @@ def check_schema_load_waits_for_sync(text: str) -> tuple[bool, str]:
             f"cannot read these lines: {sorted(set(unreadable))}; give the command "
             "with infrahubctl as the program"
         )
+    for kind, target in events:
+        if kind == "wrong-input":
+            return False, f"expected lab input {target}"
     loads = [line for kind, line in events if kind == "schema"]
     if not loads:
         return False, "no `infrahubctl schema load` command in a shell block"
