@@ -1664,6 +1664,7 @@ def _reads_client(methods: dict[str, ast.FunctionDef | ast.AsyncFunctionDef]) ->
         visited.add((name, incoming))
         method = methods[name]
         aliases = set(incoming)
+        unconditional = set(method.body)
         events = (
             n for n in ast.walk(method)
             if isinstance(n, ast.Assign | ast.AnnAssign | ast.NamedExpr | ast.Call)
@@ -1672,7 +1673,11 @@ def _reads_client(methods: dict[str, ast.FunctionDef | ast.AsyncFunctionDef]) ->
             if not isinstance(node, ast.Call):
                 if node.value is not None:
                     targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-                    update = aliases.add if _client_receiver(node.value, aliases) else aliases.discard
+                    is_client = _client_receiver(node.value, aliases)
+                    # A conditional overwrite may never run. Keep both possibilities.
+                    if not is_client and node not in unconditional:
+                        continue
+                    update = aliases.add if is_client else aliases.discard
                     for target in targets:
                         if isinstance(target, ast.Name):
                             update(target.id)

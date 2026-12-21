@@ -117,3 +117,15 @@ def test_device_name_must_belong_to_peer(fields):
         False,
         "Missing connected_interface -> device -> name selection",
     )
+
+
+def test_conditional_reassignment_preserves_possible_client():
+    tree = ast.parse("""
+class Ports(InfrahubTransform):
+    def transform(self, data):
+        client = self.client
+        if data:
+            client = data
+        return client.get("name")
+""")
+    assert not _mod.check_transform_reads_no_client_data(tree)[0]
