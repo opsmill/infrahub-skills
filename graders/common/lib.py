@@ -1125,8 +1125,10 @@ def _shell_script_commands(text: str) -> tuple[list[list[str]], list[str]]:
         # does not close is joined with the lines after it until it does.
         pending = ""
         for line in lines:
-            if prompts and not pending:
-                line = _PROMPT.sub("", line, count=1)
+            if prompts:
+                line = re.sub(r"^[ \t]*>[ \t]", "", line, count=1)
+                if not pending:
+                    line = _PROMPT.sub("", line, count=1)
             if pending:
                 line = f"{pending}\n{line}"
             else:

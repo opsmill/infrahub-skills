@@ -254,3 +254,19 @@ def test_schema_load_after_a_quote_that_never_closes_fails_closed():
     ok, msg = check(_fence(script))
     assert not ok
     assert msg.startswith("cannot read these lines")
+
+
+@pytest.mark.parametrize("label", ["console", "shell-session"])
+def test_prompted_function(label):
+    wait = _WAIT.replace("\n", "\n> ")
+    script = f"""```{label}
+$ wait_sync() {{
+> {wait}
+> }}
+$ wait_sync
+$ infrahubctl schema load extensions/lab.yml
+$ wait_sync
+$ infrahubctl object load fixtures/lab/
+```"""
+    assert check(script)[0]
+    assert not check(script.replace("> " + wait, "> echo sync_status in-sync"))[0]
