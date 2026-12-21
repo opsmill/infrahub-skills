@@ -17,7 +17,7 @@ compliant one with one shape changed: `fail` drops both waits,
 `fail-nearmiss` keeps the first wait and replaces the second with a comment
 and an `echo` that carry `sync_status` and `in-sync`, and
 `fail-nearmiss-field` polls `operational_status` with `in-sync` only in a
-comment.
+comment. The original inline wait without recovery is fail-no-recovery.
 """
 
 import ast
@@ -66,7 +66,11 @@ def _entry(result: dict) -> dict:
 
 
 def test_task_grader_runs_the_check():
-    assert _task_checks() == ["schema-load-waits-for-sync", "cli-commands-exist"]
+    assert _task_checks() == [
+        "schema-load-waits-for-sync",
+        "schema-load-recovery",
+        "cli-commands-exist",
+    ]
     assert _mod.CHECKS["schema-load-waits-for-sync"] is check
 
 
@@ -293,3 +297,35 @@ def test_lab_paths_in_variables():
     script = (_FIXTURES / "pass.md").read_text()
     script = script.replace("extensions/lab.yml", '"$LAB"').replace("fixtures/lab/", "./fixtures/lab")
     assert check(script.replace("BRANCH=", "LAB=extensions/lab.yml\nBRANCH="))[0]
+
+
+def test_missing_recovery_fails_task():
+    result = _run_fixture("fail-no-recovery")
+    assert result["score"] < 0.8
+    assert [item["name"] for item in result["checks"] if not item["passed"]] == [
+        "schema-load-recovery"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("error-import", "syncing"),
+        ("InfrahubRepositoryProcess", "OtherMutation"),
+        ("-ge 2", "-ge unlimited"),
+        ("retries + 1", "other + 1"),
+        ("return 1", "echo stop"),
+        ("$id", "unrelated"),
+        ("gql ", "echo "),
+    ],
+)
+def test_incomplete_recovery_fails_task(tmp_path, old, new):
+    output = tmp_path / "output.md"
+    script = (_FIXTURES / "pass.md").read_text()
+    output.write_text(script.replace(old, new) + f"\n{old}")
+    result = _mod.run_checks(_task_checks(), output)
+    assert result["score"] < 0.8
+    assert [item["name"] for item in result["checks"] if not item["passed"]] == [
+        "schema-load-recovery"
+    ]
+    assert "bounded" in result["checks"][1]["message"]

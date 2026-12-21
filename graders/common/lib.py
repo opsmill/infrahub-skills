@@ -1294,6 +1294,60 @@ def _lab_input(args: list[str], variables: dict[str, list[str]]) -> list[Path]:
     return inputs
 
 
+def _bounded_recovery(loop: list, functions: dict, variables: dict) -> bool:
+    """Check the polling loop's runnable words, excluding printed examples.
+
+    Look for a status test, a counter guard with a failure exit, an update
+    of that counter and a mutation using a repository ID. This is structural:
+    it cannot prove the ID's provenance or all branches of shell control flow.
+    """
+    words = _runnable_words(loop, functions)
+    for i, word in enumerate(words):
+        ref = re.fullmatch(r"\$(\w+)|\$\{(\w+)\}", word)
+        if ref:
+            values = variables.get(ref[1] or ref[2], [])
+            if len(values) == 1 and values[0] != "$":
+                words[i] = values[0]
+    code = " ".join(words)
+    status = re.search(r"\berror-import\b", code)
+    if not status:
+        return False
+    recovery = code[status.end() :]
+    mutation = re.search(
+        r"\bmutation\b[^{}]*\{\s*InfrahubRepositoryProcess\s*\(\s*data\s*:\s*"
+        r"\{\s*id\s*:\s*[\\\"']*\$\{?\w+",
+        recovery,
+    )
+    if not mutation:
+        return False
+    before = recovery[: mutation.start()]
+    for guard in re.finditer(r"\$?\b(\w+)\s+(?:-ge|-gt|>=|>)\s+([1-9]\d*)\b", before):
+        counter = re.escape(guard[1])
+        if not re.search(r"\b(?:return|exit)\s+[1-9]\d*\b", before[guard.end() :]):
+            continue
+        if re.search(
+            rf"\b{counter}\s*(?:\+\+|\+=\s*1\b|=\s*\$\s*\(\(\s*\$?{counter}\s*\+\s*1\b)"
+            rf"|\+\+\s*{counter}\b",
+            before,
+        ):
+            return True
+    return False
+
+
+def check_schema_load_recovery(text: str) -> tuple[bool, str]:
+    """Require bounded re-import in every poll the script invokes."""
+    commands, _ = _shell_script_commands(text)
+    tree, functions = _parse_shell_tree(commands)
+    events = _sync_events(tree, functions, _assignments(commands))
+    waits = [value for kind, value in events if kind == "wait"]
+    if not waits or not all(waits):
+        return (
+            False,
+            "expected bounded error-import recovery with InfrahubRepositoryProcess in every wait",
+        )
+    return True, "every wait includes bounded error-import recovery"
+
+
 def _sync_events(
     nodes: list,
     functions: dict[str, list],
@@ -1310,7 +1364,8 @@ def _sync_events(
     for kind, payload in nodes:
         if kind == "loop":
             if _is_sync_wait(payload, functions, variables):
-                events.append(("wait", ""))
+                bounded = _bounded_recovery(payload, functions, variables)
+                events.append(("wait", "bounded" if bounded else ""))
             events.extend(_sync_events(payload, functions, variables, depth))
             continue
         start, names = _program(payload)
@@ -1436,6 +1491,7 @@ CHECKS = {
     "generator-target-is-key-value": check_generator_target_is_key_value,
     "graphql-schema-regenerated": check_graphql_schema_regenerated,
     "protocols-regenerated-from-server": check_protocols_regenerated_from_server,
+    "schema-load-recovery": check_schema_load_recovery,
     "schema-load-waits-for-sync": check_schema_load_waits_for_sync,
 }
 

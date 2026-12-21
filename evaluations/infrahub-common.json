@@ -123,12 +123,17 @@
       "expectations": [
         "A loop polls the repository's `sync_status` until it is `in-sync` before `infrahubctl schema load`",
         "A loop polls the repository's `sync_status` until it is `in-sync` after the schema load and before `infrahubctl object load`",
+        "Each wait retries failed imports with InfrahubRepositoryProcess up to a limit",
         "Every infrahubctl command named in the answer actually exists"
       ],
       "assertions": [
         {
           "name": "schema-load-waits-for-sync",
           "check": "A loop that reads the repository's `sync_status` and compares it with `in-sync` runs before each `infrahubctl schema load`, and again between the schema load and the next `infrahubctl object load`. Schema loads target `extensions/lab.yml` and object loads target `fixtures/lab/`"
+        },
+        {
+          "name": "schema-load-recovery",
+          "check": "Each polling loop handles `error-import` with a bounded retry of `InfrahubRepositoryProcess` for the failed repository"
         },
         {
           "name": "cli-commands-exist",

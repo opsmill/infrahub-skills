@@ -3,7 +3,8 @@
 
 Covers the constraint that a script polls each repository's `sync_status`
 until it is `in-sync` before `infrahubctl schema load`, and again before the
-`infrahubctl object load` that uses the new schema, bundled with the
+`infrahubctl object load` that uses the new schema, with bounded error-import
+recovery and the
 invented-command baseline so the task also catches a regression there.
 """
 
@@ -18,6 +19,7 @@ from lib import run_checks  # noqa: E402
 
 CHECKS = [
     "schema-load-waits-for-sync",
+    "schema-load-recovery",
     "cli-commands-exist",
 ]
 
