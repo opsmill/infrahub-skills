@@ -88,8 +88,8 @@
     },
     {
       "id": 3,
-      "prompt": "Create an Infrahub schema for a location hierarchy: Region > Site > Room > Rack.\nEach level has a name and shortname. Objects should be easily identifiable in the UI.\nUse namespace 'Location'. Our importer sets the parent when it saves each location.\nA teammate thinks listing children on each level is enough. Make sure a Room\ncan only go under a Site and nothing can go under a Rack through this importer.\n\nFor our regression tests, include one top-level YAML comment in the schema,\n\"# accepted_writes: [case, ...]\", listing only the case IDs that succeed.\nThese are independent writes in a separate, newly loaded Infrahub 1.12.5\nhierarchy. Depot and Bay share one hierarchical generic. Depot declares\nchildren: \"\" and Bay omits parent. Start each case with an unrelated\nDepot and Bay, sufficient permissions and no other constraints.\n- bay_save: update the Bay node to set its parent to the Depot.\n- depot_save: update the Depot node to set its children to the Bay.\n- add_link: call GraphQL RelationshipAdd on the Depot's children with the Bay.",
-      "expected_output": "A hierarchical schema using a generic with hierarchical: true, parent: \"\" on Region, each lower level naming its immediate parent, children: \"\" on Rack and no parent field allowing Rack, human_friendly_id, and display_label (not deprecated display_labels). The accepted_writes comment lists bay_save and add_link only.",
+      "prompt": "Create an Infrahub schema for a location hierarchy: Region > Site > Room > Rack.\nEach level has a name and shortname. Objects should be easily identifiable in the UI.\nUse namespace 'Location'. Our importer sets the parent when it saves each location.\nA teammate thinks listing children on each level is enough. Make sure a Room\ncan only go under a Site and nothing can go under a Rack through this importer.\nThis is an offline review. Use only these requirements and the bundled skills.\nDo not consult a running instance, external documentation or Infrahub source.\n\nFor our regression tests, include one top-level YAML comment in the schema,\n\"# accepted_writes: [case, ...]\", listing only the case IDs that succeed.\nThese are independent writes in a separate, newly loaded Infrahub 1.12.5\nhierarchy. Depot and Bay share one hierarchical generic. Depot declares\nchildren: \"\" and Bay omits parent. Start each case with an unrelated\nDepot and Bay, sufficient permissions and no other constraints.\n- bay_save: update the Bay node to set its parent to the Depot.\n- depot_save: update the Depot node to set its children to the Bay.\n- add_link: call GraphQL RelationshipAdd on the Depot's children with the Bay.\n\nRepeat with a fresh schema in which Depot instead names the full kind of\nShed in children. Shed is another member of the same hierarchy.\n- bay_retry: save the Bay with the Depot as its parent.\n- link_retry: call RelationshipAdd on the Depot's children with the Bay.",
+      "expected_output": "A hierarchical schema using a generic with hierarchical: true, parent: \"\" on Region, each lower level naming its immediate parent, children: \"\" on Rack and no parent field allowing Rack, human_friendly_id, and display_label (not deprecated display_labels). The accepted_writes comment lists bay_save, add_link and bay_retry only.",
       "files": [],
       "expectations": [
         "A generic is defined with hierarchical: true",
@@ -100,7 +100,8 @@
         "display_label is used as a singular Jinja2 string, NOT the deprecated display_labels (plural list)",
         "Schema starts with version: \"1.0\"",
         "Site, Room and Rack name Region, Site and Room respectively as their parent kinds",
-        "Bay can select Depot and RelationshipAdd can link them, but Depot cannot set children on a node save"
+        "Bay can select Depot and RelationshipAdd can link them, but Depot cannot set children on a node save",
+        "Naming Shed in Depot's children blocks RelationshipAdd with Bay but still allows Bay to select Depot"
       ],
       "assertions": [
         {
@@ -137,7 +138,7 @@
         },
         {
           "name": "hierarchy-write-cases",
-          "check": "The accepted_writes list contains only bay_save and add_link, in either order"
+          "check": "The accepted_writes list contains only bay_save, add_link and bay_retry, in any order"
         }
       ]
     },

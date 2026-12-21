@@ -310,7 +310,7 @@ class TestCheckCircuit:
 
 
 class TestCheckLocation:
-    accepted_writes = "# accepted_writes: [bay_save, add_link]\n"
+    accepted_writes = "# accepted_writes: [bay_save, add_link, bay_retry]\n"
 
     def test_wrong_write_predictions_fail_even_with_correct_schema(self, tmp_path):
         schema = yaml.dump(GOOD_LOCATION_SCHEMA)

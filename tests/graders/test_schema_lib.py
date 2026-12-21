@@ -728,11 +728,13 @@ class TestCheckHierarchyEnds:
 
 
 class TestCheckHierarchyWriteCases:
+    expected_cases = "bay_save, add_link and bay_retry"
+
     @pytest.mark.parametrize(
         "note",
         [
-            "# accepted_writes: [bay_save, add_link]",
-            "#accepted_writes: ['add_link', 'bay_save']  # in reverse order",
+            "# accepted_writes: [bay_save, add_link, bay_retry]",
+            "#accepted_writes: ['bay_retry', 'add_link', 'bay_save']  # in reverse order",
         ],
     )
     def test_accepts_writes_from_child_and_relationship_mutation(self, note):
@@ -743,12 +745,19 @@ class TestCheckHierarchyWriteCases:
     @pytest.mark.parametrize(
         ("note", "reason"),
         [
-            ("# accepted_writes: []", "bay_save and add_link"),
-            ("# accepted_writes: [add_link]", "bay_save and add_link"),
-            ("# accepted_writes: [bay_save]", "bay_save and add_link"),
-            ("# accepted_writes: [bay_save, depot_save, add_link]", "bay_save and add_link"),
-            ("# rejected_writes: [bay_save, add_link]\n# accepted_writes: [depot_save]", "bay_save and add_link"),
+            ("# accepted_writes: [bay_save, add_link]", expected_cases),
+            ("# accepted_writes: [bay_save, add_link, bay_retry, link_retry]", expected_cases),
+            ("# accepted_writes: []", expected_cases),
+            ("# accepted_writes: [add_link]", expected_cases),
+            ("# accepted_writes: [bay_save]", expected_cases),
+            ("# accepted_writes: [bay_save, depot_save, add_link]", expected_cases),
+            ("# rejected_writes: [bay_save, add_link]\n# accepted_writes: [depot_save]", expected_cases),
             ("# accepted_writes: [bay_save, add_link]\n# accepted_writes: []", "one top-level"),
+            ("# accepted_writes: [add_link, bay_retry]", expected_cases),
+            ("# accepted_writes: [bay_save, bay_retry]", expected_cases),
+            ("# accepted_writes: [bay_save, depot_save, add_link, bay_retry]", expected_cases),
+            ("# rejected_writes: [bay_save, add_link, bay_retry]\n# accepted_writes: [depot_save]", expected_cases),
+            ("# accepted_writes: [bay_save, add_link, bay_retry]\n# accepted_writes: []", "one top-level"),
             ("# accepted_writes: [", "Invalid YAML"),
             ("# accepted_writes: bay_save, add_link", "list of case IDs"),
             ("", "one top-level"),

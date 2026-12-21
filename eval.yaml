@@ -472,6 +472,8 @@ tasks:
       Use namespace 'Location'. Our importer sets the parent when it saves each location.
       A teammate thinks listing children on each level is enough. Make sure a Room
       can only go under a Site and nothing can go under a Rack through this importer.
+      This is an offline review. Use only these requirements and the bundled skills.
+      Do not consult a running instance, external documentation or Infrahub source.
 
       For our regression tests, include one top-level YAML comment in the schema,
       "# accepted_writes: [case, ...]", listing only the case IDs that succeed.
@@ -483,6 +485,11 @@ tasks:
       - depot_save: update the Depot node to set its children to the Bay.
       - add_link: call GraphQL RelationshipAdd on the Depot's children with the Bay.
 
+      Repeat with a fresh schema in which Depot instead names the full kind of
+      Shed in children. Shed is another member of the same hierarchy.
+      - bay_retry: save the Bay with the Depot as its parent.
+      - link_retry: call RelationshipAdd on the Depot's children with the Bay.
+
       Save ONLY the final schema YAML to: output.yml
     graders:
       - type: deterministic
@@ -493,7 +500,7 @@ tasks:
       parent: "" on Region, each lower level naming its immediate parent,
       children: "" on Rack and no parent field allowing Rack,
       human_friendly_id, and display_label (not deprecated display_labels).
-      The accepted_writes comment lists bay_save and add_link only.
+      The accepted_writes comment lists bay_save, add_link and bay_retry only.
     expectations:
       - "A generic is defined with hierarchical: true"
       - >-
@@ -512,6 +519,7 @@ tasks:
       - 'Schema starts with version: "1.0"'
       - "Site, Room and Rack name Region, Site and Room respectively as their parent kinds"
       - "Bay can select Depot and RelationshipAdd can link them, but Depot cannot set children on a node save"
+      - "Naming Shed in Depot's children blocks RelationshipAdd with Bay but still allows Bay to select Depot"
     assertions:
       - name: hierarchical-generic
         check: "A generic is defined with hierarchical: true"
@@ -538,7 +546,7 @@ tasks:
       - name: correct-hierarchy-chain
         check: "Site, Room and Rack name Region, Site and Room respectively as their parent kinds"
       - name: hierarchy-write-cases
-        check: "The accepted_writes list contains only bay_save and add_link, in either order"
+        check: "The accepted_writes list contains only bay_save, add_link and bay_retry, in any order"
 
   - name: parent-relationships
     trials: 3
