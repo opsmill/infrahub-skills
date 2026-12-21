@@ -15,8 +15,10 @@ then silently leave the old file in place when that data changes.
 
 In the Infrahub 1.11.4 and 1.12.6 source, field-level
 selection compares node changes with the stored query.
-It re-renders an existing artifact only when a field the
-query selects changes for that artifact. A second query
+It checks for changes to fields the query reads for
+that artifact. In 1.12.6 this includes fields used only
+in filters, since they can change which objects match.
+A second query
 inside `transform()` adds no tracked fields, even if a
 helper makes the call.
 
@@ -65,7 +67,7 @@ query device_label($device: String!) {
 If an input must come from another branch, the client can
 still read it. Have the consumer compare fresh output with
 the stored file or request generation with
-`POST /api/artifact/generate/<definition id>` and
+`POST /api/artifact/generate/<definition id>?branch=<target branch>` and
 [poll until the content is ready](./artifacts-async-regen-polling.md).
 The built-in event actions in these versions run generators
 or manage groups. Neither action regenerates artifacts.
