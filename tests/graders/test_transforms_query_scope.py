@@ -129,3 +129,20 @@ class Ports(InfrahubTransform):
         return client.get("name")
 """)
     assert not _mod.check_transform_reads_no_client_data(tree)[0]
+
+
+@pytest.mark.parametrize(("result", "passed"), [("data", True), ("lookup()", False)])
+def test_nested_function_scope(result, passed):
+    tree = ast.parse(f"""
+class Ports(InfrahubTransform):
+    def transform(self, data):
+        class Unused:
+            def lookup(self):
+                return self.client.get()
+
+        def lookup():
+            return self.client.get()
+
+        return {result}
+""")
+    assert _mod.check_transform_reads_no_client_data(tree)[0] is passed

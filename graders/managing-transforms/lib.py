@@ -1649,24 +1649,35 @@ def _client_receiver(expr: ast.expr, aliases: set[str]) -> bool:
     )
 
 
+def _method_nodes(body: list[ast.stmt]) -> Iterator[ast.AST]:
+    """Visit statements without descending into independent local scopes."""
+    stack: list[ast.AST] = list(body)
+    while stack:
+        node = stack.pop()
+        yield node
+        if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | ast.Lambda):
+            stack.extend(ast.iter_child_nodes(node))
+
+
 def _reads_client(methods: dict[str, ast.FunctionDef | ast.AsyncFunctionDef]) -> bool:
     """Follow self.method calls, including a client passed as a helper argument.
 
     Track simple local assignments in source order. This does not resolve
     dynamic dispatch, unpacking, or separate control-flow paths.
     """
-    pending = [("transform", frozenset[str]())]
+    pending = [(methods["transform"], frozenset[str]())]
     visited = set()
     while pending:
-        name, incoming = pending.pop()
-        if (name, incoming) in visited:
+        method, incoming = pending.pop()
+        if (method, incoming) in visited:
             continue
-        visited.add((name, incoming))
-        method = methods[name]
+        visited.add((method, incoming))
         aliases = set(incoming)
         unconditional = set(method.body)
+        nodes = list(_method_nodes(method.body))
+        local = {n.name: n for n in nodes if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef)}
         events = (
-            n for n in ast.walk(method)
+            n for n in nodes
             if isinstance(n, ast.Assign | ast.AnnAssign | ast.NamedExpr | ast.Call)
         )
         for node in sorted(events, key=lambda n: (n.end_lineno, n.end_col_offset)):
@@ -1682,6 +1693,8 @@ def _reads_client(methods: dict[str, ast.FunctionDef | ast.AsyncFunctionDef]) ->
                         if isinstance(target, ast.Name):
                             update(target.id)
                 continue
+            if isinstance(node.func, ast.Name) and node.func.id in local:
+                pending.append((local[node.func.id], frozenset(aliases)))
             if not isinstance(node.func, ast.Attribute):
                 continue
             receiver = node.func.value
@@ -1696,7 +1709,7 @@ def _reads_client(methods: dict[str, ast.FunctionDef | ast.AsyncFunctionDef]) ->
                     if _client_receiver(value, aliases)
                 }
                 bound.update(k.arg for k in node.keywords if k.arg and _client_receiver(k.value, aliases))
-                pending.append((helper.name, frozenset(bound)))
+                pending.append((helper, frozenset(bound)))
     return False
 
 
