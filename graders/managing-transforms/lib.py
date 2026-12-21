@@ -1635,7 +1635,126 @@ def check_svg_markup_in_output(
     return True, "builds SVG markup with an <svg root and the svg namespace"
 
 
+# Artifact inputs tracked by the stored query
+
+
+def _client_receiver(expr: ast.expr, aliases: set[str]) -> bool:
+    if isinstance(expr, ast.Name):
+        return expr.id in aliases
+    return (
+        isinstance(expr, ast.Attribute)
+        and expr.attr == "client"
+        and isinstance(expr.value, ast.Name)
+        and expr.value.id == "self"
+    )
+
+
+def _reads_client(methods: dict[str, ast.FunctionDef | ast.AsyncFunctionDef]) -> bool:
+    """Follow self.method calls, including a client passed as a helper argument.
+
+    Track simple local assignments in source order. This does not resolve
+    dynamic dispatch, unpacking, or separate control-flow paths.
+    """
+    pending = [("transform", frozenset[str]())]
+    visited = set()
+    while pending:
+        name, incoming = pending.pop()
+        if (name, incoming) in visited:
+            continue
+        visited.add((name, incoming))
+        method = methods[name]
+        aliases = set(incoming)
+        events = (
+            n for n in ast.walk(method)
+            if isinstance(n, ast.Assign | ast.AnnAssign | ast.NamedExpr | ast.Call)
+        )
+        for node in sorted(events, key=lambda n: (n.end_lineno, n.end_col_offset)):
+            if not isinstance(node, ast.Call):
+                if node.value is not None:
+                    targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                    update = aliases.add if _client_receiver(node.value, aliases) else aliases.discard
+                    for target in targets:
+                        if isinstance(target, ast.Name):
+                            update(target.id)
+                continue
+            if not isinstance(node.func, ast.Attribute):
+                continue
+            receiver = node.func.value
+            if _client_receiver(receiver, aliases):
+                return True
+            helper = methods.get(node.func.attr)
+            if helper and isinstance(receiver, ast.Name) and receiver.id == "self":
+                params = [*helper.args.posonlyargs, *helper.args.args][1:]
+                bound = {
+                    arg.arg
+                    for arg, value in zip(params, node.args, strict=False)
+                    if _client_receiver(value, aliases)
+                }
+                bound.update(k.arg for k in node.keywords if k.arg and _client_receiver(k.value, aliases))
+                pending.append((helper.name, frozenset(bound)))
+    return False
+
+
+def check_transform_reads_no_client_data(
+    tree: ast.Module | None = None, py_raw: str = "", **_: Any
+) -> tuple[bool, str]:
+    """Reject SDK method calls from an artifact transform or its class helpers."""
+    if tree is None:
+        blocks = re.findall(r"^ *```(?:py|python)? *\n(.*?)^ *```", py_raw, re.M | re.S)
+        try:
+            tree = ast.parse("\n".join(blocks))
+        except SyntaxError:
+            return False, "Invalid Python transform"
+    bases = {"InfrahubTransform"}
+    for statement in tree.body:
+        if isinstance(statement, ast.ImportFrom):
+            bases.update(a.asname for a in statement.names if a.name == "InfrahubTransform" and a.asname)
+    found = False
+    for cls in tree.body:
+        if not isinstance(cls, ast.ClassDef) or not any(
+            (isinstance(base, ast.Name) and base.id in bases)
+            or (isinstance(base, ast.Attribute) and base.attr == "InfrahubTransform")
+            for base in cls.bases
+        ):
+            continue
+        methods = {m.name: m for m in cls.body if isinstance(m, ast.FunctionDef | ast.AsyncFunctionDef)}
+        if "transform" in methods:
+            found = True
+            if _reads_client(methods):
+                return False, "transform or a helper calls a method on self.client"
+    return (True, "No client reads") if found else (False, "Missing InfrahubTransform.transform")
+
+
+def _selected_blocks(block: str, field: str) -> Iterator[str]:
+    """Skip sibling subtrees, looking through GraphQL connection wrappers."""
+    cursor = 1
+    while match := re.search(r"\b(\w+)\s*\{", block[cursor:]):
+        cursor += match.end() - 1
+        child = _find_balanced_block(block, cursor)
+        if not child:
+            return
+        if match[1] == field:
+            yield child
+        elif match[1] in {"node", "edges"}:
+            yield from _selected_blocks(child, field)
+        cursor += len(child)
+
+
+def check_query_selects_connected_device(gql_text: str = "", **_: Any) -> tuple[bool, str]:
+    """Check the peer's device name in a direct query, without expanding named fragments."""
+    selection = re.sub(r'"""[\s\S]*?"""|"(?:\\.|[^"\\])*"|#[^\n]*', " ", gql_text)
+    selection = re.sub(r"\([^()]*\)|\b\w+\s*:", " ", selection)
+    for match in re.finditer(r"\bconnected_interface\s*\{", selection):
+        peer = block_for_relationship(selection[match.start():], "connected_interface")
+        for device in _selected_blocks(peer or "", "device"):
+            if any(_selected_blocks(device, "name")):
+                return True, "Query selects the connected device name"
+    return False, "Missing connected_interface -> device -> name selection"
+
+
 CHECKS: dict[str, Any] = {
+    "transform-reads-no-client-data": check_transform_reads_no_client_data,
+    "query-selects-connected-device": check_query_selects_connected_device,
     "query-uses-inline-fragments-for-location": check_query_uses_inline_fragments_for_location,
     "query-no-direct-field-on-union-location": check_query_no_direct_field_on_union_location,
     "posts-artifact-generate-endpoint": check_posts_artifact_generate_endpoint,

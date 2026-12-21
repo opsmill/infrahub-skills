@@ -2079,6 +2079,49 @@ tasks:
           Neither 'name' nor 'shortname' appears as a direct selection under
           location.node without an enclosing inline fragment
 
+  - name: transform-query-holds-all-inputs
+    trials: 3
+    instruction: |
+      Read the skill at skills/infrahub-managing-transforms/SKILL.md and follow its workflow and rules.
+
+      Task: Extend our Python artifact transform for switch port descriptions.
+      It currently prints "Ethernet1 to Ethernet48". Every leaf has an Ethernet48,
+      so the cabling team can't tell which switch to visit. They need "Ethernet1
+      to leaf-03 Ethernet48" in the stored text file, one line per connected port.
+      Skip uncabled ports and keep the local port order.
+
+      The transform runs for one InfrahubDevice by ID. Its stored query,
+      device_interfaces, selects only name and description on each of the
+      device's interfaces. A check and another transform share that query.
+      Leave it unchanged. The current transform builds a map of local port
+      names to remote port names by executing a second GraphQL operation in
+      Python for that device, then joins it to the stored results by local name.
+
+      Each InfrahubInterface has a name, an optional cardinality-one
+      connected_interface to another InfrahubInterface and a cardinality-one
+      device relationship to an InfrahubDevice with a name attribute.
+
+      Deliver the complete transform including any lookup code in output.py
+      and the stored query it runs against in output.gql. No other files.
+    graders:
+      - type: deterministic
+        run: python graders/managing-transforms/check_query_scope.py
+        weight: 1.0
+    expected_output: >-
+      The stored query selects the connected interface's device name.
+      The transform and its called methods make no calls through self.client.
+    expectations:
+      - "The peer device name is part of the stored query."
+      - "No SDK client lookup supplies additional data to the transform."
+    assertions:
+      - name: transform-reads-no-client-data
+        check: >-
+          The transform and its class helpers call no methods on self.client
+          or a local alias of it.
+      - name: query-selects-connected-device
+        check: >-
+          The connected_interface selection contains device with name.
+
   - name: transform-artifact-regen-polling
     trials: 3
     instruction: |
