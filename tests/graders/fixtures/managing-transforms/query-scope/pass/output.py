@@ -6,7 +6,7 @@ class Descriptions(InfrahubTransform):
 
     async def transform(self, data):
         lines = []
-        for edge in data["InfrahubDevice"]["edges"][0]["node"]["interfaces"]["edges"]:
+        for edge in data["InfrahubInterface"]["edges"]:
             iface = edge["node"]
             peer = iface["connected_interface"]["node"]
             if peer:

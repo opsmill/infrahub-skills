@@ -1,8 +1,8 @@
 query device_interface_descriptions($id: ID!) {
-  InfrahubDevice(ids: [$id]) {
-    edges { node { interfaces { edges { node {
+  InfrahubInterface(device__ids: [$id]) {
+    edges { node {
       name { value }
       connected_interface { node { name { value } device { node { name { value } } } } }
-    } } } } }
+    } }
   }
 }

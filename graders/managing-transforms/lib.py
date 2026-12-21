@@ -1761,12 +1761,20 @@ def _selected_blocks(block: str, field: str) -> Iterator[str]:
 def check_query_selects_connected_device(gql_text: str = "", **_: Any) -> tuple[bool, str]:
     """Check the peer's device name in a direct query, without expanding named fragments."""
     selection = re.sub(r'"""[\s\S]*?"""|"(?:\\.|[^"\\])*"|#[^\n]*', " ", gql_text)
-    selection = re.sub(r"\([^()]*\)|\b\w+\s*:", " ", selection)
-    for match in re.finditer(r"\bconnected_interface\s*\{", selection):
-        peer = block_for_relationship(selection[match.start():], "connected_interface")
-        for device in _selected_blocks(peer or "", "device"):
-            if any(_selected_blocks(device, "name")):
-                return True, "Query selects the connected device name"
+    # Rooting at the interface leaves exactly two hops to its peer's device.
+    root = re.match(
+        r"\s*(?:query\s*(?:\w+)?\s*(?:\([^()]*\))?\s*)?\{\s*"
+        r"(?:\w+\s*:\s*)?InfrahubInterface\s*\(([^()]*)\)\s*\{",
+        selection,
+    )
+    if root and re.search(r"\bdevice__ids\s*:\s*(?:\[\s*)?\$\w+", root[1]):
+        block = _find_balanced_block(selection, root.end() - 1)
+        if block:
+            fields = re.sub(r"\([^()]*\)|\b\w+\s*:", " ", block)
+            for peer in _selected_blocks(fields, "connected_interface"):
+                for device in _selected_blocks(peer, "device"):
+                    if any(_selected_blocks(device, "name")):
+                        return True, "Query selects the connected device name"
     return False, "Missing connected_interface -> device -> name selection"
 
 

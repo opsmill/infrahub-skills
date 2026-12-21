@@ -113,7 +113,8 @@ def test_missing_transform_fails(source):
     ],
 )
 def test_device_name_must_belong_to_peer(fields):
-    assert _mod.check_query_selects_connected_device(fields) == (
+    query = "query Ports($id: ID!) { InfrahubInterface(device__ids: [$id]) { edges { node { " + fields + " } } } }"
+    assert _mod.check_query_selects_connected_device(query) == (
         False,
         "Missing connected_interface -> device -> name selection",
     )
@@ -146,3 +147,24 @@ class Ports(InfrahubTransform):
         return {result}
 """)
     assert _mod.check_transform_reads_no_client_data(tree)[0] is passed
+
+
+@pytest.mark.parametrize(
+    "root",
+    [
+        "Other",
+        "InfrahubDevice(ids: [$id]) { edges { node { interfaces",
+        "InfrahubInterface",
+    ],
+)
+def test_peer_must_be_on_target_interfaces(root):
+    fields = """
+        edges { node {
+            name { value }
+            connected_interface { node { name { value } device { node { name { value } } } } }
+        } }
+    """
+    query = "query Ports($id: ID!) { " + root + " { " + fields + " }"
+    if root.startswith("InfrahubDevice"):
+        query += " } } }"
+    assert not _mod.check_query_selects_connected_device(query + " }")[0]

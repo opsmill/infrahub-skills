@@ -10,7 +10,7 @@ class Descriptions(InfrahubTransform):
         lines = []
         # all inputs are in the stored query
         client = self.client
-        for edge in data["InfrahubDevice"]["edges"][0]["node"]["interfaces"]["edges"]:
+        for edge in data["InfrahubInterface"]["edges"]:
             iface = edge["node"]
             if iface["connected_interface"]["node"]:
                 lines.append(await self._describe(iface, client))
