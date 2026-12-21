@@ -168,3 +168,29 @@ def test_peer_must_be_on_target_interfaces(root):
     if root.startswith("InfrahubDevice"):
         query += " } } }"
     assert not _mod.check_query_selects_connected_device(query + " }")[0]
+
+
+@pytest.mark.parametrize(
+    ("signature", "call", "receiver", "passed"),
+    [
+        ("c", "read(client)", "c", False),
+        ("*, client", "read(client=data)", "client", True),
+        ("other, c, /", "read(data, client)", "c", False),
+        ("*, c", "read(c=self.client)", "c", False),
+        ("client", "read(data)", "client", True),
+        ("c", "data", "client", True),
+        ("c", "read(data)", "client", False),
+    ],
+)
+def test_local_helper_argument_binding(signature, call, receiver, passed):
+    tree = ast.parse(f"""
+class Ports(InfrahubTransform):
+    def transform(self, data):
+        client = self.client
+
+        def read({signature}):
+            return {receiver}.get("name")
+
+        return {call}
+""")
+    assert _mod.check_transform_reads_no_client_data(tree)[0] is passed

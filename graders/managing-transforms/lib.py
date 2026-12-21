@@ -1694,22 +1694,28 @@ def _reads_client(methods: dict[str, ast.FunctionDef | ast.AsyncFunctionDef]) ->
                             update(target.id)
                 continue
             if isinstance(node.func, ast.Name) and node.func.id in local:
-                pending.append((local[node.func.id], frozenset(aliases)))
-            if not isinstance(node.func, ast.Attribute):
-                continue
-            receiver = node.func.value
-            if _client_receiver(receiver, aliases):
-                return True
-            helper = methods.get(node.func.attr)
-            if helper and isinstance(receiver, ast.Name) and receiver.id == "self":
+                helper = local[node.func.id]
+                params = [*helper.args.posonlyargs, *helper.args.args]
+                # Local parameters shadow names captured from the enclosing scope.
+                bound = aliases.difference(arg.arg for arg in [*params, *helper.args.kwonlyargs])
+            elif isinstance(node.func, ast.Attribute):
+                receiver = node.func.value
+                if _client_receiver(receiver, aliases):
+                    return True
+                if not (isinstance(receiver, ast.Name) and receiver.id == "self" and node.func.attr in methods):
+                    continue
+                helper = methods[node.func.attr]
                 params = [*helper.args.posonlyargs, *helper.args.args][1:]
-                bound = {
-                    arg.arg
-                    for arg, value in zip(params, node.args, strict=False)
-                    if _client_receiver(value, aliases)
-                }
-                bound.update(k.arg for k in node.keywords if k.arg and _client_receiver(k.value, aliases))
-                pending.append((helper, frozenset(bound)))
+                bound = set()
+            else:
+                continue
+            bound.update(
+                arg.arg
+                for arg, value in zip(params, node.args, strict=False)
+                if _client_receiver(value, aliases)
+            )
+            bound.update(k.arg for k in node.keywords if k.arg and _client_receiver(k.value, aliases))
+            pending.append((helper, frozenset(bound)))
     return False
 
 
