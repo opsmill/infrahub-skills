@@ -235,7 +235,7 @@ nodes:
       - LocationGeneric
     include_in_menu: false
     icon: "carbon:cics-region-target"
-    parent: ""                     # Root of hierarchy: no parent allowed
+    parent: ""                     # Block direct parent assignment
     children: LocationSite
     uniqueness_constraints:
       - ["name__value"]
@@ -295,7 +295,7 @@ nodes:
     include_in_menu: false
     icon: mdi:server
     parent: LocationRoom
-    children: ""                   # Leaf of hierarchy: no children allowed
+    children: ""                   # Block direct children assignment
     uniqueness_constraints:
       - ["name__value", "parent"]
     human_friendly_id:
@@ -320,9 +320,11 @@ nodes:
 **Key patterns:**
 
 - Generic has `hierarchical: true`
-- Region (root) has `parent: ""`; `null` or no `parent` would allow any kind of the hierarchy as its parent
-- Each level specifies `parent` and `children`
-- Rack (leaf) has `children: ""`; `null` or no `children` would allow any kind of the hierarchy as its children
+- Region blocks direct parent assignment with `parent: ""`.
+- Each lower level names its immediate parent. None can select Rack.
+- Rack blocks direct children assignment with `children: ""`.
+  [Which field controls a write](./rules/hierarchy-setup.md#which-field-controls-a-write)
+  explains why Room still needs `parent: LocationSite`.
 - `uniqueness_constraints` scoped to parent: `["name__value", "parent"]`
 - `human_friendly_id` traverses parent chain: `parent__name__value`
 

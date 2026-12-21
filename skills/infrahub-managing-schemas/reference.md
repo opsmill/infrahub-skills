@@ -46,9 +46,13 @@ Properties for entries in the `nodes:` list.
 | Property | Type | Default | Description |
 | -------- | ---- | ------- | ----------- |
 | `inherit_from` | list | `[]` | Generic kinds to inherit |
-| `parent` | string | null | Parent kind in hierarchy. `""` allows no parent (root); `null` allows any kind of the hierarchy |
-| `children` | string | null | Child kind in hierarchy. `""` allows no children (leaf); `null` allows any kind of the hierarchy |
+| `parent` | string | null | Parent kind checked when saving a child. `""` blocks direct parent assignment on the root. |
+| `children` | string | null | Peer for writes to this node's children. `""` blocks direct assignment on the leaf. A child setting its own `parent` skips this field. |
 | `hierarchy` | string | null | Internal (auto-set) |
+
+On a new kind, null or omitted `parent` and `children` default to the
+hierarchy generic. See [which field controls a write](./rules/hierarchy-setup.md#which-field-controls-a-write)
+for node saves and `RelationshipAdd`.
 
 ### Constraints
 
