@@ -469,7 +469,19 @@ tasks:
 
       Task: Create an Infrahub schema for a location hierarchy: Region > Site > Room > Rack.
       Each level has a name and shortname. Objects should be easily identifiable in the UI.
-      Use namespace 'Location'.
+      Use namespace 'Location'. Our importer sets the parent when it saves each location.
+      A teammate thinks listing children on each level is enough. Make sure a Room
+      can only go under a Site and nothing can go under a Rack through this importer.
+
+      For our regression tests, include one top-level YAML comment in the schema,
+      "# accepted_writes: [case, ...]", listing only the case IDs that succeed.
+      These are independent writes in a separate, newly loaded Infrahub 1.12.5
+      hierarchy. Depot and Bay share one hierarchical generic. Depot declares
+      children: "" and Bay omits parent. Start each case with an unrelated
+      Depot and Bay, sufficient permissions and no other constraints.
+      - bay_save: update the Bay node to set its parent to the Depot.
+      - depot_save: update the Depot node to set its children to the Bay.
+      - add_link: call GraphQL RelationshipAdd on the Depot's children with the Bay.
 
       Save ONLY the final schema YAML to: output.yml
     graders:
@@ -478,9 +490,10 @@ tasks:
         weight: 1.0
     expected_output: >-
       A hierarchical schema using a generic with hierarchical: true,
-      proper parent/children chain with parent: "" on the root and
-      children: "" on the leaf, human_friendly_id, and display_label
-      (not deprecated display_labels).
+      parent: "" on Region, each lower level naming its immediate parent,
+      children: "" on Rack and no parent field allowing Rack,
+      human_friendly_id, and display_label (not deprecated display_labels).
+      The accepted_writes comment lists bay_save and add_link only.
     expectations:
       - "A generic is defined with hierarchical: true"
       - >-
@@ -490,14 +503,15 @@ tasks:
         Root node (Region) sets parent to the empty string, not null or
         omitted
       - >-
-        Leaf node (Rack) sets children to the empty string, not null or
-        omitted
+        Rack sets children to the empty string. No parent field permits Rack
+        directly or through a generic, including the default.
       - "human_friendly_id is set on each node"
       - >-
         display_label is used as a singular Jinja2 string, NOT the
         deprecated display_labels (plural list)
       - 'Schema starts with version: "1.0"'
-      - "Parent/children chain is correct: Region->Site->Room->Rack"
+      - "Site, Room and Rack name Region, Site and Room respectively as their parent kinds"
+      - "Bay can select Depot and RelationshipAdd can link them, but Depot cannot set children on a node save"
     assertions:
       - name: hierarchical-generic
         check: "A generic is defined with hierarchical: true"
@@ -511,8 +525,8 @@ tasks:
           omitted
       - name: leaf-no-children
         check: >-
-          Leaf node (Rack) sets children to the empty string, not null or
-          omitted
+          Rack sets children to the empty string. No parent field permits Rack
+          directly or through a generic, including the default.
       - name: human-friendly-id
         check: "human_friendly_id is set on each node"
       - name: display-label-singular
@@ -522,7 +536,9 @@ tasks:
       - name: schema-version
         check: "Schema starts with version: '1.0'"
       - name: correct-hierarchy-chain
-        check: "Parent/children chain: Region->Site->Room->Rack"
+        check: "Site, Room and Rack name Region, Site and Room respectively as their parent kinds"
+      - name: hierarchy-write-cases
+        check: "The accepted_writes list contains only bay_save and add_link, in either order"
 
   - name: parent-relationships
     trials: 3

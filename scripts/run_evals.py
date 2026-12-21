@@ -308,7 +308,7 @@ def check_inherit_from_generic(schema: dict, **_) -> tuple[bool, str]:
 
 
 def _schema_grader_lib():
-    """Load graders/managing-schemas/lib.py, the one home of the hierarchy end checks."""
+    """Load graders/managing-schemas/lib.py, the one home of the hierarchy checks."""
     import importlib.util
 
     lib_path = REPO_ROOT / "graders" / "managing-schemas" / "lib.py"
@@ -324,53 +324,17 @@ def check_root_no_parent(schema: dict, **_) -> tuple[bool, str]:
 
 
 def check_leaf_no_children(schema: dict, **_) -> tuple[bool, str]:
-    """Each hierarchy leaf sets children to the empty string, not null or omitted."""
+    """Leaves set children to "" and no node's parent can select a leaf."""
     return _schema_grader_lib().check_leaf_no_children(schema)
 
 
+def check_hierarchy_write_cases(schema: dict, **kwargs) -> tuple[bool, str]:
+    return _schema_grader_lib().check_hierarchy_write_cases(schema, **kwargs)
+
+
 def check_correct_hierarchy_chain(schema: dict, **_) -> tuple[bool, str]:
-    """Parent/children chain: Region->Site->Room->Rack."""
-    nodes_by_name = {}
-    for node in _all_nodes(schema):
-        name_lower = node.get("name", "").lower()
-        nodes_by_name[name_lower] = node
-
-    expected = [("region", "site"), ("site", "room"), ("room", "rack")]
-    issues = []
-    for parent_name, child_name in expected:
-        parent_node = nodes_by_name.get(parent_name)
-        child_node = nodes_by_name.get(child_name)
-        if not parent_node:
-            issues.append(f"Node '{parent_name}' not found")
-            continue
-        if not child_node:
-            issues.append(f"Node '{child_name}' not found")
-            continue
-
-        children_val = parent_node.get("children", "")
-        child_kind = _full_kind(child_node)
-        if children_val:
-            # Normalize to a comparable token: could be a string or a list
-            if isinstance(children_val, list):
-                children_tokens = [str(v) for v in children_val]
-            else:
-                children_tokens = [str(children_val)]
-            if child_kind not in children_tokens:
-                issues.append(f"{_full_kind(parent_node)}.children does not reference {child_kind}")
-
-        parent_val = child_node.get("parent", "")
-        parent_kind = _full_kind(parent_node)
-        if parent_val:
-            if isinstance(parent_val, list):
-                parent_tokens = [str(v) for v in parent_val]
-            else:
-                parent_tokens = [str(parent_val)]
-            if parent_kind not in parent_tokens:
-                issues.append(f"{_full_kind(child_node)}.parent does not reference {parent_kind}")
-
-    if issues:
-        return False, "; ".join(issues)
-    return True, "Region->Site->Room->Rack hierarchy is correct"
+    """Require each child to name its immediate parent in Region->Site->Room->Rack."""
+    return _schema_grader_lib().check_correct_hierarchy_chain(schema)
 
 
 def check_two_endpoint_relationships(schema: dict, **_) -> tuple[bool, str]:
@@ -755,6 +719,7 @@ ASSERTION_CHECKS = {
     "inherit-from-generic": check_inherit_from_generic,
     "root-no-parent": check_root_no_parent,
     "leaf-no-children": check_leaf_no_children,
+    "hierarchy-write-cases": check_hierarchy_write_cases,
     "correct-hierarchy-chain": check_correct_hierarchy_chain,
     "two-endpoint-relationships": check_two_endpoint_relationships,
     "attribute-kind-relationships": check_attribute_kind_relationships,

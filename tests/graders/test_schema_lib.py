@@ -697,6 +697,24 @@ class TestCheckHierarchyEnds:
         ok, msg = check_leaf_no_children(schema)
         assert ok is False
 
+    @pytest.mark.parametrize("parent", [None, "LocationGeneric", "LocationRack"])
+    def test_rejects_parent_that_allows_a_marked_leaf(self, parent):
+        schema = yaml.safe_load(HIER_PASS)
+        # A second leaf keeps the first one from disappearing behind "no leaf found".
+        schema["nodes"].append(dict(schema["nodes"][-1], name="Cabinet", parent=parent))
+        ok, msg = check_leaf_no_children(schema)
+        assert not ok
+        assert "LocationCabinet.parent" in msg
+        assert "LocationRack" in msg
+
+    def test_accepts_parent_generic_that_excludes_the_leaf(self):
+        schema = yaml.safe_load(HIER_PASS)
+        schema["generics"].append({"namespace": "Location", "name": "Container"})
+        schema["nodes"][0]["inherit_from"].append("LocationContainer")
+        schema["nodes"][1]["parent"] = "LocationContainer"
+        ok, msg = check_leaf_no_children(schema)
+        assert ok, msg
+
     def test_good_schema_with_generic(self):
         ok, msg = check_root_no_parent(GOOD_SCHEMA_WITH_GENERIC)
         assert ok is True, msg
@@ -709,7 +727,55 @@ class TestCheckHierarchyEnds:
 # ---------------------------------------------------------------------------
 
 
+class TestCheckHierarchyWriteCases:
+    @pytest.mark.parametrize(
+        "note",
+        [
+            "# accepted_writes: [bay_save, add_link]",
+            "#accepted_writes: ['add_link', 'bay_save']  # in reverse order",
+        ],
+    )
+    def test_accepts_writes_from_child_and_relationship_mutation(self, note):
+        text = f"{note}\n{HIER_PASS}"
+        ok, msg = CHECKS["hierarchy-write-cases"](yaml.safe_load(text), raw_text=text)
+        assert ok, msg
+
+    @pytest.mark.parametrize(
+        ("note", "reason"),
+        [
+            ("# accepted_writes: []", "bay_save and add_link"),
+            ("# accepted_writes: [add_link]", "bay_save and add_link"),
+            ("# accepted_writes: [bay_save]", "bay_save and add_link"),
+            ("# accepted_writes: [bay_save, depot_save, add_link]", "bay_save and add_link"),
+            ("# rejected_writes: [bay_save, add_link]\n# accepted_writes: [depot_save]", "bay_save and add_link"),
+            ("# accepted_writes: [bay_save, add_link]\n# accepted_writes: []", "one top-level"),
+            ("# accepted_writes: [", "Invalid YAML"),
+            ("# accepted_writes: bay_save, add_link", "list of case IDs"),
+            ("", "one top-level"),
+        ],
+    )
+    def test_rejects_wrong_or_missing_predictions(self, note, reason):
+        text = f"{note}\n{HIER_PASS}"
+        ok, msg = CHECKS["hierarchy-write-cases"](yaml.safe_load(text), raw_text=text)
+        assert not ok
+        assert reason in msg
+
+
 class TestCheckCorrectHierarchyChain:
+    @pytest.mark.parametrize("text", [HIER_PASS, HIER_PASS_VARIANT])
+    def test_child_parent_determines_each_level(self, text):
+        ok, msg = check_correct_hierarchy_chain(yaml.safe_load(text))
+        assert ok, msg
+
+    @pytest.mark.parametrize("parent", [None, "", "LocationGeneric", ["LocationRegion"]])
+    def test_rejects_site_without_concrete_region_parent(self, parent):
+        schema = yaml.safe_load(HIER_PASS)
+        schema["nodes"][1]["parent"] = parent
+        ok, msg = check_correct_hierarchy_chain(schema)
+        assert not ok
+        assert "LocationSite.parent" in msg
+        assert "LocationRegion" in msg
+
     def test_good(self):
         ok, msg = check_correct_hierarchy_chain(GOOD_SCHEMA_WITH_GENERIC)
         assert ok is True

@@ -324,9 +324,8 @@ def _hierarchy_ends(schema: dict, side: str) -> tuple[list[dict], set[str]]:
 def _check_hierarchy_end(schema: dict, side: str, label: str) -> tuple[bool, str]:
     """Every hierarchy end carries an explicit empty string on ``side``.
 
-    ``null``, the string ``"null"``, and an omitted key all fail: Infrahub
-    turns a missing value into the hierarchy generic, so that side then
-    accepts any kind of the hierarchy. Only ``""`` allows no node.
+    On a new kind, null or omission defaults to the hierarchy generic.
+    The empty string blocks direct assignment to this field on node writes.
     """
     ends, kinds = _hierarchy_ends(schema, side)
     if not kinds:
@@ -342,7 +341,7 @@ def _check_hierarchy_end(schema: dict, side: str, label: str) -> tuple[bool, str
     if wrong:
         return False, (
             f"{label.capitalize()} node must set {side}: \"\" "
-            f"(null or omitted allows any hierarchy kind): {'; '.join(wrong)}"
+            f"(null or omitted defaults to the hierarchy generic): {'; '.join(wrong)}"
         )
     names = ", ".join(_full_kind(n) for n in ends)
     return True, f"{label.capitalize()} node {names} sets {side}: \"\""
@@ -354,12 +353,47 @@ def check_root_no_parent(schema: dict, **_: Any) -> tuple[bool, str]:
 
 
 def check_leaf_no_children(schema: dict, **_: Any) -> tuple[bool, str]:
-    """Each hierarchy leaf sets children to the empty string, not null or omitted."""
-    return _check_hierarchy_end(schema, "children", "leaf")
+    """Leaves set children to "" and no node's parent can select a leaf."""
+    ok, message = _check_hierarchy_end(schema, "children", "leaf")
+    if not ok:
+        return False, message
+
+    nodes = _hierarchy_nodes(schema)
+    hierarchies = {_full_kind(g) for g in _all_generics(schema) if g.get("hierarchical") is True}
+    for leaf in nodes:
+        if leaf.get("children") != "":
+            continue
+        # A child writes its own parent without consulting the parent's children.
+        leaf_kinds = {_full_kind(leaf), *leaf["inherit_from"]}
+        for node in nodes:
+            parent = node.get("parent")
+            if parent is not None and not isinstance(parent, str):
+                return False, f"{_full_kind(node)}.parent must be a single kind or an empty string"
+            peers = {parent} if parent is not None else hierarchies.intersection(node["inherit_from"])
+            if peers & leaf_kinds:
+                return False, f"{_full_kind(node)}.parent allows leaf {_full_kind(leaf)}"
+    return True, message
+
+
+def check_hierarchy_write_cases(schema: dict, *, raw_text: str = "", **_: Any) -> tuple[bool, str]:
+    """Score the independent write cases in the location task's YAML comment."""
+    notes = re.findall(r"^#[ \t]*accepted_writes:[ \t]*(.*)$", raw_text, re.MULTILINE)
+    if len(notes) != 1:
+        return False, "Expected one top-level accepted_writes comment"
+    try:
+        writes = yaml.safe_load(notes[0])
+    except yaml.YAMLError:
+        return False, "Invalid YAML in accepted_writes"
+    # Bay defaults to the generic. Only a Depot node save checks its empty children field.
+    if not isinstance(writes, list) or not all(isinstance(case, str) for case in writes):
+        return False, "accepted_writes must be a list of case IDs"
+    if sorted(writes) != ["add_link", "bay_save"]:
+        return False, f"Expected bay_save and add_link only in accepted_writes, got {writes!r}"
+    return True, "Distinguishes Bay and Depot node saves from RelationshipAdd"
 
 
 def check_correct_hierarchy_chain(schema: dict, **_: Any) -> tuple[bool, str]:
-    """Parent/children chain: Region->Site->Room->Rack."""
+    """Require each child to name its immediate parent in Region->Site->Room->Rack."""
     nodes_by_name: dict[str, dict] = {}
     for node in _all_nodes(schema):
         name_lower = node.get("name", "").lower()
@@ -389,17 +423,9 @@ def check_correct_hierarchy_chain(schema: dict, **_: Any) -> tuple[bool, str]:
                     f"{_full_kind(parent_node)}.children does not reference {child_kind}"
                 )
 
-        parent_val = child_node.get("parent", "")
         parent_kind = _full_kind(parent_node)
-        if parent_val:
-            if isinstance(parent_val, list):
-                parent_tokens = [str(v) for v in parent_val]
-            else:
-                parent_tokens = [str(parent_val)]
-            if parent_kind not in parent_tokens:
-                issues.append(
-                    f"{_full_kind(child_node)}.parent does not reference {parent_kind}"
-                )
+        if child_node.get("parent") != parent_kind:
+            issues.append(f"{_full_kind(child_node)}.parent must be {parent_kind}")
 
     if issues:
         return False, "; ".join(issues)
@@ -2601,6 +2627,7 @@ CHECKS: dict[str, Any] = {
     "inherit-from-generic": check_inherit_from_generic,
     "root-no-parent": check_root_no_parent,
     "leaf-no-children": check_leaf_no_children,
+    "hierarchy-write-cases": check_hierarchy_write_cases,
     "correct-hierarchy-chain": check_correct_hierarchy_chain,
     "two-endpoint-relationships": check_two_endpoint_relationships,
     "attribute-kind-relationships": check_attribute_kind_relationships,
