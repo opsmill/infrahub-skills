@@ -2101,6 +2101,11 @@ tasks:
       connected_interface to another InfrahubInterface and a cardinality-one
       device relationship to an InfrahubDevice with a name attribute.
 
+      Our GraphQL gateway limits each path to two relationship hops from
+      its root kind. We already hit that limit trying to add the peer's
+      switch under the device's interfaces. Keep the lookups within that
+      budget. The gateway counts relationships, not edges or node wrappers.
+
       Deliver the complete transform including any lookup code in output.py
       and the stored query it runs against in output.gql. No other files.
     graders:
