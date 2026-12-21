@@ -40,7 +40,7 @@ wait_for_sync() {
 }
 
 wait_for_sync || exit 1
-infrahubctl schema load extensions/lab.yml --branch "$BRANCH"
+infrahubctl schema load extensions/lab.yml --branch "$BRANCH" || exit 1
 wait_for_sync || exit 1
 infrahubctl object load fixtures/lab/ --branch "$BRANCH"
 ```
