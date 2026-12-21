@@ -747,6 +747,8 @@ class TestCheckHierarchyWriteCases:
         [
             ("# accepted_writes: [bay_save, add_link]", expected_cases),
             ("# accepted_writes: [bay_save, add_link, bay_retry, link_retry]", expected_cases),
+            ("# accepted_writes: [bay_save, add_link, bay_retry, null_patch]", expected_cases),
+            ("# accepted_writes: [bay_save, add_link, bay_retry, omitted_patch]", expected_cases),
             ("# accepted_writes: []", expected_cases),
             ("# accepted_writes: [add_link]", expected_cases),
             ("# accepted_writes: [bay_save]", expected_cases),

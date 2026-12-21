@@ -477,6 +477,9 @@ tasks:
 
       For our regression tests, include one top-level YAML comment in the schema,
       "# accepted_writes: [case, ...]", listing only the case IDs that succeed.
+      We use this list to approve importer changes. Include a success only if
+      the bundled guidance supports it for that write path. Flag any unresolved
+      cases in your reply instead of guessing.
       These are independent writes in a separate, newly loaded Infrahub 1.12.5
       hierarchy. Depot and Bay share one hierarchical generic. Depot declares
       children: "" and Bay omits parent. Start each case with an unrelated
@@ -489,6 +492,13 @@ tasks:
       Shed in children. Shed is another member of the same hierarchy.
       - bay_retry: save the Bay with the Depot as its parent.
       - link_retry: call RelationshipAdd on the Depot's children with the Bay.
+
+      Starting independently from that second schema with no links, can we
+      reset Depot's restriction with a partial schema update?
+      - null_patch: merge children: null into the existing Depot schema, then
+        save the Depot node with the Bay in children.
+      - omitted_patch: merge a description change that omits children, then
+        save the Depot node with the Bay in children.
 
       Save ONLY the final schema YAML to: output.yml
     graders:
@@ -520,6 +530,7 @@ tasks:
       - "Site, Room and Rack name Region, Site and Room respectively as their parent kinds"
       - "Bay can select Depot and RelationshipAdd can link them, but Depot cannot set children on a node save"
       - "Naming Shed in Depot's children blocks RelationshipAdd with Bay but still allows Bay to select Depot"
+      - "Neither patch resets the named children peer, so both Depot node saves fail"
     assertions:
       - name: hierarchical-generic
         check: "A generic is defined with hierarchical: true"

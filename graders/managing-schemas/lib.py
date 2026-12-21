@@ -386,11 +386,12 @@ def check_hierarchy_write_cases(schema: dict, *, raw_text: str = "", **_: Any) -
         return False, "Invalid YAML in accepted_writes"
     # Bay defaults to the generic in both schemas. RelationshipAdd checks the
     # children peer, which changes from the generic to Shed on the retry.
+    # Neither a null nor an omitted patch overrides that peer on Depot.
     if not isinstance(writes, list) or not all(isinstance(case, str) for case in writes):
         return False, "accepted_writes must be a list of case IDs"
     if sorted(writes) != ["add_link", "bay_retry", "bay_save"]:
         return False, f"Expected bay_save, add_link and bay_retry only in accepted_writes, got {writes!r}"
-    return True, "Distinguishes Bay and Depot node saves from RelationshipAdd"
+    return True, "Distinguishes node saves, RelationshipAdd and the unchanged peer after both patches"
 
 
 def check_correct_hierarchy_chain(schema: dict, **_: Any) -> tuple[bool, str]:
