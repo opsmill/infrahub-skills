@@ -270,3 +270,10 @@ $ infrahubctl object load fixtures/lab/
 ```"""
     assert check(script)[0]
     assert not check(script.replace("> " + wait, "> echo sync_status in-sync"))[0]
+
+
+def test_each_schema_load_requires_a_wait():
+    schema = "infrahubctl schema load extensions/lab.yml"
+    script = f"{_WAIT}\n{schema}\n{schema}\n{_WAIT}\ninfrahubctl object load fixtures/lab/"
+    assert check(_fence(script))[1].startswith(_NO_WAIT_BEFORE)
+    assert check(_fence(script.replace(schema, f"{_WAIT}\n{schema}")))[0]

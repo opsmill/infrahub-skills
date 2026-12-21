@@ -1376,7 +1376,7 @@ def check_schema_load_waits_for_sync(text: str) -> tuple[bool, str]:
         if kind == "wait":
             waited = True
         elif kind == "schema":
-            if not waited and not last_load:
+            if not waited:
                 return False, (
                     f"no sync wait before `{line}`: no loop polls the repository's "
                     "`sync_status` until it is `in-sync` first"
