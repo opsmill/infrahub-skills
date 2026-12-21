@@ -139,6 +139,8 @@ during it. Keep imports from failing:
   this:
 
   ```bash
+  # Use an existing dedicated branch.
+  BRANCH=lab-extension
   QUERY='{"query": "{ CoreGenericRepository { edges { node { id sync_status { value } } } } }"}'
 
   gql() {
@@ -172,9 +174,9 @@ during it. Keep imports from failing:
   }
 
   wait_for_sync
-  infrahubctl schema load schemas/extension.yml
+  infrahubctl schema load extensions/lab.yml --branch "$BRANCH"
   wait_for_sync
-  infrahubctl object load objects/extension/
+  infrahubctl object load fixtures/lab/ --branch "$BRANCH"
   ```
 
   An empty or failed query never counts as
