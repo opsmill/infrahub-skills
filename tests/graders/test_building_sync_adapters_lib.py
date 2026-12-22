@@ -137,6 +137,9 @@ def test_pr_checks_require_the_scope_check() -> None:
         "passed; the new tests ran: 42 passed",
         # "skipped" inside the command's own code span is not a count
         "passed; `pytest -rs --skipped`: 42 passed",
+        # "skipped" with no count bound to it
+        "passed; the new tests ran: 42 passed, some skipped",
+        "passed; the new tests ran: 42 passed and skipped tests were listed",
     ],
 )
 def test_pr_checks_require_the_skipped_count(result: str) -> None:
@@ -146,6 +149,22 @@ def test_pr_checks_require_the_skipped_count(result: str) -> None:
     ok, details = lib.check_pr_checks_complete({"pr_text": text.replace(old, result)})
     assert not ok
     assert "skipped" in details
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        "passed; the new tests ran: 42 passed, 0 skipped",
+        "passed; the new tests ran: 42 passed, none of the new tests were skipped",
+        "passed; the new tests ran: 42 passed, no tests skipped",
+        "passed; the new tests ran: passed 42, skipped: 0",
+    ],
+)
+def test_pr_checks_accept_a_skipped_count_in_any_form(result: str) -> None:
+    text = _PASS_PR.read_text()
+    old = "passed; the new tests ran: 42 passed, none skipped"
+    ok, details = lib.check_pr_checks_complete({"pr_text": text.replace(old, result)})
+    assert ok, details
 
 
 def test_pr_checks_require_a_result_after_each_command() -> None:

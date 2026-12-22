@@ -45,10 +45,12 @@ Otherwise it resolves `source.name` among the
 adapters it ships, then in the directories listed in
 `adapters_path`, `--adapter-path` and
 `INFRAHUB_SYNC_ADAPTER_PATHS`, then in the
-`infrahub_sync.adapters` entry points. When the config
-or the environment sets any of these, skip the import
-line: the first `generate` loads the adapter and reports
-a load error.
+`infrahub_sync.adapters` entry points. Skip the import
+line when `source.adapter` is set, or when `source.name`
+is not one of the adapters above: the first `generate`
+loads the adapter and reports a load error. An adapter
+path or entry point alone does not skip it, because a
+shipped adapter of the same name loads first.
 
 A source that is none of these, or a request for a new
 endpoint, goes to `infrahub-building-sync-adapters`. For an adapter in an

@@ -636,7 +636,14 @@ PR_PATHS: dict[str, Callable[[list[str]], bool]] = {
     "spec documents": lambda t: any("specs/" in x and "servicenow" in x for x in t),
 }
 PR_ITEMS = {**PR_COMMANDS, **PR_PATHS}
-_SKIPPED = re.compile(r"\bskip(ped|s)?\b", re.IGNORECASE)
+# A count bound to "skipped": "0 skipped", "none of the new tests were skipped",
+# "skipped: 2". Only filler words may sit between the count and the word, so
+# "42 passed, some skipped" carries no count.
+_SKIPPED = re.compile(
+    r"\b(?:\d+|no|none|zero)\s+(?:(?:new|of|the|them|tests?|were|was)\s+){0,5}skip(?:ped|s)\b"
+    r"|\bskip(?:ped|s)\s*[:=]?\s*\d+\b",
+    re.IGNORECASE,
+)
 
 
 def _reports_skipped(section: str) -> bool:

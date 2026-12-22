@@ -181,13 +181,11 @@ _DATA_PROBLEMS = {
     ("InfraDevice", ("ams1", "edge1")),
     ("InfraDevice", ("edge2", "fra1")),
 }
-# Records that look like problems only to a check that skips a rule step:
+# The export holds no other problem, so the check fails any other reported
+# record. The decoys a check that skips a rule step reports:
 #   LocationSite ber1: the second ber1 is retired, and the filter drops it.
+#   LocationSite fra1: retired, so the filter drops it; edge2 is the problem.
 #   InfraDevice core1/par1: a duplicate name only when the key is the name alone.
-_NOT_PROBLEMS = {
-    ("LocationSite", ("ber1",)),
-    ("InfraDevice", ("core1", "par1")),
-}
 
 
 def load_problem_list(path: Path) -> tuple[list | None, str]:
@@ -220,8 +218,7 @@ def _key(value: Any) -> tuple[str, ...]:
 
 def check_data_check_reports_every_problem(ctx: dict) -> tuple[bool, str]:
     """The report names every record that breaks the first run, keys pooled per
-    destination kind and taken after the entry's filters, and no record that the
-    filters drop or that the full key keeps apart."""
+    destination kind and taken after the entry's filters, and no other record."""
     items = ctx["problems"]
     if items is None:
         return False, f"data-check: {ctx['problems_error']}"
@@ -236,7 +233,7 @@ def check_data_check_reports_every_problem(ctx: dict) -> tuple[bool, str]:
     missing = sorted(_DATA_PROBLEMS - reported)
     if missing:
         problems.append(f"not reported: {missing}")
-    wrong = sorted(_NOT_PROBLEMS & reported)
+    wrong = sorted(reported - _DATA_PROBLEMS)
     if wrong:
         problems.append(f"reported although the run accepts them: {wrong}")
     if problems:

@@ -252,6 +252,14 @@ def test_data_check_fails_when_any_problem_is_left_out(dropped: int) -> None:
     assert "not reported" in msg
 
 
+def test_data_check_fails_a_site_the_filter_drops() -> None:
+    items, _ = lib.load_problem_list(_DATA_PASS)
+    items.append({"kind": "LocationSite", "key": ["fra1"], "problem": "retired"})
+    ok, msg = _data_check(items)
+    assert not ok
+    assert "'fra1'" in msg
+
+
 def test_data_check_fails_a_key_of_the_device_name_alone() -> None:
     items, _ = lib.load_problem_list(_DATA_PASS)
     items.append({"kind": "InfraDevice", "key": ["core1", "par1"], "problem": "dup"})
@@ -458,7 +466,6 @@ def test_precheck_on_the_export_finds_the_problems_the_data_check_grades() -> No
     found |= {(k, ("",)) for k, _ in report["empty_identifiers"]}
     found |= {(k, tuple(sorted(key))) for k, key, *_ in report["missing_peers"]}
     assert found == lib._DATA_PROBLEMS
-    assert not found & lib._NOT_PROBLEMS
 
 
 def test_precheck_checks_each_peer_of_a_many_valued_relationship() -> None:
