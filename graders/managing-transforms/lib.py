@@ -1719,21 +1719,17 @@ def _reads_client(methods: dict[str, ast.FunctionDef | ast.AsyncFunctionDef]) ->
     return False
 
 
-def check_transform_reads_no_client_data(
-    tree: ast.Module | None = None, py_raw: str = "", **_: Any
-) -> tuple[bool, str]:
-    """Reject SDK method calls from an artifact transform or its class helpers."""
+def _transform_classes(tree: ast.Module | None, py_raw: str) -> Iterator[ast.ClassDef]:
     if tree is None:
         blocks = re.findall(r"^ *```(?:py|python)? *\n(.*?)^ *```", py_raw, re.M | re.S)
         try:
             tree = ast.parse("\n".join(blocks))
         except SyntaxError:
-            return False, "Invalid Python transform"
+            return
     bases = {"InfrahubTransform"}
     for statement in tree.body:
         if isinstance(statement, ast.ImportFrom):
             bases.update(a.asname for a in statement.names if a.name == "InfrahubTransform" and a.asname)
-    found = False
     for cls in tree.body:
         if not isinstance(cls, ast.ClassDef) or not any(
             (isinstance(base, ast.Name) and base.id in bases)
@@ -1741,11 +1737,39 @@ def check_transform_reads_no_client_data(
             for base in cls.bases
         ):
             continue
+        if any(isinstance(m, ast.FunctionDef | ast.AsyncFunctionDef) and m.name == "transform" for m in cls.body):
+            yield cls
+
+
+def check_transform_uses_own_query(
+    tree: ast.Module | None = None, py_raw: str = "", **_: Any
+) -> tuple[bool, str]:
+    """Require a dedicated query name on each transform, without assuming registration."""
+    found = False
+    for cls in _transform_classes(tree, py_raw):
+        found = True
+        query = None
+        for stmt in cls.body:
+            if not isinstance(stmt, ast.Assign | ast.AnnAssign) or stmt.value is None:
+                continue
+            targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
+            if any(isinstance(t, ast.Name) and t.id == "query" for t in targets):
+                query = stmt.value.value if isinstance(stmt.value, ast.Constant) else None
+        if not isinstance(query, str) or not query.strip() or query.strip() == "device_interfaces":
+            return False, "Set a dedicated query instead of the shared device_interfaces"
+    return (True, "Dedicated query name") if found else (False, "Missing InfrahubTransform.transform")
+
+
+def check_transform_reads_no_client_data(
+    tree: ast.Module | None = None, py_raw: str = "", **_: Any
+) -> tuple[bool, str]:
+    """Reject SDK method calls from an artifact transform or its class helpers."""
+    found = False
+    for cls in _transform_classes(tree, py_raw):
+        found = True
         methods = {m.name: m for m in cls.body if isinstance(m, ast.FunctionDef | ast.AsyncFunctionDef)}
-        if "transform" in methods:
-            found = True
-            if _reads_client(methods):
-                return False, "transform or a helper calls a method on self.client"
+        if _reads_client(methods):
+            return False, "transform or a helper calls a method on self.client"
     return (True, "No client reads") if found else (False, "Missing InfrahubTransform.transform")
 
 
@@ -1764,8 +1788,12 @@ def _selected_blocks(block: str, field: str) -> Iterator[str]:
         cursor += len(child)
 
 
+def _selects_name(block: str) -> bool:
+    return any(re.search(r"\bvalue\b", name) for name in _selected_blocks(block, "name"))
+
+
 def check_query_selects_connected_device(gql_text: str = "", **_: Any) -> tuple[bool, str]:
-    """Check the peer's device name in a direct query, without expanding named fragments."""
+    """Check both port names and the peer's device name in a direct query, without expanding named fragments."""
     selection = re.sub(r'"""[\s\S]*?"""|"(?:\\.|[^"\\])*"|#[^\n]*', " ", gql_text)
     # Rooting at the interface leaves exactly two hops to its peer's device.
     root = re.match(
@@ -1777,15 +1805,24 @@ def check_query_selects_connected_device(gql_text: str = "", **_: Any) -> tuple[
         block = _find_balanced_block(selection, root.end() - 1)
         if block:
             fields = re.sub(r"\([^()]*\)|\b\w+\s*:", " ", block)
+            missing_peer_name = False
             for peer in _selected_blocks(fields, "connected_interface"):
                 for device in _selected_blocks(peer, "device"):
-                    if any(_selected_blocks(device, "name")):
-                        return True, "Query selects the connected device name"
+                    if _selects_name(device):
+                        if not _selects_name(fields):
+                            return False, "Missing local port name"
+                        if not _selects_name(peer):
+                            missing_peer_name = True
+                            continue
+                        return True, "Query selects both port names and the connected device name"
+            if missing_peer_name:
+                return False, "Missing remote port name"
     return False, "Missing connected_interface -> device -> name selection"
 
 
 CHECKS: dict[str, Any] = {
     "transform-reads-no-client-data": check_transform_reads_no_client_data,
+    "transform-uses-own-query": check_transform_uses_own_query,
     "query-selects-connected-device": check_query_selects_connected_device,
     "query-uses-inline-fragments-for-location": check_query_uses_inline_fragments_for_location,
     "query-no-direct-field-on-union-location": check_query_no_direct_field_on_union_location,

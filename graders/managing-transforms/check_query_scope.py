@@ -14,6 +14,7 @@ from lib import run_checks  # noqa: E402
 CHECKS = [
     "transform-reads-no-client-data",
     "query-selects-connected-device",
+    "transform-uses-own-query",
 ]
 
 if __name__ == "__main__":

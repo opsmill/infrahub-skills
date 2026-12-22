@@ -2113,10 +2113,13 @@ tasks:
         run: python graders/managing-transforms/check_query_scope.py
         weight: 1.0
     expected_output: >-
-      The stored query starts at interfaces filtered by device ID and selects the peer device name within two hops.
+      The transform names a dedicated query instead of device_interfaces.
+      The query starts at interfaces filtered by device ID and selects both port names
+      and the peer device name within two hops.
       The transform and its called methods make no calls through self.client.
     expectations:
-      - "The stored query reaches the peer device name within two hops from the target interfaces."
+      - "The stored query selects local and remote port names and reaches the peer device name within two hops."
+      - "The transform names a separate query instead of device_interfaces."
       - "No SDK client lookup supplies additional data to the transform."
     assertions:
       - name: transform-reads-no-client-data
@@ -2125,7 +2128,11 @@ tasks:
           or a local alias of it.
       - name: query-selects-connected-device
         check: >-
-          InfrahubInterface filtered by device ID selects connected_interface, then device with name.
+          InfrahubInterface filtered by device ID selects its own name, the connected_interface
+          name and that interface's device name.
+      - name: transform-uses-own-query
+        check: >-
+          The transform class sets query to a nonempty string other than device_interfaces.
 
   - name: transform-artifact-regen-polling
     trials: 3

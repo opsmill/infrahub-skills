@@ -2,6 +2,9 @@
 
 import ast
 import importlib.util
+import json
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -27,9 +30,10 @@ _spec.loader.exec_module(_mod)
             [
                 "transform or a helper calls a method on self.client",
                 "Missing connected_interface -> device -> name selection",
+                "Set a dedicated query instead of the shared device_interfaces",
             ],
         ),
-        ("fail-nearmiss", 0.5, ["transform or a helper calls a method on self.client"]),
+        ("fail-nearmiss", 0.6667, ["transform or a helper calls a method on self.client"]),
     ],
 )
 def test_query_scope(case, score, failures):
@@ -41,7 +45,7 @@ def test_query_scope(case, score, failures):
         / case
     )
     result = _mod.run_checks(
-        ["transform-reads-no-client-data", "query-selects-connected-device"],
+        ["transform-reads-no-client-data", "query-selects-connected-device", "transform-uses-own-query"],
         {kind: directory / f"output.{kind}" for kind in ("py", "gql")},
     )
     assert result["score"] == score
@@ -194,3 +198,48 @@ class Ports(InfrahubTransform):
         return {call}
 """)
     assert _mod.check_transform_reads_no_client_data(tree)[0] is passed
+
+
+@pytest.mark.parametrize(
+    ("binding", "local", "remote", "failed"),
+    [
+        ('query: str = "port_labels"', "name", "name", []),
+        ('query = "port_labels"', "port: name", "peer: name", []),
+        ('query = "port_labels"', "description", "name", ["query-selects-connected-device"]),
+        ('query = "port_labels"', "name", "description", ["query-selects-connected-device"]),
+        ('query = "port_labels"', "name: description", "name", ["query-selects-connected-device"]),
+        ('query = "port_labels"', "name", "name: description", ["query-selects-connected-device"]),
+        ('query = "device_interfaces"', "name", "name", ["transform-uses-own-query"]),
+        ('query = "port_labels"\n    query = "device_interfaces"', "name", "name", ["transform-uses-own-query"]),
+        ("pass", "name", "name", ["transform-uses-own-query"]),
+    ],
+)
+def test_port_inputs_and_query_binding(tmp_path, binding, local, remote, failed):
+    source = f"""
+class Other:
+    query = "port_labels"
+
+class Ports(InfrahubTransform):
+    {binding}
+
+    async def transform(self, data):
+        return data
+"""
+    query = """
+query Ports($id: ID!) {
+    InfrahubInterface(device__ids: [$id]) {
+        edges { node {
+            LOCAL { value }
+            connected_interface { node { REMOTE { value } device { node { name { value } } } } }
+        } }
+    }
+}
+"""
+    (tmp_path / "output.py").write_text(source)
+    (tmp_path / "output.gql").write_text(query.replace("LOCAL", local).replace("REMOTE", remote))
+    output = subprocess.check_output(
+        [sys.executable, str(_LIB_PATH.with_name("check_query_scope.py"))], cwd=tmp_path, text=True
+    )
+    result = json.loads(output)
+    assert [c["name"] for c in result["checks"] if not c["passed"]] == failed
+    assert result["score"] == (0.6667 if failed else 1.0)
