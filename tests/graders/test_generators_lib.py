@@ -1958,3 +1958,336 @@ def test_event_generator_flags_stay_off_fails_on_no_yaml(tmp_path):
     ok, msg = _mod.CHECKS["event-generator-flags-stay-off"](_mod.load_output(path))
     assert ok is False
     assert "no YAML document" in msg
+
+
+# ---------------------------------------------------------------------------
+# batch-lookups-use-returned-nodes (#308, #315)
+#
+# A segment rollout reads every leaf's deployment in one filters() call with
+# populate_store=False, indexes the rows by row.device.id (the ID is in the
+# response; row.device.peer reads the client store and fails on a cold one),
+# reads the shared pool once and reuses the allocated prefix.
+# ---------------------------------------------------------------------------
+
+_BATCH_FIXTURES = (
+    Path(__file__).resolve().parent
+    / "fixtures"
+    / "managing-generators"
+    / "batch-lookups"
+)
+check_batch_lookups = _mod.check_batch_lookups_use_returned_nodes
+
+
+def test_batch_lookups_is_registered():
+    assert _mod.CHECKS["batch-lookups-use-returned-nodes"] is check_batch_lookups
+
+
+@pytest.mark.parametrize(
+    ("fixture", "expected", "reason"),
+    [
+        ("compliant.py.txt", True, "one ServiceSegmentDeployment batch"),
+        # Batch and index in a helper returning the map, explicit loop, an
+        # alias for the relationship, a hoisted comparison, one group update.
+        ("compliant_variant.py.txt", True, "one ServiceSegmentDeployment batch"),
+        # Only the lookup changed: a per-leaf filter inside a helper.
+        ("violating.py.txt", False, "once per leaf"),
+        # Direct-ID index kept as a decoy; the loop reads the peer-keyed map.
+        ("violating_near_miss.py.txt", False, "reads .device.peer"),
+    ],
+)
+def test_batch_lookups_fixtures(fixture, expected, reason):
+    tree, _raw = load_output_py(_BATCH_FIXTURES / fixture)
+    ok, msg = check_batch_lookups(tree)
+    assert ok is expected, msg
+    assert reason in msg
+
+
+def _compliant_src() -> str:
+    return (_BATCH_FIXTURES / "compliant.py.txt").read_text(encoding="utf-8")
+
+
+def _swap(old: str, new: str) -> ast.Module:
+    src = _compliant_src()
+    assert old in src, old
+    return _parse(src.replace(old, new, 1))
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "reason"),
+    [
+        # Unused bulk result: the batch runs, the loop reads per leaf anyway.
+        (
+            "deployment = by_device[leaf_id]",
+            "deployment = (await self.client.filters(kind=\"ServiceSegmentDeployment\", "
+            "device__ids=[leaf_id], segment__ids=[segment_id], populate_store=False))[0]",
+            "once per leaf",
+        ),
+        # Wrong index key: the deployment's own ID, not the device ID.
+        (
+            "by_device = {row.device.id: row for row in deployments}",
+            "by_device = {row.id: row for row in deployments}",
+            "never indexed by row.device.id",
+        ),
+        # Pool read inside the loop.
+        (
+            "            deployment = by_device[leaf_id]\n",
+            "            deployment = by_device[leaf_id]\n"
+            "            pool = await self.client.get(kind=\"CoreIPPrefixPool\", name__value=POOL_NAME)\n",
+            "CoreIPPrefixPool 2 times",
+        ),
+        # Second read of the allocated prefix.
+        (
+            "            if prefix is None:\n",
+            "            prefix = await self.client.get(kind=\"IpamPrefix\", id=prefix.id)\n"
+            "            if prefix is None:\n",
+            "reads the allocated prefix again",
+        ),
+        # Same, reached by id through another kind spelling.
+        (
+            "            if prefix is None:\n",
+            "            prefix = await self.client.get(kind=prefix.get_kind(), id=prefix.id)\n"
+            "            if prefix is None:\n",
+            "reads the allocated prefix again",
+        ),
+        # Unconditional save.
+        (
+            "            if prefix.role.value != desired_role:\n"
+            "                prefix.role.value = desired_role\n"
+            "                await prefix.save(allow_upsert=True)\n"
+            "            else:\n"
+            "                await self.client.group_context.add_related_nodes(ids=[prefix.id])\n",
+            "            prefix.role.value = desired_role\n"
+            "            await prefix.save(allow_upsert=True)\n",
+            "without first comparing its role",
+        ),
+        # Tracks the pool ID instead of the prefix ID.
+        (
+            "add_related_nodes(ids=[prefix.id])",
+            "add_related_nodes(ids=[pool.id])",
+            "pool ID",
+        ),
+        # Unchanged path keeps nothing.
+        (
+            "                await self.client.group_context.add_related_nodes(ids=[prefix.id])\n",
+            "                self.log.info(\"unchanged %s\", prefix.id)\n",
+            "unchanged prefix is not kept",
+        ),
+        # Partial rows written into the store.
+        (
+            "            populate_store=False,\n",
+            "            populate_store=True,\n",
+            "populate_store=False",
+        ),
+        ("            populate_store=False,\n", "", "populate_store=False"),
+        # Field selection that drops the lookup key.
+        ('only=["device"]', 'only=["segment"]', "device"),
+        # only combined with include.
+        ('only=["device"]', 'only=["device"], include=["device"]', "combines only"),
+        # Not scoped to the segment.
+        ("            segment__ids=[segment_id],\n", "", "not scoped to the segment"),
+        # One leaf only.
+        ("device__ids=leaf_ids", "device__ids=[leaf_ids[0]]", "every leaf ID"),
+        # The include trap: direct ID for the index, peer read on the same rows.
+        (
+            "            deployment = by_device[leaf_id]\n",
+            "            deployment = by_device[leaf_id]\n"
+            "            self.log.info(\"leaf %s\", deployment.device.peer.name.value)\n",
+            "reads .device.peer",
+        ),
+        # Identifier not from the indexed row.
+        ("identifier=deployment.id", "identifier=leaf_id", "allocation identifier"),
+    ],
+)
+def test_batch_lookups_rejects_single_changes(old, new, reason):
+    ok, msg = check_batch_lookups(_swap(old, new))
+    assert ok is False, msg
+    assert reason in msg
+
+
+def test_batch_lookups_rejects_include_trap_with_get_peer():
+    tree = _swap(
+        "by_device = {row.device.id: row for row in deployments}",
+        "by_device = {row.device.id: row for row in deployments}\n"
+        "        names = [(await row.device.get()).name.value for row in deployments]",
+    )
+    ok, msg = check_batch_lookups(tree)
+    assert ok is False
+    assert "reads .device.get" in msg
+
+
+def test_batch_lookups_rejects_per_leaf_comprehension():
+    tree = _swap(
+        "        by_device = {row.device.id: row for row in deployments}\n",
+        "        by_device = {\n"
+        "            leaf: (await self.client.filters(kind=\"ServiceSegmentDeployment\", "
+        "device__ids=[leaf], segment__ids=[segment_id], populate_store=False))[0]\n"
+        "            for leaf in leaf_ids\n"
+        "        }\n",
+    )
+    ok, msg = check_batch_lookups(tree)
+    assert ok is False
+    assert "once per leaf" in msg
+
+
+def test_batch_lookups_rejects_starter_code():
+    ok, msg = check_batch_lookups(_parse(
+        "class G:\n"
+        "    async def generate(self, data):\n"
+        "        segment = data['ServiceNetworkSegment']['edges'][0]['node']\n"
+        "        for edge in segment['leaves']['edges']:\n"
+        "            leaf_id = edge['node']['id']\n"
+        "            rows = await self.client.filters(kind='ServiceSegmentDeployment',\n"
+        "                segment__ids=[segment['id']], include=['device'], populate_store=False)\n"
+        "            deployment = next(r for r in rows if r.device.peer.id == leaf_id)\n"
+        "            pool = await self.client.get(kind='CoreIPPrefixPool', name__value='segment-p2p')\n"
+        "            allocated = await self.client.allocate_next_ip_prefix(\n"
+        "                resource_pool=pool, identifier=deployment.id, prefix_length=31)\n"
+        "            prefix = await self.client.get(kind='IpamPrefix', id=allocated.id)\n"
+        "            prefix.role.value = segment['prefix_role']['value']\n"
+        "            await prefix.save(allow_upsert=True)\n"
+    ))
+    assert ok is False
+    assert "once per leaf" in msg
+    assert "reads .device.peer" in msg
+    assert "reads the allocated prefix again" in msg
+
+
+def test_batch_lookups_ignores_unrelated_receivers_and_unreachable_code():
+    src = _compliant_src() + (
+        "\n\nasync def example_not_called(client, leaf_ids):\n"
+        "    for leaf in leaf_ids:\n"
+        "        await client.get(kind='CoreIPPrefixPool', name__value='x')\n"
+    )
+    src = src.replace(
+        "        by_device = {row.device.id: row for row in deployments}\n",
+        "        by_device = {row.device.id: row for row in deployments}\n"
+        "        cached = self.cache.get(kind=\"IpamPrefix\", id=segment_id)\n",
+    )
+    ok, msg = check_batch_lookups(_parse(src))
+    assert ok is True, msg
+
+
+def test_batch_lookups_fails_on_invalid_python_and_missing_work():
+    ok, msg = check_batch_lookups(None)
+    assert ok is False and "not valid Python" in msg
+    ok, msg = check_batch_lookups(_parse("def build(data):\n    return data\n"))
+    assert ok is False and "no generate()" in msg
+    ok, msg = check_batch_lookups(_gen("return None"))
+    assert ok is False and "no ServiceSegmentDeployment query" in msg
+
+
+_CONCURRENT_HEAD = '''import asyncio
+
+from infrahub_sdk.generator import InfrahubGenerator
+
+
+class SegmentRolloutGenerator(InfrahubGenerator):
+    async def generate(self, data: dict) -> None:
+        segment = data["ServiceNetworkSegment"]["edges"][0]["node"]
+        role = segment["prefix_role"]["value"]
+        leaf_ids = [edge["node"]["id"] for edge in segment["leaves"]["edges"]]
+        rows = await self.client.filters(
+            kind="ServiceSegmentDeployment",
+            device__ids=leaf_ids,
+            segment__ids=[segment["id"]],
+            populate_store=False,
+        )
+        by_device = {row.device.id: row for row in rows}
+        pool = await self.client.get(kind="CoreIPPrefixPool", name__value="segment-p2p")
+'''
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        # A closure per leaf, run through asyncio.gather.
+        '''
+        async def allocate(deployment):
+            prefix = await self.client.allocate_next_ip_prefix(
+                resource_pool=pool, identifier=deployment.id, prefix_length=31
+            )
+            if prefix.role.value != role:
+                prefix.role.value = role
+                await prefix.save(allow_upsert=True)
+            else:
+                await self.client.group_context.add_related_nodes(ids=[prefix.id])
+
+        await asyncio.gather(*(allocate(by_device[leaf]) for leaf in leaf_ids))
+''',
+        # Allocation calls gathered, results walked with zip.
+        '''
+        prefixes = await asyncio.gather(*[
+            self.client.allocate_next_ip_prefix(
+                resource_pool=pool, identifier=by_device[leaf].id, prefix_length=31
+            )
+            for leaf in leaf_ids
+        ])
+        for leaf, prefix in zip(leaf_ids, prefixes):
+            if prefix.role.value == role:
+                await self.client.group_context.add_related_nodes(ids=[prefix.id])
+                continue
+            prefix.role.value = role
+            await prefix.save(allow_upsert=True)
+''',
+        # The SDK's InfrahubBatch.
+        '''
+        batch = await self.client.create_batch()
+        for leaf in leaf_ids:
+            deployment = by_device[leaf]
+            batch.add(
+                task=self.client.allocate_next_ip_prefix,
+                resource_pool=pool,
+                identifier=deployment.id,
+                prefix_length=31,
+            )
+        async for _, prefix in batch.execute():
+            if prefix.role.value != role:
+                prefix.role.value = role
+                await prefix.save(allow_upsert=True)
+            else:
+                await self.client.group_context.add_related_nodes(ids=[prefix.id])
+''',
+    ],
+    ids=["gather-closure", "gather-zip", "infrahub-batch"],
+)
+def test_batch_lookups_accepts_concurrent_allocation(tail):
+    ok, msg = check_batch_lookups(_parse(_CONCURRENT_HEAD + tail))
+    assert ok is True, msg
+
+
+def test_batch_lookups_concurrent_closure_still_rejects_peer():
+    tail = '''
+        async def allocate(deployment):
+            prefix = await self.client.allocate_next_ip_prefix(
+                resource_pool=pool, identifier=deployment.id, prefix_length=31
+            )
+            self.log.info("%s", deployment.device.peer.name.value)
+            if prefix.role.value != role:
+                prefix.role.value = role
+                await prefix.save(allow_upsert=True)
+            else:
+                await self.client.group_context.add_related_nodes(ids=[prefix.id])
+
+        await asyncio.gather(*(allocate(by_device[leaf]) for leaf in leaf_ids))
+'''
+    ok, msg = check_batch_lookups(_parse(_CONCURRENT_HEAD + tail))
+    assert ok is False
+    assert "reads .device.peer" in msg
+
+
+def test_batch_lookups_batch_without_comparison_rejected():
+    tail = '''
+        batch = await self.client.create_batch()
+        for leaf in leaf_ids:
+            batch.add(
+                task=self.client.allocate_next_ip_prefix,
+                resource_pool=pool,
+                identifier=by_device[leaf].id,
+            )
+        async for _, prefix in batch.execute():
+            prefix.role.value = role
+            await prefix.save(allow_upsert=True)
+'''
+    ok, msg = check_batch_lookups(_parse(_CONCURRENT_HEAD + tail))
+    assert ok is False
+    assert "without first comparing its role" in msg

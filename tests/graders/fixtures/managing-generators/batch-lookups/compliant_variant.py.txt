@@ -1,0 +1,50 @@
+from infrahub_sdk.generator import InfrahubGenerator
+
+DEPLOYMENT = "ServiceSegmentDeployment"
+FIELDS = ["device"]
+
+
+class SegmentRolloutGenerator(InfrahubGenerator):
+    async def _deployments_by_device(self, leaf_ids: list[str], segment_id: str) -> dict:
+        client = self.client
+        rows = await client.filters(
+            kind=DEPLOYMENT,
+            device__ids=leaf_ids,
+            segment__ids=[segment_id],
+            only=FIELDS,
+            populate_store=False,
+        )
+        index = {}
+        for row in rows:
+            device = row.device
+            index[device.id] = row
+        return index
+
+    async def generate(self, data: dict) -> None:
+        segment = data["ServiceNetworkSegment"]["edges"][0]["node"]
+        leaf_ids = [edge["node"]["id"] for edge in segment["leaves"]["edges"]]
+        wanted = segment["prefix_role"]["value"]
+
+        by_device = await self._deployments_by_device(leaf_ids, segment["id"])
+        pools = await self.client.filters(kind="CoreIPPrefixPool", name__value="segment-p2p")
+        pool = pools[0]
+
+        unchanged = []
+        for leaf_id in leaf_ids:
+            deployment = by_device.get(leaf_id)
+            if deployment is None:
+                raise ValueError(f"leaf {leaf_id} has no deployment for this segment")
+            prefix = await self.client.allocate_next_ip_prefix(
+                pool, identifier=deployment.id, prefix_length=31
+            )
+            if not prefix:
+                raise RuntimeError("prefix pool exhausted")
+            same_role = prefix.role.value == wanted
+            if same_role:
+                unchanged.append(prefix.id)
+                continue
+            prefix.role.value = wanted
+            await prefix.save(allow_upsert=True)
+
+        if unchanged:
+            await self.client.group_context.add_related_nodes(ids=unchanged)

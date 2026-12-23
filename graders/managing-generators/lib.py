@@ -4048,6 +4048,684 @@ def check_create_fields_exist_on_kind(
     return True, f"every create() field exists on its kind ({', '.join(sorted(created))})"
 
 
+# ---------------------------------------------------------------------------
+# batch-lookups-use-returned-nodes (#308, #315)
+#
+# The `generator-batch-lookups` task gives a segment rollout whose fixed query
+# returns leaf IDs and a segment ID, but not the existing
+# `ServiceSegmentDeployment` rows. The check follows the data from the
+# deployment query to the prefix allocation:
+#
+#   * one deployment query outside the leaf loop, filtered by every leaf ID and
+#     the segment, with `populate_store=False`, and selecting `device` plus
+#     every field the code reads on the rows when it uses `only`;
+#   * its rows indexed by `row.device.id`, never by `row.device.peer`, which
+#     reads the client store and fails when the peer is not there;
+#   * the row found through that index supplies the allocation identifier;
+#   * one read of the shared pool, outside the loop, feeding the allocation;
+#   * the returned prefix compared on `role` before it is saved, with no second
+#     read of it, and its own ID kept in the group on the unchanged path.
+#
+# Taint tags flow through local names, helper arguments and helper returns of
+# the code reachable from `generate()`. Known shapes it does not follow: a
+# save, comparison or group update made in a helper that receives the prefix,
+# rows stored on `self`, and tuple unpacking of tagged values.
+# ---------------------------------------------------------------------------
+
+_BATCH_KIND = "ServiceSegmentDeployment"
+_BATCH_KEY_REL = "device"
+_POOL_KIND = "CoreIPPrefixPool"
+_PREFIX_KIND = "IpamPrefix"
+_ALLOCATE = "allocate_next_ip_prefix"
+_COMPARED_ATTR = "role"
+_READ_METHODS = {"get", "filters", "all"}
+# Names on a returned node that are not schema fields `only` has to select.
+_NODE_MEMBERS = {
+    "id", "hfid", "display_label", "typename", "get_kind", "save", "delete",
+    "update", "_schema", "get_human_friendly_id", "get_human_friendly_id_as_string",
+}
+# Members of a related node that look the peer up in the client store.
+_STORE_PEER_MEMBERS = {"peer", "get"}
+_COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)
+
+
+def _module_strings(tree: ast.Module) -> dict[str, str]:
+    """Module and class level ``NAME = "text"`` constants."""
+    out: dict[str, str] = {}
+    scopes = [tree.body] + [n.body for n in tree.body if isinstance(n, ast.ClassDef)]
+    for body in scopes:
+        for stmt in body:
+            if (
+                isinstance(stmt, ast.Assign)
+                and isinstance(stmt.value, ast.Constant)
+                and isinstance(stmt.value.value, str)
+            ):
+                for tgt in stmt.targets:
+                    if isinstance(tgt, ast.Name):
+                        out[tgt.id] = stmt.value.value
+    return out
+
+
+class _BatchFlow:
+    """Taint analysis of the code reachable from ``generate()``."""
+
+    def __init__(self, tree: ast.Module) -> None:
+        self.tree = tree
+        self.consts = _module_strings(tree)
+        self.functions = _reachable_functions(tree, depth=4)
+        self.fn_ids = {id(fn) for fn in self.functions}
+        self.defs = _function_defs(tree)
+        self.client_names = {"client"}
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Assign)
+                and isinstance(node.value, ast.Attribute)
+                and node.value.attr == "client"
+            ):
+                self.client_names.update(
+                    t.id for t in node.targets if isinstance(t, ast.Name)
+                )
+        # Each node belongs to the innermost reachable function holding it, so
+        # a nested helper (a closure run through asyncio.gather) has its own
+        # scope and falls back to the enclosing one for the names it closes over.
+        self.owner: dict[int, ast.AST] = {}
+        self.enclosing: dict[int, ast.AST] = {}
+        self.in_loop: set[int] = set()
+        by_size = sorted(self.functions, key=lambda f: -sum(1 for _ in ast.walk(f)))
+        for fn in by_size:
+            for sub in ast.walk(fn):
+                if sub is not fn and isinstance(sub, _FUNCS) and id(sub) in self.fn_ids:
+                    self.enclosing[id(sub)] = fn
+                self.owner[id(sub)] = fn
+        for fn in self.functions:
+            self._mark_loops(fn)
+        self.looped_fns = self._looped_functions()
+        self.tags: dict[tuple[int, str], set[str]] = {}
+        self.returns: dict[int, set[str]] = {}
+        self._propagate()
+
+    # -- structure -----------------------------------------------------------
+
+    def _mark_loops(self, fn: ast.AST) -> None:
+        """Record every node that runs once per item of a loop in ``fn``."""
+
+        def visit(node: ast.AST, looped: bool) -> None:
+            if looped:
+                self.in_loop.add(id(node))
+            if isinstance(node, (ast.For, ast.AsyncFor)):
+                visit(node.target, True)
+                visit(node.iter, looped)
+                for stmt in node.body + node.orelse:
+                    visit(stmt, True)
+                return
+            if isinstance(node, ast.While):
+                visit(node.test, True)
+                for stmt in node.body + node.orelse:
+                    visit(stmt, True)
+                return
+            if isinstance(node, _COMPREHENSIONS):
+                for i, gen in enumerate(node.generators):
+                    visit(gen.iter, looped if i == 0 else True)
+                    visit(gen.target, True)
+                    for cond in gen.ifs:
+                        visit(cond, True)
+                parts = [node.key, node.value] if isinstance(node, ast.DictComp) else [node.elt]
+                for part in parts:
+                    visit(part, True)
+                return
+            if node is not fn and isinstance(node, _FUNCS + (ast.ClassDef, ast.Lambda)):
+                return
+            for child in ast.iter_child_nodes(node):
+                visit(child, looped)
+
+        visit(fn, False)
+
+    def helpers(self, call: ast.Call) -> list[ast.AST]:
+        name = _callee(call)
+        if name is None:
+            return []
+        return [fn for fn in self.defs.get(name, []) if id(fn) in self.fn_ids]
+
+    def calls(self) -> Iterator[ast.Call]:
+        for fn in self.functions:
+            for sub in ast.walk(fn):
+                if isinstance(sub, ast.Call) and self.owner.get(id(sub)) is fn:
+                    yield sub
+
+    def _looped_functions(self) -> set[int]:
+        """Functions some reachable call site runs once per loop item."""
+        looped: set[int] = set()
+        changed = True
+        while changed:
+            changed = False
+            for call in self.calls():
+                caller = self.owner[id(call)]
+                if id(call) in self.in_loop or id(caller) in looped:
+                    for fn in self.helpers(call):
+                        if id(fn) not in looped:
+                            looped.add(id(fn))
+                            changed = True
+        return looped
+
+    def runs_per_item(self, node: ast.AST) -> bool:
+        return id(node) in self.in_loop or id(self.owner.get(id(node))) in self.looped_fns
+
+    # -- calls ---------------------------------------------------------------
+
+    def is_client(self, node: ast.AST) -> bool:
+        if isinstance(node, ast.Attribute):
+            return node.attr == "client"
+        return isinstance(node, ast.Name) and node.id in self.client_names
+
+    def kind(self, call: ast.Call) -> str | None:
+        node = get_kwarg(call, "kind") or (call.args[0] if call.args else None)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return node.value
+        if isinstance(node, ast.Name):
+            return self.consts.get(node.id, node.id)
+        return None
+
+    def client_method(self, call: ast.Call) -> str | None:
+        func = call.func
+        if isinstance(func, ast.Attribute) and self.is_client(func.value):
+            return func.attr
+        return None
+
+    def reads(self, kind: str) -> list[ast.Call]:
+        return [
+            c for c in self.calls()
+            if self.client_method(c) in _READ_METHODS and self.kind(c) == kind
+        ]
+
+    # -- tags ----------------------------------------------------------------
+
+    def get(self, fn: ast.AST | None, name: str) -> set[str]:
+        while fn is not None:
+            found = self.tags.get((id(fn), name))
+            if found:
+                return found
+            fn = self.enclosing.get(id(fn))
+        return set()
+
+    def add(self, fn: ast.AST, name: str, new: set[str]) -> bool:
+        cur = self.tags.setdefault((id(fn), name), set())
+        if new <= cur:
+            return False
+        cur |= new
+        return True
+
+    def tag(self, node: ast.AST | None, fn: ast.AST) -> set[str]:
+        """The tags an expression carries."""
+        if node is None:
+            return set()
+        if isinstance(node, ast.Await):
+            return self.tag(node.value, fn)
+        if isinstance(node, ast.Name):
+            return set(self.get(fn, node.id))
+        if isinstance(node, ast.Call):
+            return self._call_tag(node, fn)
+        if isinstance(node, ast.Subscript):
+            base = self.tag(node.value, fn)
+            out = set()
+            if "MAP" in base:
+                out.add("DEP")
+            if "ROWS" in base:
+                out.add("ROW")
+            if "POOLS" in base:
+                out.add("POOL")
+            return out
+        if isinstance(node, ast.Attribute):
+            base = self.tag(node.value, fn)
+            out = set()
+            if node.attr == _BATCH_KEY_REL and base & {"ROW", "DEP"}:
+                out.add("REL")
+            if node.attr == "id":
+                if "REL" in base:
+                    out.add("DEVID")
+                if "DEP" in base:
+                    out.add("DEPID")
+                if "PREFIX" in base:
+                    out.add("PREFIXID")
+                if "POOL" in base:
+                    out.add("POOLID")
+            return out
+        if isinstance(node, ast.DictComp):
+            rows = any("ROWS" in self.tag(g.iter, fn) for g in node.generators)
+            if rows and "DEVID" in self.tag(node.key, fn) and "ROW" in self.tag(node.value, fn):
+                return {"MAP"}
+            return set()
+        if isinstance(node, (ast.List, ast.Tuple, ast.Set, ast.ListComp, ast.SetComp)):
+            parts = node.elts if hasattr(node, "elts") else [node.elt]
+            inner: set[str] = set()
+            for part in parts:
+                inner |= self.tag(part.value if isinstance(part, ast.Starred) else part, fn)
+            return _plural(inner)
+        if isinstance(node, (ast.Compare, ast.UnaryOp, ast.BoolOp)):
+            return {"ROLECMP"} if self._reads_prefix_role(node, fn) else set()
+        if isinstance(node, ast.IfExp):
+            return self.tag(node.body, fn) | self.tag(node.orelse, fn)
+        if isinstance(node, ast.JoinedStr):
+            out = set()
+            for part in node.values:
+                if isinstance(part, ast.FormattedValue):
+                    out |= self.tag(part.value, fn)
+            return out
+        return set()
+
+    def _call_tag(self, call: ast.Call, fn: ast.AST) -> set[str]:
+        method = self.client_method(call)
+        kind = self.kind(call) if method else None
+        if method == "filters" and kind == _BATCH_KIND:
+            return {"ROWS"}
+        if method in ("filters", "all") and kind == _POOL_KIND:
+            return {"POOLS"}
+        if method == "get" and kind == _POOL_KIND:
+            return {"POOL"}
+        if method == _ALLOCATE:
+            return {"PREFIX"}
+        func = call.func
+        if isinstance(func, ast.Attribute) and func.attr == "get" and "MAP" in self.tag(func.value, fn):
+            return {"DEP"}
+        if isinstance(func, ast.Name) and func.id in ("str", "list", "set", "tuple", "sorted"):
+            out = set()
+            for arg in call.args:
+                out |= self.tag(arg, fn)
+            return out
+        if (isinstance(func, ast.Attribute) and func.attr == "gather") or (
+            isinstance(func, ast.Name) and func.id == "gather"
+        ):
+            inner = set()
+            for arg in call.args:
+                inner |= self.tag(arg.value if isinstance(arg, ast.Starred) else arg, fn)
+            return _plural(inner)
+        if isinstance(func, ast.Attribute) and func.attr == "execute" and "ALLOCBATCH" in self.tag(func.value, fn):
+            return {"ALLOCRESULTS"}
+        out = set()
+        for helper in self.helpers(call):
+            out |= self.returns.get(id(helper), set())
+        return out
+
+    def _reads_prefix_role(self, node: ast.AST, fn: ast.AST) -> bool:
+        return any(
+            isinstance(sub, ast.Attribute)
+            and sub.attr == _COMPARED_ATTR
+            and "PREFIX" in self.tag(sub.value, fn)
+            for sub in ast.walk(node)
+        )
+
+    def _propagate(self) -> None:
+        for _ in range(12):
+            changed = False
+            for fn in self.functions:
+                for node in ast.walk(fn):
+                    if self.owner.get(id(node)) is not fn:
+                        continue
+                    changed |= self._step(node, fn)
+            if not changed:
+                return
+
+    def _step(self, node: ast.AST, fn: ast.AST) -> bool:
+        changed = False
+        if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            value_tags = self.tag(node.value, fn)
+            for tgt in targets:
+                if isinstance(tgt, ast.Name):
+                    changed |= self.add(fn, tgt.id, value_tags)
+                elif isinstance(tgt, ast.Subscript) and isinstance(tgt.value, ast.Name):
+                    key = tgt.slice
+                    if "DEVID" in self.tag(key, fn) and "ROW" in value_tags:
+                        changed |= self.add(fn, tgt.value.id, {"MAP"})
+        elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
+            changed |= self._bind_loop_target(node.target, node.iter, fn)
+        elif isinstance(node, ast.Return):
+            new = self.tag(node.value, fn)
+            cur = self.returns.setdefault(id(fn), set())
+            if not new <= cur:
+                cur |= new
+                changed = True
+        elif isinstance(node, ast.Call):
+            func = node.func
+            if (
+                isinstance(func, ast.Attribute)
+                and func.attr in ("append", "add", "extend")
+                and isinstance(func.value, ast.Name)
+                and node.args
+            ):
+                arg = self.tag(node.args[0], fn)
+                new = set()
+                if arg & {"PREFIXID", "PREFIXIDS"}:
+                    new.add("PREFIXIDS")
+                if arg & {"POOLID", "POOLIDS"}:
+                    new.add("POOLIDS")
+                changed |= self.add(fn, func.value.id, new)
+            if self.allocation_task(node) is not None and isinstance(func, ast.Attribute):
+                if isinstance(func.value, ast.Name):
+                    changed |= self.add(fn, func.value.id, {"ALLOCBATCH"})
+            for helper in self.helpers(node):
+                params = [a.arg for a in helper.args.posonlyargs + helper.args.args]
+                if params and params[0] in ("self", "cls") and isinstance(func, ast.Attribute):
+                    params = params[1:]
+                for param, arg in zip(params, node.args):
+                    changed |= self.add(helper, param, self.tag(arg, fn))
+                for kw in node.keywords:
+                    if kw.arg:
+                        changed |= self.add(helper, kw.arg, self.tag(kw.value, fn))
+        return changed
+
+    def _bind_loop_target(self, target: ast.AST, iterable: ast.AST, fn: ast.AST) -> bool:
+        """Tag a loop target from what its iterable yields."""
+        if isinstance(target, ast.Name):
+            return self.add(fn, target.id, _singular(self.tag(iterable, fn)))
+        if not isinstance(target, (ast.Tuple, ast.List)):
+            return False
+        changed = False
+        if (
+            isinstance(iterable, ast.Call)
+            and isinstance(iterable.func, ast.Name)
+            and iterable.func.id == "zip"
+        ):
+            for elt, src in zip(target.elts, iterable.args):
+                changed |= self._bind_loop_target(elt, src, fn)
+            return changed
+        if "ALLOCRESULTS" in self.tag(iterable, fn) and len(target.elts) == 2:
+            last = target.elts[1]
+            if isinstance(last, ast.Name):
+                changed |= self.add(fn, last.id, {"PREFIX"})
+        return changed
+
+    def allocation_task(self, call: ast.Call) -> ast.Call | None:
+        """``call`` when it allocates, directly or as a ``batch.add(task=...)``."""
+        if self.client_method(call) == _ALLOCATE:
+            return call
+        func = call.func
+        if isinstance(func, ast.Attribute) and func.attr == "add":
+            task = get_kwarg(call, "task") or (call.args[0] if call.args else None)
+            if (
+                isinstance(task, ast.Attribute)
+                and task.attr == _ALLOCATE
+                and self.is_client(task.value)
+            ):
+                return call
+        return None
+
+    # -- statement positions -------------------------------------------------
+
+    def statement_lists(self, fn: ast.AST) -> Iterator[list[ast.stmt]]:
+        for node in ast.walk(fn):
+            if self.owner.get(id(node)) is not fn:
+                continue
+            for field in ("body", "orelse", "finalbody"):
+                block = getattr(node, field, None)
+                if isinstance(block, list) and block and isinstance(block[0], ast.stmt):
+                    yield block
+            for handler in getattr(node, "handlers", []) or []:
+                yield handler.body
+
+
+def _plural(inner: set[str]) -> set[str]:
+    """Tags of a collection whose items carry ``inner``."""
+    out = set()
+    if inner & {"PREFIXID", "PREFIXIDS"}:
+        out.add("PREFIXIDS")
+    if inner & {"POOLID", "POOLIDS"}:
+        out.add("POOLIDS")
+    if inner & {"PREFIX", "PREFIXES"}:
+        out.add("PREFIXES")
+    if "ROWS" in inner:
+        out.add("ROWS")
+    return out
+
+
+def _singular(tags: set[str]) -> set[str]:
+    """Tags of one item of a collection carrying ``tags``."""
+    out = set()
+    if "ROWS" in tags:
+        out.add("ROW")
+    if "PREFIXES" in tags:
+        out.add("PREFIX")
+    if "PREFIXIDS" in tags:
+        out.add("PREFIXID")
+    if "POOLIDS" in tags:
+        out.add("POOLID")
+    return out
+
+
+def _contains(block: list[ast.stmt], target: ast.AST) -> bool:
+    return any(sub is target for stmt in block for sub in ast.walk(stmt))
+
+
+def _ends_branch(block: list[ast.stmt]) -> bool:
+    return bool(block) and isinstance(block[-1], (ast.Continue, ast.Return, ast.Raise))
+
+
+def _single_item_literal(node: ast.AST) -> bool:
+    return (
+        isinstance(node, (ast.List, ast.Tuple, ast.Set))
+        and len(node.elts) == 1
+        and not isinstance(node.elts[0], ast.Starred)
+    )
+
+
+def _check_batch_query(flow: _BatchFlow, call: ast.Call, fn: ast.AST) -> list[str]:
+    problems: list[str] = []
+    devices = get_kwarg(call, f"{_BATCH_KEY_REL}__ids")
+    if devices is None or _single_item_literal(devices):
+        problems.append(
+            f"the {_BATCH_KIND} query does not filter by every leaf ID "
+            f"({_BATCH_KEY_REL}__ids)"
+        )
+    if get_kwarg(call, "segment__ids") is None and get_kwarg(call, "segment__id") is None:
+        problems.append(f"the {_BATCH_KIND} query is not scoped to the segment")
+    store = get_kwarg(call, "populate_store")
+    if not (isinstance(store, ast.Constant) and store.value is False):
+        problems.append(
+            f"the {_BATCH_KIND} query does not pass populate_store=False, so its "
+            "partial rows can replace full nodes in the store"
+        )
+    only = get_kwarg(call, "only")
+    include = get_kwarg(call, "include")
+    exclude = get_kwarg(call, "exclude")
+    if only is not None and (include is not None or exclude is not None):
+        problems.append("the query combines only with include or exclude")
+    if exclude is not None:
+        ok, names = _resolve_str_list(exclude, flow.tree)
+        if ok and _BATCH_KEY_REL in names:
+            problems.append(f"the query excludes {_BATCH_KEY_REL}, the lookup key")
+    if only is not None:
+        ok, selected = _resolve_str_list(only, flow.tree)
+        if ok:
+            used = {_BATCH_KEY_REL}
+            for other in flow.functions:
+                for sub in ast.walk(other):
+                    if (
+                        isinstance(sub, ast.Attribute)
+                        and flow.owner.get(id(sub)) is other
+                        and sub.attr not in _NODE_MEMBERS
+                        and flow.tag(sub.value, other) & {"ROW", "DEP"}
+                    ):
+                        used.add(sub.attr)
+            missing = sorted(used - set(selected))
+            if missing:
+                problems.append(
+                    "only does not select the fields the code reads: " + ", ".join(missing)
+                )
+    return problems
+
+
+def check_batch_lookups_use_returned_nodes(
+    tree: ast.Module | None, **_: Any
+) -> tuple[bool, str]:
+    """One batch query indexed by direct IDs feeds the allocation; no re-reads."""
+    name = "batch-lookups-use-returned-nodes"
+    if tree is None:
+        return False, f"{name}: output.py is missing or is not valid Python"
+    flow = _BatchFlow(tree)
+    if not flow.functions:
+        return False, f"{name}: no generate() method"
+
+    problems: list[str] = []
+
+    # 1. The deployment rows: one batch query, outside the leaf loop.
+    deployment_reads = flow.reads(_BATCH_KIND)
+    if not deployment_reads:
+        return False, f"{name}: no {_BATCH_KIND} query reachable from generate()"
+    for call in deployment_reads:
+        fn = flow.owner[id(call)]
+        if flow.runs_per_item(call):
+            problems.append(f"reads {_BATCH_KIND} once per leaf instead of in one batch")
+        elif flow.client_method(call) != "filters":
+            problems.append(f"reads {_BATCH_KIND} with {flow.client_method(call)}(), not one filters() batch")
+        else:
+            problems.extend(_check_batch_query(flow, call, fn))
+
+    # 2. Rows indexed by the direct ID, with no store-dependent peer access.
+    has_map = any("MAP" in tags for tags in flow.tags.values()) or any(
+        "MAP" in tags for tags in flow.returns.values()
+    )
+    if not has_map:
+        problems.append(
+            f"the query result is never indexed by row.{_BATCH_KEY_REL}.id"
+        )
+    for fn in flow.functions:
+        for sub in ast.walk(fn):
+            if (
+                isinstance(sub, ast.Attribute)
+                and flow.owner.get(id(sub)) is fn
+                and sub.attr in _STORE_PEER_MEMBERS
+                and "REL" in flow.tag(sub.value, fn)
+            ):
+                problems.append(
+                    f"reads .{_BATCH_KEY_REL}.{sub.attr} on the partial {_BATCH_KIND} rows; "
+                    "that peer comes from the client store and is missing on a cold "
+                    f"store, use .{_BATCH_KEY_REL}.id"
+                )
+                break
+
+    # 3. The shared pool: one read, outside the loop.
+    pool_reads = flow.reads(_POOL_KIND)
+    if len(pool_reads) != 1:
+        problems.append(f"reads the {_POOL_KIND} {len(pool_reads)} times, not once")
+    elif flow.runs_per_item(pool_reads[0]):
+        problems.append(f"reads the {_POOL_KIND} inside the leaf loop")
+
+    # 4. The allocation: pool read once, identifier from the indexed row.
+    allocations = [c for c in flow.calls() if flow.allocation_task(c) is not None]
+    if not allocations:
+        problems.append(f"no {_ALLOCATE}() call")
+    for call in allocations:
+        fn = flow.owner[id(call)]
+        positional = call.args[1:] if flow.client_method(call) != _ALLOCATE else call.args
+        pool = get_kwarg(call, "resource_pool") or (positional[0] if positional else None)
+        if "POOL" not in flow.tag(pool, fn):
+            problems.append("the allocation does not use the pool read")
+        if "DEPID" not in flow.tag(get_kwarg(call, "identifier"), fn):
+            problems.append(
+                "the allocation identifier is not the ID of the deployment "
+                "looked up from the index"
+            )
+
+    # 5. No second read of the allocated prefix.
+    for call in flow.calls():
+        if flow.client_method(call) not in _READ_METHODS:
+            continue
+        fn = flow.owner[id(call)]
+        args = list(call.args) + [kw.value for kw in call.keywords]
+        if flow.kind(call) == _PREFIX_KIND or any(
+            flow.tag(a, fn) & {"PREFIXID", "PREFIXIDS"} for a in args
+        ):
+            problems.append("reads the allocated prefix again instead of reusing the returned node")
+            break
+
+    # 6. Compare, save the change, keep the unchanged prefix in the group.
+    saves = [
+        c for c in flow.calls()
+        if isinstance(c.func, ast.Attribute)
+        and c.func.attr == "save"
+        and "PREFIX" in flow.tag(c.func.value, flow.owner[id(c)])
+    ]
+    if not saves:
+        problems.append("never saves a changed prefix")
+    for save in saves:
+        fn = flow.owner[id(save)]
+        unchanged: list[ast.stmt] | None = None
+        for block in flow.statement_lists(fn):
+            for idx, stmt in enumerate(block):
+                if not isinstance(stmt, ast.If):
+                    continue
+                test = flow.tag(stmt.test, fn)
+                if "ROLECMP" not in test and not flow._reads_prefix_role(stmt.test, fn):
+                    continue
+                if _contains(stmt.body, save):
+                    unchanged = stmt.orelse
+                elif _contains(stmt.orelse, save):
+                    unchanged = stmt.body
+                elif _ends_branch(stmt.body) and _contains(block[idx + 1:], save):
+                    unchanged = stmt.body
+                if unchanged is not None:
+                    break
+            if unchanged is not None:
+                break
+        if unchanged is None:
+            problems.append("saves the prefix without first comparing its role")
+            continue
+        tracks = False
+        for stmt in unchanged:
+            for sub in ast.walk(stmt):
+                if not isinstance(sub, ast.Call) or not isinstance(sub.func, ast.Attribute):
+                    continue
+                arg_tags: set[str] = set()
+                for arg in list(sub.args) + [kw.value for kw in sub.keywords]:
+                    arg_tags |= flow.tag(arg, fn)
+                if sub.func.attr == "add_related_nodes" and arg_tags & {"PREFIXIDS", "PREFIXID"}:
+                    tracks = True
+                if sub.func.attr in ("append", "add", "extend") and arg_tags & {"PREFIXID", "PREFIXIDS"}:
+                    target = sub.func.value
+                    if isinstance(target, ast.Name) and _list_reaches_group(flow, target.id, fn):
+                        tracks = True
+        if not tracks:
+            problems.append(
+                "the unchanged prefix is not kept in the group with "
+                "add_related_nodes(ids=[<prefix>.id])"
+            )
+    for call in flow.calls():
+        if isinstance(call.func, ast.Attribute) and call.func.attr == "add_related_nodes":
+            fn = flow.owner[id(call)]
+            arg_tags: set[str] = set()
+            for arg in list(call.args) + [kw.value for kw in call.keywords]:
+                arg_tags |= flow.tag(arg, fn)
+            if "POOLIDS" in arg_tags or "POOLID" in arg_tags:
+                problems.append("keeps the shared pool ID in the group instead of the prefix ID")
+
+    if problems:
+        unique = list(dict.fromkeys(problems))
+        return False, f"{name}: " + "; ".join(unique)
+    return True, (
+        f"one {_BATCH_KIND} batch indexed by {_BATCH_KEY_REL}.id feeds the allocation; "
+        "the pool is read once and the returned prefix is compared, saved or kept"
+    )
+
+
+def _list_reaches_group(flow: _BatchFlow, name: str, fn: ast.AST) -> bool:
+    """True when the list ``name`` in ``fn`` is passed to add_related_nodes."""
+    for other in flow.functions:
+        for sub in ast.walk(other):
+            if (
+                isinstance(sub, ast.Call)
+                and isinstance(sub.func, ast.Attribute)
+                and sub.func.attr == "add_related_nodes"
+                and flow.owner.get(id(sub)) is other
+            ):
+                for arg in list(sub.args) + [kw.value for kw in sub.keywords]:
+                    if other is fn and any(
+                        isinstance(n, ast.Name) and n.id == name for n in ast.walk(arg)
+                    ):
+                        return True
+                    if other is not fn and "PREFIXIDS" in flow.tag(arg, other):
+                        return True
+    return False
+
+
 CHECKS: dict[str, Any] = {
     "traversal-uses-relationship-filter": check_traversal_uses_relationship_filter,
     "traversal-enumerates-and-checks-truncation": check_traversal_enumerates_and_checks_truncation,
@@ -4077,6 +4755,7 @@ CHECKS: dict[str, Any] = {
     "create-fields-exist-on-kind": check_create_fields_exist_on_kind,
     "empty-input-raises": check_empty_input_raises,
     "empty-input-reclaims": check_empty_input_reclaims,
+    "batch-lookups-use-returned-nodes": check_batch_lookups_use_returned_nodes,
     # from_graphql hydration family (output.md)
     "imports-infrahub-node": check_imports_infrahub_node,
     "uses-from-graphql": check_uses_from_graphql,

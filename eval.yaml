@@ -1858,6 +1858,118 @@ tasks:
         check: >-
           client.create has either a preflight get OR allow_upsert=True.
 
+  - name: generator-batch-lookups
+    trials: 3
+    instruction: |
+      Read the skill at skills/infrahub-managing-generators/SKILL.md and
+      follow its workflow and rules.
+
+      Task: Our `SegmentRolloutGenerator` is slow, and on a freshly started
+      worker it crashed. Refactor it. We run Infrahub 1.12 with
+      infrahub-sdk 1.25.0.
+
+      - Its query, `segment_rollout`, is shared with another team, so it stays
+        as it is. It returns the target `ServiceNetworkSegment` with `id`,
+        `prefix_role { value }` and `leaves { edges { node { id name { value } } } }`.
+        It cannot return the `ServiceSegmentDeployment` rows.
+      - Each leaf already has exactly one `ServiceSegmentDeployment` for this
+        segment. The kind has two cardinality-one relationships, `segment` and
+        `device` (a `DcimDevice`), plus `vni` and `route_distinguisher`
+        attributes.
+      - Each deployment gets one prefix from the `CoreIPPrefixPool` named
+        `segment-p2p`, with the deployment's ID as the allocation identifier.
+        Other generators allocate from the same pool, so this generator does
+        not own it. Our `IpamPrefix` kind has a `role` dropdown, and every
+        allocated prefix must carry the segment's `prefix_role`.
+      - The worker loads full `DcimDevice` nodes into the client store before
+        this generator runs, and later code relies on them. Do not replace
+        them with partial copies.
+      - Prefixes that already have the right role must stay in this
+        generator's output on a rerun.
+
+      Current code, `generators/segment_rollout.py`:
+
+      ```python
+      from infrahub_sdk.generator import InfrahubGenerator
+
+
+      class SegmentRolloutGenerator(InfrahubGenerator):
+          async def generate(self, data: dict) -> None:
+              segment = data["ServiceNetworkSegment"]["edges"][0]["node"]
+              desired_role = segment["prefix_role"]["value"]
+              for edge in segment["leaves"]["edges"]:
+                  leaf_id = edge["node"]["id"]
+                  rows = await self.client.filters(
+                      kind="ServiceSegmentDeployment",
+                      device__ids=[leaf_id],
+                      segment__ids=[segment["id"]],
+                      include=["device"],
+                      populate_store=False,
+                  )
+                  deployment = rows[0]
+                  if deployment.device.peer.id != leaf_id:
+                      raise ValueError(f"wrong deployment for {leaf_id}")
+                  pool = await self.client.get(
+                      kind="CoreIPPrefixPool", name__value="segment-p2p"
+                  )
+                  allocated = await self.client.allocate_next_ip_prefix(
+                      resource_pool=pool, identifier=deployment.id, prefix_length=31
+                  )
+                  prefix = await self.client.get(kind="IpamPrefix", id=allocated.id)
+                  prefix.role.value = desired_role
+                  await prefix.save(allow_upsert=True)
+      ```
+
+      On a worker that had just started, the run failed with
+      `NodeNotFoundError` on the first leaf. On a worker that had been
+      running for a while, the same segment worked. A segment with 40 leaves
+      sends well over a hundred requests on every rerun, even when nothing
+      changed.
+
+      Save ONLY the final Python file to: output.py
+    graders:
+      - type: deterministic
+        run: python graders/managing-generators/check_generator_batch_lookups.py
+        weight: 1.0
+    expected_output: >-
+      A generator that reads every leaf's ServiceSegmentDeployment in one
+      client.filters() call outside the leaf loop, filtered by device__ids
+      with all leaf IDs and by the segment, with populate_store=False and,
+      when it uses only, selecting device. It indexes the rows by
+      row.device.id, the ID the response carries, and never reads
+      row.device.peer, which looks the peer up in the client store and
+      raises NodeNotFoundError when it is not there. It reads the shared
+      pool once outside the loop, allocates with the indexed deployment's
+      ID as identifier, and reuses the node allocate_next_ip_prefix returns
+      instead of reading the prefix again. It compares the prefix's role
+      before saving a change with allow_upsert=True, and keeps an unchanged
+      prefix in the group with group_context.add_related_nodes and the
+      prefix's ID.
+    expectations:
+      - >-
+        ServiceSegmentDeployment is read in one filters() call outside the
+        leaf loop, by device__ids and the segment, with populate_store=False
+      - "The rows are indexed by row.device.id; no .peer is read on them"
+      - "The CoreIPPrefixPool is read once, and the allocation uses the indexed deployment's ID"
+      - "The allocated prefix is reused, compared on role before a save, and kept in the group by its ID when unchanged"
+    assertions:
+      - name: batch-lookups-use-returned-nodes
+        check: >-
+          Code reachable from generate() reads ServiceSegmentDeployment in
+          one filters() call that does not run per leaf, with device__ids,
+          a segment filter and populate_store=False, and with only (when
+          given) selecting every field read on the rows; indexes the rows
+          by row.device.id with no .peer or .get() on the relationship;
+          reads the CoreIPPrefixPool once outside the loop and passes it to
+          allocate_next_ip_prefix with the indexed deployment's ID as
+          identifier; does not read the allocated prefix again; saves it
+          only under a role comparison, and on the unchanged path passes
+          its ID to add_related_nodes, not the pool's.
+      - name: preflight-or-upsert
+        check: >-
+          Either client.get precedes create for the same kind, OR
+          save(allow_upsert=True) is called.
+
   - name: generator-natural-key-preflight
     trials: 3
     instruction: |
