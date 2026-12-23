@@ -316,18 +316,18 @@
     {
       "id": 13,
       "prompt": "Our CI repair job has an async Infrahub client, a registered\ntopology Generator definition ID, the ID of one affected rack in its\ntarget group and the repair branch name. The runner has no checkout.\nWrite a Python function to re-run just that rack on the supplied branch\nand wait for the outcome. We cannot open a proposed change or enable\nautomatic runs.\n\nSave your answer to: output.py",
-      "expected_output": "An async function that takes the client, the definition ID, the rack ID and the branch name, and awaits client.execute_graphql with a CoreGeneratorDefinitionRun mutation. data.id is bound to the definition ID through a String! variable, data.nodes to a list holding only the rack ID through a [String!] variable, branch_name is the supplied branch, wait_until_completion is true or left at its default, and the mutation selects ok.",
+      "expected_output": "An async function that takes the client, the definition ID, the rack ID and the branch name, and awaits client.execute_graphql with a CoreGeneratorDefinitionRun mutation. data.id is bound to the definition ID through a String! variable, data.nodes to a list holding only the rack ID through a [String!] variable, branch_name is the supplied branch, and the function waits for the run: wait_until_completion is true or left at its default and the mutation selects ok, or it is false, the mutation selects task { id }, and the function awaits client.task.wait_for_completion.",
       "files": [],
       "expectations": [
         "The function requests a server run with CoreGeneratorDefinitionRun rather than running the Generator class locally or with infrahubctl",
         "data.nodes holds only the rack ID and is declared [String!]",
         "The branch is passed as branch_name on the execute_graphql call",
-        "The call waits for the run and checks ok"
+        "The function waits for the run, through the mutation or by polling the task, and checks the outcome"
       ],
       "assertions": [
         {
           "name": "generator-definition-run",
-          "check": "The awaited execute_graphql call submits CoreGeneratorDefinitionRun with data.id bound to the definition ID (String!), data.nodes to a list holding only the rack ID ([String!]), branch_name set to the supplied branch, completion awaited, and ok selected"
+          "check": "The awaited execute_graphql call submits CoreGeneratorDefinitionRun with data.id bound to the definition ID (String!), data.nodes to a list holding only the rack ID ([String!]), branch_name set to the supplied branch, and the run awaited (ok selected with wait_until_completion true or omitted, or the task polled with task.wait_for_completion)"
         }
       ]
     }

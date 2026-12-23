@@ -3208,6 +3208,7 @@ def check_generator_update_matches(output: dict, **_: Any) -> tuple[bool, str]:
                 triggered_by_action |= _ref_names(ref)
 
     rules: list[tuple[str, dict]] = []
+    skipped: list[str] = []
     for kind, item in items:
         if kind != _NODE_TRIGGER_KIND:
             continue
@@ -3215,16 +3216,20 @@ def check_generator_update_matches(output: dict, **_: Any) -> tuple[bool, str]:
             continue
         if _scalar(item.get("mutation_action")) != "updated":
             continue
-        if _scalar(item.get("active", True)) is False:
-            continue
         name = _object_name(item)
-        if _rule_runs_update_generator(item, name, generator_actions, triggered_by_action):
-            rules.append((name or "<unnamed>", item))
+        if not _rule_runs_update_generator(item, name, generator_actions, triggered_by_action):
+            skipped.append(f"{name or '<unnamed>'} (action is not a {_GENERATOR_ACTION_KIND} for {_UPDATE_GENERATOR})")
+            continue
+        if _scalar(item.get("active", True)) is False:
+            skipped.append(f"{name or '<unnamed>'} (active: false)")
+            continue
+        rules.append((name or "<unnamed>", item))
 
     if not rules:
         return False, (
             f"no active {_NODE_TRIGGER_KIND} on {_UPDATE_NODE_KIND} updated runs a "
             f"{_GENERATOR_ACTION_KIND} for {_UPDATE_GENERATOR}"
+            + (f"; rules not counted: {', '.join(skipped)}" if skipped else "")
         )
 
     # Matches declared as their own objects, linked by `trigger:`.
@@ -3617,7 +3622,7 @@ def _run_fields(selections: list[dict]) -> Iterator[dict]:
 
 
 def _check_run_field(
-    field: dict, var_types: dict[str, str], variables: Any
+    field: dict, var_types: dict[str, str], variables: Any, polls_task: bool = False
 ) -> list[str]:
     """Problems with one CoreGeneratorDefinitionRun field, its variables bound."""
     problems: list[str] = []
@@ -3629,17 +3634,24 @@ def _check_run_field(
             return None
         return py_vars[var]
 
-    if "ok" not in {s["name"] for s in field["selections"]}:
-        problems.append(f"{_RUN_MUTATION} does not select ok")
-
+    selected = {s["name"]: s for s in field["selections"]}
     wait = field["args"].get("wait_until_completion")
-    if wait is not None:
-        if wait[0] == "var":
-            wait_value = bound(wait[1])
-            if wait_value is not True:
-                problems.append("wait_until_completion is not bound to true")
-        elif wait != ("bool", True):
-            problems.append("wait_until_completion is set to false, so the call does not wait for the run")
+    if wait is None:
+        waits = True
+    elif wait[0] == "var":
+        waits = bound(wait[1]) is True
+    else:
+        waits = wait == ("bool", True)
+    if waits:
+        if "ok" not in selected:
+            problems.append(f"{_RUN_MUTATION} does not select ok")
+    else:
+        task_ids = {s["name"] for s in selected.get("task", {}).get("selections", [])}
+        if "id" not in task_ids or not polls_task:
+            problems.append(
+                "wait_until_completion is not true, and the function does not select task { id } "
+                "and await task.wait_for_completion, so it does not wait for the run"
+            )
 
     data = field["args"].get("data")
     id_value: Any = None
@@ -3713,6 +3725,26 @@ def _check_run_field(
     return problems
 
 
+def _awaits_task_wait(scope: ast.AST) -> bool:
+    """``scope`` awaits ``<client>.task.wait_for_completion(...)``.
+
+    The SDK's task manager polls a task until it ends. It is the way to wait
+    for a run requested with ``wait_until_completion: false``.
+    """
+    for node in ast.walk(scope):
+        if not (isinstance(node, ast.Await) and isinstance(node.value, ast.Call)):
+            continue
+        func = node.value.func
+        if (
+            isinstance(func, ast.Attribute)
+            and func.attr == "wait_for_completion"
+            and isinstance(func.value, ast.Attribute)
+            and func.value.attr == "task"
+        ):
+            return True
+    return False
+
+
 def check_generator_definition_run(tree: ast.Module | None, raw_text: str = "", **_: Any) -> tuple[bool, str]:
     """The function requests a server run of the definition for the one rack.
 
@@ -3727,8 +3759,10 @@ def check_generator_definition_run(tree: ast.Module | None, raw_text: str = "", 
     * pass ``data.nodes`` as ``[String!]`` (or ``[String!]!``, or a list of
       ``String!`` variables) bound to a list holding only the rack ID;
     * pass the branch parameter as ``branch_name``;
-    * leave ``wait_until_completion`` at its default true, or set it true;
-    * select ``ok``.
+    * wait for the run: leave ``wait_until_completion`` at its default true
+      (or set it true) and select ``ok``, or set it false, select
+      ``task { id }`` and await ``<client>.task.wait_for_completion`` in the
+      same function.
 
     Parameters are told apart by name: one holding definition/generator is
     the definition ID, rack/node/target/member the rack ID, branch the
@@ -3781,9 +3815,11 @@ def check_generator_definition_run(tree: ast.Module | None, raw_text: str = "", 
             continue
         run_calls += 1
         variables = resolver.resolve(_call_arg(call, "variables", 1))
+        polls_task = _awaits_task_wait(_enclosing_function(tree, call) or tree)
         for op, field in fields:
             problems.extend(
-                f"line {call.lineno}: {p}" for p in _check_run_field(field, op["vars"], variables)
+                f"line {call.lineno}: {p}"
+                for p in _check_run_field(field, op["vars"], variables, polls_task)
             )
         branch = resolver.resolve(_call_arg(call, "branch_name", 2))
         if _param_role(branch) != "branch":

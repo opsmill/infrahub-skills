@@ -2103,6 +2103,11 @@ def test_generator_update_matches_ignores_wrong_labelled_fence(tmp_path):
         # A correct variables dictionary sits unused; the live call sends
         # the definition ID as the only target.
         ("fail-nearmiss", False, "data.nodes holds ('param', 'definition_id'), not the rack ID"),
+        # From a red run: the call returns at once and the SDK task manager
+        # polls the task until it ends, which also waits for the outcome.
+        ("pass-task-wait", True, "for the one rack on the supplied branch"),
+        # The same call with the poll removed returns before the run ends.
+        ("fail-task-no-wait", False, "does not wait for the run"),
     ],
 )
 def test_generator_definition_run_four_fixtures(fixture, passes, message, tmp_path):
@@ -2132,7 +2137,7 @@ def _pass_run_with(old: str, new: str) -> str:
     ("old", "new", "message"),
     [
         ("        branch_name=branch,\n", "", "branch_name is None"),
-        ("wait_until_completion: true", "wait_until_completion: false", "does not wait"),
+        ("wait_until_completion: true", "wait_until_completion: false", "does not wait for the run"),
         ("      ) {\n        ok\n      }", "      ) {\n        task { id }\n      }", "does not select ok"),
         ("$id: String!", "$id: String", "for data.id is declared 'String'"),
         ('"nodes": [rack_id]', '"nodes": [rack_id, definition_id]', "not a list holding only the rack ID"),
@@ -2181,3 +2186,11 @@ def test_generator_definition_run_ignores_commented_mutation():
 def test_parse_graphql_rejects_broken_document():
     with pytest.raises(ValueError):
         _mod.parse_graphql("mutation { CoreGeneratorDefinitionRun(data: {id: $id) { ok } }")
+
+
+def test_generator_update_matches_names_inactive_rules(tmp_path):
+    pass_md = _FIXTURE_ROOT / "generator-update-matches" / "pass.md"
+    body = pass_md.read_text(encoding="utf-8").replace("active: true", "active: false")
+    ok, msg = _update_matches(tmp_path, body)
+    assert ok is False
+    assert "rules not counted: device-role-leaf (active: false)" in msg

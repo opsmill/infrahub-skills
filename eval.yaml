@@ -4663,22 +4663,26 @@ tasks:
       CoreGeneratorDefinitionRun mutation. data.id is bound to the definition
       ID through a String! variable, data.nodes to a list holding only the
       rack ID through a [String!] variable, branch_name is the supplied
-      branch, wait_until_completion is true or left at its default, and the
-      mutation selects ok.
+      branch, and the function waits for the run: wait_until_completion is
+      true or left at its default and the mutation selects ok, or it is
+      false, the mutation selects task { id }, and the function awaits
+      client.task.wait_for_completion.
     expectations:
       - >-
         The function requests a server run with CoreGeneratorDefinitionRun
         rather than running the Generator class locally or with infrahubctl
       - "data.nodes holds only the rack ID and is declared [String!]"
       - "The branch is passed as branch_name on the execute_graphql call"
-      - "The call waits for the run and checks ok"
+      - "The function waits for the run, through the mutation or by polling the task, and checks the outcome"
     assertions:
       - name: generator-definition-run
         check: >-
           The awaited execute_graphql call submits CoreGeneratorDefinitionRun
           with data.id bound to the definition ID (String!), data.nodes to a
           list holding only the rack ID ([String!]), branch_name set to the
-          supplied branch, completion awaited, and ok selected
+          supplied branch, and the run awaited (ok selected with
+          wait_until_completion true or omitted, or the task polled with
+          task.wait_for_completion)
 
   - name: practices-watch-dependencies
     trials: 3
