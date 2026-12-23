@@ -1,0 +1,14 @@
+queries:
+  - name: vlan_pool_state
+    file_path: queries/vlan_pool_state.gql
+check_definitions:
+  - name: check_vlan_plan
+    file_path: checks/check_vlan_plan.py
+    class_name: CheckVlanPlan
+python_transforms:
+  - name: render_vlan_plan
+    file_path: transforms/render_vlan_plan.py
+    class_name: RenderVlanPlan
+    watch:
+      files:
+        - netdomain
