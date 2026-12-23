@@ -1,0 +1,24 @@
+# Findings
+
+Deployment: Infrahub 1.12.6.dev345, Docker Compose. The manifest
+(bundle_information.json) lists 7 collectors: 5 succeeded and 2 were skipped
+for a service this deployment does not have. The message bus runs on the
+`cache` Redis, see bundle/server/environment.txt. There is no message-queue
+outage.
+
+## Incident 1 - publishing refused by a full Redis (HIGH)
+
+- **Root cause:** `cache` reached `maxmemory` with the `noeviction` policy
+  (bundle/cache/info.txt).
+- **Cascade:** every publish from the server fails with `OutOfMemoryError`
+  (bundle/logs/infrahub-server/infrahub-server-1.log), and the proposed change
+  checks wait forever.
+- Recommendation, for you to run, not executed here: `redis-cli -h cache -p 6379 -n 0 XINFO GROUPS infrahub:rpcs`
+  shows whether the task-workers still read the work queue, and
+
+```console
+$ docker compose exec -T cache \
+    redis-cli LLEN infrahub:rpcs:dead   # work items parked after five deliveries
+```
+
+counts the parked work items.
