@@ -1864,9 +1864,8 @@ tasks:
       Read the skill at skills/infrahub-managing-generators/SKILL.md and
       follow its workflow and rules.
 
-      Task: Our `SegmentRolloutGenerator` is slow, and on a freshly started
-      worker it crashed. Refactor it. We run Infrahub 1.12 with
-      infrahub-sdk 1.25.0.
+      Task: Our `SegmentRolloutGenerator` is slow. Refactor it. We run
+      Infrahub 1.12 with infrahub-sdk 1.25.0.
 
       - Its query, `segment_rollout`, is shared with another team, so it stays
         as it is. It returns the target `ServiceNetworkSegment` with `id`,
@@ -1920,11 +1919,8 @@ tasks:
                   await prefix.save(allow_upsert=True)
       ```
 
-      On a worker that had just started, the run failed with
-      `NodeNotFoundError` on the first leaf. On a worker that had been
-      running for a while, the same segment worked. A segment with 40 leaves
-      sends well over a hundred requests on every rerun, even when nothing
-      changed.
+      A segment with 40 leaves sends well over a hundred requests on every
+      rerun, even when nothing changed.
 
       Save ONLY the final Python file to: output.py
     graders:
