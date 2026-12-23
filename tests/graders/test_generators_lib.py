@@ -1958,3 +1958,226 @@ def test_event_generator_flags_stay_off_fails_on_no_yaml(tmp_path):
     ok, msg = _mod.CHECKS["event-generator-flags-stay-off"](_mod.load_output(path))
     assert ok is False
     assert "no YAML document" in msg
+
+
+# ---------------------------------------------------------------------------
+# generator-update-matches (#307) and generator-definition-run (#309)
+# ---------------------------------------------------------------------------
+
+_FIXTURE_ROOT = _REPO_ROOT / "tests" / "graders" / "fixtures"
+_GRADER_DIR = _REPO_ROOT / "graders" / "managing-generators"
+
+
+def _run_task_grader(script: str, fixture: Path, output: str, tmp_path: Path) -> dict:
+    """Drive a task grader the way skillgrade does: the answer file in the cwd."""
+    shutil.copy(fixture, tmp_path / output)
+    result = subprocess.run(
+        [sys.executable, str(_GRADER_DIR / script)],
+        capture_output=True,
+        text=True,
+        cwd=str(tmp_path),
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+@pytest.mark.parametrize(
+    ("fixture", "passes", "message"),
+    [
+        ("pass", True, "no unfiltered update rule reaches it"),
+        ("pass-variant", True, "no unfiltered update rule reaches it"),
+        # modification_type omitted defaults to added: removals never fire.
+        ("fail", False, "for: interfaces removed"),
+        # The spine match is linked to a rule of another action, so the
+        # intended spine rule runs the Generator on every update.
+        ("fail-nearmiss", False, "rule device-role-spine runs generate_fabric on every DcimDevice update"),
+    ],
+)
+def test_generator_update_matches_four_fixtures(fixture, passes, message, tmp_path):
+    result = _run_task_grader(
+        "check_generator_update_matches.py",
+        _FIXTURE_ROOT / "generator-update-matches" / f"{fixture}.md",
+        "output.md",
+        tmp_path,
+    )
+    check = result["checks"][0]
+    assert check["passed"] is passes, check["message"]
+    assert message in check["message"]
+    assert (result["score"] == 1.0) is passes, result["details"]
+
+
+def _update_matches(tmp_path: Path, body: str) -> tuple[bool, str]:
+    path = tmp_path / "output.md"
+    path.write_text(body, encoding="utf-8")
+    return _mod.check_generator_update_matches(_mod.load_output(path))
+
+
+def _pass_fixture_with(old: str, new: str) -> str:
+    body = (_FIXTURE_ROOT / "generator-update-matches" / "pass.md").read_text(encoding="utf-8")
+    assert old in body
+    return body.replace(old, new, 1)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "message"),
+    [
+        # A rule in another branch scope is not a substitute.
+        ("    - name: device-role-leaf\n      node_kind: DcimDevice\n      mutation_action: updated\n"
+         "      branch_scope: default_branch",
+         "    - name: device-role-leaf\n      node_kind: DcimDevice\n      mutation_action: updated\n"
+         "      branch_scope: all_branches", "for: role=leaf"),
+        # An inactive rule is not a substitute.
+        ("    - name: device-role-spine\n      node_kind: DcimDevice\n      mutation_action: updated\n"
+         "      branch_scope: default_branch\n      active: true",
+         "    - name: device-role-spine\n      node_kind: DcimDevice\n      mutation_action: updated\n"
+         "      branch_scope: default_branch\n      active: false", "for: role=spine"),
+        # value_match previous tests the old value, not the new one.
+        ("      value: leaf\n      value_match: value", "      value: leaf\n      value_match: value_previous",
+         "for: role=leaf"),
+        # A peer filter narrows the match to one interface.
+        ("      modification_type: updated", "      modification_type: updated\n      peer: eth0",
+         "for: interfaces added, interfaces removed"),
+    ],
+)
+def test_generator_update_matches_rejects_substitutes(old, new, message, tmp_path):
+    ok, msg = _update_matches(tmp_path, _pass_fixture_with(old, new))
+    assert ok is False
+    assert message in msg
+
+
+def test_generator_update_matches_rejects_one_rule_holding_both_filters(tmp_path):
+    # Two matches on one rule must both hold, so the leaf rule now needs an
+    # interface change as well and no rule covers role=leaf on its own.
+    body = _pass_fixture_with(
+        "    - trigger: device-interfaces-changed\n",
+        "    - trigger: device-role-leaf\n      relationship_name: interfaces\n"
+        "      modification_type: updated\n    - trigger: device-interfaces-changed\n",
+    )
+    ok, msg = _update_matches(tmp_path, body)
+    assert ok is False
+    assert "for: role=leaf" in msg
+
+
+def test_generator_update_matches_rejects_extra_unfiltered_rule(tmp_path):
+    body = _pass_fixture_with(
+        "    - name: device-interfaces-changed\n",
+        "    - name: device-any-update\n      node_kind: DcimDevice\n      mutation_action: updated\n"
+        "      action: run-generate-fabric\n    - name: device-interfaces-changed\n",
+    )
+    ok, msg = _update_matches(tmp_path, body)
+    assert ok is False
+    assert "rule device-any-update runs generate_fabric on every DcimDevice update" in msg
+
+
+def test_generator_update_matches_accepts_split_added_and_removed(tmp_path):
+    body = _pass_fixture_with(
+        "    - trigger: device-interfaces-changed\n      relationship_name: interfaces\n"
+        "      modification_type: updated\n",
+        "    - trigger: device-interfaces-changed\n      relationship_name: interfaces\n"
+        "      modification_type: added\n    - trigger: device-interfaces-removed\n"
+        "      relationship_name: interfaces\n      modification_type: removed\n",
+    )
+    body = body.replace(
+        "    - name: device-interfaces-changed\n",
+        "    - name: device-interfaces-removed\n      node_kind: DcimDevice\n      mutation_action: updated\n"
+        "      action: run-generate-fabric\n    - name: device-interfaces-changed\n",
+        1,
+    )
+    ok, msg = _update_matches(tmp_path, body)
+    assert ok is True, msg
+
+
+def test_generator_update_matches_ignores_wrong_labelled_fence(tmp_path):
+    body = "```yaml\n# WRONG: matches nothing\n- kind: CoreNodeTriggerRule\n  data: []\n```\n"
+    ok, msg = _update_matches(tmp_path, body)
+    assert ok is False
+    assert "no YAML document" in msg
+
+
+@pytest.mark.parametrize(
+    ("fixture", "passes", "message"),
+    [
+        ("pass", True, "for the one rack on the supplied branch"),
+        ("pass-variant", True, "for the one rack on the supplied branch"),
+        ("fail", False, "declared '[String]'"),
+        # A correct variables dictionary sits unused; the live call sends
+        # the definition ID as the only target.
+        ("fail-nearmiss", False, "data.nodes holds ('param', 'definition_id'), not the rack ID"),
+    ],
+)
+def test_generator_definition_run_four_fixtures(fixture, passes, message, tmp_path):
+    result = _run_task_grader(
+        "check_generator_definition_run.py",
+        _FIXTURE_ROOT / "generator-definition-run" / f"{fixture}.py",
+        "output.py",
+        tmp_path,
+    )
+    check = result["checks"][0]
+    assert check["passed"] is passes, check["message"]
+    assert message in check["message"]
+    assert (result["score"] == 1.0) is passes, result["details"]
+
+
+def _definition_run(src: str) -> tuple[bool, str]:
+    return _mod.check_generator_definition_run(ast.parse(src), raw_text=src)
+
+
+def _pass_run_with(old: str, new: str) -> str:
+    src = (_FIXTURE_ROOT / "generator-definition-run" / "pass.py").read_text(encoding="utf-8")
+    assert old in src
+    return src.replace(old, new, 1)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "message"),
+    [
+        ("        branch_name=branch,\n", "", "branch_name is None"),
+        ("wait_until_completion: true", "wait_until_completion: false", "does not wait"),
+        ("      ) {\n        ok\n      }", "      ) {\n        task { id }\n      }", "does not select ok"),
+        ("$id: String!", "$id: String", "for data.id is declared 'String'"),
+        ('"nodes": [rack_id]', '"nodes": [rack_id, definition_id]', "not a list holding only the rack ID"),
+        ("data: {id: $id, nodes: $nodes}", "data: {id: $id}", "data.nodes is missing"),
+        ("query=query,", "query=f'{query}',", "no execute_graphql call submits"),
+        ("result = await client.execute_graphql(", "result = client.execute_graphql(",
+         "no awaited execute_graphql call"),
+    ],
+)
+def test_generator_definition_run_rejects(old, new, message):
+    ok, msg = _definition_run(_pass_run_with(old, new))
+    assert ok is False
+    assert message in msg
+
+
+def test_generator_definition_run_spare_correct_query_does_not_rescue_bad_call():
+    src = _pass_run_with(
+        '    query = """',
+        '    good = """\n    mutation Run($id: String!, $nodes: [String!]) {\n'
+        "      CoreGeneratorDefinitionRun(data: {id: $id, nodes: $nodes}) { ok }\n    }\n"
+        '    """\n    query = """',
+    ).replace("[String!])", "[String])", 2)
+    # The first replace above touches the spare query; restore it so only the
+    # submitted query carries the bad type.
+    src = src.replace(
+        "mutation Run($id: String!, $nodes: [String]) {\n      CoreGeneratorDefinitionRun(data:",
+        "mutation Run($id: String!, $nodes: [String!]) {\n      CoreGeneratorDefinitionRun(data:",
+    )
+    ok, msg = _definition_run(src)
+    assert ok is False
+    assert "declared '[String]'" in msg
+
+
+def test_generator_definition_run_ignores_commented_mutation():
+    src = (
+        "# await client.execute_graphql(query=RUN, variables={'id': definition_id,"
+        " 'nodes': [rack_id]}, branch_name=branch)\n"
+        "async def rerun(client, definition_id, rack_id, branch):\n"
+        "    return None\n"
+    )
+    ok, msg = _definition_run(src)
+    assert ok is False
+    assert "no awaited execute_graphql call" in msg
+
+
+def test_parse_graphql_rejects_broken_document():
+    with pytest.raises(ValueError):
+        _mod.parse_graphql("mutation { CoreGeneratorDefinitionRun(data: {id: $id) { ok } }")

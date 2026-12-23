@@ -3075,6 +3075,737 @@ def check_event_generator_flags_stay_off(output: dict, **_: Any) -> tuple[bool, 
 
 
 # ---------------------------------------------------------------------------
+# Filtered update rules: run a Generator on chosen attribute values and
+# relationship changes only (#307)
+# ---------------------------------------------------------------------------
+#
+# Fixture-coupled: the generator-update-matches task has a registered
+# definition `generate_fabric` that targets DcimDevice switches and writes a
+# description back to the device. It must run on the default branch when
+# `role` becomes `leaf` or `spine`, or when an interface is added to or
+# removed from `interfaces`, and on nothing else.
+#
+# How Infrahub evaluates a rule (`actions/models.py` `_from_node_trigger`
+# at infrahub-v1.12.6): one Prefect trigger per CoreNodeTriggerRule, with
+# every match of the rule in `match_related`, so the matches of one rule must
+# all hold. A rule with no match fires on every update of the kind, including
+# the description the Generator writes. An attribute match with the default
+# `value_match: value` tests the new value. A relationship match with the
+# default `modification_type: added` fires on additions only; `updated` drops
+# the peer-status filter, so it fires on additions and removals.
+
+_UPDATE_GENERATOR = "generate_fabric"
+_UPDATE_NODE_KIND = "DcimDevice"
+_UPDATE_ATTRIBUTE = "role"
+_UPDATE_VALUES = ("leaf", "spine")
+_UPDATE_RELATIONSHIP = "interfaces"
+_ATTRIBUTE_MATCH_KIND = "CoreNodeTriggerAttributeMatch"
+_RELATIONSHIP_MATCH_KIND = "CoreNodeTriggerRelationshipMatch"
+_MATCH_KINDS = (_ATTRIBUTE_MATCH_KIND, _RELATIONSHIP_MATCH_KIND)
+
+
+def _inline_items(value: Any, kind: str | None = None) -> list[tuple[str, dict]]:
+    """``(kind, item)`` pairs of an inline ``{kind, data}`` peer value.
+
+    ``data`` may be one mapping or a list of them, and the value may be a
+    list of such peers. With ``kind`` set, only peers of that kind count.
+    """
+    out: list[tuple[str, dict]] = []
+    peers = value if isinstance(value, list) else [value]
+    for peer in peers:
+        if not (isinstance(peer, dict) and isinstance(peer.get("kind"), str)):
+            continue
+        if kind is not None and peer["kind"] != kind:
+            continue
+        data = peer.get("data")
+        rows = data if isinstance(data, list) else [data]
+        out.extend((peer["kind"], row) for row in rows if isinstance(row, dict))
+    return out
+
+
+def _runs_update_generator(item: dict) -> bool:
+    """A CoreGeneratorAction item whose ``generator`` names the definition."""
+    return _UPDATE_GENERATOR in _ref_names(item.get("generator"))
+
+
+def _rule_runs_update_generator(
+    rule: dict, name: str | None, generator_actions: set[str], triggered_by_action: set[str]
+) -> bool:
+    """The rule's action resolves to a Generator action for the definition.
+
+    The link may be set from the rule side (``action:`` by name or as an
+    inline peer) or from the action side (``triggers:`` listing the rule).
+    """
+    action = rule.get("action")
+    inline = _inline_items(action, _GENERATOR_ACTION_KIND)
+    if inline:
+        return any(_runs_update_generator(item) for _, item in inline)
+    if _ref_names(action) & generator_actions:
+        return True
+    return name is not None and name in triggered_by_action
+
+
+def _effective_match(kind: str, item: dict) -> tuple[str, ...] | None:
+    """A match row reduced to the event it lets through, or None if unusable.
+
+    Attribute match: ``("attr", attribute_name, value)`` when it tests the
+    new value (``value_match`` omitted or ``value``). Relationship match:
+    ``("rel", relationship_name, mode)`` with ``mode`` in added, removed,
+    updated, when ``peer`` is left empty. Anything else is a filter this
+    task never asks for, returned as ``("other", ...)``.
+    """
+    if kind == _ATTRIBUTE_MATCH_KIND:
+        mode = _scalar(item.get("value_match", "value"))
+        return ("attr", str(_scalar(item.get("attribute_name"))), str(_scalar(item.get("value"))), str(mode))
+    if kind == _RELATIONSHIP_MATCH_KIND:
+        mode = _scalar(item.get("modification_type", "added"))
+        peer = _scalar(item.get("peer"))
+        return ("rel", str(_scalar(item.get("relationship_name"))), str(mode), "" if peer in (None, "") else "peer")
+    return None
+
+
+def check_generator_update_matches(output: dict, **_: Any) -> tuple[bool, str]:
+    """Update rules run generate_fabric only on the requested changes.
+
+    Read from the parsed YAML of every fence, never from prose. Every active
+    ``CoreNodeTriggerRule`` on ``DcimDevice`` ``updated`` whose action
+    resolves to a ``CoreGeneratorAction`` for ``generate_fabric`` is a path to
+    the Generator. Matches link to a rule inline (``matches:``) or through
+    their own ``trigger:``. Passes when:
+
+    * no such path has zero matches (it would fire on every update,
+      including the description the Generator writes);
+    * a default-branch path (``branch_scope`` omitted or ``default_branch``)
+      holds exactly one attribute match, ``role`` with ``value: leaf`` and
+      ``value_match`` omitted or ``value``; another does the same for
+      ``spine``. Two matches on one rule must both hold, so one rule cannot
+      serve both values or mix the role and the interfaces filters;
+    * default-branch paths with exactly one relationship match on
+      ``interfaces`` and no ``peer`` cover both additions and removals:
+      ``modification_type: updated``, or one ``added`` and one ``removed``.
+
+    Inactive rules, rules on another branch scope, kind or action, and rules
+    of any other action are not paths and are ignored.
+
+    Known shapes not handled: matches linked to a rule by ID, and rules built
+    by a script rather than declared in object YAML (the conditional SDK
+    reconcile is graded by human review in ``expectations``).
+    """
+    docs = yaml_documents(output.get("raw", ""))
+    if not docs:
+        return False, "no YAML document found in any ```yaml block"
+
+    items = list(_kind_items(docs))
+    generator_actions: set[str] = set()
+    triggered_by_action: set[str] = set()
+    for kind, item in items:
+        if kind == _GENERATOR_ACTION_KIND and _runs_update_generator(item):
+            name = _object_name(item)
+            if name:
+                generator_actions.add(name)
+            triggers = item.get("triggers")
+            for ref in triggers if isinstance(triggers, list) else [triggers]:
+                triggered_by_action |= _ref_names(ref)
+
+    rules: list[tuple[str, dict]] = []
+    for kind, item in items:
+        if kind != _NODE_TRIGGER_KIND:
+            continue
+        if _scalar(item.get("node_kind")) != _UPDATE_NODE_KIND:
+            continue
+        if _scalar(item.get("mutation_action")) != "updated":
+            continue
+        if _scalar(item.get("active", True)) is False:
+            continue
+        name = _object_name(item)
+        if _rule_runs_update_generator(item, name, generator_actions, triggered_by_action):
+            rules.append((name or "<unnamed>", item))
+
+    if not rules:
+        return False, (
+            f"no active {_NODE_TRIGGER_KIND} on {_UPDATE_NODE_KIND} updated runs a "
+            f"{_GENERATOR_ACTION_KIND} for {_UPDATE_GENERATOR}"
+        )
+
+    # Matches declared as their own objects, linked by `trigger:`.
+    linked: dict[str, list[tuple[str, dict]]] = {}
+    for kind, item in items:
+        if kind not in _MATCH_KINDS or "trigger" not in item:
+            continue
+        trigger = item.get("trigger")
+        names = _ref_names(trigger) | {
+            n for _, row in _inline_items(trigger, _NODE_TRIGGER_KIND) for n in [_object_name(row)] if n
+        }
+        for name in names:
+            linked.setdefault(name, []).append((kind, item))
+
+    problems: list[str] = []
+    covers: dict[str, list[str]] = {}
+    for name, rule in rules:
+        matches = [
+            (k, row) for k, row in _inline_items(rule.get("matches")) if k in _MATCH_KINDS
+        ] + linked.get(name, [])
+        if not matches:
+            problems.append(
+                f"rule {name} runs {_UPDATE_GENERATOR} on every {_UPDATE_NODE_KIND} update "
+                "with no match, including the description the Generator writes"
+            )
+            continue
+        scope = _scalar(rule.get("branch_scope", "default_branch"))
+        if scope != "default_branch" or len(matches) != 1:
+            continue
+        effective = _effective_match(*matches[0])
+        if effective is None:
+            continue
+        if effective[0] == "attr" and effective[1] == _UPDATE_ATTRIBUTE and effective[3] == "value":
+            covers.setdefault(f"role={effective[2]}", []).append(name)
+        elif effective[0] == "rel" and effective[1] == _UPDATE_RELATIONSHIP and effective[3] == "":
+            modes = ("added", "removed") if effective[2] == "updated" else (effective[2],)
+            for mode in modes:
+                covers.setdefault(f"interfaces {mode}", []).append(name)
+
+    needed = [f"role={v}" for v in _UPDATE_VALUES] + [
+        f"interfaces {m}" for m in ("added", "removed")
+    ]
+    missing = [n for n in needed if n not in covers]
+    if missing:
+        problems.append(
+            "no active default-branch update rule with a single match runs "
+            f"{_UPDATE_GENERATOR} for: {', '.join(missing)} (matches on one rule must "
+            "all hold; a relationship match defaults to modification_type added)"
+        )
+    if problems:
+        return False, "; ".join(problems)
+    return True, (
+        f"{_UPDATE_GENERATOR} runs on role leaf, role spine and interfaces added or "
+        f"removed, through rules {', '.join(sorted({n for v in covers.values() for n in v}))}, "
+        "and no unfiltered update rule reaches it"
+    )
+
+
+# ---------------------------------------------------------------------------
+# Run one registered Generator definition for one target from code (#309)
+# ---------------------------------------------------------------------------
+#
+# Fixture-coupled: the generator-definition-run task hands the model an async
+# Infrahub client, a definition ID, one rack ID and a branch name, and asks
+# for a function that re-runs the definition for that rack on that branch.
+# The server mutation is CoreGeneratorDefinitionRun (graphql/schema.py and
+# graphql/mutations/generator.py at infrahub-v1.12.6): `data.id` is a
+# non-null String, `data.nodes` is `[String!]` and becomes the run's target
+# members, `wait_until_completion` defaults to true, and the run uses the
+# branch of the GraphQL request, which the SDK's `execute_graphql` takes as
+# `branch_name`. The grader parses the GraphQL the call submits: the stdlib
+# has no GraphQL parser and the graders take no extra dependency, so a small
+# recursive-descent parser below reads operations, variable definitions,
+# arguments and selections.
+
+_GQL_TOKEN = re.compile(
+    r"""
+    (?P<skip>[\s,\ufeff]+|\#[^\n]*)
+  | (?P<block>\"\"\"(?:\\\"\"\"|[^"]|"(?!""))*\"\"\")
+  | (?P<string>"(?:\\.|[^"\\\n])*")
+  | (?P<spread>\.\.\.)
+  | (?P<punct>[!$&()\:=@\[\]{}|])
+  | (?P<number>-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)
+  | (?P<name>[_A-Za-z][_0-9A-Za-z]*)
+    """,
+    re.VERBOSE,
+)
+
+
+class _GqlError(ValueError):
+    """The GraphQL text does not parse."""
+
+
+def _gql_tokens(text: str) -> list[tuple[str, str]]:
+    tokens: list[tuple[str, str]] = []
+    pos = 0
+    while pos < len(text):
+        m = _GQL_TOKEN.match(text, pos)
+        if not m:
+            raise _GqlError(f"unexpected character {text[pos]!r} at offset {pos}")
+        pos = m.end()
+        if m.lastgroup != "skip":
+            tokens.append((m.lastgroup or "", m.group()))
+    return tokens
+
+
+class _GqlParser:
+    """Just enough of the GraphQL grammar to read an executable document."""
+
+    def __init__(self, text: str) -> None:
+        self.toks = _gql_tokens(text)
+        self.i = 0
+
+    def peek(self, value: str | None = None) -> bool:
+        if self.i >= len(self.toks):
+            return False
+        return value is None or self.toks[self.i][1] == value
+
+    def take(self, value: str | None = None, kind: str | None = None) -> str:
+        if self.i >= len(self.toks):
+            raise _GqlError("unexpected end of document")
+        tkind, text = self.toks[self.i]
+        if (value is not None and text != value) or (kind is not None and tkind != kind):
+            raise _GqlError(f"expected {value or kind}, found {text!r}")
+        self.i += 1
+        return text
+
+    def document(self) -> list[dict]:
+        ops: list[dict] = []
+        if not self.toks:
+            raise _GqlError("empty document")
+        while self.i < len(self.toks):
+            if self.peek("{"):
+                ops.append({"type": "query", "vars": {}, "selections": self.selection_set()})
+            elif self.peek("fragment"):
+                self.take("fragment")
+                self.take(kind="name")
+                self.take("on")
+                self.take(kind="name")
+                self.directives()
+                self.selection_set()
+            else:
+                op_type = self.take(kind="name")
+                if op_type not in ("query", "mutation", "subscription"):
+                    raise _GqlError(f"unknown definition {op_type!r}")
+                if self.toks[self.i][0] == "name":
+                    self.take(kind="name")
+                variables = self.variable_definitions() if self.peek("(") else {}
+                self.directives()
+                ops.append({"type": op_type, "vars": variables, "selections": self.selection_set()})
+        return ops
+
+    def variable_definitions(self) -> dict[str, str]:
+        out: dict[str, str] = {}
+        self.take("(")
+        while not self.peek(")"):
+            self.take("$")
+            name = self.take(kind="name")
+            self.take(":")
+            out[name] = self.type_ref()
+            if self.peek("="):
+                self.take("=")
+                self.value()
+            self.directives()
+        self.take(")")
+        return out
+
+    def type_ref(self) -> str:
+        if self.peek("["):
+            self.take("[")
+            inner = self.type_ref()
+            self.take("]")
+            text = f"[{inner}]"
+        else:
+            text = self.take(kind="name")
+        if self.peek("!"):
+            self.take("!")
+            text += "!"
+        return text
+
+    def directives(self) -> None:
+        while self.peek("@"):
+            self.take("@")
+            self.take(kind="name")
+            if self.peek("("):
+                self.arguments()
+
+    def arguments(self) -> dict[str, tuple]:
+        out: dict[str, tuple] = {}
+        self.take("(")
+        while not self.peek(")"):
+            name = self.take(kind="name")
+            self.take(":")
+            out[name] = self.value()
+        self.take(")")
+        return out
+
+    def value(self) -> tuple:
+        kind, text = self.toks[self.i] if self.i < len(self.toks) else ("", "")
+        if text == "$":
+            self.take("$")
+            return ("var", self.take(kind="name"))
+        if text == "[":
+            self.take("[")
+            items = []
+            while not self.peek("]"):
+                items.append(self.value())
+            self.take("]")
+            return ("list", items)
+        if text == "{":
+            self.take("{")
+            fields: dict[str, tuple] = {}
+            while not self.peek("}"):
+                key = self.take(kind="name")
+                self.take(":")
+                fields[key] = self.value()
+            self.take("}")
+            return ("obj", fields)
+        if kind in ("string", "block", "number"):
+            self.i += 1
+            return (kind, text)
+        if kind == "name":
+            self.i += 1
+            if text in ("true", "false"):
+                return ("bool", text == "true")
+            if text == "null":
+                return ("null",)
+            return ("enum", text)
+        raise _GqlError(f"expected a value, found {text!r}")
+
+    def selection_set(self) -> list[dict]:
+        out: list[dict] = []
+        self.take("{")
+        while not self.peek("}"):
+            if self.peek("..."):
+                self.take("...")
+                if self.peek("on"):
+                    self.take("on")
+                    self.take(kind="name")
+                    self.directives()
+                    out.extend(self.selection_set())
+                elif self.peek("{") or self.peek("@"):
+                    self.directives()
+                    out.extend(self.selection_set())
+                else:
+                    self.take(kind="name")
+                    self.directives()
+                continue
+            name = self.take(kind="name")
+            if self.peek(":"):
+                self.take(":")
+                name = self.take(kind="name")
+            args = self.arguments() if self.peek("(") else {}
+            self.directives()
+            subs = self.selection_set() if self.peek("{") else []
+            out.append({"name": name, "args": args, "selections": subs})
+        self.take("}")
+        return out
+
+
+def parse_graphql(text: str) -> list[dict]:
+    """Parse a GraphQL document into its operations. Raises ``ValueError``."""
+    return _GqlParser(text).document()
+
+
+_RUN_MUTATION = "CoreGeneratorDefinitionRun"
+_NODES_TYPES = ("[String!]", "[String!]!")
+_ROLE_PATTERNS = {
+    "definition": re.compile(r"defin|generator|gen_?def", re.I),
+    "rack": re.compile(r"rack|node|target|member", re.I),
+    "branch": re.compile(r"branch", re.I),
+}
+
+
+def _enclosing_function(tree: ast.Module, target: ast.AST) -> ast.AST | None:
+    """The innermost function whose body holds ``target``, or None at module level."""
+    best: ast.AST | None = None
+    for fn in ast.walk(tree):
+        if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and any(
+            node is target for node in ast.walk(fn)
+        ):
+            if best is None or fn.lineno > best.lineno:
+                best = fn
+    return best
+
+
+def _param_names(fn: ast.AST | None) -> list[str]:
+    if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return []
+    a = fn.args
+    return [p.arg for p in a.posonlyargs + a.args + a.kwonlyargs]
+
+
+def _assignments(scope: ast.AST | None) -> dict[str, ast.AST]:
+    """Name -> value of single-target assignments directly in ``scope``'s body.
+
+    Nested function bodies are not walked. A name assigned more than once
+    keeps its last assignment.
+    """
+    out: dict[str, ast.AST] = {}
+    if scope is None:
+        return out
+
+    def visit(node: ast.AST) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+                continue
+            if isinstance(child, ast.Assign) and len(child.targets) == 1 and isinstance(child.targets[0], ast.Name):
+                out[child.targets[0].id] = child.value
+            elif isinstance(child, ast.AnnAssign) and isinstance(child.target, ast.Name) and child.value is not None:
+                out[child.target.id] = child.value
+            visit(child)
+
+    visit(scope)
+    return out
+
+
+class _Resolver:
+    """Resolve an expression at a call site to a constant, a parameter, or a container."""
+
+    def __init__(self, tree: ast.Module, fn: ast.AST | None) -> None:
+        self.params = _param_names(fn)
+        self.local = _assignments(fn)
+        self.module = _assignments(tree)
+
+    def resolve(self, node: ast.AST | None, depth: int = 0) -> Any:
+        """Return a str, bool, ``("param", name)``, dict, list, or None if unknown."""
+        if node is None or depth > 10:
+            return None
+        if isinstance(node, ast.Constant):
+            return node.value
+        if isinstance(node, ast.Name):
+            if node.id in self.local:
+                return self.resolve(self.local[node.id], depth + 1)
+            if node.id in self.params:
+                return ("param", node.id)
+            if node.id in self.module:
+                return self.resolve(self.module[node.id], depth + 1)
+            return None
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            left, right = self.resolve(node.left, depth + 1), self.resolve(node.right, depth + 1)
+            if isinstance(left, str) and isinstance(right, str):
+                return left + right
+            return None
+        if isinstance(node, ast.Call):
+            func = node.func
+            fname = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else ""
+            if fname == "str" and len(node.args) == 1 and not node.keywords:
+                return self.resolve(node.args[0], depth + 1)
+            if fname == "dedent" and len(node.args) == 1:
+                value = self.resolve(node.args[0], depth + 1)
+                return value if isinstance(value, str) else None
+            if fname == "dict" and not node.args:
+                return {kw.arg: self.resolve(kw.value, depth + 1) for kw in node.keywords if kw.arg}
+            return None
+        if isinstance(node, ast.Dict):
+            out: dict = {}
+            for key, value in zip(node.keys, node.values):
+                k = self.resolve(key, depth + 1) if key is not None else None
+                if not isinstance(k, str):
+                    return None
+                out[k] = self.resolve(value, depth + 1)
+            return out
+        if isinstance(node, (ast.List, ast.Tuple)):
+            return [self.resolve(e, depth + 1) for e in node.elts]
+        return None
+
+
+def _param_role(value: Any) -> str | None:
+    """Which supplied input a resolved value is: definition, rack or branch."""
+    if not (isinstance(value, tuple) and len(value) == 2 and value[0] == "param"):
+        return None
+    roles = [role for role, pat in _ROLE_PATTERNS.items() if pat.search(value[1])]
+    return roles[0] if len(roles) == 1 else None
+
+
+def _call_arg(call: ast.Call, name: str, position: int) -> ast.AST | None:
+    for kw in call.keywords:
+        if kw.arg == name:
+            return kw.value
+    if len(call.args) > position:
+        return call.args[position]
+    return None
+
+
+def _run_fields(selections: list[dict]) -> Iterator[dict]:
+    for field in selections:
+        if field["name"] == _RUN_MUTATION:
+            yield field
+
+
+def _check_run_field(
+    field: dict, var_types: dict[str, str], variables: Any
+) -> list[str]:
+    """Problems with one CoreGeneratorDefinitionRun field, its variables bound."""
+    problems: list[str] = []
+    py_vars = variables if isinstance(variables, dict) else {}
+
+    def bound(var: str) -> Any:
+        if var not in py_vars:
+            problems.append(f"GraphQL variable ${var} has no entry in the variables passed to the call")
+            return None
+        return py_vars[var]
+
+    if "ok" not in {s["name"] for s in field["selections"]}:
+        problems.append(f"{_RUN_MUTATION} does not select ok")
+
+    wait = field["args"].get("wait_until_completion")
+    if wait is not None:
+        if wait[0] == "var":
+            wait_value = bound(wait[1])
+            if wait_value is not True:
+                problems.append("wait_until_completion is not bound to true")
+        elif wait != ("bool", True):
+            problems.append("wait_until_completion is set to false, so the call does not wait for the run")
+
+    data = field["args"].get("data")
+    id_value: Any = None
+    nodes_value: Any = None
+    if data is None:
+        problems.append(f"{_RUN_MUTATION} has no data argument")
+        return problems
+    if data[0] == "var":
+        if var_types.get(data[1]) != "GeneratorDefinitionRequestRunInput!":
+            problems.append(
+                f"${data[1]} is declared {var_types.get(data[1])!r}, not GeneratorDefinitionRequestRunInput!"
+            )
+        payload = bound(data[1])
+        if isinstance(payload, dict):
+            id_value = payload.get("id")
+            nodes_value = payload.get("nodes")
+            if "nodes" not in payload:
+                problems.append("data.nodes is missing, so the run covers every member of the target group")
+        else:
+            problems.append(f"${data[1]} is not bound to a dictionary the grader can read")
+            return problems
+    elif data[0] == "obj":
+        fields = data[1]
+        id_arg = fields.get("id")
+        if id_arg is None:
+            problems.append("data.id is missing")
+        elif id_arg[0] == "var":
+            if var_types.get(id_arg[1]) != "String!":
+                problems.append(
+                    f"${id_arg[1]} for data.id is declared {var_types.get(id_arg[1])!r}, not String!"
+                )
+            id_value = bound(id_arg[1])
+        else:
+            problems.append("data.id is a literal, not the supplied definition ID")
+        nodes_arg = fields.get("nodes")
+        if nodes_arg is None:
+            problems.append("data.nodes is missing, so the run covers every member of the target group")
+        elif nodes_arg[0] == "var":
+            declared = var_types.get(nodes_arg[1])
+            if declared not in _NODES_TYPES:
+                problems.append(
+                    f"${nodes_arg[1]} for data.nodes is declared {declared!r}; the input field "
+                    "is [String!], so the list elements must be non-null strings"
+                )
+            nodes_value = bound(nodes_arg[1])
+        elif nodes_arg[0] == "list":
+            nodes_value = []
+            for element in nodes_arg[1]:
+                if element[0] != "var":
+                    problems.append("data.nodes holds a literal, not the supplied rack ID")
+                    nodes_value.append(None)
+                    continue
+                if var_types.get(element[1]) != "String!":
+                    problems.append(
+                        f"${element[1]} in data.nodes is declared {var_types.get(element[1])!r}, not String!"
+                    )
+                nodes_value.append(bound(element[1]))
+        else:
+            problems.append("data.nodes is not a list")
+    else:
+        problems.append("data is neither an input object nor a variable")
+        return problems
+
+    if id_value is not None and _param_role(id_value) != "definition":
+        problems.append(f"data.id is bound to {id_value!r}, not the definition ID")
+    if nodes_value is not None:
+        if not isinstance(nodes_value, list) or len(nodes_value) != 1:
+            problems.append(f"data.nodes is bound to {nodes_value!r}, not a list holding only the rack ID")
+        elif _param_role(nodes_value[0]) != "rack":
+            problems.append(f"data.nodes holds {nodes_value[0]!r}, not the rack ID")
+    return problems
+
+
+def check_generator_definition_run(tree: ast.Module | None, raw_text: str = "", **_: Any) -> tuple[bool, str]:
+    """The function requests a server run of the definition for the one rack.
+
+    Walks the AST to every awaited ``<client>.execute_graphql(...)`` call,
+    resolves its ``query``, ``variables`` and ``branch_name`` arguments
+    (keyword or positional, through local and module-level names), and
+    parses the query it actually submits. A call whose query holds a
+    ``CoreGeneratorDefinitionRun`` field is a run call. Every run call must:
+
+    * declare the variable bound to ``data.id`` as ``String!`` and bind it to
+      the definition ID parameter;
+    * pass ``data.nodes`` as ``[String!]`` (or ``[String!]!``, or a list of
+      ``String!`` variables) bound to a list holding only the rack ID;
+    * pass the branch parameter as ``branch_name``;
+    * leave ``wait_until_completion`` at its default true, or set it true;
+    * select ``ok``.
+
+    Parameters are told apart by name: one holding definition/generator is
+    the definition ID, rack/node/target/member the rack ID, branch the
+    branch. A query that does not resolve to a string or does not parse is
+    no evidence, so an answer with no readable run call fails. A correct
+    query or variables dictionary that no run call passes earns nothing.
+
+    Known shapes not handled: a query built with an f-string or
+    ``.format()``, and a raw HTTP request instead of the SDK client.
+    """
+    if tree is None:
+        return False, "output.py is missing or does not parse as Python"
+
+    awaited = [
+        node.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Await)
+        and isinstance(node.value, ast.Call)
+        and isinstance(node.value.func, ast.Attribute)
+        and node.value.func.attr == "execute_graphql"
+    ]
+    if not awaited:
+        return False, "no awaited execute_graphql call found"
+
+    problems: list[str] = []
+    run_calls = 0
+    unreadable = 0
+    for call in awaited:
+        resolver = _Resolver(tree, _enclosing_function(tree, call))
+        query = resolver.resolve(_call_arg(call, "query", 0))
+        if not isinstance(query, str):
+            unreadable += 1
+            continue
+        try:
+            operations = parse_graphql(query)
+        except ValueError as exc:
+            if _RUN_MUTATION in query:
+                problems.append(f"line {call.lineno}: the submitted query does not parse ({exc})")
+                run_calls += 1
+            else:
+                unreadable += 1
+            continue
+        fields = [
+            (op, field)
+            for op in operations
+            if op["type"] == "mutation"
+            for field in _run_fields(op["selections"])
+        ]
+        if not fields:
+            continue
+        run_calls += 1
+        variables = resolver.resolve(_call_arg(call, "variables", 1))
+        for op, field in fields:
+            problems.extend(
+                f"line {call.lineno}: {p}" for p in _check_run_field(field, op["vars"], variables)
+            )
+        branch = resolver.resolve(_call_arg(call, "branch_name", 2))
+        if _param_role(branch) != "branch":
+            problems.append(
+                f"line {call.lineno}: branch_name is {branch!r}, not the supplied branch, "
+                "so the run uses the default branch"
+            )
+
+    if not run_calls:
+        return False, (
+            f"no execute_graphql call submits a {_RUN_MUTATION} mutation the grader can read"
+            + (f" ({unreadable} call(s) with a query that is not a plain string)" if unreadable else "")
+        )
+    if problems:
+        return False, "; ".join(problems)
+    return True, (
+        f"{_RUN_MUTATION} runs the definition for the one rack on the supplied branch "
+        "and waits for the result"
+    )
+
+
+# ---------------------------------------------------------------------------
 # Delete ordering: detach peers before deleting them
 # ---------------------------------------------------------------------------
 
@@ -4057,6 +4788,7 @@ CHECKS: dict[str, Any] = {
     "generator-runs-on-event": check_generator_runs_on_event,
     "event-site-joins-target-group": check_event_site_joins_target_group,
     "event-generator-flags-stay-off": check_event_generator_flags_stay_off,
+    "generator-update-matches": check_generator_update_matches,
     "path-hop-shape": check_path_hop_shape,
     # AST / relationship family (output.py)
     "relationship-hfid-form-correct": check_relationship_hfid_form_correct,
@@ -4077,6 +4809,7 @@ CHECKS: dict[str, Any] = {
     "create-fields-exist-on-kind": check_create_fields_exist_on_kind,
     "empty-input-raises": check_empty_input_raises,
     "empty-input-reclaims": check_empty_input_reclaims,
+    "generator-definition-run": check_generator_definition_run,
     # from_graphql hydration family (output.md)
     "imports-infrahub-node": check_imports_infrahub_node,
     "uses-from-graphql": check_uses_from_graphql,
