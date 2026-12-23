@@ -11,10 +11,15 @@ tags: audit, schema, artifacts
 
 ## What It Checks
 
-Every node whose instances can become an artifact or
-generator target inherits from `CoreArtifactTarget`,
-walking the full `inherit_from` chain through any
-intermediate generics.
+Every node whose instances can become an artifact
+target inherits from `CoreArtifactTarget`, walking the
+full `inherit_from` chain through any intermediate
+generics.
+
+Generator targets are out of scope. The `object` peer of
+`CoreGeneratorInstance` is `CoreNode`, so a generator
+accepts any node as its target. Only the `object` peer of
+`CoreArtifact` is `CoreArtifactTarget`.
 
 ## Why it matters
 
@@ -45,9 +50,14 @@ For each entry in `.infrahub.yml -> artifact_definitions`:
    of a single kind; record those kinds.
 3. For each candidate kind, walk the inheritance chain
    (`inherit_from` on the node, recursively through any
-   parent generics). Assert that `CoreArtifactTarget`
-   appears somewhere in the chain.
-4. Repeat the same check for `generator_definitions`.
+   parent generics). If the chain lacks
+   `CoreArtifactTarget`, report one finding per kind
+   with `rule: artifact-target-inheritance` and name the
+   kind's schema file in `file`.
+4. Omit generator-only target kinds from findings under
+   this rule at every severity, including INFO. Adding
+   `CoreArtifactTarget` would give those kinds an unused
+   `artifacts` relationship.
 
 ## Common Issues
 

@@ -102,6 +102,11 @@ incomplete list, and an entry naming an untracked file
 each fail silently, and the key has to be confirmed
 against the version under audit before it is proposed.
 
+When Phase 5 reaches the `targets` of
+`.infrahub.yml`, read
+[rules/artifact-target-inheritance.md](./rules/artifact-target-inheritance.md)
+before judging a target kind.
+
 ## Audit Categories
 
 | Priority | Category | What It Checks |
@@ -111,7 +116,7 @@ against the version under audit before it is proposed.
 | CRITICAL | Schema Validation | Naming, relationships, deprecated fields |
 | CRITICAL | Object Validation | YAML structure, value types, refs |
 | CRITICAL | Python Components | Class inheritance, required methods |
-| HIGH | Cross-References | Query names match, target groups |
+| HIGH | Cross-References | Query names match, target groups, artifact target inheritance |
 | HIGH | Relationships | Bidirectional IDs, cardinality |
 | HIGH | Registration | All files registered, no orphans |
 | MEDIUM | Best Practices | human_friendly_id, display_label, `watch` deps |

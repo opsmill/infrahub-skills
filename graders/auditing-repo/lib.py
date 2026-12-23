@@ -1192,11 +1192,13 @@ def _identifies(finding: dict, needle: str) -> bool:
     ``needle`` may be ``<path>|<registered name>`` when the entry's
     ``.infrahub.yml`` name is not its file stem (``arista_startup_config``
     for ``templates/startup_config_arista.j2``); either name identifies it.
+    Further ``|``-separated aliases are accepted the same way, for a subject
+    a finding can name several ways: a schema kind is named by its schema
+    file, its kind name, or the definition and group that target it.
     """
-    path, _, registered = needle.lower().partition("|")
+    path, *aliases = needle.lower().split("|")
     names = {path.rsplit("/", 1)[-1].rsplit(".", 1)[0]}
-    if registered:
-        names.add(registered)
+    names.update(a for a in aliases if a)
     for key in _IDENTITY_FIELDS:
         for token in _PATH_TOKEN.findall(str(finding.get(key, "")).lower()):
             token = token.removeprefix("./").strip("/.")

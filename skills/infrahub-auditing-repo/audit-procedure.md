@@ -333,6 +333,8 @@ convention).
 - Every `artifact_definitions.transformation` must
   match a transform `name` (python or jinja2)
 - Content type should match the transform's return type
+- Read [rules/artifact-target-inheritance.md](./rules/artifact-target-inheritance.md)
+  when checking target kinds for artifact definitions.
 
 ### 5.4 Parameter mapping
 
@@ -590,7 +592,10 @@ form carries the same `rule`, `severity`,
 `ladder_step`, `file`, and `replacement` fields as the
 markdown report — the two are different
 serialisations of the same finding set, ordered the
-same way.
+same way. `rule` is the name of the rule file the
+finding applies, without `.md`, for example
+`artifact-target-inheritance`. A description in your
+own words does not tell the reader which rule to open.
 
 A finding about one registration in `.infrahub.yml`
 keeps `file: .infrahub.yml` and names the registration

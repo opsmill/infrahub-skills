@@ -108,8 +108,7 @@ human_friendly_id:
 
 Before finalizing any node, ask: *"Will instances of
 this node ever appear as members of a group used as
-`targets:` of an `artifact_definition` or
-`generator_definition`?"* If yes,
+`targets:` of an `artifact_definition`?"* If yes,
 `CoreArtifactTarget` belongs in `inherit_from` from
 day one. Adding it later forces a schema migration on
 already-loaded data; adding it upfront costs nothing.
