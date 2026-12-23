@@ -2108,7 +2108,7 @@ def test_batch_lookups_rejects_include_trap_with_get_peer():
     tree = _swap(
         "by_device = {row.device.id: row for row in deployments}",
         "by_device = {row.device.id: row for row in deployments}\n"
-        "        names = [(await row.device.get()).name.value for row in deployments]",
+        "        names = [row.device.get().name.value for row in deployments]",
     )
     ok, msg = check_batch_lookups(tree)
     assert ok is False

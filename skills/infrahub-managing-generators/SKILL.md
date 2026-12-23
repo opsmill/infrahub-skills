@@ -172,10 +172,15 @@ Follow these steps when creating a generator:
    `generate()` iterates response edges and calls
    `self.client.get()` to re-fetch typed peers, consider
    refactoring to `InfrahubNode.from_graphql()` to collapse
-   `O(N + 1)` round trips to `O(1)`. Read
+   `O(N + 1)` round trips to `O(1)`. If the loop reads
+   records the query cannot return, or a shared pool, read
+   them in one `filters()` call per kind before the loop,
+   index the rows by `row.<rel>.id` rather than
+   `row.<rel>.peer`, and reuse the node an allocation
+   returns. Read
    [rules/patterns-hydration.md](./rules/patterns-hydration.md)
-   for the decision tree, detection heuristic, and refactor
-   recipe.
+   for the decision tree, detection heuristic, refactor
+   recipe, and lookups outside the response.
 6. **Constrain any graph walk**. If `generate()` needs
    the routes between two nodes, use the SDK's
    `traverse_paths` rather than a hand-written per-hop
