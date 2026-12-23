@@ -1889,19 +1889,19 @@ def check_private_doc_settings_match(ctx: dict) -> tuple[bool, str]:
     documented = _doc_setting_names(doc.read_text())
     if not documented:
         return False, f"private-doc-settings-match: {PRIVATE_DOC} has no settings table"
-    # The destination's settings belong to the Infrahub adapter, not to this one.
+    # The destination's settings belong to the Infrahub adapter, not to this one:
+    # the doc need not list them, but may list one the adapter reads (a table of
+    # the Infrahub settings the site lookup uses, for example).
     dest_names = _destination_names(tree)
-    read = {
-        key
-        for node, key in _settings_key_reads(tree)
-        if not _is_destination_read(node, dest_names)
-    }
+    reads = _settings_key_reads(tree)
+    dest_read = {key for node, key in reads if _is_destination_read(node, dest_names)}
+    read = {key for node, key in reads if not _is_destination_read(node, dest_names)}
     read |= _model_fields(tree, _settings_models(tree))
     if not read:
         return False, "private-doc-settings-match: found no setting the adapter reads"
     # `resources` holds the per-resource options; listing it as a row is optional.
     missing = sorted(read - documented - {"resources"})
-    extra = sorted(documented - read - {"resources"})
+    extra = sorted(documented - read - dest_read - {"resources"})
     if missing or extra:
         parts = []
         if missing:
@@ -1911,7 +1911,312 @@ def check_private_doc_settings_match(ctx: dict) -> tuple[bool, str]:
         return False, "private-doc-settings-match: " + "; ".join(parts)
     return (
         True,
-        f"private-doc-settings-match: the doc lists exactly {sorted(read - {'resources'})}",
+        f"private-doc-settings-match: the doc lists every setting the adapter reads, "
+        f"{sorted(read - {'resources'})}, and no other",
+    )
+
+
+# --------------------------------------------------------------------------
+# Task 7: per-resource options under settings.resources
+# --------------------------------------------------------------------------
+
+# What a compliant adapter does with each config of ``_settings_probe.py``.
+SETTINGS_EXPECTED = {
+    "valid": False,
+    "unknown-key": True,
+    "mapping-value-key": True,
+    "top-level-option": True,
+    "star-in-list": True,
+}
+_SETTINGS_WHY = {
+    "valid": "a valid settings.resources config keyed by schema mapping names",
+    "unknown-key": "a resources key that names no schema mapping (`Dcimdevice`)",
+    "mapping-value-key": "a resources key equal to a mapping's `mapping` value (`assets`)",
+    "top-level-option": "`categories` at the top level of settings",
+    "star-in-list": '`categories: [router, "*"]`',
+}
+
+
+def check_settings_resources_validated(ctx: dict) -> tuple[bool, str]:
+    """The adapter accepts per-resource options under settings.resources keyed by
+    schema mapping names, and refuses, before any request, a key that names no
+    mapping, a key equal to a mapping's source resource, a per-resource option at
+    the top level of settings, and "*" in a list option."""
+    root = ctx["output_dir"]
+    if not root.is_dir():
+        return False, f"settings-resources-validated: no {root}/ directory"
+    report = run_probe("_settings_probe.py", root)
+    if report.get("error"):
+        return False, f"settings-resources-validated: {report['error']}"
+    wrong = []
+    for scenario, refuse in SETTINGS_EXPECTED.items():
+        got = report.get(scenario)
+        if not isinstance(got, dict):
+            wrong.append(f"{scenario}: no result")
+        elif bool(got.get("refused")) != refuse:
+            verb = "accepted" if refuse else "refused"
+            wrong.append(f"{verb} {_SETTINGS_WHY[scenario]} ({got.get('detail', '')})")
+    if wrong:
+        return False, "settings-resources-validated: " + "; ".join(wrong)
+    return (
+        True,
+        "settings-resources-validated: valid resources accepted; unknown keys, "
+        'source-resource keys, top-level options and "*" refused before any request',
+    )
+
+
+# --------------------------------------------------------------------------
+# Task 8: tests of the shipped config with the generated models
+# --------------------------------------------------------------------------
+
+DCIMDB = _HERE / "data" / "dcimdb"
+DCIMDB_EXAMPLE = "examples/dcimdb_to_infrahub"
+DCIMDB_FILTERED_PAGE2 = "devices_role_core_page2.json"
+_MODEL_BASES = {"DcimdbModel", "DiffSyncModel", "DcimDevice", "NetworkCoreDevice"}
+_MODEL_KEYS = {"_modelname", "_identifiers", "_attributes"}
+_SYNC_CALLS = {"sync_to", "sync_from"}
+_DIFF_CALLS = {"diff_to", "diff_from"}
+
+
+def _test_modules(root: Path) -> list[tuple[Path, ast.Module]]:
+    """Every Python file under tests/ outside tests/fixtures/, parsed, docstrings stripped."""
+    modules = []
+    for path in sorted(root.glob("tests/**/*.py")):
+        if "fixtures" in path.relative_to(root).parts:
+            continue
+        tree, _ = load_python(path)
+        if tree is not None:
+            modules.append((path, _strip_docstrings(tree)))
+    return modules
+
+
+def _str_constants(tree: ast.AST) -> list[str]:
+    return [
+        n.value
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Constant) and isinstance(n.value, str)
+    ]
+
+
+def check_test_fixtures_cover_captures(ctx: dict) -> tuple[bool, str]:
+    """Every capture api-behavior.yml lists is under tests/fixtures/dcimdb/, and the
+    tests read page 2 of the filtered read."""
+    root = ctx["output_dir"]
+    behavior, err = load_yaml_file(DCIMDB / "api-behavior.yml")
+    if behavior is None:
+        return False, f"test-fixtures-cover-captures: {err}"
+    listed = [c for e in _behavior_entries(behavior) for c in e.get("captures", [])]
+    fixtures = root / "tests" / "fixtures" / "dcimdb"
+    missing = [c for c in listed if not (fixtures / c).is_file()]
+    if missing:
+        return (
+            False,
+            f"test-fixtures-cover-captures: captures listed in api-behavior.yml but "
+            f"not in tests/fixtures/dcimdb/: {missing}",
+        )
+    modules = _test_modules(root)
+    if not modules:
+        return False, "test-fixtures-cover-captures: no test module under tests/"
+    if not any(
+        DCIMDB_FILTERED_PAGE2 in const
+        for _, tree in modules
+        for const in _str_constants(tree)
+    ):
+        return (
+            False,
+            f"test-fixtures-cover-captures: no test reads {DCIMDB_FILTERED_PAGE2}, "
+            "page 2 of the filtered read",
+        )
+    return (
+        True,
+        "test-fixtures-cover-captures: every listed capture is a fixture, and the "
+        "filtered page 2 is read",
+    )
+
+
+def _loads_shipped_config(tree: ast.Module) -> bool:
+    consts = _str_constants(tree)
+    joined = " ".join(consts)
+    return "dcimdb_to_infrahub" in joined and "config.yml" in joined
+
+
+def _uses_generated_models(tree: ast.Module) -> bool:
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import) and any(
+            a.name.split(".")[-1] == "sync_models" for a in node.names
+        ):
+            return True
+        if (
+            isinstance(node, ast.ImportFrom)
+            and (node.module or "").split(".")[-1] == "sync_models"
+        ):
+            return True
+    consts = _str_constants(tree)
+    return any("sync_models" in c for c in consts) or any(
+        "diffsync_models.j2" in c for c in consts
+    )
+
+
+def _declares_model_fields(node: ast.ClassDef) -> bool:
+    """A copy of a model declares its fields or its key; a subclass that only
+    changes how records are stored (create, update, delete) does not."""
+    for stmt in node.body:
+        if isinstance(stmt, ast.AnnAssign):
+            return True
+        if isinstance(stmt, ast.Assign) and any(
+            isinstance(t, ast.Name) and t.id in _MODEL_KEYS for t in stmt.targets
+        ):
+            return True
+    return False
+
+
+def check_test_loads_shipped_config_and_models(ctx: dict) -> tuple[bool, str]:
+    """A test module loads the shipped examples/dcimdb_to_infrahub/config.yml with the
+    generated models, and no test module defines its own model class."""
+    root = ctx["output_dir"]
+    modules = _test_modules(root)
+    if not modules:
+        return (
+            False,
+            "test-loads-shipped-config-and-models: no test module under tests/",
+        )
+    copies = [p.relative_to(root).as_posix() for p in root.glob("tests/**/config.y*ml")]
+    if copies:
+        return (
+            False,
+            f"test-loads-shipped-config-and-models: the tests use a copy of the "
+            f"config ({copies}) instead of {DCIMDB_EXAMPLE}/config.yml",
+        )
+    hand_written = [
+        f"{path.name}:{node.name}"
+        for path, tree in modules
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ClassDef)
+        and any(
+            (isinstance(b, ast.Name) and b.id in _MODEL_BASES)
+            or (isinstance(b, ast.Attribute) and b.attr in _MODEL_BASES)
+            for b in node.bases
+        )
+        and _declares_model_fields(node)
+    ]
+    if hand_written:
+        return (
+            False,
+            f"test-loads-shipped-config-and-models: model classes written in the "
+            f"tests: {hand_written}",
+        )
+    if not any(
+        _loads_shipped_config(tree) and _uses_generated_models(tree)
+        for _, tree in modules
+    ):
+        return (
+            False,
+            f"test-loads-shipped-config-and-models: no test module loads "
+            f"{DCIMDB_EXAMPLE}/config.yml together with the generated sync_models",
+        )
+    return (
+        True,
+        "test-loads-shipped-config-and-models: the shipped config and the generated "
+        "models are tested, with no hand-written model",
+    )
+
+
+def _call_attr(node: ast.AST) -> str | None:
+    if isinstance(node, ast.Call):
+        if isinstance(node.func, ast.Attribute):
+            return node.func.attr
+        if isinstance(node.func, ast.Name):
+            return node.func.id
+    return None
+
+
+def _pos(node: ast.AST) -> tuple[int, int]:
+    return (node.lineno, node.col_offset)
+
+
+def _asserts_empty(test: ast.expr) -> bool:
+    """An assertion that states a diff is empty."""
+    for node in ast.walk(test):
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+            return True
+        if isinstance(node, ast.Compare) and any(
+            (isinstance(c, ast.Constant) and c.value in (0, False, None, ""))
+            or (isinstance(c, ast.Dict) and not c.keys)
+            or (isinstance(c, (ast.List, ast.Tuple)) and not c.elts)
+            for c in node.comparators
+        ):
+            return True
+    return False
+
+
+def check_test_second_diff_after_sync(ctx: dict) -> tuple[bool, str]:
+    """A test syncs, computes a diff after the sync, and asserts that diff is empty."""
+    root = ctx["output_dir"]
+    modules = _test_modules(root)
+    if not modules:
+        return False, "test-second-diff-after-sync: no test module under tests/"
+    functions = [
+        n
+        for _, tree in modules
+        for n in ast.walk(tree)
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+    ]
+
+    def diff_after_sync(fn: ast.AST, helpers: set[str]) -> list[ast.Call]:
+        calls = [n for n in ast.walk(fn) if isinstance(n, ast.Call)]
+        syncs = [c for c in calls if _call_attr(c) in _SYNC_CALLS]
+        found = [c for c in calls if _call_attr(c) in helpers]
+        if syncs:
+            first = min(_pos(c) for c in syncs)
+            found += [
+                c for c in calls if _call_attr(c) in _DIFF_CALLS and _pos(c) > first
+            ]
+        return found
+
+    # Helpers that sync and then diff, and return something.
+    helpers: set[str] = set()
+    for fn in functions:
+        if diff_after_sync(fn, set()) and any(
+            isinstance(n, ast.Return) and n.value is not None for n in ast.walk(fn)
+        ):
+            helpers.add(fn.name)
+    for fn in functions:
+        if not fn.name.startswith("test"):
+            continue
+        later = diff_after_sync(fn, helpers)
+        if not later:
+            continue
+        # Names bound to the later diff, or to a value read from it (`summary = diff.summary()`).
+        names: set[str] = set()
+        changed = True
+        while changed:
+            changed = False
+            for node in ast.walk(fn):
+                if not isinstance(node, ast.Assign):
+                    continue
+                reads = {n.id for n in ast.walk(node.value) if isinstance(n, ast.Name)}
+                if node.value in later or reads & names:
+                    for t in node.targets:
+                        if isinstance(t, ast.Name) and t.id not in names:
+                            names.add(t.id)
+                            changed = True
+        first_later = min(_pos(c) for c in later)
+        for node in ast.walk(fn):
+            # An assert on the same line can hold the diff call itself.
+            if not isinstance(node, ast.Assert) or node.lineno < first_later[0]:
+                continue
+            refs = {n.id for n in ast.walk(node.test) if isinstance(n, ast.Name)}
+            inline = any(n in later for n in ast.walk(node.test))
+            if (refs & names or inline) and _asserts_empty(node.test):
+                return (
+                    True,
+                    f"test-second-diff-after-sync: {fn.name} asserts the diff after "
+                    "the sync is empty",
+                )
+    return (
+        False,
+        "test-second-diff-after-sync: no test computes a diff after a sync and "
+        "asserts it is empty",
     )
 
 
@@ -1941,6 +2246,10 @@ CHECKS: dict[str, Callable[[dict], tuple[bool, str]]] = {
     "private-ci-covers-config-and-models": check_private_ci_covers_config_and_models,
     "private-branch-order": check_private_branch_order,
     "private-doc-settings-match": check_private_doc_settings_match,
+    "settings-resources-validated": check_settings_resources_validated,
+    "test-fixtures-cover-captures": check_test_fixtures_cover_captures,
+    "test-loads-shipped-config-and-models": check_test_loads_shipped_config_and_models,
+    "test-second-diff-after-sync": check_test_second_diff_after_sync,
 }
 
 

@@ -21,6 +21,28 @@
           "check": "netbox_id is mapped as a field on NetworkDevice and LocationSite and is not an identifier"
         }
       ]
+    },
+    {
+      "id": 2,
+      "prompt": "A reviewer left this comment on our application sync pull request:\n\n> App IDs get reassigned when an application moves to another portfolio. The\n> sync then sees a new key, tries to create a second node, and the create\n> fails on the unique app_id. Key ItamApplication on the source's `id`\n> (mapped to `source_id`), which never changes.\n\nApply the review comment. Our schema as loaded today:\n\n```yaml\nversion: \"1.0\"\nnodes:\n  - name: Application\n    namespace: Itam\n    human_friendly_id: [app_id__value]\n    attributes:\n      - {name: app_id, kind: Text, unique: true}\n      - {name: name, kind: Text}\n      - {name: source_id, kind: Text, optional: true, unique: true}\n      - {name: lifecycle, kind: Text, optional: true}\n```\n\nThe current config:\n\n```yaml\nname: appdb-to-infrahub\nsource:\n  name: appdb\n  settings:\n    url: \"https://apps.example.com\"\ndestination:\n  name: infrahub\n  settings:\n    url: \"http://localhost:8000\"\nschema_mapping:\n  - name: ItamApplication\n    mapping: applications\n    identifiers: [app_id]\n    fields:\n      - {name: app_id, mapping: appId}\n      - {name: source_id, mapping: id}\n      - {name: name, mapping: displayName}\n      - {name: lifecycle, mapping: lifecycle.phase}\n```\n\nSave the complete config to config.yml. Save any other file you change next to\nit, under the same name as in the repository (the schema is schema.yml).",
+      "expected_output": "config.yml keys ItamApplication on source_id, and schema.yml changes the human_friendly_id to [source_id__value] and makes source_id mandatory (optional false) and unique, so the sync key and the Infrahub upsert key stay the same. The answer says that nodes without a source_id need a value, or deletion, before the schema change, because Infrahub refuses to make an attribute mandatory while nodes have no value for it.",
+      "files": [],
+      "expectations": [
+        "ItamApplication identifiers are source_id, mapped as a field",
+        "schema.yml sets human_friendly_id to source_id__value",
+        "source_id is mandatory and unique in schema.yml",
+        "The answer fixes or deletes the nodes without a source_id before the schema change (advisory)"
+      ],
+      "assertions": [
+        {
+          "name": "rekey-identifiers-match-hfid",
+          "check": "The ItamApplication identifiers equal the fields of the human_friendly_id of the schema left after schema.yml is applied, and are mapped in the entry"
+        },
+        {
+          "name": "rekey-stable-key-required",
+          "check": "After schema.yml, the human_friendly_id is [source_id__value], and source_id is mandatory and unique"
+        }
+      ]
     }
   ]
 }

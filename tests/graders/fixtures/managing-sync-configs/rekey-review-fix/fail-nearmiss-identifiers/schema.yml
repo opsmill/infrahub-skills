@@ -1,0 +1,11 @@
+---
+version: "1.0"
+nodes:
+  - name: Application
+    namespace: Itam
+    human_friendly_id: [source_id__value]
+    attributes:
+      - {name: app_id, kind: Text, unique: true}
+      - {name: name, kind: Text}
+      - {name: source_id, kind: Text, optional: false, unique: true}
+      - {name: lifecycle, kind: Text, optional: true}

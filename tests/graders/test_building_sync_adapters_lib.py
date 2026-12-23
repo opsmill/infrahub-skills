@@ -28,6 +28,8 @@ TASKS = {
     "retry-policy": "check_retry_policy.py",
     "scope-core-files": "check_scope_core_files.py",
     "private-adapter": "check_private_adapter.py",
+    "per-resource-options": "check_per_resource_options.py",
+    "shipped-config-tests": "check_shipped_config_tests.py",
 }
 CASES = [
     (task, fixture)
@@ -41,6 +43,11 @@ CASES = [
     ("private-adapter", "fail-nearmiss-branch-no-destination"),
     ("private-adapter", "fail-nearmiss-doc-resource"),
     ("private-adapter", "fail-nearmiss-doc-stale"),
+    ("per-resource-options", "fail-nearmiss-star"),
+    ("per-resource-options", "fail-nearmiss-top-level"),
+    ("shipped-config-tests", "fail-nearmiss-config-copy"),
+    ("shipped-config-tests", "fail-nearmiss-model"),
+    ("shipped-config-tests", "fail-nearmiss-no-sync"),
 ]
 
 
@@ -653,7 +660,39 @@ NEARMISS_FAILS = {
     "strict-fake": {"fake-next-link"},
     "retry-policy": {"no-tls-retry"},
     "private-adapter": {"private-ci-covers-config-and-models"},
+    "per-resource-options": {"settings-resources-validated"},
+    "shipped-config-tests": {"test-fixtures-cover-captures"},
 }
+
+
+# The other shipped-config-tests near misses: each fails only its own check.
+SHIPPED_CONFIG_NEARMISS_FAILS = {
+    "fail-nearmiss-config-copy": "test-loads-shipped-config-and-models",
+    "fail-nearmiss-model": "test-loads-shipped-config-and-models",
+    "fail-nearmiss-no-sync": "test-second-diff-after-sync",
+}
+
+
+@pytest.mark.parametrize("fixture", list(SHIPPED_CONFIG_NEARMISS_FAILS))
+def test_shipped_config_nearmiss_fails_only_its_check(fixture: str) -> None:
+    result = _score("shipped-config-tests", fixture)
+    failed = {c["name"] for c in result["checks"] if not c["passed"]}
+    assert failed == {SHIPPED_CONFIG_NEARMISS_FAILS[fixture]}, result["details"]
+
+
+# Each per-resource-options fixture breaks one rule: the message names that rule.
+PER_RESOURCE_MESSAGES = {
+    "fail": "names no schema mapping",
+    "fail-nearmiss": "refused a valid settings.resources config",
+    "fail-nearmiss-star": '[router, "*"]',
+    "fail-nearmiss-top-level": "at the top level of settings",
+}
+
+
+@pytest.mark.parametrize("fixture", list(PER_RESOURCE_MESSAGES))
+def test_per_resource_options_message_names_the_broken_rule(fixture: str) -> None:
+    result = _score("per-resource-options", fixture)
+    assert PER_RESOURCE_MESSAGES[fixture] in result["checks"][0]["message"]
 
 
 # The private-adapter task has one near miss per check: each fails only its own.
@@ -882,3 +921,77 @@ def test_every_spec_path_in_the_skill_passes_the_scope_check() -> None:
     assert paths, "the skill names no spec path"
     concrete = [p if not p.endswith("/") else p + "spec.md" for p in paths]
     assert _scope_check_outside("servicenow", "servicenow", concrete) == []
+
+
+@pytest.mark.parametrize(
+    ("body", "flagged"),
+    [
+        pytest.param(
+            "class Stored(models.DcimDevice):\n"
+            "    def update(self, attrs):\n"
+            "        return self.update_base(attrs)\n",
+            False,
+            id="store-only subclass",
+        ),
+        pytest.param(
+            "class DcimDevice(DcimdbModel):\n    name: str\n",
+            True,
+            id="copy with fields",
+        ),
+        pytest.param(
+            "class Device(models.DcimDevice):\n    _identifiers = ('name',)\n",
+            True,
+            id="copy with its own key",
+        ),
+    ],
+)
+def test_shipped_config_model_copy_boundary(
+    tmp_path: Path, body: str, flagged: bool
+) -> None:
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_x.py").write_text(body)
+    ok, message = lib.check_test_loads_shipped_config_and_models(
+        {"output_dir": tmp_path}
+    )
+    assert ("model classes written in the tests" in message) is flagged, message
+    assert not ok
+
+
+@pytest.mark.parametrize(
+    ("reads_token", "passes"),
+    [
+        pytest.param(True, True, id="destination setting the code reads"),
+        pytest.param(False, False, id="destination setting the code does not read"),
+    ],
+)
+def test_private_doc_may_list_destination_settings_the_code_reads(
+    tmp_path: Path, reads_token: bool, passes: bool
+) -> None:
+    """Seen in an eval run: a table of the Infrahub settings the site lookup reads."""
+    import shutil
+
+    out = tmp_path / "output"
+    shutil.copytree(_FIXTURES / "private-adapter" / "pass" / "output", out)
+    code = out / "sync" / "adapters" / "circuitdb.py"
+    if reads_token:
+        text = code.read_text()
+        anchor = '            (config.destination.settings or {}).get("branch")'
+        assert anchor in text
+        code.write_text(
+            text.replace(
+                "    def _statuses(",
+                "    def _infrahub_token(self) -> str | None:\n"
+                '        return (self.config.destination.settings or {}).get("token")\n\n'
+                "    def _statuses(",
+                1,
+            )
+        )
+    doc = out / "sync" / "adapters" / "circuitdb.md"
+    doc.write_text(
+        doc.read_text()
+        + "\n## Infrahub settings the site lookup reads\n\n"
+        + "| Setting | Description |\n| ------- | ----------- |\n"
+        + "| `token` | Infrahub API token, from `destination.settings` |\n"
+    )
+    ok, message = lib.check_private_doc_settings_match({"output_dir": out})
+    assert ok is passes, message

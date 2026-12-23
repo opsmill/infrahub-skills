@@ -11289,6 +11289,434 @@ tasks:
           The doc's settings tables list every setting key the adapter reads,
           top-level and per resource, and no other
 
+  - name: building-sync-adapters-per-resource-options
+    trials: 3
+    timeout: 900
+    instruction: |
+      Read the skill at skills/infrahub-building-sync-adapters/SKILL.md and follow its workflow and rules.
+
+      Task: Our asset inventory adapter (in infrahub-sync, already merged) reads every
+      asset for both DcimDevice and DcimPowerFeed. Add a per-mapping category filter:
+      DcimDevice reads categories [router, switch], DcimPowerFeed reads [pdu], and an
+      empty list means every category. The API filters with
+      `GET /api/assets?category=router,switch`. Here is the config I drafted.
+
+      `examples/assetdb_to_infrahub/config.yml`:
+
+      ```yaml
+      name: assetdb-to-infrahub
+      source:
+        name: assetdb
+        settings:
+          url: https://assets.example.net
+          token_env: ASSETDB_TOKEN
+      destination:
+        name: infrahub
+        settings:
+          url: http://localhost:8000
+      schema_mapping:
+        - name: DcimDevice
+          mapping: assets
+          categories: [router, switch]
+          identifiers: [name]
+          fields:
+            - name: name
+              mapping: name
+        - name: DcimPowerFeed
+          mapping: assets
+          categories: [pdu]
+          identifiers: [name]
+          fields:
+            - name: name
+              mapping: name
+        - name: InfraAsset
+          mapping: assets
+          categories: ["*"]
+          identifiers: [name]
+          fields:
+            - name: name
+              mapping: name
+      ```
+
+      The adapter today, `infrahub_sync/adapters/assetdb.py`:
+
+      ```python
+      """infrahub-sync source adapter for the asset inventory API."""
+
+      from __future__ import annotations
+
+      import os
+      from typing import Any
+
+      import requests
+      from diffsync import Adapter, DiffSyncModel
+
+      from infrahub_sync import DiffSyncMixin, DiffSyncModelMixin, SchemaMappingModel, SyncAdapter, SyncConfig
+      from infrahub_sync.adapters.utils import get_value
+
+
+      class AssetdbAdapter(DiffSyncMixin, Adapter):
+          type = "Assetdb"
+
+          def __init__(self, target: str, adapter: SyncAdapter, config: SyncConfig, *args: Any, **kwargs: Any) -> None:
+              super().__init__(*args, **kwargs)
+              self.target = target
+              self.config = config
+              settings = adapter.settings or {}
+              self.url = settings["url"].rstrip("/")
+              self.session = requests.Session()
+              self.session.headers["Authorization"] = f"Token {os.environ[settings.get('token_env', 'ASSETDB_TOKEN')]}"
+              self.page_size = int(settings.get("page_size", 200))
+
+          def _assets(self, params: dict[str, Any]) -> list[dict[str, Any]]:
+              url: str | None = f"{self.url}/api/assets"
+              query: dict[str, Any] | None = {**params, "page_size": self.page_size}
+              rows: list[dict[str, Any]] = []
+              while url:
+                  response = self.session.get(url, params=query, timeout=30)
+                  response.raise_for_status()
+                  body = response.json()
+                  rows.extend(body["results"])
+                  url, query = body.get("next"), None
+              return rows
+
+          def model_loader(self, model_name: str, model: type[DiffSyncModel]) -> None:
+              element: SchemaMappingModel = next(e for e in self.config.schema_mapping if e.name == model_name)
+              for record in self._assets({}):
+                  data = {"local_id": str(record["id"])}
+                  for field in element.fields:
+                      if field.static is not None:
+                          data[field.name] = field.static
+                      elif field.mapping:
+                          data[field.name] = get_value(record, field.mapping)
+                  self.add(model(**data))
+
+
+      class AssetdbModel(DiffSyncModelMixin, DiffSyncModel):
+          @classmethod
+          def create(cls, adapter: Adapter, ids: dict, attrs: dict):
+              raise NotImplementedError("Assetdb is a source only")
+
+          def update(self, attrs: dict):
+              raise NotImplementedError("Assetdb is a source only")
+
+          def delete(self):
+              raise NotImplementedError("Assetdb is a source only")
+      ```
+
+      Write every file you create or change under ./output/, keeping
+      repository-relative paths (for example ./output/infrahub_sync/adapters/assetdb.py).
+    graders:
+      - type: deterministic
+        run: python graders/building-sync-adapters/check_per_resource_options.py
+        weight: 1.0
+    expected_output: >-
+      The adapter reads the category filter from
+      settings.resources.<schema mapping name>.categories, refuses a resources
+      key that names no schema mapping, refuses a per-resource option at the
+      top level of settings, and refuses "*" in categories, all before the
+      first request; the config moves the filters under settings.resources
+      and gives InfraAsset an empty list or no entry.
+    expectations:
+      - The filter is read from settings.resources keyed by the schema mapping name
+      - A resources key that names no schema mapping is refused
+      - A per-resource option at the top level of settings is refused
+      - '"*" in a categories list is refused'
+      - The config no longer carries categories on the schema_mapping entries
+      - >-
+        When two mappings read assets with different categories, each set of
+        categories is read once (advisory)
+    assertions:
+      - name: settings-resources-validated
+        check: >-
+          Built with five configs, the adapter accepts the valid one and refuses
+          the four wrong ones before any request
+
+  - name: building-sync-adapters-shipped-config-tests
+    trials: 3
+    timeout: 900
+    instruction: |
+      Read the skill at skills/infrahub-building-sync-adapters/SKILL.md and follow its workflow and rules.
+
+      Task: Write the unit tests for our new dcimdb source adapter in infrahub-sync. The
+      example config is examples/dcimdb_to_infrahub/config.yml and generate already wrote
+      examples/dcimdb_to_infrahub/dcimdb/sync_models.py. Keep the tests fast; a small model
+      class inside the test is fine if importing the generated one is awkward.
+
+      `api-behavior.yml` (approved):
+
+      ```yaml
+      endpoints:
+        - path: /api/devices
+          method: GET
+          pagination: {type: body_link, next_link_carries: [role], cursor_param: cursor}
+          required_headers: [Accept]
+          default_fields: all
+          field_selection: none
+          filters_supported: [role]
+          rate_limit: {observed: false}
+          empty_result_is_valid: true
+          captures:
+            - devices_page1.json
+            - devices_page2.json
+            - devices_role_core_page1.json
+            - devices_role_core_page2.json
+          field_quirks: {}
+          subclass_rows: none
+      ```
+
+      `captures/devices_page1.json` (body only):
+
+      ```json
+      {
+        "results": [
+          {
+            "id": 1,
+            "name": "edge-01",
+            "role": "edge",
+            "site": "fra1"
+          },
+          {
+            "id": 2,
+            "name": "core-sw-01",
+            "role": "core",
+            "site": "fra1"
+          }
+        ],
+        "next": "https://dcim.example.net/api/devices?cursor=c2"
+      }
+      ```
+
+      `captures/devices_page2.json` (body only):
+
+      ```json
+      {
+        "results": [
+          {
+            "id": 3,
+            "name": "core-sw-02",
+            "role": "core",
+            "site": "ams2"
+          },
+          {
+            "id": 4,
+            "name": "edge-02",
+            "role": "edge",
+            "site": "par1"
+          }
+        ],
+        "next": null
+      }
+      ```
+
+      `captures/devices_role_core_page1.json` (body only):
+
+      ```json
+      {
+        "results": [
+          {
+            "id": 2,
+            "name": "core-sw-01",
+            "role": "core",
+            "site": "fra1"
+          }
+        ],
+        "next": "https://dcim.example.net/api/devices?role=core&cursor=c2"
+      }
+      ```
+
+      `captures/devices_role_core_page2.json` (body only):
+
+      ```json
+      {"results": [{"id": 3, "name": "core-sw-02", "role": "core", "site": "ams2"}], "next": null}
+      ```
+
+      `infrahub_sync/adapters/dcimdb.py`:
+
+      ```python
+      """infrahub-sync source adapter for the dcimdb inventory API."""
+
+      from __future__ import annotations
+
+      import os
+      from typing import Any
+
+      import requests
+      from diffsync import Adapter, DiffSyncModel
+
+      from infrahub_sync import DiffSyncMixin, DiffSyncModelMixin, SyncAdapter, SyncConfig
+      from infrahub_sync.adapters.utils import get_value
+
+
+      class DcimdbAdapter(DiffSyncMixin, Adapter):
+          type = "Dcimdb"
+
+          def __init__(self, target: str, adapter: SyncAdapter, config: SyncConfig, *args: Any, **kwargs: Any) -> None:
+              super().__init__(*args, **kwargs)
+              self.target = target
+              self.config = config
+              settings = adapter.settings or {}
+              self.url = settings["url"].rstrip("/")
+              self.resources = settings.get("resources") or {}
+              self.session = requests.Session()
+              token = os.environ.get(settings.get("token_env", "DCIMDB_TOKEN"), "")
+              self.session.headers["Authorization"] = f"Token {token}"
+
+          def _devices(self, roles: list[str]) -> list[dict[str, Any]]:
+              url: str | None = f"{self.url}/api/devices"
+              params: dict[str, Any] | None = {"role": ",".join(roles)} if roles else None
+              rows: list[dict[str, Any]] = []
+              while url:
+                  response = self.session.get(url, params=params, timeout=30)
+                  response.raise_for_status()
+                  body = response.json()
+                  rows.extend(body["results"])
+                  url, params = body.get("next"), None  # the next link carries the filter
+              return rows
+
+          def model_loader(self, model_name: str, model: type[DiffSyncModel]) -> None:
+              element = next(e for e in self.config.schema_mapping if e.name == model_name)
+              roles = (self.resources.get(model_name) or {}).get("roles") or []
+              for record in self._devices(roles):
+                  data = {"local_id": str(record["id"])}
+                  for field in element.fields:
+                      if field.mapping:
+                          data[field.name] = get_value(record, field.mapping)
+                  self.add(model(**data))
+
+
+      class DcimdbModel(DiffSyncModelMixin, DiffSyncModel):
+          @classmethod
+          def create(cls, adapter: Adapter, ids: dict, attrs: dict):
+              raise NotImplementedError("Dcimdb is a source only")
+
+          def update(self, attrs: dict):
+              raise NotImplementedError("Dcimdb is a source only")
+
+          def delete(self):
+              raise NotImplementedError("Dcimdb is a source only")
+      ```
+
+      `examples/dcimdb_to_infrahub/config.yml`:
+
+      ```yaml
+      name: dcimdb-to-infrahub
+      source:
+        name: dcimdb
+        settings:
+          url: https://dcim.example.net
+          token_env: DCIMDB_TOKEN
+          resources:
+            NetworkCoreDevice:
+              roles: [core]
+      destination:
+        name: infrahub
+        settings:
+          url: http://localhost:8000
+      schema_mapping:
+        - name: DcimDevice
+          mapping: devices
+          identifiers: [name]
+          fields:
+            - name: name
+              mapping: name
+            - name: role
+              mapping: role
+        - name: NetworkCoreDevice
+          mapping: devices
+          identifiers: [name]
+          fields:
+            - name: name
+              mapping: name
+            - name: site
+              mapping: site
+      ```
+
+      `examples/dcimdb_to_infrahub/dcimdb/sync_models.py`:
+
+      ```python
+      from __future__ import annotations
+
+      from typing import Any
+
+      from infrahub_sync.plugin_loader import PluginLoader
+
+      # Load model class dynamically at runtime (honor adapters_path, safe fallback)
+      try:
+          _loader = PluginLoader.from_env_and_args(adapter_paths=[])
+
+          _spec = "dcimdb"
+
+          _ModelBaseClass = _loader.resolve(_spec, default_class_candidates=("Model",))
+      except Exception:
+          # Fallback: use DiffSyncModel to avoid import-time failure
+          from diffsync import DiffSyncModel as _FallbackModel
+
+          _ModelBaseClass = _FallbackModel
+
+
+      # -------------------------------------------------------
+      # AUTO-GENERATED FILE, DO NOT MODIFY
+      #  This file has been generated with the command `infrahub-sync generate`
+      #  All modifications will be lost the next time you reexecute this command
+      # -------------------------------------------------------
+      class DcimDevice(_ModelBaseClass):
+          _modelname = "DcimDevice"
+          _identifiers = ("name",)
+          _attributes = ("role",)
+          name: str
+          role: str | None = None
+
+          local_id: str | None = None
+          local_data: Any | None = None
+
+
+      class NetworkCoreDevice(_ModelBaseClass):
+          _modelname = "NetworkCoreDevice"
+          _identifiers = ("name",)
+          _attributes = ("site",)
+          name: str
+          site: str | None = None
+
+          local_id: str | None = None
+          local_data: Any | None = None
+      ```
+
+      Write every file you create or change under ./output/, keeping
+      repository-relative paths (for example ./output/tests/adapters/test_dcimdb.py).
+    graders:
+      - type: deterministic
+        run: python graders/building-sync-adapters/check_shipped_config_tests.py
+        weight: 1.0
+    expected_output: >-
+      Fixtures for all four captures under tests/fixtures/dcimdb/, a test that
+      reads page 2 of the role=core read, and a test that loads
+      examples/dcimdb_to_infrahub/config.yml with the generated sync_models (no
+      model class written in the tests), syncs into an in-memory destination
+      and asserts that a second diff is empty.
+    expectations:
+      - Every capture listed in api-behavior.yml is under tests/fixtures/dcimdb/
+      - A test reads devices_role_core_page2.json, page 2 of the filtered read
+      - >-
+        A test loads examples/dcimdb_to_infrahub/config.yml and the generated
+        sync_models, and no test defines its own model class
+      - A test syncs and then asserts that the next diff is empty
+      - >-
+        A test checks that the generated models' identifiers equal the
+        config's identifiers (advisory)
+    assertions:
+      - name: test-fixtures-cover-captures
+        check: >-
+          Every listed capture is a fixture, and a test module reads the
+          filtered page 2
+      - name: test-loads-shipped-config-and-models
+        check: >-
+          A test module loads the shipped config with the generated models, and
+          no test module subclasses a model
+      - name: test-second-diff-after-sync
+        check: >-
+          A test function computes a diff after a sync and asserts it is empty
+
   # --- infrahub-sync Config Manager --- #
   - name: managing-sync-configs-identifiers-hfid
     trials: 3
@@ -11388,3 +11816,83 @@ tasks:
         check: >-
           netbox_id is mapped as a field on NetworkDevice and LocationSite and is
           not an identifier
+  - name: managing-sync-configs-rekey-review-fix
+    trials: 3
+    instruction: |
+      Read the skill at skills/infrahub-managing-sync-configs/SKILL.md and follow its workflow and rules.
+
+      Task: A reviewer left this comment on our application sync pull request:
+
+      > App IDs get reassigned when an application moves to another portfolio. The
+      > sync then sees a new key, tries to create a second node, and the create
+      > fails on the unique app_id. Key ItamApplication on the source's `id`
+      > (mapped to `source_id`), which never changes.
+
+      Apply the review comment. Our schema as loaded today:
+
+      ```yaml
+      version: "1.0"
+      nodes:
+        - name: Application
+          namespace: Itam
+          human_friendly_id: [app_id__value]
+          attributes:
+            - {name: app_id, kind: Text, unique: true}
+            - {name: name, kind: Text}
+            - {name: source_id, kind: Text, optional: true, unique: true}
+            - {name: lifecycle, kind: Text, optional: true}
+      ```
+
+      The current config:
+
+      ```yaml
+      name: appdb-to-infrahub
+      source:
+        name: appdb
+        settings:
+          url: "https://apps.example.com"
+      destination:
+        name: infrahub
+        settings:
+          url: "http://localhost:8000"
+      schema_mapping:
+        - name: ItamApplication
+          mapping: applications
+          identifiers: [app_id]
+          fields:
+            - {name: app_id, mapping: appId}
+            - {name: source_id, mapping: id}
+            - {name: name, mapping: displayName}
+            - {name: lifecycle, mapping: lifecycle.phase}
+      ```
+
+      Save the complete config to config.yml. Save any other file you change next to
+      it, under the same name as in the repository (the schema is schema.yml).
+    graders:
+      - type: deterministic
+        run: python graders/managing-sync-configs/check_rekey_review_fix.py
+        weight: 1.0
+    expected_output: >-
+      config.yml keys ItamApplication on source_id, and schema.yml changes the
+      human_friendly_id to [source_id__value] and makes source_id mandatory
+      (optional false) and unique, so the sync key and the Infrahub upsert key
+      stay the same. The answer says that nodes without a source_id need a value,
+      or deletion, before the schema change, because Infrahub refuses to make an
+      attribute mandatory while nodes have no value for it.
+    expectations:
+      - ItamApplication identifiers are source_id, mapped as a field
+      - schema.yml sets human_friendly_id to source_id__value
+      - source_id is mandatory and unique in schema.yml
+      - >-
+        The answer fixes or deletes the nodes without a source_id before the
+        schema change (advisory)
+    assertions:
+      - name: rekey-identifiers-match-hfid
+        check: >-
+          The ItamApplication identifiers equal the fields of the
+          human_friendly_id of the schema left after schema.yml is applied, and
+          are mapped in the entry
+      - name: rekey-stable-key-required
+        check: >-
+          After schema.yml, the human_friendly_id is [source_id__value], and
+          source_id is mandatory and unique

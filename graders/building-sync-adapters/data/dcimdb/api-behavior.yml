@@ -1,0 +1,20 @@
+---
+# The behavior file the building-sync-adapters-shipped-config-tests prompt gives.
+# The grader reads the capture list from here, not from the answer.
+endpoints:
+  - path: /api/devices
+    method: GET
+    pagination: {type: body_link, next_link_carries: [role], cursor_param: cursor}
+    required_headers: [Accept]
+    default_fields: all
+    field_selection: none
+    filters_supported: [role]
+    rate_limit: {observed: false}
+    empty_result_is_valid: true
+    captures:
+      - devices_page1.json
+      - devices_page2.json
+      - devices_role_core_page1.json
+      - devices_role_core_page2.json
+    field_quirks: {}
+    subclass_rows: none

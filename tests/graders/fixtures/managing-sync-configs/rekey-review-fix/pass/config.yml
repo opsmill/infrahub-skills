@@ -1,0 +1,19 @@
+---
+name: appdb-to-infrahub
+source:
+  name: appdb
+  settings:
+    url: "https://apps.example.com"
+destination:
+  name: infrahub
+  settings:
+    url: "http://localhost:8000"
+schema_mapping:
+  - name: ItamApplication
+    mapping: applications
+    identifiers: [source_id]
+    fields:
+      - {name: source_id, mapping: id}
+      - {name: app_id, mapping: appId}
+      - {name: name, mapping: displayName}
+      - {name: lifecycle, mapping: lifecycle.phase}

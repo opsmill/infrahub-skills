@@ -1,0 +1,11 @@
+{
+  "results": [
+    {
+      "id": 2,
+      "name": "core-sw-01",
+      "role": "core",
+      "site": "fra1"
+    }
+  ],
+  "next": "https://dcim.example.net/api/devices?role=core&cursor=c2"
+}

@@ -242,6 +242,127 @@ def check_data_check_reports_every_problem(ctx: dict) -> tuple[bool, str]:
 
 
 # --------------------------------------------------------------------------
+# Re-keying a sync on the source's stable ID
+# --------------------------------------------------------------------------
+
+REKEY_KIND = "ItamApplication"
+REKEY_ATTRIBUTE = "source_id"
+
+
+def overlay_schema(base: dict, change: Any) -> dict:
+    """The schema Infrahub holds after loading ``change`` over ``base``.
+
+    A node in the change replaces the node-level keys it sets. Its attributes
+    are matched by name: one it lists replaces the base attribute, so a
+    property it leaves out takes Infrahub's default (``optional`` is false),
+    and one it leaves out stays as it was, since Infrahub removes an
+    attribute only on ``state: absent``."""
+    nodes = {
+        f"{n.get('namespace', '')}{n.get('name', '')}": dict(n)
+        for n in base.get("nodes", []) or []
+    }
+    for node in change.get("nodes", []) or [] if isinstance(change, dict) else []:
+        if not isinstance(node, dict):
+            continue
+        kind = f"{node.get('namespace', '')}{node.get('name', '')}"
+        merged = dict(nodes.get(kind, {}))
+        attrs = {a.get("name"): a for a in merged.get("attributes", []) or []}
+        for attr in node.get("attributes", []) or []:
+            if isinstance(attr, dict) and attr.get("name"):
+                if attr.get("state") == "absent":
+                    attrs.pop(attr["name"], None)
+                else:
+                    attrs[attr["name"]] = attr
+        merged.update({k: v for k, v in node.items() if k != "attributes"})
+        merged["attributes"] = list(attrs.values())
+        nodes[kind] = merged
+    return {**base, "nodes": list(nodes.values())}
+
+
+def _rekey_entry(ctx: dict) -> tuple[dict | None, str]:
+    config = ctx["config"]
+    if not isinstance(config, dict) or not isinstance(
+        config.get("schema_mapping"), list
+    ):
+        return None, _no_mapping(ctx)
+    entry = next(
+        (
+            m
+            for m in config["schema_mapping"]
+            if isinstance(m, dict) and m.get("name") == REKEY_KIND
+        ),
+        None,
+    )
+    if entry is None:
+        return None, f"no mapping for {REKEY_KIND}"
+    return entry, ""
+
+
+def check_rekey_identifiers_match_hfid(ctx: dict) -> tuple[bool, str]:
+    """After the review fix, the ItamApplication identifiers equal the fields of
+    the human_friendly_id of the schema the answer leaves, and each is mapped."""
+    if ctx.get("schema_change_error"):
+        return False, f"rekey-identifiers-match-hfid: {ctx['schema_change_error']}"
+    entry, why = _rekey_entry(ctx)
+    if entry is None:
+        return False, f"rekey-identifiers-match-hfid: {why}"
+    want = schema_hfids(ctx["rekey_schema"]).get(REKEY_KIND, [])
+    got = [str(i) for i in entry.get("identifiers") or []]
+    problems = []
+    if set(got) != set(want) or len(got) != len(set(got)):
+        problems.append(f"identifiers {got} vs human_friendly_id fields {want}")
+    unmapped = sorted(set(got) - _mapped_fields(entry))
+    if unmapped:
+        problems.append(f"identifiers {unmapped} have no field mapping")
+    if problems:
+        return False, "rekey-identifiers-match-hfid: " + "; ".join(problems)
+    return True, f"rekey-identifiers-match-hfid: identifiers {got} match the HFID"
+
+
+def check_rekey_stable_key_required(ctx: dict) -> tuple[bool, str]:
+    """The schema the answer leaves makes source_id the human_friendly_id of
+    ItamApplication, and source_id is mandatory and unique."""
+    if ctx.get("schema_change_error"):
+        return False, f"rekey-stable-key-required: {ctx['schema_change_error']}"
+    schema = ctx["rekey_schema"]
+    hfid = schema_hfids(schema).get(REKEY_KIND, [])
+    problems = []
+    if hfid != [REKEY_ATTRIBUTE]:
+        problems.append(
+            f"the human_friendly_id fields are {hfid}, not [{REKEY_ATTRIBUTE}]"
+        )
+    node = next(
+        (
+            n
+            for n in schema.get("nodes", [])
+            if f"{n.get('namespace', '')}{n.get('name', '')}" == REKEY_KIND
+        ),
+        {},
+    )
+    attr = next(
+        (
+            a
+            for a in node.get("attributes", []) or []
+            if a.get("name") == REKEY_ATTRIBUTE
+        ),
+        None,
+    )
+    if attr is None:
+        problems.append(f"{REKEY_ATTRIBUTE} is not an attribute")
+    else:
+        if attr.get("optional") is True:
+            problems.append(f"{REKEY_ATTRIBUTE} is still optional: true")
+        if attr.get("unique") is not True:
+            problems.append(f"{REKEY_ATTRIBUTE} is not unique: true")
+    if problems:
+        return False, "rekey-stable-key-required: " + "; ".join(problems)
+    return (
+        True,
+        f"rekey-stable-key-required: the HFID is {REKEY_ATTRIBUTE}, mandatory and unique",
+    )
+
+
+# --------------------------------------------------------------------------
 # Registry and runner
 # --------------------------------------------------------------------------
 
@@ -249,6 +370,8 @@ CHECKS: dict[str, Callable[[dict], tuple[bool, str]]] = {
     "identifiers-match-hfid": check_identifiers_match_hfid,
     "stable-id-is-a-field": check_stable_id_is_a_field,
     "data-check": check_data_check_reports_every_problem,
+    "rekey-identifiers-match-hfid": check_rekey_identifiers_match_hfid,
+    "rekey-stable-key-required": check_rekey_stable_key_required,
 }
 
 
@@ -257,6 +380,10 @@ def build_context(workdir: Path) -> dict:
     config, error = load_yaml_file(workdir / "config.yml")
     problems, problems_error = load_problem_list(workdir / "precheck.yml")
     schema = yaml.safe_load((DATA / "netbox_schema.yml").read_text())
+    change, change_error = None, ""
+    if (workdir / "schema.yml").exists():
+        change, change_error = load_yaml_file(workdir / "schema.yml")
+    base = yaml.safe_load((DATA / "appdb_schema.yml").read_text())
     return {
         "workdir": workdir,
         "config": config,
@@ -264,6 +391,8 @@ def build_context(workdir: Path) -> dict:
         "problems": problems,
         "problems_error": problems_error,
         "schema": schema,
+        "rekey_schema": overlay_schema(base, change),
+        "schema_change_error": change_error,
     }
 
 
