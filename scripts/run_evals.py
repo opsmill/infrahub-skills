@@ -307,58 +307,34 @@ def check_inherit_from_generic(schema: dict, **_) -> tuple[bool, str]:
     return True, f"All nodes inherit from {hier_kind}"
 
 
+def _schema_grader_lib():
+    """Load graders/managing-schemas/lib.py, the one home of the hierarchy checks."""
+    import importlib.util
+
+    lib_path = REPO_ROOT / "graders" / "managing-schemas" / "lib.py"
+    spec = importlib.util.spec_from_file_location("managing_schemas_grader_lib", lib_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def check_root_no_parent(schema: dict, **_) -> tuple[bool, str]:
-    """Root node has parent set to empty string or null."""
-    for node in _all_nodes(schema):
-        parent = node.get("parent")
-        if parent is None or parent == "" or parent == "null":
-            return True, f"{_full_kind(node)} has parent: {repr(parent)}"
-    return False, "No root node with parent null or empty string found"
+    """Each hierarchy root sets parent to the empty string, not null or omitted."""
+    return _schema_grader_lib().check_root_no_parent(schema)
+
+
+def check_leaf_no_children(schema: dict, **_) -> tuple[bool, str]:
+    """Leaves set children to "" and no node's parent can select a leaf."""
+    return _schema_grader_lib().check_leaf_no_children(schema)
+
+
+def check_hierarchy_write_cases(schema: dict, **kwargs) -> tuple[bool, str]:
+    return _schema_grader_lib().check_hierarchy_write_cases(schema, **kwargs)
 
 
 def check_correct_hierarchy_chain(schema: dict, **_) -> tuple[bool, str]:
-    """Parent/children chain: Region->Site->Room->Rack."""
-    nodes_by_name = {}
-    for node in _all_nodes(schema):
-        name_lower = node.get("name", "").lower()
-        nodes_by_name[name_lower] = node
-
-    expected = [("region", "site"), ("site", "room"), ("room", "rack")]
-    issues = []
-    for parent_name, child_name in expected:
-        parent_node = nodes_by_name.get(parent_name)
-        child_node = nodes_by_name.get(child_name)
-        if not parent_node:
-            issues.append(f"Node '{parent_name}' not found")
-            continue
-        if not child_node:
-            issues.append(f"Node '{child_name}' not found")
-            continue
-
-        children_val = parent_node.get("children", "")
-        child_kind = _full_kind(child_node)
-        if children_val:
-            # Normalize to a comparable token: could be a string or a list
-            if isinstance(children_val, list):
-                children_tokens = [str(v) for v in children_val]
-            else:
-                children_tokens = [str(children_val)]
-            if child_kind not in children_tokens:
-                issues.append(f"{_full_kind(parent_node)}.children does not reference {child_kind}")
-
-        parent_val = child_node.get("parent", "")
-        parent_kind = _full_kind(parent_node)
-        if parent_val:
-            if isinstance(parent_val, list):
-                parent_tokens = [str(v) for v in parent_val]
-            else:
-                parent_tokens = [str(parent_val)]
-            if parent_kind not in parent_tokens:
-                issues.append(f"{_full_kind(child_node)}.parent does not reference {parent_kind}")
-
-    if issues:
-        return False, "; ".join(issues)
-    return True, "Region->Site->Room->Rack hierarchy is correct"
+    """Require each child to name its immediate parent in Region->Site->Room->Rack."""
+    return _schema_grader_lib().check_correct_hierarchy_chain(schema)
 
 
 def check_two_endpoint_relationships(schema: dict, **_) -> tuple[bool, str]:
@@ -742,6 +718,8 @@ ASSERTION_CHECKS = {
     "hierarchical-generic": check_hierarchical_generic,
     "inherit-from-generic": check_inherit_from_generic,
     "root-no-parent": check_root_no_parent,
+    "leaf-no-children": check_leaf_no_children,
+    "hierarchy-write-cases": check_hierarchy_write_cases,
     "correct-hierarchy-chain": check_correct_hierarchy_chain,
     "two-endpoint-relationships": check_two_endpoint_relationships,
     "attribute-kind-relationships": check_attribute_kind_relationships,
@@ -788,7 +766,7 @@ def grade_schema(schema_path: Path, assertions: list[dict]) -> dict:
         }
 
     expectations = []
-    passed_count = 0
+    failed_names = []
     for assertion in assertions:
         name = assertion["name"]
         check_fn = ASSERTION_CHECKS.get(name)
@@ -798,17 +776,18 @@ def grade_schema(schema_path: Path, assertions: list[dict]) -> dict:
             ok, evidence = False, f"No check function for assertion '{name}'"
 
         expectations.append({"text": assertion["check"], "passed": ok, "evidence": evidence})
-        if ok:
-            passed_count += 1
+        if not ok:
+            failed_names.append(name)
 
     total = len(assertions)
+    passed_count = total - len(failed_names)
     return {
         "expectations": expectations,
         "summary": {
             "passed": passed_count,
             "failed": total - passed_count,
             "total": total,
-            "pass_rate": round(passed_count / total, 3) if total else 0.0,
+            "pass_rate": _schema_grader_lib().score_checks(total, failed_names, precision=3),
         },
     }
 

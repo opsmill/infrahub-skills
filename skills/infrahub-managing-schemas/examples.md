@@ -163,7 +163,9 @@ nodes:
 
 ## Hierarchical Location Schema
 
-Location trees using `hierarchical: true`. Each level defines `parent` and `children`.
+This example defines new kinds with `hierarchical: true` on their generic.
+Each level defines `parent` and `children`. To apply these settings to existing
+kinds, see [Changing an existing kind](./rules/hierarchy-setup.md#changing-an-existing-kind).
 
 ```yaml
 ---
@@ -233,7 +235,7 @@ nodes:
       - LocationGeneric
     include_in_menu: false
     icon: "carbon:cics-region-target"
-    parent: null                   # Root of hierarchy
+    parent: ""                     # Block direct parent assignment
     children: LocationSite
     uniqueness_constraints:
       - ["name__value"]
@@ -293,7 +295,7 @@ nodes:
     include_in_menu: false
     icon: mdi:server
     parent: LocationRoom
-    # No children - leaf of hierarchy
+    children: ""                   # Block direct children assignment
     uniqueness_constraints:
       - ["name__value", "parent"]
     human_friendly_id:
@@ -318,9 +320,11 @@ nodes:
 **Key patterns:**
 
 - Generic has `hierarchical: true`
-- Region has `parent: null` (root)
-- Each level specifies `parent` and `children`
-- Rack (leaf) has no `children`
+- Region blocks direct parent assignment with `parent: ""`.
+- Each lower level names its immediate parent. None can select Rack.
+- Rack blocks direct children assignment with `children: ""`.
+  [Which field controls a write](./rules/hierarchy-setup.md#which-field-controls-a-write)
+  explains why Room still needs `parent: LocationSite`.
 - `uniqueness_constraints` scoped to parent: `["name__value", "parent"]`
 - `human_friendly_id` traverses parent chain: `parent__name__value`
 

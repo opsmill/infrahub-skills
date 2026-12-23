@@ -16,18 +16,54 @@ level.
 
 ### Why it matters
 
-`parent` and `children` are only resolved when the
-inheriting node sits under a `hierarchical: true`
-generic — without the generic, the fields parse but
-the hierarchy machinery stays dormant, so the
-location tree UI shows a flat list and `parent`
-queries return nothing. The kind references use the
+Inherit from a `hierarchical: true` generic. Without
+a hierarchy, naming a kind in `parent` or `children`
+fails schema load. Empty strings alone do not create
+a hierarchy. The kind references use the
 full `Namespace + Name` form for the same reason
 `peer` does: short names cause "node not found" at
-load. Roots are marked with `parent: null` and
-leaves with `children: null` (or omitted) so the
-loader knows where the chain terminates rather than
-searching for a missing parent kind.
+load.
+
+### Which field controls a write
+
+When saving a node, Infrahub checks the field you set.
+Use `parent: ""` on a root and `children: ""` on a leaf
+to block direct assignments to those fields. On a new
+kind, a null or omitted field defaults to the hierarchy
+generic. A named kind restricts direct assignments to
+that kind or, for a generic, its implementers.
+
+When saving a child's `parent`, Infrahub checks the
+child's parent kind without consulting the proposed
+parent's `children`. Give each non-root kind its immediate
+parent in a fixed tree. Naming a different concrete kind
+makes the parent mandatory. Naming a generic or the
+node's own kind leaves the parent optional.
+Check every `parent` in the tree, including the leaf's own.
+For example, omitting `parent` on a new Room lets it
+select a Rack, even with `children: ""` on Rack.
+
+The separate GraphQL `RelationshipAdd` mutation rejects
+nodes outside the named peer kind. An empty string
+leaves the relationship peer set to the hierarchy
+generic, so this mutation can still add a link on that side.
+
+### Changing an existing kind
+
+On a schema update, null or omission keeps the existing value.
+Setting `parent: ""` or `children: ""` on an existing
+kind depends on the Infrahub release.
+
+- On Infrahub 1.12.5 and later, the schema load saves
+  the empty string. Infrahub refuses the load if any
+  objects of the kind still have a parent or children
+  on the side being changed. Remove those links before
+  loading the schema again.
+- Before 1.12.5, replacing a configured parent or child
+  kind with `""` clears the field. Infrahub then allows
+  any kind of the hierarchy for that field. An existing
+  `""` stays in place. Converting an existing kind to a
+  root or leaf with a schema update requires 1.12.5 or later.
 
 ### Step 1: Generic with hierarchical: true
 
@@ -59,7 +95,7 @@ nodes:
   - name: Region
     namespace: Location
     inherit_from: [LocationGeneric]
-    parent: null                   # Root of hierarchy (no parent)
+    parent: ""                     # Block direct parent assignment
     children: LocationSite         # Expected child kind
 
   - name: Site
@@ -78,7 +114,7 @@ nodes:
     namespace: Location
     inherit_from: [LocationGeneric]
     parent: LocationRoom
-    children: null                 # Leaf of hierarchy (no children)
+    children: ""                   # Block direct children assignment
 ```
 
 **Incorrect -- missing any of the three requirements:**
@@ -94,13 +130,7 @@ generics:
 nodes:
   - name: Region
     namespace: Location
-    parent: null                   # Will fail without hierarchical generic
+    parent: ""                     # No hierarchy to make Region a root
 ```
-
-**Key rules:**
-
-- Root nodes: `parent: null`
-- Leaf nodes: `children: null` (or omit)
-- Use full kind for `parent` and `children` values: `LocationSite` not `Site`
 
 Reference: [Infrahub Schema Docs](https://docs.infrahub.app)

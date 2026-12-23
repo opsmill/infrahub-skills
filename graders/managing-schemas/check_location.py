@@ -24,10 +24,12 @@ CHECKS = [
     "hierarchical-generic",
     "inherit-from-generic",
     "root-no-parent",
+    "leaf-no-children",
     "human-friendly-id",
     "display-label-singular",
     "schema-version",
     "correct-hierarchy-chain",
+    "hierarchy-write-cases",
 ]
 
 if __name__ == "__main__":

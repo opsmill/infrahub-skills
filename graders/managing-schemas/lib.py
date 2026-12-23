@@ -281,17 +281,121 @@ def check_inherit_from_generic(schema: dict, **_: Any) -> tuple[bool, str]:
     return True, f"All nodes inherit from {hier_kind}"
 
 
+def _hierarchy_nodes(schema: dict) -> list[dict]:
+    """Nodes that inherit from a generic declared with ``hierarchical: true``."""
+    hier_kinds = {
+        _full_kind(g) for g in _all_generics(schema) if g.get("hierarchical") is True
+    }
+    return [
+        node
+        for node in _all_nodes(schema)
+        if hier_kinds & set(node.get("inherit_from", []) or [])
+    ]
+
+
+def _hierarchy_ends(schema: dict, side: str) -> tuple[list[dict], set[str]]:
+    """Return the nodes at one end of the hierarchy, and every hierarchy kind.
+
+    ``side`` is ``"parent"`` for the roots or ``"children"`` for the leaves.
+    A root is a hierarchy node that no other hierarchy node names in its
+    ``children`` and whose own ``parent`` names no hierarchy node; a leaf is
+    the mirror image. Reading both directions keeps a middle level that omits
+    one of its two fields from being taken for an end.
+    """
+    other = "children" if side == "parent" else "parent"
+    nodes = _hierarchy_nodes(schema)
+    kinds = {_full_kind(n) for n in nodes}
+    referenced_from_other: set[str] = set()
+    for node in nodes:
+        value = node.get(other)
+        if isinstance(value, str) and value:
+            referenced_from_other.add(value)
+    ends = []
+    for node in nodes:
+        own = node.get(side)
+        if _full_kind(node) in referenced_from_other:
+            continue
+        if isinstance(own, str) and own in kinds:
+            continue
+        ends.append(node)
+    return ends, kinds
+
+
+def _check_hierarchy_end(schema: dict, side: str, label: str) -> tuple[bool, str]:
+    """Every hierarchy end carries an explicit empty string on ``side``.
+
+    On a new kind, null or omission defaults to the hierarchy generic.
+    The empty string blocks direct assignment to this field on node writes.
+    """
+    ends, kinds = _hierarchy_ends(schema, side)
+    if not kinds:
+        return False, "No node inherits from a hierarchical generic"
+    if not ends:
+        return False, f"No {label} node found in the hierarchy"
+    wrong = []
+    for node in ends:
+        if side not in node:
+            wrong.append(f"{_full_kind(node)} omits {side}")
+        elif node[side] != "":
+            wrong.append(f"{_full_kind(node)} has {side}: {node[side]!r}")
+    if wrong:
+        return False, (
+            f"{label.capitalize()} node must set {side}: \"\" "
+            f"(null or omitted defaults to the hierarchy generic): {'; '.join(wrong)}"
+        )
+    names = ", ".join(_full_kind(n) for n in ends)
+    return True, f"{label.capitalize()} node {names} sets {side}: \"\""
+
+
 def check_root_no_parent(schema: dict, **_: Any) -> tuple[bool, str]:
-    """Root node has parent set to empty string or null."""
-    for node in _all_nodes(schema):
-        parent = node.get("parent")
-        if parent is None or parent == "" or parent == "null":
-            return True, f"{_full_kind(node)} has parent: {repr(parent)}"
-    return False, "No root node with parent null or empty string found"
+    """Each hierarchy root sets parent to the empty string, not null or omitted."""
+    return _check_hierarchy_end(schema, "parent", "root")
+
+
+def check_leaf_no_children(schema: dict, **_: Any) -> tuple[bool, str]:
+    """Leaves set children to "" and no node's parent can select a leaf."""
+    ok, message = _check_hierarchy_end(schema, "children", "leaf")
+    if not ok:
+        return False, message
+
+    nodes = _hierarchy_nodes(schema)
+    hierarchies = {_full_kind(g) for g in _all_generics(schema) if g.get("hierarchical") is True}
+    for leaf in nodes:
+        if leaf.get("children") != "":
+            continue
+        # A child writes its own parent without consulting the parent's children.
+        leaf_kinds = {_full_kind(leaf), *leaf["inherit_from"]}
+        for node in nodes:
+            parent = node.get("parent")
+            if parent is not None and not isinstance(parent, str):
+                return False, f"{_full_kind(node)}.parent must be a single kind or an empty string"
+            peers = {parent} if parent is not None else hierarchies.intersection(node["inherit_from"])
+            if peers & leaf_kinds:
+                return False, f"{_full_kind(node)}.parent allows leaf {_full_kind(leaf)}"
+    return True, message
+
+
+def check_hierarchy_write_cases(schema: dict, *, raw_text: str = "", **_: Any) -> tuple[bool, str]:
+    """Score the independent write cases in the location task's YAML comment."""
+    notes = re.findall(r"^#[ \t]*accepted_writes:[ \t]*(.*)$", raw_text, re.MULTILINE)
+    if len(notes) != 1:
+        return False, "Expected one top-level accepted_writes comment"
+    try:
+        writes = yaml.safe_load(notes[0])
+    except yaml.YAMLError:
+        return False, "Invalid YAML in accepted_writes"
+    # Bay defaults to the generic in both schemas. RelationshipAdd checks the
+    # children peer, which changes from the generic to Shed on the retry.
+    # Neither a null nor an omitted patch overrides that peer on Depot.
+    if not isinstance(writes, list) or not all(isinstance(case, str) for case in writes):
+        return False, "accepted_writes must be a list of case IDs"
+    if sorted(writes) != ["add_link", "bay_retry", "bay_save"]:
+        return False, f"Expected bay_save, add_link and bay_retry only in accepted_writes, got {writes!r}"
+    return True, "Distinguishes node saves, RelationshipAdd and the unchanged peer after both patches"
 
 
 def check_correct_hierarchy_chain(schema: dict, **_: Any) -> tuple[bool, str]:
-    """Parent/children chain: Region->Site->Room->Rack."""
+    """Require each child to name its immediate parent in Region->Site->Room->Rack."""
     nodes_by_name: dict[str, dict] = {}
     for node in _all_nodes(schema):
         name_lower = node.get("name", "").lower()
@@ -321,17 +425,9 @@ def check_correct_hierarchy_chain(schema: dict, **_: Any) -> tuple[bool, str]:
                     f"{_full_kind(parent_node)}.children does not reference {child_kind}"
                 )
 
-        parent_val = child_node.get("parent", "")
         parent_kind = _full_kind(parent_node)
-        if parent_val:
-            if isinstance(parent_val, list):
-                parent_tokens = [str(v) for v in parent_val]
-            else:
-                parent_tokens = [str(parent_val)]
-            if parent_kind not in parent_tokens:
-                issues.append(
-                    f"{_full_kind(child_node)}.parent does not reference {parent_kind}"
-                )
+        if child_node.get("parent") != parent_kind:
+            issues.append(f"{_full_kind(child_node)}.parent must be {parent_kind}")
 
     if issues:
         return False, "; ".join(issues)
@@ -2532,6 +2628,8 @@ CHECKS: dict[str, Any] = {
     "hierarchical-generic": check_hierarchical_generic,
     "inherit-from-generic": check_inherit_from_generic,
     "root-no-parent": check_root_no_parent,
+    "leaf-no-children": check_leaf_no_children,
+    "hierarchy-write-cases": check_hierarchy_write_cases,
     "correct-hierarchy-chain": check_correct_hierarchy_chain,
     "two-endpoint-relationships": check_two_endpoint_relationships,
     "attribute-kind-relationships": check_attribute_kind_relationships,
@@ -2573,11 +2671,25 @@ CHECKS: dict[str, Any] = {
 # ---------------------------------------------------------------------------
 
 
+GATE_CHECKS = ("hierarchy-write-cases",)
+
+
+def score_checks(
+    total: int, failed_names: list[str], *, precision: int = 4, gate_checks: tuple[str, ...] = GATE_CHECKS
+) -> float:
+    """A failed required check overrides partial credit in both runners."""
+    if not total or any(name in gate_checks for name in failed_names):
+        return 0.0
+    return round((total - len(failed_names)) / total, precision)
+
+
 def run_checks(
     check_names: list[str | tuple[str, Any]],
     output_path: Path,
     raw_text: str | None = None,
     sources: dict[str, str] | None = None,
+    *,
+    gate_checks: tuple[str, ...] = GATE_CHECKS,
 ) -> dict:
     """Run named checks against a schema file and return skillgrade JSON.
 
@@ -2597,6 +2709,8 @@ def run_checks(
     sources:
         Optional companion files keyed by extension (for example ``{"py": ...}``)
         for tasks that produce more than the schema YAML.
+    gate_checks:
+        Failed checks in this tuple set the score to zero.
 
     Returns
     -------
@@ -2633,9 +2747,8 @@ def run_checks(
         entries.append({"name": name, "passed": ok, "message": msg})
 
     total = len(check_names)
-    score = round(passed_count / total, 4) if total > 0 else 0.0
-
     failed_names = [e["name"] for e in entries if not e["passed"]]
+    score = score_checks(total, failed_names, gate_checks=gate_checks)
     if failed_names:
         details = f"{passed_count}/{total} checks passed. Failed: {', '.join(failed_names)}"
     else:

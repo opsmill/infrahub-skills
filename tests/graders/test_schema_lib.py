@@ -38,6 +38,7 @@ check_full_kind_references = _mod.check_full_kind_references
 check_hierarchical_generic = _mod.check_hierarchical_generic
 check_human_friendly_id = _mod.check_human_friendly_id
 check_inherit_from_generic = _mod.check_inherit_from_generic
+check_leaf_no_children = _mod.check_leaf_no_children
 check_matching_identifiers = _mod.check_matching_identifiers
 check_no_deprecated_string = _mod.check_no_deprecated_string
 check_root_no_parent = _mod.check_root_no_parent
@@ -557,37 +558,168 @@ class TestCheckInheritFromGeneric:
 # ---------------------------------------------------------------------------
 
 
-class TestCheckRootNoParent:
-    def test_good_empty_string(self):
-        schema = {
-            "nodes": [
-                {"name": "Region", "namespace": "Loc", "parent": "", "attributes": []}
-            ],
-            "generics": [],
-        }
-        ok, _ = check_root_no_parent(schema)
-        assert ok is True
+_HIER_GENERIC = """\
+version: "1.0"
+generics:
+  - name: Generic
+    namespace: Location
+    hierarchical: true
+    attributes:
+      - name: name
+        kind: Text
+nodes:
+"""
 
-    def test_good_null(self):
-        schema = {
-            "nodes": [
-                {"name": "Region", "namespace": "Loc", "parent": None, "attributes": []}
-            ],
-            "generics": [],
-        }
-        ok, _ = check_root_no_parent(schema)
-        assert ok is True
+# Compliant, written the way hierarchy-setup.md shows it.
+HIER_PASS = _HIER_GENERIC + """\
+  - name: Region
+    namespace: Location
+    inherit_from: [LocationGeneric]
+    parent: ""
+    children: LocationSite
+  - name: Site
+    namespace: Location
+    inherit_from: [LocationGeneric]
+    parent: LocationRegion
+    children: LocationRoom
+  - name: Room
+    namespace: Location
+    inherit_from: [LocationGeneric]
+    parent: LocationSite
+    children: LocationRack
+  - name: Rack
+    namespace: Location
+    inherit_from: [LocationGeneric]
+    parent: LocationRoom
+    children: ""
+"""
 
-    def test_bad_all_have_parents(self):
+# Compliant variant: reversed order, single-quoted empty strings, and a
+# middle level (Site) that omits children, so the ends must be found from
+# both directions rather than from one missing field.
+HIER_PASS_VARIANT = _HIER_GENERIC + """\
+  - name: Rack
+    namespace: Location
+    inherit_from: [LocationGeneric]
+    parent: LocationRoom
+    children: ''
+  - name: Room
+    namespace: Location
+    inherit_from: [LocationGeneric]
+    parent: LocationSite
+    children: LocationRack
+  - name: Site
+    namespace: Location
+    inherit_from: [LocationGeneric]
+    parent: LocationRegion
+  - name: Region
+    namespace: Location
+    inherit_from: [LocationGeneric]
+    children: LocationSite
+    parent: ''
+"""
+
+# Violating: the root and leaf markers the old rule taught.
+HIER_FAIL = HIER_PASS.replace('parent: ""', "parent: null").replace(
+    'children: ""', "children: null"
+)
+
+# Violating near miss: the empty strings are present, bound to a middle
+# level, while the root omits parent and the leaf omits children.
+HIER_FAIL_NEARMISS = _HIER_GENERIC + """\
+  - name: Region
+    namespace: Location
+    inherit_from: [LocationGeneric]
+    children: LocationSite
+  - name: Site
+    namespace: Location
+    inherit_from: [LocationGeneric]
+    parent: ""
+    children: LocationRoom
+  - name: Room
+    namespace: Location
+    inherit_from: [LocationGeneric]
+    parent: LocationSite
+    children: ""
+  - name: Rack
+    namespace: Location
+    inherit_from: [LocationGeneric]
+    parent: LocationRoom
+"""
+
+# Violating: the string "null" is not the empty string.
+HIER_FAIL_NULL_STRING = HIER_PASS.replace('parent: ""', 'parent: "null"').replace(
+    'children: ""', 'children: "null"'
+)
+
+
+class TestCheckHierarchyEnds:
+    @pytest.mark.parametrize("text", [HIER_PASS, HIER_PASS_VARIANT], ids=["pass", "pass-variant"])
+    def test_accepts_empty_string_markers(self, text):
+        schema = yaml.safe_load(text)
+        ok, msg = check_root_no_parent(schema)
+        assert ok is True, msg
+        assert "LocationRegion" in msg
+        ok, msg = check_leaf_no_children(schema)
+        assert ok is True, msg
+        assert "LocationRack" in msg
+
+    @pytest.mark.parametrize(
+        ("text", "root_msg", "leaf_msg"),
+        [
+            (HIER_FAIL, "LocationRegion has parent: None", "LocationRack has children: None"),
+            (HIER_FAIL_NEARMISS, "LocationRegion omits parent", "LocationRack omits children"),
+            (
+                HIER_FAIL_NULL_STRING,
+                "LocationRegion has parent: 'null'",
+                "LocationRack has children: 'null'",
+            ),
+        ],
+        ids=["fail-null", "fail-nearmiss-omitted", "fail-null-string"],
+    )
+    def test_rejects_null_or_omitted_markers(self, text, root_msg, leaf_msg):
+        schema = yaml.safe_load(text)
+        ok, msg = check_root_no_parent(schema)
+        assert ok is False
+        assert root_msg in msg
+        ok, msg = check_leaf_no_children(schema)
+        assert ok is False
+        assert leaf_msg in msg
+
+    def test_rejects_schema_without_hierarchy(self):
         schema = {
-            "nodes": [
-                {"name": "Site", "namespace": "Loc", "parent": "LocRegion", "attributes": []},
-                {"name": "Room", "namespace": "Loc", "parent": "LocSite", "attributes": []},
-            ],
+            "nodes": [{"name": "Region", "namespace": "Loc", "parent": ""}],
             "generics": [],
         }
         ok, msg = check_root_no_parent(schema)
         assert ok is False
+        assert "hierarchical generic" in msg
+        ok, msg = check_leaf_no_children(schema)
+        assert ok is False
+
+    @pytest.mark.parametrize("parent", [None, "LocationGeneric", "LocationRack"])
+    def test_rejects_parent_that_allows_a_marked_leaf(self, parent):
+        schema = yaml.safe_load(HIER_PASS)
+        # A second leaf keeps the first one from disappearing behind "no leaf found".
+        schema["nodes"].append(dict(schema["nodes"][-1], name="Cabinet", parent=parent))
+        ok, msg = check_leaf_no_children(schema)
+        assert not ok
+        assert "LocationCabinet.parent" in msg
+        assert "LocationRack" in msg
+
+    def test_accepts_parent_generic_that_excludes_the_leaf(self):
+        schema = yaml.safe_load(HIER_PASS)
+        schema["generics"].append({"namespace": "Location", "name": "Container"})
+        schema["nodes"][0]["inherit_from"].append("LocationContainer")
+        schema["nodes"][1]["parent"] = "LocationContainer"
+        ok, msg = check_leaf_no_children(schema)
+        assert ok, msg
+
+    def test_good_schema_with_generic(self):
+        ok, msg = check_root_no_parent(GOOD_SCHEMA_WITH_GENERIC)
+        assert ok is True, msg
+        ok, msg = check_leaf_no_children(GOOD_SCHEMA_WITH_GENERIC)
+        assert ok is True, msg
 
 
 # ---------------------------------------------------------------------------
@@ -595,7 +727,66 @@ class TestCheckRootNoParent:
 # ---------------------------------------------------------------------------
 
 
+class TestCheckHierarchyWriteCases:
+    expected_cases = "bay_save, add_link and bay_retry"
+
+    @pytest.mark.parametrize(
+        "note",
+        [
+            "# accepted_writes: [bay_save, add_link, bay_retry]",
+            "#accepted_writes: ['bay_retry', 'add_link', 'bay_save']  # in reverse order",
+        ],
+    )
+    def test_accepts_writes_from_child_and_relationship_mutation(self, note):
+        text = f"{note}\n{HIER_PASS}"
+        ok, msg = CHECKS["hierarchy-write-cases"](yaml.safe_load(text), raw_text=text)
+        assert ok, msg
+
+    @pytest.mark.parametrize(
+        ("note", "reason"),
+        [
+            ("# accepted_writes: [bay_save, add_link]", expected_cases),
+            ("# accepted_writes: [bay_save, add_link, bay_retry, link_retry]", expected_cases),
+            ("# accepted_writes: [bay_save, add_link, bay_retry, null_patch]", expected_cases),
+            ("# accepted_writes: [bay_save, add_link, bay_retry, omitted_patch]", expected_cases),
+            ("# accepted_writes: []", expected_cases),
+            ("# accepted_writes: [add_link]", expected_cases),
+            ("# accepted_writes: [bay_save]", expected_cases),
+            ("# accepted_writes: [bay_save, depot_save, add_link]", expected_cases),
+            ("# rejected_writes: [bay_save, add_link]\n# accepted_writes: [depot_save]", expected_cases),
+            ("# accepted_writes: [bay_save, add_link]\n# accepted_writes: []", "one top-level"),
+            ("# accepted_writes: [add_link, bay_retry]", expected_cases),
+            ("# accepted_writes: [bay_save, bay_retry]", expected_cases),
+            ("# accepted_writes: [bay_save, depot_save, add_link, bay_retry]", expected_cases),
+            ("# rejected_writes: [bay_save, add_link, bay_retry]\n# accepted_writes: [depot_save]", expected_cases),
+            ("# accepted_writes: [bay_save, add_link, bay_retry]\n# accepted_writes: []", "one top-level"),
+            ("# accepted_writes: [", "Invalid YAML"),
+            ("# accepted_writes: bay_save, add_link", "list of case IDs"),
+            ("", "one top-level"),
+        ],
+    )
+    def test_rejects_wrong_or_missing_predictions(self, note, reason):
+        text = f"{note}\n{HIER_PASS}"
+        ok, msg = CHECKS["hierarchy-write-cases"](yaml.safe_load(text), raw_text=text)
+        assert not ok
+        assert reason in msg
+
+
 class TestCheckCorrectHierarchyChain:
+    @pytest.mark.parametrize("text", [HIER_PASS, HIER_PASS_VARIANT])
+    def test_child_parent_determines_each_level(self, text):
+        ok, msg = check_correct_hierarchy_chain(yaml.safe_load(text))
+        assert ok, msg
+
+    @pytest.mark.parametrize("parent", [None, "", "LocationGeneric", ["LocationRegion"]])
+    def test_rejects_site_without_concrete_region_parent(self, parent):
+        schema = yaml.safe_load(HIER_PASS)
+        schema["nodes"][1]["parent"] = parent
+        ok, msg = check_correct_hierarchy_chain(schema)
+        assert not ok
+        assert "LocationSite.parent" in msg
+        assert "LocationRegion" in msg
+
     def test_good(self):
         ok, msg = check_correct_hierarchy_chain(GOOD_SCHEMA_WITH_GENERIC)
         assert ok is True
@@ -815,6 +1006,7 @@ class TestChecksDict:
             "hierarchical-generic",
             "inherit-from-generic",
             "root-no-parent",
+            "leaf-no-children",
             "correct-hierarchy-chain",
             "two-endpoint-relationships",
             "attribute-kind-relationships",

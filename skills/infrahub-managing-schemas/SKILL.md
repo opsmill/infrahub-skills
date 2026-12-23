@@ -173,7 +173,9 @@ Follow these steps when creating or modifying a schema:
    [rules/attribute-defaults-and-types.md](./rules/attribute-defaults-and-types.md)
    for attribute kinds and defaults, and
    [rules/relationship-identifiers.md](./rules/relationship-identifiers.md)
-   for bidirectional relationship setup. If any node
+   for bidirectional relationship setup. For hierarchies,
+   read [rules/hierarchy-setup.md](./rules/hierarchy-setup.md)
+   before choosing which kinds can be parents. If any node
    inherits from a generic, read
    [rules/relationship-peer-kind.md](./rules/relationship-peer-kind.md)
    too: a relationship's peer is fixed by the generic
