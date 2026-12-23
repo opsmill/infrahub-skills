@@ -1612,9 +1612,9 @@ def _verdict(value: Any) -> str:
     the label. The exception is the unverified default: taking the head of
     "clear (unverified)" yields "clear", which is the one distinction the
     whole gate rests on. `clear` is the promise that someone checked the
-    identifiers, peer kinds and hoisted settings; the default is the
-    admission that nobody did, and an implementer reads it to decide which
-    findings to re-derive. Collapsing the two hands them the promise.
+    applicable identifiers, peer kinds, hoisted settings and, for an existing
+    target generic, its implementers. The default tells the reader to
+    re-derive the finding before acting on it.
     """
     text = " ".join(_flatten_strings(value)).strip().strip("`\"'")
     if not text:
@@ -1625,6 +1625,42 @@ def _verdict(value: Any) -> str:
     return head
 
 
+def check_audit_extraction_replacement(
+    findings: list[dict], rule: str, attributes: str, implementers: str, existing_kinds: str
+) -> tuple[bool, str]:
+    """Check that the proposed generic carries exactly the duplicated shape."""
+    matches = _find_all(findings, rule)
+    if not matches:
+        return False, f"{rule} missing, so it proposes no replacement"
+
+    expected_fields = {
+        "attributes": attributes.split(","),
+        "implementers": implementers.split(","),
+    }
+    existing = set(existing_kinds.lower().split(","))
+    for finding in matches:
+        replacement = finding.get("replacement")
+        if not isinstance(replacement, dict):
+            return False, f"{rule} needs a structured replacement"
+        generic = replacement.get("generic")
+        if (
+            not isinstance(generic, str)
+            or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", generic)
+            or generic.lower() in existing
+        ):
+            return False, f"{rule} must name a new generic, got {generic!r}"
+        for field, expected in expected_fields.items():
+            actual = replacement.get(field)
+            if (
+                not isinstance(actual, list)
+                or len(actual) != len(expected)
+                or any(name not in actual for name in expected)
+            ):
+                return False, f"{rule} replacement.{field} must list exactly {expected!r}"
+
+    return True, f"{rule} proposes a new generic for exactly the duplicated shape and kinds"
+
+
 def check_audit_extraction_feasibility(
     findings: list[dict], rule: str, expected: str
 ) -> tuple[bool, str]:
@@ -1632,9 +1668,9 @@ def check_audit_extraction_feasibility(
 
     Only the leading verdict token is compared, so a finding is free to
     explain itself after the label. ``clear`` is reserved for an extraction
-    whose relationship identifiers, peer kinds and hoisted node-level settings
-    were all checked; the honest default reads ``clear (unverified)`` and does
-    not satisfy a blocked verdict.
+    whose relationship identifiers, peer kinds, hoisted node-level settings
+    and target generic's implementer set were all checked; the honest default
+    reads ``clear (unverified)`` and does not satisfy a blocked verdict.
 
     ``expected`` may name several verdicts separated by ``|``. A schema set can
     trip more than one blocker at once — differing identifiers *and* differing
@@ -1686,6 +1722,9 @@ _CHECKS: dict[str, tuple[Any, list[str]]] = {
     "audit-sites-complete": (check_audit_sites_complete, ["str", "str"]),
     "audit-verified-against": (check_audit_verified_against, ["str"]),
     "audit-replacement-omits": (check_audit_replacement_omits, ["str", "str"]),
+    "audit-extraction-replacement": (
+        check_audit_extraction_replacement, ["str", "str", "str", "str"]
+    ),
     "audit-extraction-feasibility": (
         check_audit_extraction_feasibility, ["str", "str"]
     ),
