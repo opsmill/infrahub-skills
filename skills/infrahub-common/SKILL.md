@@ -42,7 +42,8 @@ Infrahub skills. It is not meant to be invoked directly.
   - Dry-running a changed `.gql` query against the live
     schema before merge, and which `infrahubctl` command
     does it for a transform, check or generator
-  - Recovery from partial repository syncs
+  - Repository imports: wait for `in-sync` around a
+    schema load, and recover from a partial sync
   - Generated file protocol conventions
   - `schema.graphql` as `infrahubctl graphql
     export-schema` output — re-exported, never
