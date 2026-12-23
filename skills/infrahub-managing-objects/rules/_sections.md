@@ -16,9 +16,12 @@
    attribute types map to YAML values. Dropdown name vs
    label, relationship references by human_friendly_id
    (scalar vs list), group membership. Generic
-   relationship references using inline data blocks with
-   explicit `kind:` when the target is a generic type
-   without `human_friendly_id`. Profile assignment
+   relationship references naming a concrete `kind:`
+   when the target is a generic type without
+   `human_friendly_id`: with `hfid:` on infrahub-sdk
+   1.24.0 and later, before that with a complete inline
+   `data:` block shaped for the cardinality. Profile
+   assignment
    (`profiles:` list) and Object Template instantiation
    (`object_template`) are relationship references too — see
    value-profiles-templates.
