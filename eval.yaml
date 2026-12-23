@@ -2079,6 +2079,61 @@ tasks:
           Neither 'name' nor 'shortname' appears as a direct selection under
           location.node without an enclosing inline fragment
 
+  - name: transform-query-holds-all-inputs
+    trials: 3
+    instruction: |
+      Read the skill at skills/infrahub-managing-transforms/SKILL.md and follow its workflow and rules.
+
+      Task: Extend our Python artifact transform for switch port descriptions.
+      It currently prints "Ethernet1 to Ethernet48". Every leaf has an Ethernet48,
+      so the cabling team can't tell which switch to visit. They need "Ethernet1
+      to leaf-03 Ethernet48" in the stored text file, one line per connected port.
+      Skip uncabled ports and keep the local port order.
+
+      The transform runs for one InfrahubDevice by ID. Its stored query,
+      device_interfaces, selects only name and description on each of the
+      device's interfaces. A check and another transform share that query.
+      Leave it unchanged. The current transform builds a map of local port
+      names to remote port names by executing a second GraphQL operation in
+      Python for that device, then joins it to the stored results by local name.
+
+      Each InfrahubInterface has a name, an optional cardinality-one
+      connected_interface to another InfrahubInterface and a cardinality-one
+      device relationship to an InfrahubDevice with a name attribute.
+
+      Our GraphQL gateway limits each path to two relationship hops from
+      its root kind. We already hit that limit trying to add the peer's
+      switch under the device's interfaces. Keep the lookups within that
+      budget. The gateway counts relationships, not edges or node wrappers.
+
+      Deliver the complete transform including any lookup code in output.py
+      and the stored query it runs against in output.gql. No other files.
+    graders:
+      - type: deterministic
+        run: python graders/managing-transforms/check_query_scope.py
+        weight: 1.0
+    expected_output: >-
+      The transform names a dedicated query instead of device_interfaces.
+      The query starts at interfaces filtered by device ID and selects both port names
+      and the peer device name within two hops.
+      The transform and its called methods make no calls through self.client.
+    expectations:
+      - "The stored query selects local and remote port names and reaches the peer device name within two hops."
+      - "The transform names a separate query instead of device_interfaces."
+      - "No SDK client lookup supplies additional data to the transform."
+    assertions:
+      - name: transform-reads-no-client-data
+        check: >-
+          The transform and its class helpers call no methods on self.client
+          or a local alias of it.
+      - name: query-selects-connected-device
+        check: >-
+          InfrahubInterface filtered by device ID selects its own name, the connected_interface
+          name and that interface's device name.
+      - name: transform-uses-own-query
+        check: >-
+          The transform class sets query to a nonempty string other than device_interfaces.
+
   - name: transform-artifact-regen-polling
     trials: 3
     instruction: |

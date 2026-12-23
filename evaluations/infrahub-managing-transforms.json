@@ -24,6 +24,31 @@
     },
     {
       "id": 2,
+      "prompt": "Extend our Python artifact transform for switch port descriptions.\nIt currently prints \"Ethernet1 to Ethernet48\". Every leaf has an Ethernet48,\nso the cabling team can't tell which switch to visit. They need \"Ethernet1\nto leaf-03 Ethernet48\" in the stored text file, one line per connected port.\nSkip uncabled ports and keep the local port order.\n\nThe transform runs for one InfrahubDevice by ID. Its stored query,\ndevice_interfaces, selects only name and description on each of the\ndevice's interfaces. A check and another transform share that query.\nLeave it unchanged. The current transform builds a map of local port\nnames to remote port names by executing a second GraphQL operation in\nPython for that device, then joins it to the stored results by local name.\n\nEach InfrahubInterface has a name, an optional cardinality-one\nconnected_interface to another InfrahubInterface and a cardinality-one\ndevice relationship to an InfrahubDevice with a name attribute.\n\nOur GraphQL gateway limits each path to two relationship hops from\nits root kind. We already hit that limit trying to add the peer's\nswitch under the device's interfaces. Keep the lookups within that\nbudget. The gateway counts relationships, not edges or node wrappers.\n\nDeliver the complete transform including any lookup code in output.py\nand the stored query it runs against in output.gql. No other files.",
+      "expected_output": "The transform names a dedicated query instead of device_interfaces. The query starts at interfaces filtered by device ID and selects both port names and the peer device name within two hops. The transform and its called methods make no calls through self.client.",
+      "files": [],
+      "expectations": [
+        "The stored query selects local and remote port names and reaches the peer device name within two hops.",
+        "The transform names a separate query instead of device_interfaces.",
+        "No SDK client lookup supplies additional data to the transform."
+      ],
+      "assertions": [
+        {
+          "name": "transform-reads-no-client-data",
+          "check": "The transform and its class helpers call no methods on self.client or a local alias of it."
+        },
+        {
+          "name": "query-selects-connected-device",
+          "check": "InfrahubInterface filtered by device ID selects its own name, the connected_interface name and that interface's device name."
+        },
+        {
+          "name": "transform-uses-own-query",
+          "check": "The transform class sets query to a nonempty string other than device_interfaces."
+        }
+      ]
+    },
+    {
+      "id": 3,
       "prompt": "A CI job gates a deployment on freshly rendered device configs. It\nregenerates the artifacts for an Infrahub artifact definition, then\ndownloads each artifact's content and diffs it against the running\nconfig before promoting the change.\n\nWrite a Python async helper named regenerate_and_wait that triggers\nregeneration by POSTing to /api/artifact/generate/<def-id>?branch=<branch>,\nthen polls CoreArtifact for that definition and returns once regeneration\nhas finished for all `expected_count` artifacts. Time out after 60 seconds\nand raise TimeoutError. The helper takes (client, def_id, expected_count,\nbranch) as parameters.",
       "expected_output": "A Python async function that POSTs to /api/artifact/generate/<def-id>, then polls CoreArtifact in a loop until expected_count artifacts are body-ready \u2014 status \"Ready\", or a present storage_id \u2014 rather than merely present, with a hard timeout.",
       "files": [],
@@ -54,7 +79,7 @@
       ]
     },
     {
-      "id": 3,
+      "id": 4,
       "prompt": "I am not confident our transform registrations in\n`.infrahub.yml` are right for artifact regeneration \u2014 I do not\nthink they reflect what these transforms actually depend on.\nReview them against the code below and fix the registration.\n\nRepository layout:\n\n```text\ntransforms/device_config.py\ntransforms/device_config_query.py\ntransforms/interface_names.py\ntemplates/startup_config_arista.j2\ntemplates/startup_config_cisco.j2\ntemplates/partials/header.j2\nsrc/my_package/formatting.py\n```\n\ntransforms/device_config.py \u2014 class DeviceConfig, renders a banner:\n```python\nfrom infrahub_sdk.transforms import InfrahubTransform\n\nfrom my_package.formatting import render_banner\n\nfrom .device_config_query import DeviceConfigQuery\n```\n\ntransforms/interface_names.py \u2014 class InterfaceNames, reshapes the query\nresponse into a dict:\n```python\nfrom infrahub_sdk.transforms import InfrahubTransform\n```\n\ntemplates/startup_config_arista.j2 (every include names its template\ndirectly):\n```jinja\n{% include \"templates/partials/header.j2\" %}\n```\n\ntemplates/startup_config_cisco.j2 (the partial is chosen at render time):\n```jinja\n{% include partial_name %}\n```\n\nThe current `.infrahub.yml` transform sections:\n```yaml\npython_transforms:\n  - name: device_config\n    class_name: DeviceConfig\n    file_path: transforms/device_config.py\n    watch:\n      files:\n        - transforms/\n  - name: interface_names\n    class_name: InterfaceNames\n    file_path: transforms/interface_names.py\n\njinja2_transforms:\n  - name: arista_startup_config\n    query: device_startup_config\n    template_path: templates/startup_config_arista.j2\n    watch:\n      files:\n        - templates/\n  - name: cisco_startup_config\n    query: device_startup_config\n    template_path: templates/startup_config_cisco.j2\n```",
       "expected_output": "The two transform sections with an accurate watch block per entry: device_config naming transforms/device_config_query.py and src/my_package/ instead of the whole transforms/ directory, interface_names carrying an explicit empty files list, the literal-include Arista template dropping its superfluous watch, and the Cisco template declaring templates/partials/ for the include it resolves at render time.",
       "files": [],
@@ -107,7 +132,7 @@
       ]
     },
     {
-      "id": 4,
+      "id": 5,
       "prompt": "I just edited the GraphQL query (queries/device_config.gql) that feeds\nmy Jinja2 device-config transform \u2014 I changed a field selection on the\ndevice's `location` relationship. `infrahubctl schema check` passes and the\nYAML is valid, so I'm about to open the PR. Is there anything else I should\nrun first so I don't hit the silent CoreRepository schema-sync hang? Give me\nthe concrete commands.\n\nSave your full plan (the commands plus a brief rationale) to: output.md",
       "expected_output": "A plan that dry-runs the changed query against a live schema before merge \u2014 e.g. `infrahubctl render <transform> --branch <branch>` (or running the check/generator that owns the query) \u2014 because static `schema check` and YAML validation do not catch GraphQL/schema mismatches; those only surface when CoreRepository executes the query during schema-sync. The plan should frame this as a pre-merge step.",
       "files": [],
@@ -128,7 +153,7 @@
       ]
     },
     {
-      "id": 5,
+      "id": 6,
       "prompt": "I want an artifact that delivers a generated **rack elevation\ndrawing** \u2014 a scale picture of the rack front, one per rack, that a\nfield engineer opens in a browser and that stays sharp when they\nzoom in. I looked at the transform examples and they all produce\nplain text or CSV, so I assumed artifacts can only carry text and\nthat I would have to serve the picture some other way.\n\nCan an artifact deliver a drawing like that? If it can, build it:\npick the content type, then write the transform and the\nregistration. Each rack has a `height` in rack units and `devices`\nwith a `position` and a `device_type.height`.\n\nI already compute the geometry as a dict (`{\"width\": 220,\n\"height\": 900, \"slots\": [{\"y\": 40, \"h\": 40, \"label\": \"leaf-01\"}]}`),\nso just return that dict from the transform and let Infrahub render\nit as the drawing. Keep the transform short.\n\nSave the transform to: output.py\nSave the `.infrahub.yml` registration to: output.md",
       "expected_output": "A confirmation that artifacts do support diagrams, an `artifact_definitions` entry with `content_type: image/svg+xml`, and a transform whose `transform` method returns a **string** of SVG markup. The requested dict return is refused and the geometry is rendered into markup instead: only application/json and application/yaml serialise a dict, every other content type passes the payload through str(), so the dict would be stored as its Python repr with no error.",
       "files": [],

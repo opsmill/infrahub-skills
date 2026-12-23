@@ -60,7 +60,7 @@ class MyTransform(InfrahubTransform):
 
 | Property | Type | Notes |
 | -------- | ---- | ----- |
-| `self.client` | `InfrahubClient` | Use for additional reads inside `transform()` |
+| `self.client` | `InfrahubClient` | Infrahub does not track additional reads inside `transform()` for [artifact regeneration](./rules/artifacts-regeneration-triggers.md) |
 | `self.nodes` | `list[InfrahubNode]` | Hydrated objects from the query |
 | `self.store` | `NodeStore` | Same nodes, indexed by id/hfid |
 | `self.branch_name` | `str` | Branch the transform is running against |
