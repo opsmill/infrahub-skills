@@ -191,6 +191,136 @@ def check_yagni_replacement_target(
     return True, f"{rule} replacement targets {wanted!r}, not {unwanted!r}"
 
 
+# Clause edges and the negations read inside one clause, for
+# ``check_yagni_finding_file_replacement``.
+_CLAUSE_BREAK = re.compile(r"[.;:,()\n]|\s(?:but|and|while|whereas)\s")
+_NEGATED_BEFORE = re.compile(
+    r"\b(?:no|not|never|without|avoid|don't|do not|instead of|rather than|"
+    r"cannot|can't|can not)\b",
+    re.IGNORECASE,
+)
+_NEGATED_AFTER = re.compile(
+    r"\b(?:is not|isn't|are not|aren't|not)\s+(?:needed|required|necessary|"
+    r"useful|recommended)\b|\bunnecessary\b",
+    re.IGNORECASE,
+)
+
+
+def check_yagni_finding_file_replacement(
+    findings: list[dict], rule: str, file_substring: str, token: str
+) -> tuple[bool, str]:
+    """Assert one finding of ``rule`` on a file matching ``file_substring``
+    recommends ``token`` in its replacement.
+
+    A task that flags two files under one rule, each with its own fix, needs
+    the fix bound to the file. ``yagni-finding-file`` and
+    ``yagni-replacement-mentions`` each read every finding of the rule, so
+    an audit that puts the right fix on the wrong file passes both.
+
+    ``token`` is an identifier (``CoreNumberPool``, ``allocation_scope``),
+    matched on word edges. ``a|b`` accepts either identifier, for a fix
+    with two spellings (``from_pool`` in GraphQL, ``attach_to_pool`` in
+    the SDK). A mention that a negation governs rules the
+    token out rather than recommending it ("no allocation_scope is
+    needed", "instead of an allocation_scope"), so the negation is read
+    within the token's own clause only: "use a CoreNumberPool instead of
+    typing the ASNs by hand" recommends the pool. Known shapes it does not
+    catch: a negation in an earlier clause of the same sentence ("do not,
+    as some suggest, set allocation_scope").
+    """
+    matches = _find_all(findings, rule)
+    if not matches:
+        return False, f"{rule} missing, cannot check the replacement on {file_substring!r}"
+    on_file = [f for f in matches if file_substring in str(f.get("file", ""))]
+    if not on_file:
+        paths = [str(f.get("file", "")) for f in matches]
+        return False, f"{rule} has no finding on a file matching {file_substring!r}: {paths!r}"
+    alternatives = "|".join(re.escape(t) for t in token.split("|") if t)
+    if not alternatives:
+        return False, f"{rule}: no token given to look for on {file_substring!r}"
+    pattern = re.compile(rf"(?<![\w])(?:{alternatives})(?![\w])")
+    for f in on_file:
+        text = str(f.get("replacement", ""))
+        for hit in pattern.finditer(text):
+            start = max(
+                (m.end() for m in _CLAUSE_BREAK.finditer(text, 0, hit.start())),
+                default=0,
+            )
+            stop = _CLAUSE_BREAK.search(text, hit.end())
+            before = text[start:hit.start()]
+            after = text[hit.end():stop.start() if stop else len(text)]
+            if _NEGATED_BEFORE.search(before) or _NEGATED_AFTER.search(after):
+                continue
+            return True, f"{rule} on {f.get('file')!r} recommends {token!r}"
+    texts = [str(f.get("replacement", "")) for f in on_file]
+    return False, (
+        f"{rule} on a file matching {file_substring!r} does not recommend "
+        f"{token!r}: {texts!r}"
+    )
+
+
+# A kind change on an attribute the instance already holds, refused: the
+# caveat a Text attribute inherited from a generic carries.
+_KIND_CHANGE_ERROR = re.compile(r"must be the same kind", re.IGNORECASE)
+_REFUSAL = re.compile(
+    r"\b(?:refus\w*|reject\w*|fail\w*|errors?|not (?:be )?accepted|blocks?)\b",
+    re.IGNORECASE,
+)
+_CHANGE = re.compile(
+    r"\b(?:chang\w*|migrat\w*|convert\w*|switch\w*"
+    r"|(?:replac\w*|alter\w*|modif\w*)\s+(?:(?:the|its|attribute)\s+)*kind)\b",
+    re.IGNORECASE,
+)
+_HELD_ON_INSTANCE = re.compile(
+    r"\b(?:instance|already|existing|loaded|running|deployed|production)\b",
+    re.IGNORECASE,
+)
+
+
+def check_yagni_finding_file_kind_change_refused(
+    findings: list[dict], rule: str, file_substring: str
+) -> tuple[bool, str]:
+    """Assert the finding on ``file_substring`` warns that the kind change
+    is refused on an instance that already holds the attribute.
+
+    Read from every text field of the finding, not only ``replacement``: a
+    caveat is as often in the description. Evidence, strongest first:
+
+    1. the error itself, "must be the same kind";
+    2. one sentence that names a refusal, a change of kind, and the
+       instance or data that already holds the attribute.
+
+    A sentence that a pool refuses a non-Number attribute names a refusal
+    and an attribute kind, but no change on an instance, so it does not
+    count. Known shapes it does not catch: the refusal and the instance in
+    two separate sentences.
+    """
+    matches = _find_all(findings, rule)
+    on_file = [f for f in matches if file_substring in str(f.get("file", ""))]
+    if not on_file:
+        paths = [str(f.get("file", "")) for f in matches]
+        return False, f"{rule} has no finding on a file matching {file_substring!r}: {paths!r}"
+    for f in on_file:
+        text = " ".join(
+            str(f.get(field, ""))
+            for field in ("replacement", "description", "message", "detail",
+                          "recommendation", "problem", "issue")
+        )
+        if _KIND_CHANGE_ERROR.search(text):
+            return True, f"{rule} on {f.get('file')!r} cites the kind-mismatch error"
+        for sentence in re.split(r"(?<=[.;])\s+|\n", text):
+            if (
+                _REFUSAL.search(sentence)
+                and _CHANGE.search(sentence)
+                and _HELD_ON_INSTANCE.search(sentence)
+            ):
+                return True, f"{rule} on {f.get('file')!r} warns the kind change is refused"
+    return False, (
+        f"{rule} on a file matching {file_substring!r} does not warn that the "
+        "kind change is refused on an instance that already holds the attribute"
+    )
+
+
 def check_yagni_finding_severity(
     findings: list[dict], rule: str, expected: str
 ) -> tuple[bool, str]:
@@ -224,6 +354,20 @@ def check_yagni_finding_ladder_step(
     if str(actual) == str(expected):
         return True, f"{rule} ladder_step={actual}"
     return False, f"{rule} ladder_step={actual}, expected {expected}"
+
+
+def check_yagni_findings_ladder_step(
+    findings: list[dict], rule: str, expected: int
+) -> tuple[bool, str]:
+    """Assert every finding for the named rule carries the expected ladder_step."""
+    matching = _find_all(findings, rule)
+    if not matching:
+        return False, f"{rule} missing, cannot check ladder_step"
+    for finding in matching:
+        ok, message = check_yagni_finding_ladder_step([finding], rule, expected)
+        if not ok:
+            return False, f"{message} on {finding.get('file')!r}"
+    return True, f"{rule} ladder_step={expected} on every finding"
 
 
 def _step_order(value: Any) -> int:
@@ -1669,8 +1813,15 @@ _CHECKS: dict[str, tuple[Any, list[str]]] = {
     ),
     "yagni-finding-severity": (check_yagni_finding_severity, ["str", "str"]),
     "yagni-finding-ladder-step": (check_yagni_finding_ladder_step, ["str", "int"]),
+    "yagni-findings-ladder-step": (check_yagni_findings_ladder_step, ["str", "int"]),
     "yagni-finding-file": (check_yagni_finding_file, ["str", "str"]),
     "yagni-finding-file-excludes": (check_yagni_no_finding_on_file, ["str"]),
+    "yagni-finding-file-replacement": (
+        check_yagni_finding_file_replacement, ["str", "str", "str"]
+    ),
+    "yagni-finding-file-kind-change-refused": (
+        check_yagni_finding_file_kind_change_refused, ["str", "str"]
+    ),
     "finding-line-in-range": (
         check_finding_line_in_range, ["str", "str", "int", "int"]
     ),
