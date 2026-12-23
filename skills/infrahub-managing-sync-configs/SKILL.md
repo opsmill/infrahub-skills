@@ -136,7 +136,10 @@ Do not ask again what the request already answers.
    stay.
 5. **Who runs the sync, and how often.** Write the answer
    in the note so the next person knows. This skill does
-   not set up a schedule.
+   not set up a schedule. A sync that links to nodes
+   another sync creates runs after that sync finishes:
+   start it from the first sync's pipeline job, not from
+   a schedule set a fixed time later.
 
 When no destination model exists for the source
 resources, and the user has no design for one, hand off
@@ -203,8 +206,9 @@ The commands are in
    keys in [reference.md](./reference.md#config-keys-on-main).
 2. Read
    [rules/mapping-identifiers-match-hfid.md](./rules/mapping-identifiers-match-hfid.md)
-   before setting `identifiers`, and run its data check
-   before the first run.
+   before setting or changing `identifiers`, a review fix
+   included, and run its data check before the first
+   run.
 3. Warn the user about the known infrahub-sync core
    limits in
    [reference.md](./reference.md#known-infrahub-sync-core-limits)

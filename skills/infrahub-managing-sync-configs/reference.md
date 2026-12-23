@@ -256,6 +256,11 @@ them in infrahub-sync core:
   the diff show a deletion, `sync` still leaves the node,
   because `InfrahubModel` implements `create` and
   `update` only.
+- With `SKIP_UNMATCHED_DST`, infrahub-sync logs one
+  `SKIP_UNMATCHED_DST` debug line for each node that only
+  Infrahub holds. They are expected, not errors, and
+  there can be many: a sync of applications logged 24,746
+  on its first run.
 - Transforms render with Jinja's native types, so a
   number-like string (`"1411"`) becomes a number. Add
   `| tojson` to a transform whose result must stay a

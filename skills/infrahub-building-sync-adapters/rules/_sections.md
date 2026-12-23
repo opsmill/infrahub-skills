@@ -7,15 +7,24 @@
 
 2. **Test (test-)** — CRITICAL. Unit-test fakes serve the
    captures and behave as the behavior file records,
-   neither looser nor stricter than the real API.
+   neither looser nor stricter than the real API. One
+   test runs the shipped config with the generated
+   models through a sync and an empty second diff.
 
-3. **Retry (retry-)** — HIGH. The default retry and
+3. **Settings (settings-)** — HIGH. Options that differ
+   per schema mapping, under `settings.resources`, and
+   how the adapter refuses a wrong key before its first
+   request.
+
+4. **Retry (retry-)** — HIGH. The default retry and
    rate-limit policy of the adapter's HTTP client, and
    how the behavior file overrides it.
 
-4. **Scope (scope-)** — HIGH. Which files an adapter
+5. **Scope (scope-)** — HIGH. Which files an adapter
    change may touch, and how core problems become
    drafted issues.
 
-5. **Gate (gate-)** — HIGH. The checks run before the
-   push and listed in the pull request description.
+6. **Gate (gate-)** — HIGH. The checks run before the
+   push and listed in the pull request description, and
+   for a private adapter in the customer's repository,
+   its CI job, the branch it reads and its one-page doc.

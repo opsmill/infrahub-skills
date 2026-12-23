@@ -14,7 +14,10 @@ tags: gate, checks, pull-request, changelog, docs, ci
 ## Run and List Every Repository Check in the Pull Request
 
 Before the push, run every check below in the
-infrahub-sync checkout. The pull request description has
+infrahub-sync checkout. A private adapter in the
+customer's repository has its own checks, in
+[gate-private-adapter.md](./gate-private-adapter.md).
+The pull request description has
 a checks section (a heading such as `## Checks run`)
 that names each check as a command or a path, with its
 result.
@@ -71,7 +74,9 @@ uv run towncrier create -c "Add a <System> source adapter." <PR>.added.md
 - **`infrahub-sync diff`** needs the live systems. It
   only reads.
 - **News fragment**: `changelog/<PR>.added.md`.
-- **Docs**: the page `docs/docs/adapters/<name>.mdx`, its
+- **Docs**: the page `docs/docs/adapters/<name>.mdx`,
+  with the sections and order of the existing pages
+  under `docs/docs/adapters/`, its
   entry in `docs/sidebars.ts`, and one line each in the
   adapter lists of
   `docs/docs/adapters/choosing-an-adapter.mdx`,

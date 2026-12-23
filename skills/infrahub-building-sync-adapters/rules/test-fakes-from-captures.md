@@ -42,6 +42,12 @@ never happens, and correct code fails its tests.
   from `tests/fixtures/<name>/`. Do not write rows by
   hand; a hand-written row has the shapes you expect,
   not the ones the API sends.
+- **Copy every capture the behavior file lists.** Each
+  name under `captures:` in `api-behavior.yml` is a file
+  in `tests/fixtures/<name>/`, and a test reads it. Page
+  2 of a filtered read gets its own test: its next link
+  must still carry the filter (`next_link_carries`), and
+  only that page shows whether it does.
 - **Accept a full next-link URL.** The adapter follows
   the next link as a URL with its query string. Parse
   that query string and merge it with any `params`

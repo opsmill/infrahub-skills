@@ -1,0 +1,1 @@
+Added four eval tasks for the sync skills, `building-sync-adapters-private-adapter`, `building-sync-adapters-per-resource-options`, `building-sync-adapters-shipped-config-tests` and `managing-sync-configs-rekey-review-fix`, with their graders and fixtures.

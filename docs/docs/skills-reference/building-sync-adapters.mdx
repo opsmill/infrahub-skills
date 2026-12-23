@@ -11,6 +11,7 @@ The Sync Adapter Builder guides you through adding a source adapter to [infrahub
 - Adding an infrahub-sync adapter for a system that has none yet, such as a CMDB, a collaboration platform, or an identity provider
 - Adding pagination, retries, rate-limit handling or an endpoint to an existing adapter
 - Fixing an adapter bug that a live run with the [Sync Config Manager](./managing-sync-configs.mdx) found
+- Writing a private adapter that stays in your own repository and that your sync config loads from a file path
 
 ## What it produces
 
@@ -19,9 +20,11 @@ The Sync Adapter Builder guides you through adding a source adapter to [infrahub
 - `api-behavior.yml`, one entry per endpoint: pagination, the parameters the next-page link repeats, field selection, rate limiting, and how field values are shaped
 - A spec that cites the behavior file
 - The adapter module, with unit tests whose fakes serve the captured responses
+- A test that loads the shipped sync config with the models `infrahub-sync generate` wrote for it, syncs once, and checks that a second diff is empty
 - A handoff to the [Sync Config Manager](./managing-sync-configs.mdx), which writes the customer's sync config and runs the live validation on an Infrahub branch
 - A pull request description that lists every repository check with its result
 - Drafted issues for any infrahub-sync core change the work needs, instead of the change itself
+- For a private adapter: a CI job that runs its tests with infrahub-sync installed, and a one-page doc that lists every setting the adapter reads, in place of the news fragment and the infrahub-sync docs page
 
 ## Example prompts
 
@@ -34,9 +37,12 @@ The Sync Adapter Builder guides you through adding a source adapter to [infrahub
 
 - **Probe before the spec**: the live API is queried first, and the spec cites the behavior file built from what the responses show, not from vendor documentation
 - **Fakes built from captures**: unit-test fakes serve the captured bodies and headers and behave like the real API, neither looser nor stricter
+- **Per-resource options under `settings.resources`**: an option that differs per schema mapping, such as a filter, is keyed by the schema mapping name, and the adapter refuses an unknown key, an option at the top level of the settings, or `"*"` in a list where empty means every value, before its first request
+- **The shipped config tested with the generated models**: every capture the behavior file lists is a test fixture, and one test runs the shipped config and the generated models through a sync and an empty second diff
 - **Default retry policy**: 429, 502, 503 and 504 and dropped or timed-out connections are retried, `Retry-After` is honored in full and a wait above 300 seconds stops the run with an error, backoff is capped at 60 seconds with jitter, and TLS errors are never retried
 - **Adapter files only**: the change touches the adapter's own files, listed in the [scope rule](https://github.com/opsmill/infrahub-skills/blob/main/skills/infrahub-building-sync-adapters/rules/scope-adapter-files-only.md), and no infrahub-sync core module
 - **Every check before the pull request**: format, lint, type check, tests, Markdown lint, docs build, the example's `generate` and `diff`, the news fragment, and the docs sidebar
+- **Private adapters**: the tests run in your CI with infrahub-sync installed, whenever the adapter, the tests, the sync config or the generated models change; an adapter that looks up nodes in Infrahub reads the branch the sync writes to; and a one-page doc lists every setting
 
 ## Common mistakes it catches
 
@@ -44,9 +50,12 @@ The Sync Adapter Builder guides you through adding a source adapter to [infrahub
 | --- | --- |
 | Writing the spec from vendor documentation | Captures real responses first and records what they show in `api-behavior.yml` |
 | Hand-written test data that the real API never returns | Builds the fakes from the captured responses, so a next-page link or field-selection bug fails in CI |
+| A filter written on the `schema_mapping` entry, which infrahub-sync drops without an error | Reads it from `settings.resources.<mapping name>` and refuses keys that name no schema mapping |
+| Tests that use a hand-written copy of the model | Loads the generated models with the shipped config and checks that a second diff after a sync is empty |
 | Retrying on a fixed sleep, or retrying TLS errors | Applies the default policy, overridden only by values recorded in the behavior file |
 | Adding a shared helper to infrahub-sync core in the adapter pull request | Keeps the helper private to the adapter and drafts a core issue |
 | Opening the pull request after lint and tests only | Runs and lists the full check list, including the docs build and the news fragment |
+| A private adapter whose tests are skipped because the project does not install infrahub-sync | Adds a CI job that installs infrahub-sync and runs the tests, and reports that none were skipped |
 
 ## Approval points
 

@@ -2,7 +2,7 @@
 name: infrahub-building-sync-adapters
 description: >-
   Builds an infrahub-sync source adapter from API responses captured on the live system; the customer's sync config and live run go to infrahub-managing-sync-configs.
-  TRIGGER when: writing a new infrahub-sync adapter, adding a source system (REST API, SaaS tool, CMDB, directory) to infrahub-sync, probing a source API before an adapter spec, writing test fakes for an adapter's HTTP client, adding pagination, retries or rate-limit handling to an adapter, preparing an adapter pull request, modifying, debugging or extending an existing source adapter.
+  TRIGGER when: writing a new infrahub-sync adapter, adding a source system (REST API, SaaS tool, CMDB, directory), probing a source API, writing adapter test fakes, adding pagination, retries or rate limits to an adapter, writing a private adapter in a customer repository, preparing an adapter pull request, modifying, debugging or extending an existing source adapter.
   DO NOT TRIGGER when: writing or debugging a customer's sync config.yml, or running generate, diff or sync on it (use infrahub-managing-sync-configs), destination adapters, source-side incremental reads, the infrahub-sync feature/v3-develop branch, changing infrahub-sync core, designing the destination schema (use infrahub-managing-schemas), a one-off CSV import (use infrahub-importing-data), converting NetBox device types (use infrahub-converting-netbox-device-types).
 argument-hint: "[source-system]"
 metadata:
@@ -36,6 +36,13 @@ an Infrahub branch before the pull request.
 The skill targets the infrahub-sync `main` branch
 contract.
 
+A private adapter, kept in the customer's repository and
+loaded with `adapter: ./<path>.py:<Name>Adapter`, follows
+the same phases. Phase 0 records where the adapter
+lives, and the steps that only exist in infrahub-sync
+are replaced by the ones in
+[rules/gate-private-adapter.md](./rules/gate-private-adapter.md).
+
 ## Project Context
 
 Adapters in this checkout, if this is infrahub-sync:
@@ -55,6 +62,8 @@ it as the source system the adapter reads.
 - A live run with `infrahub-managing-sync-configs` shows
   an adapter bug.
 - An adapter pull request is about to be opened.
+- A customer needs a private adapter kept in their own
+  repository instead of in infrahub-sync.
 
 ## When NOT to Use
 
@@ -98,17 +107,18 @@ later counts as a failure, so stop and ask.
 | - | ---- | ---------------------- |
 | 1 | End of phase 1 | `api-behavior.yml` |
 | 2 | End of phase 2 | The spec |
-| 3 | Phase 6, before push and pull request | The pull request description and the commits |
+| 3 | Phase 6, before push and pull request | The pull request description and the commits, in infrahub-sync or, for a private adapter, in the customer's repository |
 
 ## Rule Categories
 
 | Priority | Category | Prefix | Description |
 | -------- | -------- | ------ | ----------- |
 | CRITICAL | Probe | `probe-` | Capture the live API and record its behavior before the spec |
-| CRITICAL | Test | `test-` | Test fakes built from the captures, enforcing the behavior file |
+| CRITICAL | Test | `test-` | Test fakes built from the captures, enforcing the behavior file; the shipped config tested with the generated models |
+| HIGH | Settings | `settings-` | Per-resource options under `settings.resources`, validated before the first request |
 | HIGH | Retry | `retry-` | Default retry and rate-limit policy |
 | HIGH | Scope | `scope-` | Adapter files only; core problems become drafted issues |
-| HIGH | Gate | `gate-` | Full check list in the pull request |
+| HIGH | Gate | `gate-` | Full check list in the pull request; CI, branch and doc for a private adapter |
 
 ## Workflow
 
@@ -119,16 +129,22 @@ input of the next one.
 
 Check, and stop with a message at the first failure:
 
-1. **The infrahub-sync checkout follows the `main`
+1. **Where the adapter lives.** In infrahub-sync, or
+   private in the customer's repository, loaded from a
+   file path. For a private adapter, read
+   [rules/gate-private-adapter.md](./rules/gate-private-adapter.md)
+   now, and run check 2 on the infrahub-sync version the
+   customer's project runs.
+2. **The infrahub-sync checkout follows the `main`
    contract.** If `BUILTIN_ADAPTER_CAPABILITIES` exists
    under `infrahub_sync/`, the checkout is on
    `feature/v3-develop`: stop and tell the user this
    skill covers `main` only.
-2. **API login works with the integration account**, the
+3. **API login works with the integration account**, the
    account the sync will run as. Some systems refuse
    Basic authentication for interactive or admin
    accounts.
-3. **The adapter name** is one lowercase word with no `-`
+4. **The adapter name** is one lowercase word with no `-`
    and no `_`, with a `sync` suffix when it equals the
    vendor SDK's import name.
 
@@ -148,7 +164,8 @@ before the first request, and use the file format in
 
 ### Phase 2: Spec
 
-Write the spec in the infrahub-sync checkout. It cites
+Write the spec in the repository that will hold the
+adapter. It cites
 the `api-behavior.yml` entry of every endpoint, follows
 the captures where they disagree with the vendor
 documentation, and numbers every requirement in one
@@ -159,11 +176,22 @@ table that the final audit in phase 6 uses. Details in
 
 ### Phase 3: Adapter code and tests
 
-1. Create the branch from `origin/main`.
+1. Create the branch from `origin/main`: of
+   infrahub-sync, or of the customer's repository for a
+   private adapter.
 2. Write `<Name>Adapter` and `<Name>Model` in
-   `infrahub_sync/adapters/<name>.py`, following the
+   `infrahub_sync/adapters/<name>.py`, or at the path the
+   config loads for a private adapter, following the
    contract in
    [reference.md](./reference.md#adapter-contract-on-main).
+   An adapter that reads Infrahub to resolve peers reads
+   the branch as
+   [rules/gate-private-adapter.md](./rules/gate-private-adapter.md)
+   says, wherever it lives. An option that differs per
+   schema mapping, such as a filter, goes under
+   `settings.resources` as
+   [rules/settings-per-resource-options.md](./rules/settings-per-resource-options.md)
+   describes.
 3. Give the HTTP client the default retry policy from
    [rules/retry-default-policy.md](./rules/retry-default-policy.md),
    with the overrides `api-behavior.yml` records.
@@ -174,8 +202,18 @@ table that the final audit in phase 6 uses. Details in
 5. Write the example under `examples/`, the docs page and
    the news fragment. The docs page says that a record
    removed from the source stays in Infrahub, because
-   `InfrahubModel` has no delete.
-6. After each commit, run the scope check in
+   `InfrahubModel` has no delete. For a private adapter,
+   write the one-page doc and the CI job in
+   [rules/gate-private-adapter.md](./rules/gate-private-adapter.md)
+   instead.
+   Run `infrahub-sync generate` on the example, commit
+   the generated models, and write the test that loads
+   them with that config, in
+   [rules/test-shipped-config-roundtrip.md](./rules/test-shipped-config-roundtrip.md).
+   For a private adapter, write that test on the
+   customer's config and its generated models when the
+   config exists, which can be after phase 4.
+6. In infrahub-sync, after each commit, run the scope check in
    [rules/scope-adapter-files-only.md](./rules/scope-adapter-files-only.md).
    A helper the adapter needs is a private function in
    the adapter module; a change core needs is a drafted
@@ -186,7 +224,9 @@ table that the final audit in phase 6 uses. Details in
 Hand off to `infrahub-managing-sync-configs` in the
 customer's repository. Give it the adapter name, the
 path of the infrahub-sync checkout that holds the
-adapter, and the source resources the spec covers. That
+adapter (or, for a private adapter, the `adapter:` path
+in the customer's repository), and the source resources
+the spec covers. That
 skill maps the resources onto the customer's schema,
 writes the sync config, and runs the live validation on
 an Infrahub branch, after its own preflight checks that
@@ -207,7 +247,10 @@ core becomes a drafted issue, not a fix.
 Run every check in
 [rules/gate-full-check-list.md](./rules/gate-full-check-list.md),
 including the news fragment, the docs pages and the spec
-documents re-read against the code. Mark every numbered
+documents re-read against the code. For a private
+adapter, run the checks in
+[rules/gate-private-adapter.md](./rules/gate-private-adapter.md)
+instead: the CI job, the branch and the doc. Mark every numbered
 requirement of the spec met, partly met or not met.
 
 **Approval point 3:** show the user the pull request
