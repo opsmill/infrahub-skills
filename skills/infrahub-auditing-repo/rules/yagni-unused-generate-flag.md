@@ -13,60 +13,105 @@ tags: audit, yagni, profile, object-template, dead-feature
 
 ## What It Checks
 
-`generate_profile: true` or `generate_template: true` set on a
-node for which the repo contains **no consumer**: no Profile
-instances / `profiles:` assignments for a profile flag, and no
-template instances / `object_template` references for a template
-flag. The flag advertises a feature nobody uses.
+A node or generic that generates a Profile kind or a template
+kind for which the repo contains **no consumer**.
+
+- **Profile kind:** `generate_profile` defaults to `true` on
+  nodes and generics. A node or generic that leaves the key out
+  generates a `Profile<Kind>` exactly as one that sets
+  `generate_profile: true` does. Only `generate_profile: false`
+  turns it off.
+  The [generic schema model][generic-profile-default] defines
+  the default, and [Profile generation][profile-generation]
+  includes generics.
+- **Template kind:** `generate_template` defaults to `false`.
+  Only a node that sets `generate_template: true` generates a
+  `Template<Kind>`.
+
+The generated kind advertises a feature nobody uses.
+
+[generic-profile-default]: https://github.com/opsmill/infrahub/blob/834a993ac853a4c80d0d74bd35b18c6f4a8fdfa7/backend/infrahub/core/schema/generated/genericnode_schema.py#L16-L20
+[profile-generation]: https://github.com/opsmill/infrahub/blob/834a993ac853a4c80d0d74bd35b18c6f4a8fdfa7/backend/infrahub/core/schema/schema_branch.py#L2649-L2663
 
 ## Why it matters
 
-An enabled `generate_*` flag is a promise: it generates a
-companion `Profile<Kind>` / `Template<Kind>` kind and invites
-users toward a workflow. When nothing in the repo creates or
-assigns those instances, the capability is speculative — the
-classic YAGNI smell of building for a use that hasn't arrived.
-It clutters the schema surface and misleads readers into
-thinking a Profile/template workflow exists.
+A generated `Profile<Kind>` / `Template<Kind>` kind is a promise:
+it invites users toward a workflow. When nothing in the repo
+creates, assigns or reads those instances, the capability is
+speculative, the classic YAGNI smell of building for a use that
+has not arrived. It clutters the schema surface and misleads
+readers into thinking a Profile/template workflow exists.
 
 This is advisory (MEDIUM): the schema still loads and nothing
 breaks. Flag it so the author either wires up the workflow or
-drops the flag until it is needed.
+turns the kind off until it is needed.
 
 ## Checks
 
-1. A node has `generate_profile: true` and/or
-   `generate_template: true`.
-2. For `generate_profile: true`, search `objects/` (and any
-   other data directories) for a Profile instance of the
-   generated kind or a `profiles:` assignment referencing it.
-   None found means the flag is unused.
-3. For `generate_template: true`, search for a template
+1. List the nodes and generics that generate a Profile kind:
+   every one whose `generate_profile` is `true` **or missing**.
+   List the nodes that set `generate_template: true`.
+2. For each Profile kind, search `objects/` (and any other data
+   directories) for a Profile instance of that kind or a
+   `profiles:` assignment that references it, and search
+   queries, Transforms and Checks for a read of it. None found
+   means the Profile kind is unused. Recommend
+   `generate_profile: false` on that node or generic.
+3. For each `generate_template: true`, search for a template
    instance of the generated kind or an `object_template`
-   reference. None found means the flag is unused.
-4. Flag each unused flag independently — a node can have one
-   flag in use and the other unused.
+   reference. None found means the flag is unused. Recommend
+   removing `generate_template: true`.
+4. Decide each kind on its own: a node can have its Profile kind
+   in use and its template kind unused.
 
 ## What NOT to flag
 
-- Flags with **any** consumer in the repo (a Profile instance,
-  a `profiles:` assignment, a template, or an `object_template`
-  reference) — the feature is in use.
+- Kinds with **any** consumer in the repo (a Profile instance,
+  a `profiles:` assignment, a query, Transform or Check reading
+  the Profile kind, a template, or an `object_template`
+  reference): the feature is in use.
+- A node that inherits from a generic whose Profile kind the
+  repo uses. A node's object template receives a `profiles`
+  relationship when the node or one of its generics generates a
+  Profile kind, so the flags on the node and on its generics are
+  linked. Whether `generate_profile: false` on the node stops the
+  generic's Profile from applying to it is not known. Do not
+  recommend the flag for that node; name it in the finding as a
+  question for the author.
 - Nodes in a schema-only / library package whose data lives in a
   separate repo (state this assumption in the finding if the
   repo is clearly a shared schema library).
 
 ## Common Issues
 
+- A schema that never sets `generate_profile`, so every node
+  generates a Profile kind, with no Profile ever created. Set
+  `generate_profile: false` on those nodes until a Profile is
+  actually needed.
 - `generate_profile: true` added while designing the schema
   "in case we need per-fleet defaults later," with no Profile
-  ever created — drop the flag until a Profile is actually
-  needed.
+  ever created.
 - `generate_template: true` left enabled after a prototype
   Object Template was deleted during cleanup, with the flag
   never removed alongside it.
 
 ## Finding shape
 
-Emit one finding per unused flag:
-`{ "rule": "yagni-unused-generate-flag", "severity": "MEDIUM", "ladder_step": 3, "file": "<schema file>", "line": "<n>" }`
+Emit **one finding per schema file**, not one per node: every
+unused kind in a file has the same fix, and a repo with a
+hundred nodes would otherwise produce a hundred identical
+findings. The `replacement` names each node or generic and the
+change for it (`generate_profile: false`, or removing
+`generate_template: true`).
+
+When the finding recommends `generate_profile: false`, the
+`replacement` also says:
+
+- the fix changes the schema in the repo only;
+- `generate_profile` has the update mode `validate_constraint`,
+  and what Infrahub does when the flag changes to false while
+  Profile objects of that kind exist is not known, so the author
+  checks a running instance for Profile objects of each kind
+  before loading the change.
+
+`{ "rule": "yagni-unused-generate-flag", "severity": "MEDIUM", "ladder_step": 3, "file": "<schema file>", "line": "<n>", "replacement": "<per-node change and the instance check>" }`
