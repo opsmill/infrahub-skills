@@ -181,3 +181,27 @@ def test_local_copy_statement_split_across_blocks_fails():
     )
     ok, msg = _note(text)
     assert not ok, msg
+
+
+_RULE = (
+    _REPO_ROOT / "skills" / "infrahub-managing-schemas" / "rules"
+    / "migration-hoist-attributes-to-generic.md"
+)
+
+
+def _rule_block(label: str) -> str:
+    """The python fence that follows the rule's `**<label>...` line."""
+    text = _RULE.read_text()
+    after = text[text.index(f"**{label}"):]
+    start = after.index("```python\n") + len("```python\n")
+    return after[start:after.index("```", start)]
+
+
+def test_the_rules_correct_example_passes_the_check():
+    ok, msg = _flag(_rule_block("Correct"))
+    assert ok, msg
+
+
+def test_the_rules_incorrect_example_fails_the_check():
+    ok, msg = _flag(_rule_block("Incorrect"))
+    assert not ok and "never reads" in msg

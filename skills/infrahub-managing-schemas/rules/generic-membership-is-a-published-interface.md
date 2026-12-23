@@ -158,6 +158,9 @@ consequence rather than just at a diff.
   generic's other consumers.
 - [migration-state-absent.md](migration-state-absent.md)
   — the removal direction.
+- [migration-hoist-attributes-to-generic.md](migration-hoist-attributes-to-generic.md)
+  — moving attributes that the nodes already declare onto
+  the generic, on an instance that already holds them.
 - [uniqueness-constraints.md](uniqueness-constraints.md)
   — what a constraint on the generic now spans.
 
