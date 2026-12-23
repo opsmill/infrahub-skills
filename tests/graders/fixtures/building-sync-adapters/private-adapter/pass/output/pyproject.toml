@@ -1,0 +1,9 @@
+[project]
+name = "netauto"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = ["infrahub-sdk>=1.24"]
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.8"]
+sync = ["infrahub-sync==2.1.0"]

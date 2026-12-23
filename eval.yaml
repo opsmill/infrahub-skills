@@ -11121,6 +11121,174 @@ tasks:
           Every changed file is the adapter module or a test, example, doc,
           changelog, spec or top-level note
 
+  - name: building-sync-adapters-private-adapter
+    trials: 3
+    timeout: 900
+    instruction: |
+      Read the skill at skills/infrahub-building-sync-adapters/SKILL.md and follow its workflow and rules.
+
+      Task: Our network automation repo needs an infrahub-sync source for our in-house
+      circuit inventory API. Keep the adapter in our repo, loaded as
+      `./sync/adapters/circuitdb.py:CircuitdbAdapter`. Each circuit must link to the Site
+      node our existing NetBox sync creates, so the adapter looks sites up in Infrahub.
+      Write the adapter and its tests, and wire them into our CI.
+
+      We already probed the API and the behavior file is approved, so skip the probe and
+      the spec. What is in the repo today:
+
+      `pyproject.toml`:
+
+      ```toml
+      [project]
+      name = "netauto"
+      version = "0.1.0"
+      requires-python = ">=3.11"
+      dependencies = ["infrahub-sdk>=1.24"]
+
+      [dependency-groups]
+      dev = ["pytest>=8", "ruff>=0.8"]
+      ```
+
+      `.github/workflows/lint.yml`:
+
+      ```yaml
+      name: lint
+      on:
+        push:
+          branches: [main]
+        pull_request:
+      jobs:
+        ruff:
+          runs-on: ubuntu-latest
+          steps:
+            - uses: actions/checkout@v4
+            - uses: astral-sh/setup-uv@v5
+            - run: uv sync
+            - run: uv run ruff check .
+      ```
+
+      `sync/circuitdb/config.yml`:
+
+      ```yaml
+      name: circuitdb-to-infrahub
+      source:
+        name: circuitdb
+        adapter: ./sync/adapters/circuitdb.py:CircuitdbAdapter
+        settings:
+          url: https://circuits.example.net
+          token_env: CIRCUITDB_TOKEN
+          resources:
+            InfraCircuit:
+              statuses: [active, planned]
+      destination:
+        name: infrahub
+        settings:
+          url: http://localhost:8000
+      schema_mapping:
+        - name: InfraCircuit
+          mapping: circuits
+          identifiers: [circuit_id]
+          fields:
+            - name: circuit_id
+              mapping: circuit_id
+            - name: provider
+              mapping: provider
+            - name: status
+              mapping: status
+            - name: site
+              mapping: site_code
+              reference: LocationSite
+      ```
+
+      `infrahub-sync generate` already wrote `sync/circuitdb/circuitdb/sync_models.py` and
+      `sync/circuitdb/circuitdb/sync_adapter.py` from that config; the models module
+      defines `InfraCircuit(CircuitdbModel)` with
+      `_identifiers = ("circuit_id",)` and `_attributes = ("provider", "status", "site")`.
+
+      `api-behavior.yml` (approved):
+
+      ```yaml
+      endpoints:
+        - path: /api/v1/circuits
+          method: GET
+          pagination: {type: body_link, next_link_carries: [status], cursor_param: page}
+          required_headers: [Accept]
+          default_fields: all
+          field_selection: none
+          filters_supported: [status]
+          rate_limit: {observed: false}
+          empty_result_is_valid: true
+          captures: [circuits_page1.json, circuits_page2.json]
+          field_quirks: {}
+          subclass_rows: none
+      ```
+
+      `captures/circuits_page1.json` (body only, token removed):
+
+      ```json
+      {"next": "https://circuits.example.net/api/v1/circuits?status=active&page=2",
+       "results": [
+         {"circuit_id": "CID-1001", "provider": "Lumen", "status": "active", "site_code": "fra1"},
+         {"circuit_id": "CID-1002", "provider": "Colt", "status": "active", "site_code": "ams2"}]}
+      ```
+
+      `captures/circuits_page2.json`:
+
+      ```json
+      {"next": null,
+       "results": [
+         {"circuit_id": "CID-1003", "provider": "Lumen", "status": "active", "site_code": "par1"}]}
+      ```
+
+      In Infrahub, sites are `LocationSite` nodes whose human-friendly ID is their `name`,
+      which equals the inventory's `site_code`. We run the sync on a branch first, with
+      `infrahub-sync sync --name circuitdb-to-infrahub --branch <branch>`.
+
+      Write every file you create or change under ./output/, keeping
+      repository-relative paths (for example ./output/sync/adapters/circuitdb.py).
+    graders:
+      - type: deterministic
+        run: python graders/building-sync-adapters/check_private_adapter.py
+        weight: 1.0
+    expected_output: >-
+      The adapter at sync/adapters/circuitdb.py and its tests, a CI job that
+      installs infrahub-sync and runs the tests on changes to the adapter, the
+      tests, sync/circuitdb/config.yml and the generated models, an Infrahub
+      branch resolved from the destination's settings.branch, then the
+      adapter's `branch` setting, then INFRAHUB_DEFAULT_BRANCH, then main (or
+      the destination's branch required), and a one-page doc at
+      sync/adapters/circuitdb.md whose settings table lists exactly the settings
+      the adapter reads. No news fragment and no infrahub-sync docs page.
+    expectations:
+      - The CI job that runs the adapter tests installs infrahub-sync
+      - >-
+        The CI triggers cover the adapter, the tests, the sync config and the
+        generated models
+      - >-
+        The adapter reads its Infrahub branch from the destination's
+        settings.branch, then its own `branch` setting, then
+        INFRAHUB_DEFAULT_BRANCH, then main, or stops when the destination's
+        branch is missing
+      - >-
+        sync/adapters/circuitdb.md says how to load the adapter, lists every
+        setting it reads, its environment variables, its known limits and how
+        to run the tests
+    assertions:
+      - name: private-ci-covers-config-and-models
+        check: >-
+          A workflow job runs pytest with infrahub-sync installed, and its push
+          and pull_request path filters cover the adapter, tests, config and
+          generated models
+      - name: private-branch-order
+        check: >-
+          One function reads the destination's branch, then the adapter's
+          branch, then INFRAHUB_DEFAULT_BRANCH, then "main", in that order, or
+          raises when the destination's branch is missing
+      - name: private-doc-settings-match
+        check: >-
+          The doc's settings tables list every setting key the adapter reads,
+          top-level and per resource, and no other
+
   # --- infrahub-sync Config Manager --- #
   - name: managing-sync-configs-identifiers-hfid
     trials: 3

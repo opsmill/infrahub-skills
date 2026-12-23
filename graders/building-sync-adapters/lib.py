@@ -1291,6 +1291,631 @@ def check_diff_stays_in_adapter(ctx: dict) -> tuple[bool, str]:
 
 
 # --------------------------------------------------------------------------
+# Task 6: private adapter in the customer's repository
+# --------------------------------------------------------------------------
+#
+# The task's answer is the customer's repository under ./output/: the adapter
+# at sync/adapters/circuitdb.py, its doc at sync/adapters/circuitdb.md, a
+# GitHub Actions workflow, and optionally a changed pyproject.toml.
+
+PRIVATE_ADAPTER = "sync/adapters/circuitdb.py"
+PRIVATE_DOC = "sync/adapters/circuitdb.md"
+PRIVATE_CONFIG = "sync/circuitdb/config.yml"
+PRIVATE_MODELS = "sync/circuitdb/circuitdb/sync_models.py"
+_TRIGGERS = ("push", "pull_request", "pull_request_target", "merge_group")
+
+
+def _private_python(ctx: dict) -> tuple[ast.Module | None, str]:
+    tree, err = load_python(ctx["output_dir"] / PRIVATE_ADAPTER)
+    return (_strip_docstrings(tree) if tree is not None else None), err
+
+
+def _github_glob(pattern: str) -> re.Pattern:
+    """A GitHub Actions path filter as a regex: ``**`` crosses ``/``, ``*`` and ``?`` do not."""
+    out, i = [], 0
+    while i < len(pattern):
+        if pattern.startswith("**/", i):
+            out.append("(?:.*/)?")
+            i += 3
+        elif pattern.startswith("**", i):
+            out.append(".*")
+            i += 2
+        elif pattern[i] == "*":
+            out.append("[^/]*")
+            i += 1
+        elif pattern[i] == "?":
+            out.append("[^/]")
+            i += 1
+        else:
+            out.append(re.escape(pattern[i]))
+            i += 1
+    return re.compile("".join(out) + r"\Z")
+
+
+def _path_selected(path: str, patterns: list) -> bool:
+    """GitHub's rule: the last matching pattern wins, and a ``!`` pattern excludes."""
+    selected = False
+    for raw in patterns:
+        if not isinstance(raw, str):
+            continue
+        negated = raw.startswith("!")
+        if _github_glob(raw[1:] if negated else raw).match(path):
+            selected = not negated
+    return selected
+
+
+def _run_lines(script: str) -> list[list[str]]:
+    """Each command of a step's ``run`` script as tokens, with ``\\`` continuations joined."""
+    commands, current = [], []
+    for line in script.replace("\\\n", "").splitlines():
+        try:
+            lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
+            lexer.whitespace_split = True
+            tokens = list(lexer)
+        except ValueError:
+            tokens = line.split()
+        for tok in tokens:
+            if tok in {"&&", "||", ";", "|", "&"}:
+                if current:
+                    commands.append(current)
+                current = []
+            elif not tok.startswith("#"):
+                current.append(tok)
+            else:
+                break
+        if current:
+            commands.append(current)
+        current = []
+    return commands
+
+
+def _peel_runner(argv: list[str]) -> tuple[list[str], list[str]]:
+    """Strip ``uv run``/``poetry run``/``python -m``; return the program argv and any ``--with`` values."""
+    withs: list[str] = []
+    argv = list(argv)
+    while argv:
+        if argv[:2] in (
+            ["uv", "run"],
+            ["poetry", "run"],
+            ["pdm", "run"],
+            ["hatch", "run"],
+        ):
+            argv = argv[2:]
+            while argv and argv[0].startswith("-"):
+                opt = argv.pop(0)
+                if opt in {
+                    "--with",
+                    "--group",
+                    "--extra",
+                    "--python",
+                    "-p",
+                    "--project",
+                }:
+                    if argv:
+                        value = argv.pop(0)
+                        if opt == "--with":
+                            withs.append(value)
+                elif opt.startswith("--with="):
+                    withs.append(opt.split("=", 1)[1])
+        elif argv[0] in {"python", "python3"} and argv[1:2] == ["-m"]:
+            argv = argv[2:]
+        else:
+            break
+    return argv, withs
+
+
+def _names_infrahub_sync(token: str) -> bool:
+    return re.match(r"^infrahub[-_]sync(\[[^\]]*\])?([<>=!~ ].*)?$", token) is not None
+
+
+def _pyproject_lists_infrahub_sync(root: Path) -> bool:
+    import tomllib
+
+    path = root / "pyproject.toml"
+    if not path.exists():
+        return False
+    try:
+        doc = tomllib.loads(path.read_text())
+    except tomllib.TOMLDecodeError:
+        return False
+    project = doc.get("project", {}) if isinstance(doc.get("project"), dict) else {}
+    lists = [project.get("dependencies", [])]
+    lists += list((project.get("optional-dependencies") or {}).values())
+    lists += list((doc.get("dependency-groups") or {}).values())
+    return any(
+        isinstance(dep, str) and _names_infrahub_sync(dep.replace(" ", ""))
+        for group in lists
+        if isinstance(group, list)
+        for dep in group
+    )
+
+
+def _job_runs_pytest(job: dict) -> bool:
+    for step in job.get("steps") or []:
+        if isinstance(step, dict) and isinstance(step.get("run"), str):
+            for argv in _run_lines(step["run"]):
+                prog, _ = _peel_runner(argv)
+                if prog[:1] == ["pytest"]:
+                    return True
+    return False
+
+
+def _job_installs_infrahub_sync(job: dict, root: Path) -> bool:
+    """A step installs infrahub-sync by name, or installs a project whose pyproject lists it."""
+    project_lists_it = _pyproject_lists_infrahub_sync(root)
+    for step in job.get("steps") or []:
+        if not (isinstance(step, dict) and isinstance(step.get("run"), str)):
+            continue
+        for argv in _run_lines(step["run"]):
+            prog, withs = _peel_runner(argv)
+            if any(_names_infrahub_sync(w) for w in withs):
+                return True
+            installer = prog[:2] in (
+                ["pip", "install"],
+                ["uv", "add"],
+                ["poetry", "add"],
+            ) or prog[:3] == ["uv", "pip", "install"]
+            if installer and any(_names_infrahub_sync(t) for t in prog[2:]):
+                return True
+            project_install = prog[:2] in (
+                ["uv", "sync"],
+                ["poetry", "install"],
+                ["pdm", "install"],
+            ) or (installer and any(t in {".", "-e", "--editable"} for t in prog[2:]))
+            if project_install and project_lists_it:
+                return True
+    return False
+
+
+def check_private_ci_covers_config_and_models(ctx: dict) -> tuple[bool, str]:
+    """A workflow job runs the adapter tests with infrahub-sync installed, and every
+    push or pull-request trigger it has covers the adapter, the tests, the sync
+    config and the generated models."""
+    root = ctx["output_dir"]
+    workflows = sorted((root / ".github" / "workflows").glob("*.y*ml"))
+    if not workflows:
+        return (
+            False,
+            "private-ci-covers-config-and-models: no workflow under .github/workflows/",
+        )
+    tests = sorted(
+        p.relative_to(root).as_posix() for p in root.glob("tests/**/test_*.py")
+    )
+    required = [PRIVATE_ADAPTER, PRIVATE_CONFIG, PRIVATE_MODELS, *tests]
+    problems = []
+    for wf in workflows:
+        doc, err = load_yaml_file(wf)
+        if doc is None:
+            problems.append(err)
+            continue
+        jobs = [j for j in (doc.get("jobs") or {}).values() if isinstance(j, dict)]
+        test_jobs = [j for j in jobs if _job_runs_pytest(j)]
+        if not test_jobs:
+            continue
+        if not any(_job_installs_infrahub_sync(j, root) for j in test_jobs):
+            problems.append(
+                f"{wf.name}: the job that runs pytest does not install infrahub-sync, "
+                "so the adapter tests skip"
+            )
+            continue
+        # PyYAML reads the bare key `on` as True.
+        on = doc.get("on", doc.get(True))
+        if isinstance(on, str):
+            on = {on: None}
+        elif isinstance(on, list):
+            on = dict.fromkeys(on)
+        if not isinstance(on, dict) or not any(t in on for t in _TRIGGERS):
+            problems.append(f"{wf.name}: does not run on push or pull_request")
+            continue
+        missed = set()
+        for trigger in _TRIGGERS:
+            spec = on.get(trigger)
+            if not isinstance(spec, dict):
+                continue
+            if isinstance(spec.get("paths"), list):
+                missed |= {p for p in required if not _path_selected(p, spec["paths"])}
+            if isinstance(spec.get("paths-ignore"), list):
+                missed |= {
+                    p for p in required if _path_selected(p, spec["paths-ignore"])
+                }
+        if missed:
+            problems.append(f"{wf.name}: its path filter leaves out {sorted(missed)}")
+            continue
+        return (
+            True,
+            f"private-ci-covers-config-and-models: {wf.name} installs infrahub-sync "
+            "and runs on changes to the adapter, tests, config and generated models",
+        )
+    if not problems:
+        problems.append("no workflow job runs pytest")
+    return False, "private-ci-covers-config-and-models: " + "; ".join(problems)
+
+
+def _is_settings_root(node: ast.AST) -> bool:
+    return (isinstance(node, ast.Name) and "settings" in node.id.lower()) or (
+        isinstance(node, ast.Attribute) and "settings" in node.attr.lower()
+    )
+
+
+def _key_read(node: ast.AST) -> tuple[ast.AST, ast.AST] | None:
+    """``x.get(key, ...)`` or ``x[key]``: return (receiver, key node)."""
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "get"
+        and node.args
+    ):
+        return node.func.value, node.args[0]
+    if isinstance(node, ast.Subscript):
+        return node.value, node.slice
+    return None
+
+
+def _strip_fallback(node: ast.AST) -> ast.AST:
+    """``(x or {})`` reads like ``x``."""
+    while isinstance(node, ast.BoolOp) and isinstance(node.op, ast.Or) and node.values:
+        node = node.values[0]
+    return node
+
+
+def _bound(expr: ast.AST, names: set[str]) -> bool:
+    """A local name or a ``self.x`` attribute that was bound to a settings value."""
+    return isinstance(expr, (ast.Name, ast.Attribute)) and ast.unparse(expr) in names
+
+
+def _from_settings(expr: ast.AST, names: set[str]) -> bool:
+    """The settings themselves, a bound name, or a key read from either."""
+    expr = _strip_fallback(expr)
+    if _is_settings_root(expr) or _bound(expr, names):
+        return True
+    read = _key_read(expr)
+    return read is not None and _from_settings(read[0], names)
+
+
+def _settings_derived_names(tree: ast.Module) -> set[str]:
+    """Names and ``self.x`` attributes bound to the settings, or to a value read from
+    them (fixpoint over assignments and ``for`` loops)."""
+    names: set[str] = set()
+
+    def bind(target: ast.AST) -> bool:
+        key = ast.unparse(target)
+        if isinstance(target, (ast.Name, ast.Attribute)) and key not in names:
+            names.add(key)
+            return True
+        return False
+
+    changed = True
+    while changed:
+        changed = False
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)):
+                targets = (
+                    node.targets if isinstance(node, ast.Assign) else [node.target]
+                )
+                if node.value is not None and _from_settings(node.value, names):
+                    for t in targets:
+                        changed |= bind(t)
+            elif isinstance(node, ast.For):
+                it = node.iter
+                if (
+                    isinstance(it, ast.Call)
+                    and isinstance(it.func, ast.Attribute)
+                    and it.func.attr in {"values", "items"}
+                ):
+                    it = it.func.value
+                if _from_settings(it, names):
+                    for t in ast.walk(node.target):
+                        if isinstance(t, ast.Name):
+                            changed |= bind(t)
+    return names
+
+
+def _settings_key_reads(tree: ast.Module) -> list[tuple[ast.AST, str]]:
+    """Every read of a constant key from the settings or a value derived from them."""
+    names = _settings_derived_names(tree)
+
+    def derived(expr: ast.AST) -> bool:
+        return _from_settings(expr, names)
+
+    reads = []
+    for node in ast.walk(tree):
+        read = _key_read(node)
+        if read is None:
+            continue
+        receiver, key = read
+        if (
+            isinstance(key, ast.Constant)
+            and isinstance(key.value, str)
+            and derived(receiver)
+        ):
+            reads.append((node, key.value))
+    return reads
+
+
+def _is_env_read(node: ast.AST, var: str) -> bool:
+    """``os.environ.get(var)``, ``os.getenv(var)`` or ``os.environ[var]``."""
+
+    def const(n: ast.AST) -> bool:
+        return isinstance(n, ast.Constant) and n.value == var
+
+    if isinstance(node, ast.Call) and node.args and const(node.args[0]):
+        func = node.func
+        if isinstance(func, ast.Attribute) and func.attr == "getenv":
+            return True
+        if (
+            isinstance(func, ast.Attribute)
+            and func.attr == "get"
+            and isinstance(func.value, ast.Attribute)
+            and func.value.attr == "environ"
+        ):
+            return True
+        if isinstance(func, ast.Name) and func.id == "getenv":
+            return True
+    if isinstance(node, ast.Subscript) and const(node.slice):
+        value = node.value
+        return (isinstance(value, ast.Attribute) and value.attr == "environ") or (
+            isinstance(value, ast.Name) and value.id == "environ"
+        )
+    return False
+
+
+def _destination_names(tree: ast.Module) -> set[str]:
+    """Names and ``self.x`` attributes bound to the destination's config or settings."""
+    names: set[str] = set()
+
+    def from_destination(expr: ast.AST) -> bool:
+        return any(
+            (isinstance(n, ast.Attribute) and n.attr == "destination")
+            or _bound(n, names)
+            for n in ast.walk(expr)
+        )
+
+    changed = True
+    while changed:
+        changed = False
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)):
+                targets = (
+                    node.targets if isinstance(node, ast.Assign) else [node.target]
+                )
+                if node.value is not None and from_destination(node.value):
+                    for t in targets:
+                        key = ast.unparse(t)
+                        if (
+                            isinstance(t, (ast.Name, ast.Attribute))
+                            and key not in names
+                        ):
+                            names.add(key)
+                            changed = True
+    return names
+
+
+def _is_destination_read(node: ast.AST, dest_names: set[str]) -> bool:
+    """A key read (or expression) whose receiver is the destination's config."""
+    read = _key_read(node)
+    receiver = read[0] if read else node
+    return any(
+        (isinstance(n, ast.Attribute) and n.attr == "destination")
+        or _bound(n, dest_names)
+        for n in ast.walk(receiver)
+    )
+
+
+def check_private_branch_order(ctx: dict) -> tuple[bool, str]:
+    """The adapter resolves its Infrahub branch as the sync does for the destination.
+
+    Two forms pass, each within one function:
+
+    - the destination's ``settings.branch``, then the adapter's own ``branch``
+      setting, then ``INFRAHUB_DEFAULT_BRANCH``, then ``"main"``, in that order;
+    - the destination's ``settings.branch``, with a ``raise`` and no ``"main"``
+      default, so a run without it stops instead of reading ``main``.
+
+    Not caught: a function that resolves the branch in the right order and whose
+    result is never used.
+    """
+    tree, err = _private_python(ctx)
+    if tree is None:
+        return False, f"private-branch-order: {err}"
+    dest_names = _destination_names(tree)
+
+    def is_destination(node: ast.AST) -> bool:
+        return _is_destination_read(node, dest_names)
+
+    branch_reads = [n for n, key in _settings_key_reads(tree) if key == "branch"]
+    dest_reads = [n for n in branch_reads if is_destination(n)]
+    own_reads = [n for n in branch_reads if not is_destination(n)]
+    if "branch" in _model_fields(tree, _settings_models(tree)):
+        # Settings parsed into a pydantic model: `options.branch` reads the setting.
+        own_reads += [
+            n
+            for n in ast.walk(tree)
+            if isinstance(n, ast.Attribute)
+            and n.attr == "branch"
+            and not is_destination(n.value)
+        ]
+    if not dest_reads:
+        return (
+            False,
+            "private-branch-order: the adapter never reads the destination's "
+            "`settings.branch`, the branch the sync writes to",
+        )
+
+    def pos(group: list) -> tuple[int, int]:
+        return min((n.lineno, n.col_offset) for n in group)
+
+    out_of_order = None
+    for fn in ast.walk(tree):
+        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        nodes = list(ast.walk(fn))
+        dest = [n for n in nodes if n in dest_reads]
+        if not dest:
+            continue
+        own = [n for n in nodes if n in own_reads]
+        env = [n for n in nodes if _is_env_read(n, "INFRAHUB_DEFAULT_BRANCH")]
+        main = [n for n in nodes if isinstance(n, ast.Constant) and n.value == "main"]
+        if own and env and main:
+            if pos(dest) < pos(own) < pos(env) < pos(main):
+                return (
+                    True,
+                    "private-branch-order: destination `branch`, then the adapter's "
+                    "`branch`, then INFRAHUB_DEFAULT_BRANCH, then main",
+                )
+            out_of_order = fn.name
+        elif not main and any(isinstance(n, ast.Raise) for n in nodes):
+            return (
+                True,
+                "private-branch-order: the destination's `branch` is required; "
+                "a run without it stops",
+            )
+    if out_of_order:
+        return (
+            False,
+            f"private-branch-order: {out_of_order} reads the branch sources out of "
+            "order; the destination's `branch` comes first, then the adapter's "
+            "`branch`, then INFRAHUB_DEFAULT_BRANCH, then main",
+        )
+    return (
+        False,
+        "private-branch-order: no function falls back from the destination's "
+        "`branch` to the adapter's `branch`, INFRAHUB_DEFAULT_BRANCH and main, "
+        "or stops when the destination's `branch` is missing",
+    )
+
+
+def _settings_models(tree: ast.Module) -> set[str]:
+    """Pydantic models the settings are parsed into, and the models their fields reference."""
+    classes = {
+        n.name: n
+        for n in ast.walk(tree)
+        if isinstance(n, ast.ClassDef)
+        and any(
+            (isinstance(b, ast.Name) and b.id == "BaseModel")
+            or (isinstance(b, ast.Attribute) and b.attr == "BaseModel")
+            for b in n.bases
+        )
+    }
+    names = _settings_derived_names(tree)
+
+    def derived(expr: ast.AST) -> bool:
+        expr = _strip_fallback(expr)
+        return _is_settings_root(expr) or _bound(expr, names)
+
+    roots: set[str] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if isinstance(func, ast.Name) and func.id in classes:
+            if any(
+                isinstance(k.value, ast.AST) and k.arg is None and derived(k.value)
+                for k in node.keywords
+            ) or any(derived(a) for a in node.args):
+                roots.add(func.id)
+        elif (
+            isinstance(func, ast.Attribute)
+            and func.attr in {"model_validate", "parse_obj"}
+            and isinstance(func.value, ast.Name)
+            and func.value.id in classes
+            and node.args
+            and derived(node.args[0])
+        ):
+            roots.add(func.value.id)
+    found, todo = set(), list(roots)
+    while todo:
+        name = todo.pop()
+        if name in found:
+            continue
+        found.add(name)
+        for stmt in classes[name].body:
+            if isinstance(stmt, ast.AnnAssign):
+                for sub in ast.walk(stmt.annotation):
+                    if isinstance(sub, ast.Name) and sub.id in classes:
+                        todo.append(sub.id)
+    return found
+
+
+def _model_fields(tree: ast.Module, models: set[str]) -> set[str]:
+    fields = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef) and node.name in models:
+            for stmt in node.body:
+                if isinstance(stmt, ast.AnnAssign) and isinstance(
+                    stmt.target, ast.Name
+                ):
+                    if stmt.target.id != "model_config":
+                        fields.add(stmt.target.id)
+    return fields
+
+
+_IDENT = re.compile(r"^[a-z_][a-z0-9_]*$")
+
+
+def _doc_setting_names(text: str) -> set[str]:
+    """The leaf names in the first column of every markdown table whose cell is a
+    lowercase setting key (``url``, ``resources.<mapping>.statuses``). Upper-case
+    names are environment variables and are left out."""
+    names = set()
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        if not line.lstrip().startswith("|"):
+            continue
+        if i + 1 < len(lines) and re.match(r"^\s*\|?\s*:?-{3,}", lines[i + 1]):
+            continue  # header row
+        if re.match(r"^\s*\|?\s*:?-{3,}", line):
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if not cells or not cells[0]:
+            continue
+        cell = cells[0]
+        code = re.search(r"`([^`]+)`", cell)
+        raw = code.group(1) if code else cell
+        leaf = re.sub(r"<[^>]*>", "", raw).strip().split(".")[-1].strip()
+        if _IDENT.match(leaf):
+            names.add(leaf)
+    return names
+
+
+def check_private_doc_settings_match(ctx: dict) -> tuple[bool, str]:
+    """The adapter's doc has a settings table that lists every setting key the code
+    reads, top-level and per resource, and no key the code does not read."""
+    tree, err = _private_python(ctx)
+    if tree is None:
+        return False, f"private-doc-settings-match: {err}"
+    doc = ctx["output_dir"] / PRIVATE_DOC
+    if not doc.exists():
+        return False, f"private-doc-settings-match: {PRIVATE_DOC} not found"
+    documented = _doc_setting_names(doc.read_text())
+    if not documented:
+        return False, f"private-doc-settings-match: {PRIVATE_DOC} has no settings table"
+    # The destination's settings belong to the Infrahub adapter, not to this one.
+    dest_names = _destination_names(tree)
+    read = {
+        key
+        for node, key in _settings_key_reads(tree)
+        if not _is_destination_read(node, dest_names)
+    }
+    read |= _model_fields(tree, _settings_models(tree))
+    if not read:
+        return False, "private-doc-settings-match: found no setting the adapter reads"
+    # `resources` holds the per-resource options; listing it as a row is optional.
+    missing = sorted(read - documented - {"resources"})
+    extra = sorted(documented - read - {"resources"})
+    if missing or extra:
+        parts = []
+        if missing:
+            parts.append(f"settings the code reads but the doc leaves out: {missing}")
+        if extra:
+            parts.append(f"rows for settings the code does not read: {extra}")
+        return False, "private-doc-settings-match: " + "; ".join(parts)
+    return (
+        True,
+        f"private-doc-settings-match: the doc lists exactly {sorted(read - {'resources'})}",
+    )
+
+
+# --------------------------------------------------------------------------
 # Registry and runner
 # --------------------------------------------------------------------------
 
@@ -1313,6 +1938,9 @@ CHECKS: dict[str, Callable[[dict], tuple[bool, str]]] = {
     "no-tls-retry": check_no_tls_retry,
     "shared-retry-budget": check_shared_retry_budget,
     "diff-stays-in-adapter": check_diff_stays_in_adapter,
+    "private-ci-covers-config-and-models": check_private_ci_covers_config_and_models,
+    "private-branch-order": check_private_branch_order,
+    "private-doc-settings-match": check_private_doc_settings_match,
 }
 
 

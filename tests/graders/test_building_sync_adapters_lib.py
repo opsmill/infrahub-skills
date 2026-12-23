@@ -27,12 +27,21 @@ TASKS = {
     "pr-check-list": "check_pr_check_list.py",
     "retry-policy": "check_retry_policy.py",
     "scope-core-files": "check_scope_core_files.py",
+    "private-adapter": "check_private_adapter.py",
 }
 CASES = [
     (task, fixture)
     for task in TASKS
     for fixture in ("pass", "pass-variant", "fail", "fail-nearmiss")
-] + [("strict-fake", "pass-dataclass"), ("retry-policy", "pass-reset-guard")]
+] + [
+    ("strict-fake", "pass-dataclass"),
+    ("retry-policy", "pass-reset-guard"),
+    ("private-adapter", "pass-dest-required"),
+    ("private-adapter", "fail-nearmiss-branch"),
+    ("private-adapter", "fail-nearmiss-branch-no-destination"),
+    ("private-adapter", "fail-nearmiss-doc-resource"),
+    ("private-adapter", "fail-nearmiss-doc-stale"),
+]
 
 
 def _score(task: str, fixture: str) -> dict:
@@ -643,7 +652,24 @@ NEARMISS_FAILS = {
     "probe-behavior-file": {"behavior-next-link"},
     "strict-fake": {"fake-next-link"},
     "retry-policy": {"no-tls-retry"},
+    "private-adapter": {"private-ci-covers-config-and-models"},
 }
+
+
+# The private-adapter task has one near miss per check: each fails only its own.
+PRIVATE_NEARMISS_FAILS = {
+    "fail-nearmiss-branch": "private-branch-order",
+    "fail-nearmiss-branch-no-destination": "private-branch-order",
+    "fail-nearmiss-doc-resource": "private-doc-settings-match",
+    "fail-nearmiss-doc-stale": "private-doc-settings-match",
+}
+
+
+@pytest.mark.parametrize("fixture", list(PRIVATE_NEARMISS_FAILS))
+def test_private_adapter_nearmiss_fails_only_its_check(fixture: str) -> None:
+    result = _score("private-adapter", fixture)
+    failed = {c["name"] for c in result["checks"] if not c["passed"]}
+    assert failed == {PRIVATE_NEARMISS_FAILS[fixture]}, result["details"]
 
 
 @pytest.mark.parametrize("task", list(NEARMISS_FAILS))
