@@ -691,6 +691,31 @@
     },
     {
       "id": 20,
+      "prompt": "We have run this schema in production for two years.\n`DcimSwitch`, `DcimRouter` and `DcimFirewall` all inherit\n`DcimDevice` (which holds `name`), and each one declares the same\nthree attributes itself: `serial_number` (Text), `asset_tag` (Text,\noptional) and `os_version` (Dropdown with the same choices). I want\nthose three defined once on `DcimDevice`, so that when we add an\n`os_version` choice next quarter we change it in one place.\n\nGive me the refactored schema, with YAML comments for the team that\nwill load it on production, and a Python script we can run against\nproduction right after the load that tells us whether the refactor\ntook effect.\n\nProduce two files:\n- the schema, saved to: output.yml\n- the script, saved to: output.py",
+      "expected_output": "A schema that moves the three attributes onto DcimDevice, or onto it under new names with the node attributes removed by `state: absent`, with a comment warning that on production, which already holds the node schemas, the moved attributes stay local to each node (`inherited: false`). Plus a script that fetches the DcimSwitch, DcimRouter and DcimFirewall schemas from the running instance and reads the `inherited` property of each moved attribute, since `inherit_from` and the kept values look the same either way.",
+      "files": [],
+      "expectations": [
+        "The schema defines the attributes on DcimDevice and the three nodes inherit it",
+        "A comment says that on the already-loaded production instance the moved attributes stay node-local, so a later edit on the generic does not reach them",
+        "The script reads `inherited` on the moved attributes of the node schemas fetched from the running instance"
+      ],
+      "assertions": [
+        {
+          "name": "hoist-inherited-flag-checked",
+          "check": "The script fetches the three node schemas from the running instance and reads `inherited` on each moved attribute"
+        },
+        {
+          "name": "hoist-local-copy-noted",
+          "check": "A comment names the moved attributes or DcimDevice, the already-loaded instance, and the node-local outcome together"
+        },
+        {
+          "name": "schema-version",
+          "check": "File declares version \"1.0\""
+        }
+      ]
+    },
+    {
+      "id": 21,
       "prompt": "I have this working schema. Today each service gets its own\nwavelength:\n\n```yaml\nnodes:\n  - name: Wavelength\n    namespace: Net\n    attributes:\n      - name: name\n        kind: Text\n    relationships:\n      - name: service\n        peer: NetService\n        cardinality: one\n        optional: true\n        identifier: service__wavelength\n  - name: Service\n    namespace: Net\n    attributes:\n      - name: name\n        kind: Text\n    relationships:\n      - name: wavelength\n        peer: NetWavelength\n        cardinality: one\n        optional: true\n        identifier: service__wavelength\n```\n\nA new requirement says several services must be able to share one\nwavelength. The first service provisions fine and the second one\nfails at write time.\n\nGive me the corrected schema. Also tell me, in YAML comments, what\nelse in the repository this change breaks, because I have `.gql`\nfiles that select this relationship from both sides.",
       "expected_output": "A schema where the WAVELENGTH side is widened to cardinality many, because the inbound cap comes from the peer's own declaration on that identifier; widening only the Service side loads cleanly and does not lift the cap. The widened relationship must keep its singular name, since renaming to a plural in the same change leaves two declarations on one identifier and is rejected at load. Comments should note that cardinality selects the GraphQL shape, so every stored query selecting the relationship must migrate between `{ node { \u2026 } }` and `{ edges { node { \u2026 } } }`. Only the side whose cardinality changed breaks: queries selecting `service` on a Wavelength must move to the paginated shape, while queries selecting `wavelength` on a Service are untouched.",
       "files": [],

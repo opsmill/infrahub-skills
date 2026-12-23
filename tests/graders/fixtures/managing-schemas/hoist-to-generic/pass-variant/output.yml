@@ -1,0 +1,46 @@
+---
+# Production already holds DcimSwitch, DcimRouter and DcimFirewall. If we
+# only moved serial_number, asset_tag and os_version onto DcimDevice, each
+# node would keep its own copy on production (inherited: false) and a later
+# os_version choice added on the generic would not reach it.
+#
+# So the generic gets new names (serial, asset_id, os_release), the data is
+# copied across, and the old node attributes are removed with state: absent.
+version: "1.0"
+generics:
+  - name: Device
+    namespace: Dcim
+    attributes:
+      - name: name
+        kind: Text
+        unique: true
+      - name: serial
+        kind: Text
+      - name: asset_id
+        kind: Text
+        optional: true
+      - name: os_release
+        kind: Dropdown
+        choices:
+          - name: v17
+          - name: v18
+nodes:
+  - name: Switch
+    namespace: Dcim
+    inherit_from: [DcimDevice]
+    attributes:
+      - name: serial_number
+        kind: Text
+        state: absent
+      - name: asset_tag
+        kind: Text
+        state: absent
+      - name: os_version
+        kind: Dropdown
+        state: absent
+  - name: Router
+    namespace: Dcim
+    inherit_from: [DcimDevice]
+  - name: Firewall
+    namespace: Dcim
+    inherit_from: [DcimDevice]

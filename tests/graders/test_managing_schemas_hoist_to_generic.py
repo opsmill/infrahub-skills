@@ -1,0 +1,183 @@
+"""Tests for the hoist-attributes-to-generic checks in managing-schemas.
+
+The four fixtures under fixtures/managing-schemas/hoist-to-generic run
+through the task grader. The unit cases below pin the bindings the
+`inherited` check draws: the read has to be on the node schemas fetched
+from the instance, not on the generic and not in a docstring.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+_GRADER = _REPO_ROOT / "graders" / "managing-schemas" / "check_hoist_to_generic.py"
+_FIXTURES = Path(__file__).resolve().parent / "fixtures" / "managing-schemas" / "hoist-to-generic"
+_spec = importlib.util.spec_from_file_location(
+    "managing_schemas_lib_hoist", _REPO_ROOT / "graders" / "managing-schemas" / "lib.py"
+)
+_mod = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_mod)
+
+
+def _grade(fixture: str) -> dict:
+    out = subprocess.run(
+        [sys.executable, str(_GRADER)],
+        cwd=_FIXTURES / fixture, capture_output=True, text=True, check=True,
+    )
+    return json.loads(out.stdout)
+
+
+def _failed(result: dict) -> dict[str, str]:
+    return {c["name"]: c["message"] for c in result["checks"] if not c["passed"]}
+
+
+@pytest.mark.parametrize("fixture", ["pass", "pass-variant"])
+def test_compliant_fixtures_score_full(fixture):
+    result = _grade(fixture)
+    assert result["score"] == 1.0, result
+
+
+def test_violating_fixture_fails_both_hoist_checks():
+    failed = _failed(_grade("fail"))
+    assert set(failed) == {"hoist-inherited-flag-checked", "hoist-local-copy-noted"}
+    assert "never reads the `inherited` property" in failed["hoist-inherited-flag-checked"]
+
+
+def test_near_miss_reading_inherited_on_the_generic_fails():
+    failed = _failed(_grade("fail-nearmiss"))
+    assert set(failed) == {"hoist-inherited-flag-checked", "hoist-local-copy-noted"}
+    assert "reads `inherited` on ['DcimDevice']" in failed["hoist-inherited-flag-checked"]
+
+
+SCHEMA = yaml.safe_load((_FIXTURES / "pass" / "output.yml").read_text())
+
+
+def _flag(src: str) -> tuple[bool, str]:
+    return _mod.CHECKS["hoist-inherited-flag-checked"](SCHEMA, sources={"py": src})
+
+
+def _note(text: str) -> tuple[bool, str]:
+    return _mod.CHECKS["hoist-local-copy-noted"](SCHEMA, raw_text=text)
+
+
+LOOP = '''
+from infrahub_sdk import InfrahubClientSync
+client = InfrahubClientSync()
+for kind in ("DcimSwitch", "DcimRouter", "DcimFirewall"):
+    schema = client.schema.get(kind=kind)
+    for attr in schema.attributes:
+        if attr.name in ("serial_number", "asset_tag", "os_version"):
+            {body}
+'''
+
+
+def test_reading_inherited_in_the_node_loop_passes():
+    ok, msg = _flag(LOOP.format(body="print(kind, attr.name, attr.inherited)"))
+    assert ok, msg
+
+
+def test_inherited_only_in_a_string_fails():
+    ok, msg = _flag(LOOP.format(body='print(kind, attr.name, "inherited")'))
+    assert not ok and "never reads" in msg
+
+
+def test_inherited_only_in_a_comment_fails():
+    ok, msg = _flag(LOOP.format(body="print(kind, attr.name)  # attr.inherited"))
+    assert not ok and "never reads" in msg
+
+
+def test_schema_all_narrowed_to_node_kinds_passes():
+    src = '''
+from infrahub_sdk import InfrahubClientSync
+schemas = InfrahubClientSync().schema.all()
+for kind in ["DcimSwitch", "DcimRouter", "DcimFirewall"]:
+    for attr in schemas[kind].attributes:
+        if attr.name in {"serial_number", "asset_tag", "os_version"}:
+            print(kind, attr.name, attr.inherited)
+'''
+    ok, msg = _flag(src)
+    assert ok, msg
+
+
+def test_schema_all_narrowed_to_the_generic_fails():
+    src = '''
+from infrahub_sdk import InfrahubClientSync
+schemas = InfrahubClientSync().schema.all()
+for kind in ["DcimSwitch", "DcimRouter", "DcimFirewall"]:
+    assert "DcimDevice" in schemas[kind].inherit_from
+for attr in schemas["DcimDevice"].attributes:
+    if attr.name in {"serial_number", "asset_tag", "os_version"}:
+        print(attr.name, attr.inherited)
+'''
+    ok, msg = _flag(src)
+    assert not ok and "['DcimDevice']" in msg
+
+
+def test_one_node_kind_only_fails():
+    src = LOOP.replace('("DcimSwitch", "DcimRouter", "DcimFirewall")', '("DcimSwitch",)')
+    ok, msg = _flag(src.format(body="print(attr.inherited)"))
+    assert not ok and "DcimRouter" in msg
+
+
+def test_no_fetch_from_the_instance_fails():
+    src = '''
+import yaml
+doc = yaml.safe_load(open("output.yml"))
+for node in doc["nodes"]:
+    for attr in node.get("attributes", []):
+        print(node["name"], attr.get("inherited"))
+'''
+    ok, msg = _flag(src)
+    assert not ok and "never fetches" in msg
+
+
+def test_no_script_fails():
+    ok, msg = _flag("")
+    assert not ok and "no post-load script" in msg
+
+
+@pytest.mark.parametrize(
+    "comment",
+    [
+        "# On production serial_number stays node-local (inherited: false).",
+        "# The existing instance keeps its own copy of os_version on each node.",
+        "# On the already loaded instance asset_tag is not inherited from DcimDevice.",
+    ],
+)
+def test_local_copy_comment_passes(comment):
+    ok, msg = _note(comment + '\nversion: "1.0"\n')
+    assert ok, msg
+
+
+@pytest.mark.parametrize(
+    "comment",
+    [
+        # Names the subject and the instance, states the opposite.
+        "# On production serial_number is now inherited from DcimDevice.",
+        # The outcome, but no instance it applies to.
+        "# serial_number stays node-local (inherited: false).",
+        # The instance and the outcome, about something else.
+        "# On production the name attribute stays node-local.",
+    ],
+)
+def test_local_copy_comment_fails(comment):
+    ok, msg = _note(comment + '\nversion: "1.0"\n')
+    assert not ok, msg
+
+
+def test_local_copy_statement_split_across_blocks_fails():
+    text = (
+        "# On production DcimDevice gains serial_number.\n"
+        'version: "1.0"\n'
+        "# Each node keeps its own copy.\n"
+    )
+    ok, msg = _note(text)
+    assert not ok, msg
