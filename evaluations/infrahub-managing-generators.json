@@ -134,11 +134,7 @@
       "assertions": [
         {
           "name": "batch-lookups-use-returned-nodes",
-          "check": "Code reachable from generate() reads ServiceSegmentDeployment in one filters() call that does not run per leaf, with device__ids, a segment filter and populate_store=False, and with only (when given) selecting every field read on the rows; indexes the rows by row.device.id with no .peer or .get() on the relationship; reads the CoreIPPrefixPool once outside the loop and passes it to allocate_next_ip_prefix with the indexed deployment's ID as identifier; does not read the allocated prefix again; saves it only under a role comparison, and on the unchanged path passes its ID to add_related_nodes, not the pool's."
-        },
-        {
-          "name": "preflight-or-upsert",
-          "check": "Either client.get precedes create for the same kind, OR save(allow_upsert=True) is called."
+          "check": "Code reachable from generate() reads ServiceSegmentDeployment in one filters() call that does not run per leaf, with device__ids, a segment filter and populate_store=False, and with only (when given) selecting every field read on the rows; indexes the rows by row.device.id with no .peer or .get() on the relationship; reads the CoreIPPrefixPool once outside the loop and passes it to allocate_next_ip_prefix with the indexed deployment's ID as identifier; does not read the allocated prefix again; saves it with allow_upsert=True, directly or through a batch, only where a role comparison says it changed; and on the unchanged path passes its ID to add_related_nodes, not the pool's."
         }
       ]
     },

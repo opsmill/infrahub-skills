@@ -2291,3 +2291,74 @@ def test_batch_lookups_batch_without_comparison_rejected():
     ok, msg = check_batch_lookups(_parse(_CONCURRENT_HEAD + tail))
     assert ok is False
     assert "without first comparing its role" in msg
+
+
+_DEFERRED_SAVE = '''
+        batch = await self.client.create_batch()
+        for leaf in leaf_ids:
+            deployment = by_device[leaf]
+            batch.add(
+                task=self.client.allocate_next_ip_prefix,
+                node=deployment,
+                resource_pool=pool,
+                identifier=deployment.id,
+            )
+        to_save = []
+        unchanged_ids = []
+        async for _, prefix in batch.execute():
+            if prefix.role.value == role:
+                unchanged_ids.append(prefix.id)
+            else:
+                prefix.role.value = role
+                to_save.append(prefix)
+        if unchanged_ids:
+            await self.client.group_context.add_related_nodes(ids=unchanged_ids)
+        save_batch = await self.client.create_batch()
+        for prefix in to_save:
+            save_batch.add(task=prefix.save, node=prefix, allow_upsert=True)
+        async for _ in save_batch.execute():
+            pass
+'''
+
+
+def test_batch_lookups_accepts_deferred_batched_save():
+    # The shape of a red-run answer: changed prefixes collected in a list,
+    # saved later through a second InfrahubBatch.
+    ok, msg = check_batch_lookups(_parse(_CONCURRENT_HEAD + _DEFERRED_SAVE))
+    assert ok is True, msg
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "reason"),
+    [
+        # Every prefix queued for saving, whatever its role.
+        (
+            "            if prefix.role.value == role:\n"
+            "                unchanged_ids.append(prefix.id)\n"
+            "            else:\n"
+            "                prefix.role.value = role\n"
+            "                to_save.append(prefix)\n",
+            "            prefix.role.value = role\n"
+            "            to_save.append(prefix)\n",
+            "without first comparing its role",
+        ),
+        # Batched save without the upsert.
+        (
+            "task=prefix.save, node=prefix, allow_upsert=True",
+            "task=prefix.save, node=prefix",
+            "without allow_upsert=True",
+        ),
+    ],
+)
+def test_batch_lookups_rejects_deferred_save_changes(old, new, reason):
+    src = _CONCURRENT_HEAD + _DEFERRED_SAVE
+    assert old in src
+    ok, msg = check_batch_lookups(_parse(src.replace(old, new, 1)))
+    assert ok is False
+    assert reason in msg
+
+
+def test_batch_lookups_rejects_direct_save_without_upsert():
+    ok, msg = check_batch_lookups(_swap("await prefix.save(allow_upsert=True)", "await prefix.save()"))
+    assert ok is False
+    assert "without allow_upsert=True" in msg

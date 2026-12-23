@@ -4393,12 +4393,9 @@ class _BatchFlow:
                 and node.args
             ):
                 arg = self.tag(node.args[0], fn)
-                new = set()
-                if arg & {"PREFIXID", "PREFIXIDS"}:
-                    new.add("PREFIXIDS")
-                if arg & {"POOLID", "POOLIDS"}:
-                    new.add("POOLIDS")
-                changed |= self.add(fn, func.value.id, new)
+                if func.attr != "extend":
+                    arg = _plural(arg) - {"ROWS"}
+                changed |= self.add(fn, func.value.id, arg & {"PREFIXIDS", "POOLIDS", "PREFIXES"})
             if self.allocation_task(node) is not None and isinstance(func, ast.Attribute):
                 if isinstance(func.value, ast.Name):
                     changed |= self.add(fn, func.value.id, {"ALLOCBATCH"})
@@ -4433,6 +4430,64 @@ class _BatchFlow:
             if isinstance(last, ast.Name):
                 changed |= self.add(fn, last.id, {"PREFIX"})
         return changed
+
+    def prefix_saves(self) -> list[tuple[ast.Call, bool]]:
+        """Saves of an allocated prefix: ``p.save(...)`` or ``batch.add(task=p.save, ...)``.
+
+        Returns each call with whether it passes ``allow_upsert=True``.
+        """
+        out: list[tuple[ast.Call, bool]] = []
+        for call in self.calls():
+            func = call.func
+            target = None
+            if isinstance(func, ast.Attribute) and func.attr == "save":
+                target = func.value
+            elif isinstance(func, ast.Attribute) and func.attr == "add":
+                task = get_kwarg(call, "task") or (call.args[0] if call.args else None)
+                if isinstance(task, ast.Attribute) and task.attr == "save":
+                    target = task.value
+            if target is None or "PREFIX" not in self.tag(target, self.owner[id(call)]):
+                continue
+            upsert = get_kwarg(call, "allow_upsert")
+            out.append((call, isinstance(upsert, ast.Constant) and upsert.value is True))
+        return out
+
+    def save_sites(self, call: ast.Call) -> list[ast.AST]:
+        """Where the decision to save is made.
+
+        A save of an item of a list the code filled earlier is decided where
+        the prefix was appended to that list; any other save, where it runs.
+        """
+        fn = self.owner[id(call)]
+        func = call.func
+        target = func.value if isinstance(func, ast.Attribute) and func.attr == "save" else None
+        if target is None:
+            task = get_kwarg(call, "task") or (call.args[0] if call.args else None)
+            target = task.value if isinstance(task, ast.Attribute) else None
+        if not isinstance(target, ast.Name):
+            return [call]
+        lists: set[str] = set()
+        for node in ast.walk(fn):
+            if (
+                isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension))
+                and isinstance(node.target, ast.Name)
+                and node.target.id == target.id
+                and isinstance(node.iter, ast.Name)
+                and "PREFIXES" in self.tag(node.iter, fn)
+            ):
+                lists.add(node.iter.id)
+        if not lists:
+            return [call]
+        appends = [
+            c for c in self.calls()
+            if isinstance(c.func, ast.Attribute)
+            and c.func.attr in ("append", "add")
+            and isinstance(c.func.value, ast.Name)
+            and c.func.value.id in lists
+            and c.args
+            and "PREFIX" in self.tag(c.args[0], self.owner[id(c)])
+        ]
+        return appends or [call]
 
     def allocation_task(self, call: ast.Call) -> ast.Call | None:
         """``call`` when it allocates, directly or as a ``batch.add(task=...)``."""
@@ -4638,15 +4693,14 @@ def check_batch_lookups_use_returned_nodes(
             break
 
     # 6. Compare, save the change, keep the unchanged prefix in the group.
-    saves = [
-        c for c in flow.calls()
-        if isinstance(c.func, ast.Attribute)
-        and c.func.attr == "save"
-        and "PREFIX" in flow.tag(c.func.value, flow.owner[id(c)])
-    ]
+    saves = flow.prefix_saves()
     if not saves:
         problems.append("never saves a changed prefix")
-    for save in saves:
+    for call, upsert in saves:
+        if not upsert:
+            problems.append("saves the prefix without allow_upsert=True")
+    sites = [site for call, _ in saves for site in flow.save_sites(call)]
+    for save in sites:
         fn = flow.owner[id(save)]
         unchanged: list[ast.stmt] | None = None
         for block in flow.statement_lists(fn):
