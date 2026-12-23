@@ -44,7 +44,10 @@
    inter-object references, and natural-key preflight for
    form-driven mutations. **HIGH** for hydration —
    `InfrahubNode.from_graphql` for peer iteration to collapse
-   `O(N + 1)` round trips — and for path traversal: prefer
+   `O(N + 1)` round trips, and one batched `filters()` read
+   per kind for records outside the response, indexed by
+   relationship ID rather than the store-dependent `.peer` —
+   and for path traversal: prefer
    the SDK's `traverse_paths` to a hand-written walk, and
    constrain it by relationship identifier plus a depth
    bound, since kind filtering restricts which nodes appear
