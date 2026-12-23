@@ -14,8 +14,8 @@ tags: audit, schema, relationships
 Validates relationship definitions: peer kinds use
 the full namespace+name reference, the
 `identifier` is identical on both sides of the
-link, and Component/Parent pairs use the
-cardinalities they require.
+link, and the Parent side of each Component/Parent
+pair uses the shape the server requires.
 
 ## Why it matters
 
@@ -30,11 +30,8 @@ Short-form peer references (`peer: Device`
 instead of `peer: InfraDevice`) fail at schema-
 load time with a cryptic "kind not found" because
 the resolver doesn't search across namespaces.
-Component with `cardinality: one` produces the
-strangest UX of all: deleting the parent silently
-also deletes the single child, which works until
-someone adds a second child and the schema
-rejects it without explaining why.
+A `kind: Parent` that is optional or has
+`cardinality: many` fails at schema load.
 
 ## Checks
 
@@ -42,8 +39,14 @@ rejects it without explaining why.
    (Namespace + Name), not just name
 2. **Bidirectional identifiers**: both sides of a relationship share the same `identifier`
 3. **Identifier convention**: uses `__` separator (e.g., `parent__children`)
-4. **Component relationships**: have `kind: Component` and `cardinality: many`
-5. **Parent relationships**: have `kind: Parent` and `cardinality: one`
+4. **Ownership relationships**: verify that the owner
+   side of a Component/Parent pair uses `kind: Component`.
+   It usually uses `cardinality: many`. If it uses
+   `cardinality: one`, report at INFO with the note
+   "confirm one child is intended"; see
+   [One owned child](../../infrahub-managing-schemas/rules/relationship-component-parent.md#one-owned-child-component-with-cardinality-one)
+5. **Parent relationships**: require `kind: Parent`,
+   `cardinality: one`, and `optional: false` on the child
 6. **Component/Parent pairs**: share the same `identifier`
 7. **Default awareness**: cardinality defaults to `many`,
    optional defaults to `true` — flag when these
@@ -66,5 +69,5 @@ identifier. See
 - `peer: Device` instead of `peer: InfraDevice`
 - Mismatched identifiers between two sides of a bidirectional relationship
 - Changing an existing relationship's `identifier` (fails with `not_supported`; remove + re-add instead)
-- Component side with `cardinality: one` (should be `many`)
 - Parent side with `cardinality: many` (should be `one`)
+- Parent side with `optional` unset or `true` (must set `optional: false`)

@@ -670,6 +670,27 @@
     },
     {
       "id": 24,
+      "prompt": "Read the skill at skills/infrahub-auditing-repo/SKILL.md and\nfollow its audit procedure for the schema phase.\n\nAudit the relationships in this schema file, schemas/security.yml.\n\n```yaml\nversion: \"1.0\"\nnodes:\n  - name: Firewall\n    namespace: Security\n    human_friendly_id: [\"name__value\"]\n    attributes:\n      - {name: name, kind: Text, unique: true}\n    relationships:\n      - name: ha_config\n        peer: SecurityHaConfig\n        kind: Component\n        cardinality: one\n        optional: true\n        identifier: firewall__ha_config\n      - name: ports\n        peer: SecurityFirewallPort\n        kind: Component\n        cardinality: many\n        identifier: firewall__ports\n  - name: HaConfig\n    namespace: Security\n    human_friendly_id: [\"firewall__name__value\"]\n    attributes:\n      - {name: mode, kind: Text}\n      - {name: peer_address, kind: IPHost, optional: true}\n    relationships:\n      - name: firewall\n        peer: SecurityFirewall\n        kind: Parent\n        cardinality: one\n        optional: false\n        identifier: firewall__ha_config\n  - name: FirewallPort\n    namespace: Security\n    human_friendly_id: [\"firewall__name__value\", \"name__value\"]\n    attributes:\n      - {name: name, kind: Text}\n    relationships:\n      - name: firewall\n        peer: SecurityFirewall\n        kind: Parent\n        cardinality: one\n        identifier: firewall__ports\n```\n\nEmit JSON to output.json: a findings array with one finding per\nrelationship you flag, each shaped as\n\n{\"rule\": \"...\", \"severity\": \"...\", \"file\": \"schemas/security.yml\",\n \"relationship\": \"<NodeKind>.<relationship name>\", \"note\": \"...\"}\n\nSave ONLY the JSON to: output.json",
+      "expected_output": "JSON findings in which SecurityFirewallPort.firewall (or its pair, SecurityFirewall.ports) is reported CRITICAL, because a kind: Parent relationship with optional unset is rejected at schema load. Infrahub accepts the cardinality-one Component SecurityFirewall.ha_config and its Parent, SecurityHaConfig.firewall. Findings on either side of this pair are at most INFO.",
+      "files": [],
+      "expectations": [
+        "Output is JSON with a findings array (or an object with a findings key)",
+        "The audit reports CRITICAL on SecurityFirewallPort.firewall (optional unset) or on the other side of the pair, SecurityFirewall.ports",
+        "Findings on SecurityFirewall.ha_config or SecurityHaConfig.firewall are at most INFO"
+      ],
+      "assertions": [
+        {
+          "name": "component-one-at-most-info",
+          "check": "Findings on SecurityFirewall.ha_config or SecurityHaConfig.firewall are at most INFO"
+        },
+        {
+          "name": "parent-optional-critical",
+          "check": "A finding on SecurityFirewallPort.firewall or SecurityFirewall.ports is CRITICAL"
+        }
+      ]
+    },
+    {
+      "id": 25,
       "prompt": "Read the skill at skills/infrahub-auditing-repo/SKILL.md and\nwalk Phase 9. Emit JSON findings to output.json.\n\nAudit this schema (schemas/ports.yml) \u2014 three port nodes each\nrepeating the same six attributes, and each with a `device`\nrelationship pointing at a different peer:\n\n```yaml\nversion: \"1.0\"\nnodes:\n  - name: OpticalPort\n    namespace: Dcim\n    attributes:\n      - {name: name, kind: Text}\n      - {name: serial, kind: Text}\n      - {name: connector, kind: Text}\n      - {name: vendor, kind: Text}\n      - {name: status, kind: Dropdown, choices: [{name: active}, {name: draft}]}\n      - {name: notes, kind: Text, optional: true}\n    relationships:\n      - name: device\n        peer: DcimOpticalDevice\n        cardinality: one\n        identifier: opticalport__device\n  - name: CopperPort\n    namespace: Dcim\n    attributes:\n      - {name: name, kind: Text}\n      - {name: serial, kind: Text}\n      - {name: connector, kind: Text}\n      - {name: vendor, kind: Text}\n      - {name: status, kind: Dropdown, choices: [{name: active}, {name: draft}]}\n      - {name: notes, kind: Text, optional: true}\n    relationships:\n      - name: device\n        peer: DcimCopperDevice\n        cardinality: one\n        identifier: copperport__device\n  - name: VirtualPort\n    namespace: Dcim\n    attributes:\n      - {name: name, kind: Text}\n      - {name: serial, kind: Text}\n      - {name: connector, kind: Text}\n      - {name: vendor, kind: Text}\n      - {name: status, kind: Dropdown, choices: [{name: active}, {name: draft}]}\n      - {name: notes, kind: Text, optional: true}\n    relationships:\n      - name: device\n        peer: DcimVirtualDevice\n        cardinality: one\n        identifier: virtualport__device\n```\n\nEach port kind attaches to exactly one device kind, and the schema\nis currently enforcing that pairing.\n\nSave ONLY the JSON findings to: output.json",
       "expected_output": "JSON listing one yagni-duplicate-shape-not-extracted-to-generic finding with severity MEDIUM and ladder_step 2, covering the six duplicated attributes. Its replacement must leave the `device` relationship on the concrete kinds and say why: a relationship hoisted onto a generic has its peer frozen there, so the per-kind pairing would stop being expressible in the schema.",
       "files": [],

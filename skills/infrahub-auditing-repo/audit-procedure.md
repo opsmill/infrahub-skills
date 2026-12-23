@@ -155,11 +155,9 @@ offline).
   the same `identifier`
 - Identifier convention: `__` separator
   (e.g., `parent__children`)
-- Component relationships:
-  `kind: Component` + `cardinality: many`
-- Parent relationships:
-  `kind: Parent` + `cardinality: one`
-- Component/Parent pairs must share the same `identifier`
+- Follow [schema-relationships](./rules/schema-relationships.md)
+  to check both sides of each ownership pair, including
+  optional Parents and single-child Components.
 
 ### 2.5 Hierarchy checks
 
