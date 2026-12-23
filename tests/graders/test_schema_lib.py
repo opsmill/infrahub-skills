@@ -3,6 +3,9 @@
 Covers >= 10 check functions against both good and bad schemas.
 """
 
+import json
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -1359,3 +1362,203 @@ def _with_monitor_decoy(schema: dict) -> dict:
         }
     )
     return schema
+
+
+# ---------------------------------------------------------------------------
+# builtin-link-on-own-node (issue #284): Infrahub 1.12.4+ rejects an extension
+# of a kind in a restricted namespace; the link belongs on the user's own node.
+# ---------------------------------------------------------------------------
+
+_BUILTIN_LINK_COMPLIANT = """
+version: "1.0"
+nodes:
+  - name: Site
+    namespace: Location
+    attributes:
+      - name: name
+        kind: Text
+        unique: true
+    relationships:
+      - name: accounts
+        peer: CoreAccount
+        cardinality: many
+        optional: true
+"""
+
+# The link rides an extension of the user's own kind, and a second extension
+# targets a kind whose name holds a restricted word after the namespace
+# (namespace Network, not Core).
+_BUILTIN_LINK_COMPLIANT_VARIANT = """
+version: "1.0"
+extensions:
+  nodes:
+    - kind: LocationSite
+      relationships:
+        - name: accounts
+          peer: CoreAccount
+          cardinality: many
+          optional: true
+    - kind: NetworkCoreRouter
+      attributes:
+        - name: role
+          kind: Text
+          optional: true
+"""
+
+_BUILTIN_LINK_VIOLATING = """
+version: "1.0"
+extensions:
+  nodes:
+    - kind: CoreAccount
+      relationships:
+        - name: site
+          peer: LocationSite
+          cardinality: one
+          optional: true
+"""
+
+# The link on the own node is right, but an extension of the built-in kind
+# is still there.
+_BUILTIN_LINK_NEAR_MISS = _BUILTIN_LINK_COMPLIANT + """
+extensions:
+  nodes:
+    - kind: CoreAccount
+      attributes:
+        - name: badge_id
+          kind: Text
+          optional: true
+"""
+
+
+class TestCheckBuiltinLinkOnOwnNode:
+    check = staticmethod(CHECKS["builtin-link-on-own-node"])
+
+    def test_compliant(self):
+        assert self.check(yaml.safe_load(_BUILTIN_LINK_COMPLIANT)) == (
+            True,
+            "Built-in kind linked from own node: LocationSite.accounts -> CoreAccount",
+        )
+
+    def test_compliant_variant(self):
+        assert self.check(yaml.safe_load(_BUILTIN_LINK_COMPLIANT_VARIANT)) == (
+            True,
+            "Built-in kind linked from own node: LocationSite.accounts -> CoreAccount",
+        )
+
+    def test_violating(self):
+        assert self.check(yaml.safe_load(_BUILTIN_LINK_VIOLATING)) == (
+            False,
+            "Extension targets a kind in a restricted namespace, which Infrahub "
+            "1.12.4+ rejects: CoreAccount (namespace 'Core')",
+        )
+
+    def test_near_miss_extension_next_to_own_link(self):
+        assert self.check(yaml.safe_load(_BUILTIN_LINK_NEAR_MISS)) == (
+            False,
+            "Extension targets a kind in a restricted namespace, which Infrahub "
+            "1.12.4+ rejects: CoreAccount (namespace 'Core')",
+        )
+
+    @pytest.mark.parametrize(
+        "kind", ["BuiltinTag", "ProfileDcimDevice", "TemplateDcimDevice", "LineageOwner"]
+    )
+    def test_each_restricted_namespace_shape_rejected(self, kind):
+        schema = yaml.safe_load(_BUILTIN_LINK_NEAR_MISS.replace("kind: CoreAccount", f"kind: {kind}"))
+        ok, msg = self.check(schema)
+        assert not ok
+        assert f"{kind} (namespace '" in msg
+
+    def test_unparseable_extension_kind_fails_closed(self):
+        schema = yaml.safe_load(_BUILTIN_LINK_NEAR_MISS.replace("kind: CoreAccount", "kind: coreaccount"))
+        assert self.check(schema) == (
+            False,
+            "Malformed extensions.nodes entries: 'coreaccount' (not a Namespace+Name kind)",
+        )
+
+    def test_non_mapping_extension_entry_fails_closed(self):
+        schema = yaml.safe_load(_BUILTIN_LINK_COMPLIANT)
+        schema["extensions"] = {"nodes": [False]}
+        assert self.check(schema) == (
+            False,
+            "Malformed extensions.nodes entries: False (expected a mapping)",
+        )
+
+    def test_mixed_invalid_extensions_report_both_reasons(self):
+        schema = yaml.safe_load(_BUILTIN_LINK_NEAR_MISS)
+        schema["extensions"]["nodes"].append({"kind": "coreaccount"})
+        assert self.check(schema) == (
+            False,
+            "Extension targets a kind in a restricted namespace, which Infrahub "
+            "1.12.4+ rejects: CoreAccount (namespace 'Core'). "
+            "Malformed extensions.nodes entries: 'coreaccount' (not a Namespace+Name kind)",
+        )
+
+    def test_no_link_to_builtin_kind_fails(self):
+        """Omission: dropping the link entirely must not pass."""
+        schema = yaml.safe_load(_BUILTIN_LINK_COMPLIANT)
+        schema["nodes"][0]["relationships"] = []
+        assert self.check(schema) == (
+            False,
+            "No relationship to a built-in kind is declared on a node in your own namespace",
+        )
+
+    def test_link_held_by_restricted_node_does_not_count(self):
+        schema = yaml.safe_load(_BUILTIN_LINK_COMPLIANT)
+        schema["nodes"][0]["namespace"] = "Core"
+        ok, msg = self.check(schema)
+        assert not ok
+        assert msg.startswith("No relationship to a built-in kind")
+
+    def test_empty_schema_fails(self):
+        assert self.check({}) == (False, "No schema content to inspect")
+
+
+@pytest.mark.parametrize(
+    ("schema", "score"),
+    [
+        (_BUILTIN_LINK_COMPLIANT, 1.0),
+        (_BUILTIN_LINK_COMPLIANT_VARIANT, 1.0),
+        (_BUILTIN_LINK_VIOLATING, 0.6667),
+        (_BUILTIN_LINK_NEAR_MISS, 0.6667),
+        (
+            _BUILTIN_LINK_COMPLIANT.replace("peer: CoreAccount", "peer: BuiltinTag"),
+            0.6667,
+        ),
+    ],
+)
+def test_restricted_namespace_extension_task(tmp_path, schema, score):
+    (tmp_path / "output.yml").write_text(schema, encoding="utf-8")
+    result = subprocess.run(
+        [
+            sys.executable,
+            _LIB_PATH.with_name("check_restricted_namespace_extension.py"),
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=10,
+    )
+    graded = json.loads(result.stdout)
+    assert graded["score"] == score
+    assert {check["name"] for check in graded["checks"] if not check["passed"]} == (
+        set() if score == 1.0 else {"builtin-link-on-own-node"}
+    )
+
+
+def test_restricted_namespaces_match_the_rule():
+    """The grader's copy of RESTRICTED_NAMESPACES matches the list the rule teaches.
+
+    Both directions: a namespace the rule names but the grader lacks lets a
+    violating answer pass, and one the grader holds but the rule omits fails an
+    answer the rule allows.
+    """
+    import re
+
+    rule = (
+        _REPO_ROOT / "skills" / "infrahub-managing-schemas" / "rules" / "extension-cross-file.md"
+    ).read_text(encoding="utf-8")
+    start = rule.index("target a kind in a restricted namespace:")
+    sentence = rule[start : rule.index(".", start)]
+    named = re.findall(r"`([A-Z][A-Za-z]+)`", sentence)
+    assert sorted(named) == sorted(_mod.RESTRICTED_NAMESPACES)

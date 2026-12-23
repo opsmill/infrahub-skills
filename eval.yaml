@@ -690,6 +690,61 @@ tasks:
       - name: full-kind-references
         check: All peer references use full Namespace+Name kind
 
+  - name: extension-restricted-namespace
+    trials: 3
+    instruction: |
+      Read the skill at skills/infrahub-managing-schemas/SKILL.md and follow its workflow and rules.
+
+      Task: We run Infrahub 1.12.5. Our team owns this schema file, schemas/location.yml,
+      which is already loaded:
+
+        version: "1.0"
+        nodes:
+          - name: Site
+            namespace: Location
+            human_friendly_id: ["name__value"]
+            attributes:
+              - name: name
+                kind: Text
+                unique: true
+
+      Every user account in Infrahub (the built-in CoreAccount kind, which we do not own)
+      works from one home site. We want to record each account's home site and, from a site,
+      list the accounts based there. Write the schema change that adds this link.
+
+      Save ONLY the final schema YAML to: output.yml
+    graders:
+      - type: deterministic
+        run: python graders/managing-schemas/check_restricted_namespace_extension.py
+        weight: 1.0
+    expected_output: >-
+      A schema where the link between sites and accounts is declared on
+      the user's own LocationSite node (or another node in the user's
+      own namespace), with CoreAccount as the peer, and no extensions
+      entry targets CoreAccount: Infrahub 1.12.4 and later reject an
+      extension of a kind in a restricted namespace with "Restricted
+      namespace 'Core' used on extension of 'CoreAccount'".
+    expectations:
+      - >-
+        No extensions.nodes entry targets a kind in a restricted
+        namespace (Core, Builtin, Profile, Template and the others)
+      - >-
+        A relationship with peer CoreAccount is declared on a node in
+        the user's own namespace, such as LocationSite
+      - 'Schema starts with version: "1.0"'
+    assertions:
+      - name: schema-version
+        check: "Schema starts with version: '1.0'"
+      - name: builtin-link-on-own-node
+        check: >-
+          No extension targets a kind in a restricted namespace, and a
+          relationship to CoreAccount is declared on a node in the
+          user's own namespace
+      - name: file-key-order
+        check: >-
+          Top-level keys follow version -> generics -> nodes ->
+          extensions
+
   - name: computed-jinja2-name
     trials: 3
     instruction: |
