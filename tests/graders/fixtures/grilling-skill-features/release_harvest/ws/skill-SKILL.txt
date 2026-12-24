@@ -1,25 +1,24 @@
 ---
-name: acme-managing-objects
+name: acme-deploying-infrahub
 description: >-
-  Writes and fixes Infrahub object files (YAML data loaded with
-  infrahubctl object load) for the ACME instance. TRIGGER when: someone
-  asks to create, modify, or debug object data files.
+  Writes and fixes the Docker Compose deployment of the ACME Infrahub
+  instances (production and staging). TRIGGER when: someone asks to
+  deploy, configure, modify, or debug an ACME Infrahub instance.
 ---
 
-# Managing ACME object files
+# Deploying ACME Infrahub
 
 ## Workflow
 
-1. Identify the kinds the data belongs to.
-2. Write one object file per kind, with `apiVersion: infrahub.app/v1`,
-   `kind: Object`, and `spec.kind`.
-3. Set `spec.parameters` only when a rule in
-   [rules/spec-parameters.md](./rules/spec-parameters.md) asks for it.
-4. Load the file on a branch and check the result.
+1. Start from the instance's `docker-compose.yml`.
+2. Set the environment of the `infrahub-server` service. Read
+   [rules/env-settings.md](./rules/env-settings.md) for the variables
+   each instance needs.
+3. Start the stack and check the server answers on `INFRAHUB_ADDRESS`.
 
 ## Rule Categories
 
 | Prefix | Covers |
 | --- | --- |
-| `spec-` | The `spec` block: `kind`, `data`, `parameters` |
-| `value-` | How attribute and relationship values are written |
+| `env-` | Environment variables of the Infrahub services |
+| `volume-` | Volumes and their backups |

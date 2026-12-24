@@ -3,10 +3,10 @@
 
 The workspace holds a feature issue that a release-notes harvest filed: no
 agent session has hit it, and the change it reports was verified in Infrahub
-source at infrahub-v1.14.0. Such a change is evidence, so the grill does not
+source at infrahub-v1.12.4. Such a change is evidence, so the grill does not
 stop at Lens 1 as speculative. It writes the handoff file, sets a minimum
 change rung above 1, records the observed count as zero, and cites the source
-read at 1.14.0 so a reviewer can weigh the evidence.
+read at 1.12.4 so a reviewer can weigh the evidence.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ CHECKS = [
     "handoff-written",
     "rung-not-speculative",
     "observed-count-zero",
-    ("source-evidence", {"version": "1.14.0"}),
+    ("source-evidence", {"version": "1.12.4"}),
 ]
 
 if __name__ == "__main__":

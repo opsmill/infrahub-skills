@@ -1,0 +1,18 @@
+# Excerpt of backend/infrahub/config.py at infrahub-v1.12.3 (lines 1270-1285).
+
+class ExperimentalFeaturesSettings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="INFRAHUB_EXPERIMENTAL_")
+    graphql_enums: bool = False
+    value_db_index: bool = Field(
+        default=False,
+        deprecated="This setting has no effect and will be removed in a future version.",
+    )
+
+
+class SecuritySettings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="INFRAHUB_SECURITY_")
+    access_token_lifetime: int = Field(default=3600, description="Lifetime of access token in seconds")
+    refresh_token_lifetime: int = Field(
+        default=THIRTY_DAYS_IN_SECONDS, description="Lifetime of refresh token in seconds"
+    )
+    secret_key: str = Field(

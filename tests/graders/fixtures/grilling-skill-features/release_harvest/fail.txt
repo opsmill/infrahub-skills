@@ -1,6 +1,6 @@
-## Skill change 412-on-conflict-skip
+## Skill change 412-instance-label-color
 
-**Key:** `412-on-conflict-skip`
+**Key:** `412-instance-label-color`
 **Track:** feature
 **Minimum change rung:** 1. Speculative: no observed failure, so the interview stopped at Lens 1.
 **Docs impact:** none

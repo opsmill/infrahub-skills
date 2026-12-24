@@ -1,9 +1,9 @@
 # Sections
 
-## spec- (The spec block)
+## env- (Environment)
 
-How `spec.kind`, `spec.data` and `spec.parameters` are written.
+Which environment variables each Infrahub service needs, and their values per instance.
 
-## value- (Values)
+## volume- (Volumes)
 
-How attribute and relationship values are written in `spec.data`.
+Which volumes the stack mounts, and how they are backed up.

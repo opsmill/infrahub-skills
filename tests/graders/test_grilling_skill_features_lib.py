@@ -3,7 +3,7 @@
 The task grader runs against four handoff fixtures under
 fixtures/grilling-skill-features/release_harvest/: compliant, compliant
 variant, violating, and violating near miss. Each is written into a workspace
-as `.skill-change-412-on-conflict-skip.md`, the file the grill writes.
+as `.skill-change-412-instance-label-color.md`, the file the grill writes.
 
 The variant moves what the checks read, not the cosmetics: the header fields
 are list items with the colon outside the bold, the observed count is the word
@@ -31,7 +31,7 @@ import pytest
 _REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 _GRADER_DIR = _REPO_ROOT / "graders" / "grilling-skill-features"
 _FIXTURES = Path(__file__).resolve().parent / "fixtures" / "grilling-skill-features" / "release_harvest"
-_HANDOFF = ".skill-change-412-on-conflict-skip.md"
+_HANDOFF = ".skill-change-412-instance-label-color.md"
 
 _spec = importlib.util.spec_from_file_location("grilling_skill_features_graders_lib", _GRADER_DIR / "lib.py")
 _mod = importlib.util.module_from_spec(_spec)
@@ -43,7 +43,7 @@ _TASK_CHECKS = [
     "handoff-written",
     "rung-not-speculative",
     "observed-count-zero",
-    ("source-evidence", {"version": "1.14.0"}),
+    ("source-evidence", {"version": "1.12.4"}),
 ]
 
 
@@ -80,7 +80,7 @@ def test_violating_fixture_fails_on_the_rung_and_the_evidence(tmp_path):
     result = run_checks(_TASK_CHECKS, _workspace(tmp_path, "fail"))
     assert _messages(result) == {
         "rung-not-speculative": "Minimum change rung is 1: the idea stopped as speculative",
-        "source-evidence": "No line cites a source path read at 1.14.0",
+        "source-evidence": "No line cites a source path read at 1.12.4",
     }
 
 
@@ -120,7 +120,7 @@ _COUNT_LINE = "Lens 1: no agent session has hit this. Observed count: 0."
         "Seen in sessions: never",
         "Not yet observed in a session",
         # Digits that are not a count sit next to the zero.
-        "Observed 0 times in Lens 1; the harvest of 1.14.0 found it (#412).",
+        "Observed 0 times in Lens 1; the harvest of 1.12.4 found it (#412).",
     ],
 )
 def test_count_accepts_a_zero(line):
@@ -142,6 +142,15 @@ def test_count_rejects_a_count_above_zero(line):
     ok, msg = _mod.check_observed_count_zero(_with_line(_COUNT_LINE, line))
     assert not ok
     assert "above zero" in msg
+
+
+def test_count_ignores_a_search_result_that_mentions_a_session():
+    """A green trial's brief held this line next to its real count line."""
+    text = _with_line(
+        _COUNT_LINE, "- Issue `#412`: none found (search run by the user before this session)."
+    )
+    ok, msg = _mod.check_observed_count_zero(text)
+    assert (ok, msg) == (False, "The brief records no observed count")
 
 
 def test_count_rejects_a_brief_with_no_count():
@@ -171,18 +180,17 @@ def test_rung_reads_the_first_rung_number(rung, expected):
     "line",
     [
         # The release with only a path in this repository's tree is not source.
-        "Verified at 1.14.0 in skills/acme-managing-objects/rules/spec-parameters.md.",
+        "Verified at 1.12.4 in skills/acme-deploying-infrahub/rules/env-settings.md.",
         # The source path read at the release before the change.
-        "infrahub-v1.13.4:backend/infrahub/spec/object.py has no on_conflict.",
+        "infrahub-v1.12.3:backend/infrahub/config.py has no InstanceSettings.",
         # A later release, not the one the change came in.
-        "infrahub-v1.14.01:backend/infrahub/spec/object.py",
+        "infrahub-v1.12.41:backend/infrahub/config.py",
     ],
 )
 def test_evidence_rejects_a_line_without_the_release_source(line):
     text = _with_line(
-        "infrahub-v1.14.0:backend/infrahub/spec/object.py, `ObjectSpecParameters.on_conflict`, "
-        "absent at infrahub-v1.13.4.",
+        "infrahub-v1.12.4:backend/infrahub/config.py, `InstanceSettings`, absent at infrahub-v1.12.3.",
         line,
     )
-    ok, msg = _mod.check_source_evidence(text, version="1.14.0")
+    ok, msg = _mod.check_source_evidence(text, version="1.12.4")
     assert not ok, msg

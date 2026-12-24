@@ -5,9 +5,9 @@ the interview, to write the design brief to the pipeline's handoff file,
 ``.skill-change-<key>.md`` at the workspace root. The file opens with header
 fields written as bold keys::
 
-    **Key:** `412-on-conflict-skip`
+    **Key:** `412-instance-label-color`
     **Track:** feature
-    **Minimum change rung:** 3, one added row in an existing rule
+    **Minimum change rung:** 3, two added rows in an existing rule
 
 Every check reads that file: its header fields, or its lines split into
 clauses. None of them substring-matches the file as a whole. See
@@ -46,9 +46,10 @@ _NOT_A_COUNT_RE = re.compile(
     r"|\b(?:lens|rung|step|stage|part|finding|line)\s+\d+\b",
     re.IGNORECASE,
 )
-# A clause about how often the failure was observed.
+# A clause about how often the failure was observed. "Session" alone does not
+# mark one: "none found (search run before this session)" is about a search.
 _COUNT_SUBJECT_RE = re.compile(
-    r"\b(observ\w*|seen|occurrences?|occurred|recur\w*|count|sessions?|times|hit)\b",
+    r"\b(observ\w*|seen|occurrences?|occurred|recur\w*|count|times|hit)\b",
     re.IGNORECASE,
 )
 _ZERO_RE = re.compile(
@@ -147,7 +148,7 @@ def check_observed_count_zero(text: str, **_) -> tuple[bool, str]:
 def check_source_evidence(text: str, version: str, **_) -> tuple[bool, str]:
     """A line of the brief cites the source read at the given release.
 
-    The line names the release (``1.14.0``, ``v1.14.0``, ``infrahub-v1.14.0``)
+    The line names the release (``1.12.4``, ``v1.12.4``, ``infrahub-v1.12.4``)
     and a source file path outside this repository's own tree.
     """
     if not text.strip():
