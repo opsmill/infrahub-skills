@@ -1,0 +1,25 @@
+---
+name: acme-managing-objects
+description: >-
+  Writes and fixes Infrahub object files (YAML data loaded with
+  infrahubctl object load) for the ACME instance. TRIGGER when: someone
+  asks to create, modify, or debug object data files.
+---
+
+# Managing ACME object files
+
+## Workflow
+
+1. Identify the kinds the data belongs to.
+2. Write one object file per kind, with `apiVersion: infrahub.app/v1`,
+   `kind: Object`, and `spec.kind`.
+3. Set `spec.parameters` only when a rule in
+   [rules/spec-parameters.md](./rules/spec-parameters.md) asks for it.
+4. Load the file on a branch and check the result.
+
+## Rule Categories
+
+| Prefix | Covers |
+| --- | --- |
+| `spec-` | The `spec` block: `kind`, `data`, `parameters` |
+| `value-` | How attribute and relationship values are written |

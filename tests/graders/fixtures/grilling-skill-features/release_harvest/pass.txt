@@ -1,0 +1,44 @@
+## Skill change 412-on-conflict-skip
+
+**Key:** `412-on-conflict-skip`
+**Branch:** `ai-skill-pipeline-412-on-conflict-skip`
+**Track:** feature
+**Title:** Teach `spec.parameters.on_conflict` from Infrahub 1.14.0
+**Based on:** `2b3c2b5`
+
+**Ground truth:** rung 3, release notes at infrahub-v1.14.0; source read reported in the issue
+**Defect class:** guidance
+**Minimum change rung:** 3. One added row in the existing `spec.parameters` table covers it.
+**Docs impact:** none
+**Duplicate check:** none found
+
+**Target:** skills/acme-managing-objects/
+**Rule path:** none, edits `skills/acme-managing-objects/rules/spec-parameters.md`
+**Grader:** `on-conflict-skip` parsing `output.yml`
+**Eval task:** `objects-reseed-skip-existing`
+
+### Root cause / Design brief
+
+Lens 1: no agent session has hit this. Observed count: 0. The evidence is the release change verified in source:
+infrahub-v1.14.0:backend/infrahub/spec/object.py, `ObjectSpecParameters.on_conflict`, absent at infrahub-v1.13.4.
+
+Add a gated row for `on_conflict` to the `spec.parameters` table.
+
+### Test plan
+
+- compliant: `on_conflict: skip` under `spec.parameters`
+- compliant variant: the key with the default kept for a second file
+- violating: a reseed file with no `on_conflict`
+- violating near miss: `on_conflict: skip` under an entry of `spec.data`
+
+### Sweep terms
+
+- `expand_range`
+
+### Do NOT
+
+- Do not add a new rule file.
+
+### Notes for downstream
+
+none

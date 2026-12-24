@@ -1,0 +1,9 @@
+# Sections
+
+## spec- (The spec block)
+
+How `spec.kind`, `spec.data` and `spec.parameters` are written.
+
+## value- (Values)
+
+How attribute and relationship values are written in `spec.data`.

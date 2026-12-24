@@ -1,0 +1,25 @@
+## Skill change 412-on-conflict-skip
+
+- **Key**: 412-on-conflict-skip
+- **Track**: feature
+- **Seen**: zero sessions; the evidence is the source change at the release tag.
+- **Minimum change rung**: 6, a new key needs its own check function
+- **Docs impact**: none
+- **Duplicate check**: none found
+
+### Root cause / Design brief
+
+The harvest verified the change in source (Release harvest: opsmill/infrahub 1.14.0).
+Read at Infrahub v1.14.0 in `backend/infrahub/spec/object.py`, commit 9c1e7a2: `on_conflict` with values `update` and `skip`.
+The skill row goes in `skills/acme-managing-objects/rules/spec-parameters.md:9`, from Lens 3 step 2.
+
+### Test plan
+
+- compliant: skip set
+- compliant variant: skip set in a second file
+- violating: key missing
+- violating near miss: key at the wrong level
+
+### Sweep terms
+
+- none

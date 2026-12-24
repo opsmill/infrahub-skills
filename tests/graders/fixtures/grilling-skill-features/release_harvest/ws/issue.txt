@@ -1,0 +1,37 @@
+# feat: managing-objects: no guidance on `on_conflict: skip` from Infrahub 1.14.0
+
+**Skill**: acme-managing-objects
+**Type**: feature
+**Confidence**: no agent session has hit this. Found by reading source during a release-notes harvest.
+**Infrahub version**: the change was read in Infrahub source at `infrahub-v1.13.4` and `infrahub-v1.14.0`. The Infrahub 1.14.0 release notes describe it.
+**Tracker search**: `on_conflict`, `skip existing` in the tracker, open and closed: no report.
+
+## What was being attempted
+
+Checking the skills against the Infrahub 1.14.0 release notes. They say under "Added": "Added `spec.parameters.on_conflict` to object files. Set it to `skip` to leave a node that already exists untouched instead of updating it."
+
+## Rules consulted
+
+- `skills/acme-managing-objects/rules/spec-parameters.md:9`: the table of `spec.parameters` keys lists `expand_range` only.
+- `skills/acme-managing-objects/rules/_sections.md:5`: the summary of the spec rules does not name `on_conflict`.
+
+## Where it went wrong
+
+From Infrahub 1.14.0, an object file accepts `spec.parameters.on_conflict` that the skill does not teach:
+
+- Verified in: infrahub-v1.14.0:backend/infrahub/spec/object.py, `ObjectSpecParameters.on_conflict`, values `update` (the default) and `skip`.
+- At `infrahub-v1.13.4`, `backend/infrahub/spec/object.py` has no `on_conflict`, and a load always updates a node that already exists.
+
+A user who asks to load seed data without overwriting nodes someone already edited gets no guidance from the skill, and an agent writes a separate file per new node, or drops the nodes that exist, instead.
+
+## What finally worked
+
+Not run in a session. The source above shows the key and its default.
+
+## Proposed rule change
+
+Add a row to the `spec.parameters` table of `skills/acme-managing-objects/rules/spec-parameters.md`, with a version gate:
+
+> `on_conflict` (`update` or `skip`, optional). Infrahub 1.14.0 and later: set `on_conflict: skip` to leave nodes that already exist untouched; the default is `update`. Before 1.14.0: leave the key out; every load updates nodes that already exist.
+
+Release harvest: opsmill/infrahub 1.14.0
