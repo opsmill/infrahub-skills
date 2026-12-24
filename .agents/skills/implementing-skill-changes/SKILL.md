@@ -167,8 +167,11 @@ skillgrade --eval=<task> --trials=1     # skill unread, expect below 1.0
 # then restore the line
 ```
 
-First check the output for a grader read, which voids the trial at any score
-(see `dev/guides/running-evals.md` § "Prove the task discriminates"). On a
+Run both the green run and this one with the Infrahub and SDK source hidden,
+and run `void_trials.py` on each result file before reading its score, as
+`dev/guides/running-evals.md` § "Prove the task discriminates" shows. A trial
+that read the grader or that source, or gave no answer, is void at any score.
+Record how many trials were void, per reason, in the pull request body. On a
 trial that counts, below 1.0 and the proof lands. A 1.0 does not mean the task
 is broken: the line is a pointer and the sandbox still ships the skill, so read
 the three readings in `dev/guides/running-evals.md` and report which one this
@@ -259,8 +262,8 @@ Stop and report rather than guessing forward, when:
 - the targeted eval will not reach 1.0 after reasonable rewording
 - the discrimination run scores 1.0 with the skill unread and none of the
   readings in `dev/guides/running-evals.md` accounts for it
-- three discrimination trials in a row, counted across runs, show a grader
-  read, the re-run limit in
+- three discrimination trials in a row, counted across runs, are void for a
+  grader read or a source read, the re-run limit in
   `dev/guides/running-evals.md` § "Prove the task discriminates"
 - a gate fails for a reason outside the handoff's scope
 

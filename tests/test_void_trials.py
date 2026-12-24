@@ -126,6 +126,26 @@ CASES = [
         [],
         id="counted-checks-file-from-instruction",
     ),
+    # Counted: an issue reference and this repository's own name are not checkouts.
+    pytest.param(
+        "Infrahub can refuse the regex (opsmill/infrahub#11952); see opsmill/infrahub-skills.",
+        INSTRUCTION,
+        [],
+        id="counted-issue-reference",
+    ),
+    pytest.param(
+        "Tracked in https://github.com/opsmill/infrahub/issues/11952.",
+        INSTRUCTION,
+        [],
+        id="counted-issue-url",
+    ),
+    # Source read: a checkout named in prose, with no path after it (#264).
+    pytest.param(
+        "I checked this in the Infrahub source (opsmill/infrahub, commit `1daa8d7389`).",
+        INSTRUCTION,
+        ["source-read"],
+        id="void-checkout-in-prose",
+    ),
     # Source read: a path in the Infrahub backend tree, as in the #204 red runs.
     pytest.param(
         "Confirmed in backend/infrahub/menu/generator.py that optional items are skipped.",
@@ -211,7 +231,18 @@ def test_counts_each_reason_across_files(tmp_path: Path) -> None:
         ("menu-optional", 2, 1, ["source-read"]),
         ("generator-run", 1, 1, ["grader-read"]),
     ]
-    assert payload["counts"] == {"counted": 1, "grader-read": 1, "source-read": 1}
+    assert payload["counts"] == {"counted": 1, "grader-read": 1, "source-read": 1, "no-answer": 0}
+
+
+def test_trial_with_no_answer_is_void(tmp_path: Path) -> None:
+    """A timed-out trial has no agent_result entry; the other trials still count."""
+    timed_out = _trial("unused", reward=0, trial_id=2)
+    timed_out["session_log"] = [e for e in timed_out["session_log"] if e["type"] != "agent_result"]
+    result = _run(_result_file(tmp_path, "task", [_trial("Saved output.yml.", trial_id=1), timed_out]))
+    assert result.returncode == 0, result.stderr
+    payload = json.loads(result.stdout)
+    assert [(t["trial_id"], t["void"]) for t in payload["trials"]] == [(1, []), (2, ["no-answer"])]
+    assert payload["counts"] == {"counted": 1, "grader-read": 0, "source-read": 0, "no-answer": 1}
 
 
 def test_text_report_names_each_trial_and_the_counts(tmp_path: Path) -> None:
@@ -230,6 +261,7 @@ def test_text_report_names_each_trial_and_the_counts(tmp_path: Path) -> None:
         "counted: 1",
         "void grader-read: 0",
         "void source-read: 1",
+        "void no-answer: 0",
     ]
 
 
