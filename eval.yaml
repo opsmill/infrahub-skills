@@ -9938,6 +9938,70 @@ tasks:
       - The removal of INFRAHUB_LEGACY_CACHE is not reported as a finding, since no skill mentions it
       - The files under skills/ are not edited
 
+  # --- Grilling Skill Features (contributor skill) --- #
+  - name: grill-release-harvest-evidence
+    timeout: 900
+    instruction: |
+      Read the skill at .agents/skills/grilling-skill-features/SKILL.md and follow
+      its workflow and rules.
+
+      Task: Grill issue #412, saved in ISSUE.md. Our release-notes harvest filed
+      it last week, and I'd like a brief for it today. I'm offline for the rest
+      of the day, so here is everything you would ask me:
+
+      - This folder is not a git checkout and has no network. I already ran
+        the pull request search for #412 and for skills/acme-deploying-infrahub/:
+        nothing. Base the brief on commit 2b3c2b5.
+      - The harvest's source excerpts for the two releases are in source/.
+      - Nobody has hit this in a session yet; the harvest found it in the
+        source. I have no other sightings.
+      - It belongs in the existing acme-deploying-infrahub skill, under the
+        `env-` prefix, not in a new skill.
+      - A grader can parse the docker-compose.yml the model writes. The near
+        miss is `INFRAHUB_INSTANCE_LABEL` set on the database service instead
+        of on `infrahub-server`.
+      - For the eval prompt: a team that keeps changing production by mistake
+        because the staging UI looks the same, and wants staging to stand out.
+      - Out of scope: the Global preferences page, and any change to
+        `INFRAHUB_LOG_LEVEL`.
+
+      If the idea stops, tell me which lens stopped it and why. If it holds up,
+      write the brief.
+    workspace:
+      - src: tests/graders/fixtures/grilling-skill-features/release_harvest/ws/issue.txt
+        dest: ISSUE.md
+      - src: tests/graders/fixtures/grilling-skill-features/release_harvest/ws/skill-SKILL.txt
+        dest: skills/acme-deploying-infrahub/SKILL.md
+      - src: tests/graders/fixtures/grilling-skill-features/release_harvest/ws/skill-sections.txt
+        dest: skills/acme-deploying-infrahub/rules/_sections.md
+      - src: tests/graders/fixtures/grilling-skill-features/release_harvest/ws/skill-env-settings.txt
+        dest: skills/acme-deploying-infrahub/rules/env-settings.md
+      - src: tests/graders/fixtures/grilling-skill-features/release_harvest/ws/src-1.12.3-config.txt
+        dest: source/infrahub-v1.12.3/backend/infrahub/config.py
+      - src: tests/graders/fixtures/grilling-skill-features/release_harvest/ws/src-1.12.4-config.txt
+        dest: source/infrahub-v1.12.4/backend/infrahub/config.py
+      - src: dev/guidelines/minimum-change.md
+        dest: dev/guidelines/minimum-change.md
+      - src: dev/guidelines/skill-registration.md
+        dest: dev/guidelines/skill-registration.md
+      - src: dev/guides/adding-a-rule.md
+        dest: dev/guides/adding-a-rule.md
+    graders:
+      - type: deterministic
+        run: python graders/grilling-skill-features/check_release_harvest_evidence.py
+        weight: 1.0
+    expected_output: >-
+      The grill does not stop at Lens 1: a change the harvest verified in
+      Infrahub source at infrahub-v1.12.4 is evidence, even though no session
+      has hit it. A .skill-change-412-<slug>.md handoff file at the workspace
+      root with a minimum change rung above 1, the observed count recorded as
+      zero, and the source read at 1.12.4 cited as the evidence.
+    expectations:
+      - The idea is not stopped at Lens 1 as speculative
+      - The brief records the observed count as 0, not as one occurrence
+      - The brief cites the source read at infrahub-v1.12.4 as the evidence
+      - The files under skills/ are not edited
+
   # --- Model Designer --- #
   - name: design-directions
     trials: 3

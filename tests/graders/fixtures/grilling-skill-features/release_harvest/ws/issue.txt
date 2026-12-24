@@ -1,0 +1,37 @@
+# feat: deploying-infrahub: no guidance on the instance label and color from Infrahub 1.12.4
+
+**Skill**: acme-deploying-infrahub
+**Type**: feature
+**Confidence**: no agent session has hit this. Found by reading source during a release-notes harvest.
+**Infrahub version**: the change was read in Infrahub source at `infrahub-v1.12.3` and `infrahub-v1.12.4`. The Infrahub 1.12.4 release notes describe it.
+**Tracker search**: `INFRAHUB_INSTANCE_LABEL`, `instance color`, `staging banner` in the tracker, open and closed: no report.
+
+## What was being attempted
+
+Checking the skills against the Infrahub 1.12.4 release notes. They say under "Added": "Added an instance label and an instance color that an administrator sets on the Global preferences page without restarting Infrahub [...] and the `INFRAHUB_INSTANCE_LABEL` and `INFRAHUB_INSTANCE_COLOR` environment variables set deployment defaults that a saved value overrides."
+
+## Rules consulted
+
+- `skills/acme-deploying-infrahub/rules/env-settings.md:7`: the table of environment variables for a deployment lists `INFRAHUB_ADDRESS`, `INFRAHUB_DB_ADDRESS` and `INFRAHUB_LOG_LEVEL`, and not the instance label or color.
+- `skills/acme-deploying-infrahub/rules/_sections.md:5`: the summary of the `env-` rules does not name them.
+
+## Where it went wrong
+
+From Infrahub 1.12.4, a deployment can set a default instance label and color that the skill does not teach:
+
+- Verified in: infrahub-v1.12.4:backend/infrahub/config.py, `InstanceSettings` with `env_prefix="INFRAHUB_INSTANCE_"`: `label` (a string) and `color` (one of `RED`, `AMBER`, `GREEN`, `BLUE`, `INDIGO`, `PURPLE`, `GRAY`), both unset by default.
+- At `infrahub-v1.12.3`, `backend/infrahub/config.py` has no `InstanceSettings`.
+
+A user who asks to tell the staging instance apart from production at a glance gets no guidance from the skill.
+
+## What finally worked
+
+Not run in a session. The source above shows the settings and their defaults.
+
+## Proposed rule change
+
+Add two rows to the table of `skills/acme-deploying-infrahub/rules/env-settings.md`, with a version gate:
+
+> `INFRAHUB_INSTANCE_LABEL` and `INFRAHUB_INSTANCE_COLOR`. Infrahub 1.12.4 and later: set them to give the instance a default label and color, which a value saved on the Global preferences page overrides. Before 1.12.4: Infrahub has no instance label or color; leave them out.
+
+Release harvest: opsmill/infrahub 1.12.4

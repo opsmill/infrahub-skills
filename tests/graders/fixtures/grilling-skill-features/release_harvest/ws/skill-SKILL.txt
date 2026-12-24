@@ -1,0 +1,24 @@
+---
+name: acme-deploying-infrahub
+description: >-
+  Writes and fixes the Docker Compose deployment of the ACME Infrahub
+  instances (production and staging). TRIGGER when: someone asks to
+  deploy, configure, modify, or debug an ACME Infrahub instance.
+---
+
+# Deploying ACME Infrahub
+
+## Workflow
+
+1. Start from the instance's `docker-compose.yml`.
+2. Set the environment of the `infrahub-server` service. Read
+   [rules/env-settings.md](./rules/env-settings.md) for the variables
+   each instance needs.
+3. Start the stack and check the server answers on `INFRAHUB_ADDRESS`.
+
+## Rule Categories
+
+| Prefix | Covers |
+| --- | --- |
+| `env-` | Environment variables of the Infrahub services |
+| `volume-` | Volumes and their backups |

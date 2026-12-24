@@ -36,9 +36,9 @@ $ARGUMENTS
 You interview. You do not design the rule alone, and you do not implement
 anything here. The one deliverable is a design brief, written so a grader
 could be built against it without asking anything further. An idea with no
-observed failure is not something this repo needs a rule for yet: say so
-and stop at rung 1 of the minimum change ladder. That is a successful
-outcome, not an incomplete one.
+evidence of a failure (Lens 1 names what counts) is not something this repo
+needs a rule for yet: say so and stop at rung 1 of the minimum change
+ladder. That is a successful outcome, not an incomplete one.
 
 ## Tool usage
 
@@ -84,8 +84,19 @@ rung of the minimum change ladder ended the interview and why.
 
 Name what an agent does wrong today, in concrete terms, and how that was
 observed: a real session, a review comment, a pattern seen more than once.
-An idea with no observed failure is speculative and stops at rung 1 of the
-ladder. Skip it, and say so in one line.
+
+A change that a release made, verified in Infrahub source at a final release
+tag, is evidence too, with no session behind it. The skill is out of step
+with the released product, which is not speculation. An issue that
+`harvesting-release-notes` filed carries this evidence: the tag or commit and
+the source path it was verified in. Record the observed count as 0 and cite
+that tag and path in the brief, so a reviewer can weigh the evidence, then go
+on to Lens 2. A release-notes line that nobody checked in source, or a
+finding marked `UNVERIFIED`, is not this evidence.
+
+An idea with neither an observed failure nor a verified release change is
+speculative and stops at rung 1 of the ladder. Skip it, and say so in one
+line.
 
 Then ask how many times, not just whether. One occurrence can be model
 variance rather than a gap in the guidance, and a rule written from a single
