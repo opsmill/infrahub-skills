@@ -1,0 +1,10 @@
+---
+version: "1.0"
+nodes:
+  - name: Application
+    namespace: Itam
+    human_friendly_id: ["source_id__value"]
+    attributes:
+      - name: source_id
+        kind: Text
+        unique: true

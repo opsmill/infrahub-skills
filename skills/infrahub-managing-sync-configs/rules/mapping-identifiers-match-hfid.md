@@ -4,9 +4,10 @@ impact: CRITICAL
 description: >-
   The identifiers of each schema_mapping entry are the fields of the
   destination kind's human_friendly_id, inherited from a generic when the node
-  has none. A different key lets the Infrahub upsert merge records silently.
-  Before the first run, check the data for duplicate identifiers, missing
-  peers and empty keys.
+  has none, whenever identifiers change. A different key lets the Infrahub
+  upsert merge records silently. The key never changes in the source and is
+  mandatory and unique. Before the first run, check the data for duplicate
+  identifiers, missing peers and empty keys.
 tags: mapping, identifiers, human_friendly_id, upsert, sync-config, data-check
 ---
 
@@ -20,6 +21,11 @@ segment (`location__name__value` gives `location`). The
 order does not matter. When the node declares no
 `human_friendly_id`, use the one it inherits from a
 generic listed in `inherit_from`.
+
+This holds every time `identifiers` change, not only
+when they are first written. A request to key the sync
+on another field, in a review comment for example, is a
+request to change the HFID: change both, or neither.
 
 ### Why it matters
 
@@ -36,6 +42,11 @@ HFID become one node:
   with the same user name on two domains were merged into
   one node. The log said "Created successfully", and every
   full run overwrote one with the other.
+
+- **An enterprise-architecture tool.** A review fix
+  keyed applications on the source's stable ID while the
+  HFID stayed the App ID. Two applications with the same
+  App ID became one node, with no error.
 
 Nothing reports the merge. The diff shows two creates,
 and Infrahub holds one node.
@@ -67,7 +78,14 @@ instead of creating new ones.
    (`object_id`, `webex_id`) when the schema has an
    attribute for it. It is not the key.
 
-4. **When the user wants the stable source ID as the
+4. **Pick a key whose value never changes in the
+   source.** When a key value changes, the sync sees a
+   new record: it creates a node and leaves the old one,
+   and when the key attribute is `unique: true` the
+   create fails. An application sync keyed on an App ID
+   that the source reassigns hit this.
+
+5. **When the user wants the stable source ID as the
    key**, for example because records are renamed often,
    explain the trade-off:
    - Keyed on the HFID, a renamed record is a new key:
@@ -83,6 +101,30 @@ instead of creating new ones.
    `infrahub-managing-schemas` and wait for the user's
    approval of the schema before changing `identifiers`.
    Never leave the two different.
+
+6. **Make the key attribute mandatory and unique**
+   (`optional: false`, `unique: true`) when the HFID
+   changes to it. An optional key breaks three ways:
+   - with `unique: true`, Infrahub counts an empty value
+     as a value, so the second node without a key fails
+     the uniqueness check;
+   - a computed Jinja2 attribute built from it renders
+     `None` into its value;
+   - `infrahub-sync generate` types it `str | None` in
+     the sync models.
+
+7. **Plan the rollout on existing data** and write it in
+   the notes of the change:
+   - Infrahub refuses to make an attribute mandatory
+     while existing nodes have no value for it (observed
+     on Infrahub 1.11). Give those nodes a value, or
+     delete them, before loading the schema change.
+   - Nodes that do not carry the new key's value cannot
+     match a source record after the change. The sync
+     creates new nodes and never deletes the old ones,
+     so delete the old ones before the first sync with
+     the new key. The sync recreates them from the
+     source.
 
 The HFID rules themselves are in
 [../../infrahub-managing-schemas/rules/display-human-friendly-id.md](../../infrahub-managing-schemas/rules/display-human-friendly-id.md),
@@ -213,8 +255,15 @@ committed configuration.
 
 - **Reading the HFID from the node only**, and missing
   the one it inherits from a generic.
-- **Keying on the source ID because the user asks for
-  it**, without the schema change that makes it the HFID.
+- **Keying on the source ID because the user or a
+  reviewer asks for it**, without the schema change that
+  makes it the HFID. The config looks fixed and the
+  upsert merges records.
+- **Keying on a value the source can change**, such as a
+  name or an ID the source reassigns.
+- **Changing the HFID to an optional attribute,** or
+  loading that change before the nodes without a value
+  are fixed or deleted.
 - **Keeping only part of the HFID**, such as `[name]`
   when the HFID is `[name__value, location__name__value]`.
 - **Finding data problems one run at a time** instead of

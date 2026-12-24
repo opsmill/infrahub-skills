@@ -1,0 +1,26 @@
+---
+name: sync-adapters
+"on":
+  push:
+    branches: [main]
+    paths:
+      - "sync/adapters/**"
+      - "sync/circuitdb/config.yml"
+      - "tests/**"
+      - "pyproject.toml"
+      - ".github/workflows/sync-adapters.yml"
+  pull_request:
+    paths:
+      - "sync/adapters/**"
+      - "sync/circuitdb/config.yml"
+      - "tests/**"
+      - "pyproject.toml"
+      - ".github/workflows/sync-adapters.yml"
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --group sync
+      - run: uv run pytest tests/

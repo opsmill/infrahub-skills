@@ -169,14 +169,22 @@ repository:
   stays a string.
 - Keep the raw responses out of every repository. The
   redacted copies go to `tests/fixtures/<name>/` in the
-  infrahub-sync checkout.
-- Before each commit, search the diff for the customer's
-  name, domain and record IDs.
+  repository that holds the adapter.
+- Use the same invented values in the spec, the tests,
+  the example config and the docs. In a private adapter
+  for an enterprise-architecture tool, the captures were
+  redacted, but the customer's host and workspace names
+  were in the spec and the tests.
+- Before each commit, search the whole diff, not only
+  the fixtures, for the customer's name, domain, host
+  names and record IDs.
 
 ## Phase 0: preflight details
 
-Run this in the infrahub-sync checkout. Stop at the
-first failure and tell the user what failed. Infrahub is
+Run this in the infrahub-sync checkout; for a private
+adapter, in a checkout of the infrahub-sync version the
+customer's project runs. Stop at the first failure and
+tell the user what failed. Infrahub is
 not needed until phase 4, where
 `infrahub-managing-sync-configs` checks it.
 
@@ -189,7 +197,8 @@ grep -rn "BUILTIN_ADAPTER_CAPABILITIES" infrahub_sync/
 ```
 
 - **Contract.** Create the adapter branch from
-  `origin/main`. The `feature/v3-develop` contract
+  `origin/main` (of the customer's repository for a
+  private adapter). The `feature/v3-develop` contract
   (`BUILTIN_ADAPTER_CAPABILITIES`, planned writes) is not
   covered by this skill.
 - **API login with the integration account.** Send one
@@ -211,8 +220,9 @@ grep -rn "BUILTIN_ADAPTER_CAPABILITIES" infrahub_sync/
 
 ## Adapter contract on `main`
 
-- One module, `infrahub_sync/adapters/<name>.py`, with
-  two classes:
+- One module, `infrahub_sync/adapters/<name>.py` (for a
+  private adapter, the file the config's `adapter:` path
+  names), with two classes:
   - `<Name>Adapter(DiffSyncMixin, Adapter)`, with a `type`
     class attribute equal to the configuration name
     ignoring case, an
@@ -236,6 +246,35 @@ grep -rn "BUILTIN_ADAPTER_CAPABILITIES" infrahub_sync/
   up later, so import the module in a unit test.
 - Apply filters and transforms only on the source side,
   with `self.target == "source"`.
+- An adapter that reads Infrahub, to link records to
+  nodes another sync creates, does not receive
+  `--branch`: infrahub-sync passes `branch` only to an
+  adapter whose name contains `infrahub`. Resolve the
+  branch in the order
+  [rules/gate-private-adapter.md](./rules/gate-private-adapter.md)
+  gives, wherever the adapter lives.
+- Options that differ per schema mapping go under
+  `settings.resources.<schema_mapping name>`: see
+  [rules/settings-per-resource-options.md](./rules/settings-per-resource-options.md).
+  infrahub-sync's `SchemaMappingModel` drops keys it does
+  not declare, so an option on a `schema_mapping` entry
+  never reaches the adapter.
+- An error message that quotes a response body redacts
+  tokens and other secrets in the whole body first, then
+  truncates it. Truncating first can cut a secret in two,
+  so the redaction pattern no longer matches the part
+  that stays.
+- Test with the record counts of the customer's source,
+  not only with the two or three rows of a capture. Build
+  each lookup table once per load, not once per record:
+  in a private adapter, rebuilding the map of peers for
+  every record took a load from 0.4 s to 33.5 s. The
+  Infrahub SDK's `client.all()` reads 50 nodes per
+  request by default; for thousands of nodes, raise
+  `pagination_size`.
+- When the adapter links records to nodes another sync
+  creates, see
+  [the peer-matching notes](#linking-to-nodes-another-sync-creates).
 - Every record passed to the model carries `local_id`,
   the source's primary key as a string.
 - Read a static field with `if field.static is not None`,
@@ -274,6 +313,31 @@ not any adapter's:
 
 Do not copy the retry setup of `aci.py`: it retries 500
 and has neither the 300 s stop nor jitter.
+
+## Linking to nodes another sync creates
+
+When the adapter resolves a peer that another sync
+creates (an owner that comes from an Entra ID sync, a
+site that comes from a NetBox sync):
+
+- Match on the most specific key first (an employee ID
+  or an object ID), then fall back to a less specific one
+  (an email address).
+- Report a peer that matches several nodes apart from a
+  peer that matches none. They have different fixes.
+- Log why each unmatched peer is unmatched: not found,
+  several matches, or inactive in the source.
+- Filter on the record's status in the source when the
+  source has one. A user who has left the company is
+  otherwise reported as unmatched.
+- Read the other sync's filters before you investigate
+  the unmatched peers. In a private adapter, a regular
+  expression in the Entra ID sync dropped one class of
+  accounts, which explained part of the unmatched
+  subscribers.
+
+The order of the two syncs is set in the customer's
+pipeline: see `infrahub-managing-sync-configs`.
 
 ## Phase 2: spec details
 

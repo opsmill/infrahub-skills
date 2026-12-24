@@ -1,0 +1,13 @@
+---
+# Customer schema for the re-key task, as loaded before the review fix.
+# The prompt shows the same node. The answer's schema.yml is laid over it.
+version: "1.0"
+nodes:
+  - name: Application
+    namespace: Itam
+    human_friendly_id: [app_id__value]
+    attributes:
+      - {name: app_id, kind: Text, unique: true}
+      - {name: name, kind: Text}
+      - {name: source_id, kind: Text, optional: true, unique: true}
+      - {name: lifecycle, kind: Text, optional: true}

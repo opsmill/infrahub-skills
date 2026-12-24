@@ -22,6 +22,7 @@ _FIXTURES = Path(__file__).resolve().parent / "fixtures" / "managing-sync-config
 
 TASKS = {
     "identifiers-hfid": "check_identifiers_hfid.py",
+    "rekey-review-fix": "check_rekey_review_fix.py",
 }
 CASES = [
     (task, fixture)
@@ -500,3 +501,45 @@ def test_precheck_reports_a_required_peer_that_is_empty_or_missing() -> None:
     report = _precheck()([entry], {"LocationSite": {"s1"}})
     assert report["empty_references"] == [("LocationRoom", ("r2",), "parent")]
     assert report["missing_peers"] == [("LocationRoom", ("r3",), "parent", "s9")]
+
+
+# Each rekey-review-fix violation fails the check named for it, and only that one.
+REKEY_FAILS = {
+    "fail": {"rekey-identifiers-match-hfid", "rekey-stable-key-required"},
+    "fail-nearmiss": {"rekey-stable-key-required"},
+    "fail-nearmiss-identifiers": {"rekey-identifiers-match-hfid"},
+}
+
+
+@pytest.mark.parametrize("fixture", list(REKEY_FAILS))
+def test_rekey_fails_only_its_checks(fixture: str) -> None:
+    result = _score("rekey-review-fix", fixture)
+    failed = {c["name"] for c in result["checks"] if not c["passed"]}
+    assert failed == REKEY_FAILS[fixture], result["details"]
+
+
+def test_overlay_keeps_unlisted_attributes_and_drops_absent_ones() -> None:
+    base = {
+        "nodes": [
+            {
+                "namespace": "Itam",
+                "name": "Application",
+                "attributes": [
+                    {"name": "app_id", "kind": "Text"},
+                    {"name": "lifecycle", "kind": "Text"},
+                ],
+            }
+        ]
+    }
+    change = {
+        "nodes": [
+            {
+                "namespace": "Itam",
+                "name": "Application",
+                "attributes": [{"name": "lifecycle", "state": "absent"}],
+            }
+        ]
+    }
+    merged = lib.overlay_schema(base, change)
+    names = [a["name"] for a in merged["nodes"][0]["attributes"]]
+    assert names == ["app_id"]

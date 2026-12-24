@@ -32,7 +32,8 @@ The Sync Config Manager helps you write, change and debug the [infrahub-sync](ht
 ## Key rules enforced
 
 - **Scope agreed before mapping**: for a new sync, or a change to what a sync covers, you agree which records and attributes it covers, who owns each attribute, and what happens to records deleted in the source. On every run, `sync` writes the source value over a mapped attribute that differs in Infrahub, and it never deletes a node.
-- **Identifiers match the human-friendly ID**: the sync `identifiers` equal the destination kind's `human_friendly_id`, including one inherited from a generic, because Infrahub turns a create whose human-friendly ID already exists into an update of that node. A stable source ID stays an ordinary field unless you approve a schema change that makes it the human-friendly ID.
+- **Identifiers match the human-friendly ID**: the sync `identifiers` equal the destination kind's `human_friendly_id`, including one inherited from a generic, because Infrahub turns a create whose human-friendly ID already exists into an update of that node. A stable source ID stays an ordinary field unless you approve a schema change that makes it the human-friendly ID. This holds whenever `identifiers` change, a review fix included.
+- **A key that never changes, mandatory and unique**: the key attribute is `optional: false` and `unique: true`. When the key of existing nodes changes, the rollout notes say to fix or delete the nodes that have no value for the new key before the schema change, because Infrahub refuses to make an attribute mandatory while nodes have no value for it, and the sync never deletes the old nodes.
 - **Data check before the first run**: one bad record stops the whole sync, so duplicate keys, empty keys and missing peers are found before the first `diff`.
 - **Branch first, diff before sync**: every write goes to an Infrahub branch, and `sync` runs only after you have viewed the `diff` and the Infrahub address and branch every command will use. A `branch` in the config's destination settings overrides `--branch`, so the live run uses a run config, kept out of Git, that sets the test branch.
 
@@ -41,6 +42,8 @@ The Sync Config Manager helps you write, change and debug the [infrahub-sync](ht
 | Mistake | What the skill does instead |
 | --- | --- |
 | Keying a sync on a stable source ID while the schema identifies nodes by name | Aligns `identifiers` with the human-friendly ID, or proposes a schema change for approval |
+| Changing `identifiers` in a review fix and leaving the human-friendly ID as it was | Changes both together, with the schema change proposed for approval |
+| Making the human-friendly ID an optional attribute | Makes the key attribute mandatory and unique, and plans the rollout for nodes that have no value for it |
 | Reading the human-friendly ID from the node only | Takes it from the first generic in `inherit_from` that declares one |
 | Finding bad records one failed run at a time | Checks every record before the first run and reports all problems at once |
 | Mapping an attribute that people also edit in Infrahub | Asks who owns each attribute before mapping it, because `sync` overwrites edits made in Infrahub |

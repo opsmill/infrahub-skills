@@ -1,0 +1,17 @@
+{
+  "results": [
+    {
+      "id": 3,
+      "name": "core-sw-02",
+      "role": "core",
+      "site": "ams2"
+    },
+    {
+      "id": 4,
+      "name": "edge-02",
+      "role": "edge",
+      "site": "par1"
+    }
+  ],
+  "next": null
+}
