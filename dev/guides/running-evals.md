@@ -37,18 +37,32 @@ silently desynchronizes the two formats.
 
 ## Running Evals Locally
 
-Run evals from the project root:
+Run evals from the project root, through `uv run`:
 
 ```bash
 # Quick smoke test (5 trials) — fastest feedback loop
-skillgrade --smoke
+uv run skillgrade --smoke
 
 # Reliable run (15 trials) — for iterating on a skill
-skillgrade --reliable
+uv run skillgrade --reliable
 
 # Regression run (30 trials) — for pre-release validation
-skillgrade --regression
+uv run skillgrade --regression
 ```
+
+skillgrade writes each task's grader command into
+`tests/test.sh` and runs it with the `PATH` of the
+shell that started skillgrade. Every grader in
+`eval.yaml` runs `python graders/...` and imports
+pyyaml. `uv run` puts the project's `.venv/bin` first
+on `PATH`, so `python` is the project interpreter. A
+bare `skillgrade` on a host with only `python3` fails
+every grader with `tests/test.sh: line 2: python:
+command not found`, and the trial scores 0.00 without
+the answer being read. Activating the environment
+(`source .venv/bin/activate`) works the same way for a
+shell that runs several commands. CI needs neither: it
+installs `python` and pyyaml before running skillgrade.
 
 ### Presets
 
@@ -256,7 +270,7 @@ while IFS= read -r d; do HIDE+=(--tmpfs "${d%/backend/infrahub}"); done < <(
     \( -name infrahub_sdk -o -name infrahub-sdk-python -o -path '*/backend/infrahub' -o -path '*/site-packages/infrahub' \) \
     -print 2>/dev/null
 )
-bwrap --dev-bind / / "${HIDE[@]}" skillgrade --eval=<task-name> --trials=1
+bwrap --dev-bind / / "${HIDE[@]}" uv run skillgrade --eval=<task-name> --trials=1
 # then put the line back
 ```
 

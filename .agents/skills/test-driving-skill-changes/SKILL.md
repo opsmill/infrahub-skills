@@ -132,8 +132,11 @@ Read `Defect class` from the handoff file: `guidance` follows
    rate. The file value and the local flag are different on purpose.
 6. Build and run the four fixtures. See
    [## Four fixtures](#four-fixtures) below.
-7. Run the red run: `skillgrade --eval=<task> --trials=1` against the branch
-   with the skill read normally and the new rule still absent. This is the
+7. Run the red run: `uv run skillgrade --eval=<task> --trials=1` against the
+   branch with the skill read normally and the new rule still absent. Start
+   it through `uv run`: a bare `skillgrade` on a host without `python` fails
+   every grader with `python: command not found`, as
+   `dev/guides/running-evals.md` § "Running Evals Locally" explains. This is the
    failing test, and nothing before it is one. The fixtures prove the grader
    discriminates across four files you wrote by hand, which is not the
    repository as it stands scoring below 1.0. Require a score below 1.0 here.

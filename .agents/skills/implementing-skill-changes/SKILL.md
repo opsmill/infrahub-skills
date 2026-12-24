@@ -137,7 +137,7 @@ from.
 Run every gate, each with its command:
 
 ```bash
-skillgrade --eval=<task> --trials=1     # guidance class only, must score 1.0
+uv run skillgrade --eval=<task> --trials=1     # guidance class only, must score 1.0
 uv run invoke test
 uv run invoke lint
 if ! uv run python scripts/sync-evals.py; then
@@ -163,7 +163,7 @@ model. The green run above scored 1.0 with the skill read. Delete the task's
 `instruction:` is a block scalar, so a `#` leaves the pointer in the prompt.
 
 ```bash
-skillgrade --eval=<task> --trials=1     # skill unread, expect below 1.0
+uv run skillgrade --eval=<task> --trials=1     # skill unread, expect below 1.0
 # then restore the line
 ```
 
@@ -247,7 +247,7 @@ own `AGENT_EVAL_COMPLETE` gate — and the description — from being
 overwritten.
 
 Report what ran and what it printed for every gate in Verify. Then offer a
-full `skillgrade --smoke` run as an opt-in the user can decline; never run it
+full `uv run skillgrade --smoke` run as an opt-in the user can decline; never run it
 automatically.
 
 ## Escalation
