@@ -46,15 +46,16 @@ rule as covered forever.
    the same `eval.yaml`, so the diff is empty and the
    job is green.
 
-   First check the trial's output for a grader read,
-   using the tell in `running-evals.md` § "Prove the
-   task discriminates". A trial that read the grader is
-   void at any score, and no score from it counts,
-   before/after included. So is a trial whose score a
-   grader fault caused (a parser that missed the answer's
-   block format). Re-run, and count only trials whose
-   output shows no grader read. Stop at the
-   re-run limit that section sets.
+   First run the void-trial check in
+   `running-evals.md` § "Prove the task discriminates"
+   on the trial. A trial that read the grader or the
+   Infrahub or SDK source, or gave no answer, is void at
+   any score, and no score from it counts, before/after
+   included. So is a trial whose score a grader fault
+   caused (a parser that missed the answer's block
+   format). Re-run, and count only trials the check
+   lists as counted. Stop at the re-run limit that
+   section sets.
 
    On a trial that counts, below 1.0 and the step is
    met. A 1.0 is met only by the disposition its

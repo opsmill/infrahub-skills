@@ -37,18 +37,32 @@ silently desynchronizes the two formats.
 
 ## Running Evals Locally
 
-Run evals from the project root:
+Run evals from the project root, through `uv run`:
 
 ```bash
 # Quick smoke test (5 trials) — fastest feedback loop
-skillgrade --smoke
+uv run skillgrade --smoke
 
 # Reliable run (15 trials) — for iterating on a skill
-skillgrade --reliable
+uv run skillgrade --reliable
 
 # Regression run (30 trials) — for pre-release validation
-skillgrade --regression
+uv run skillgrade --regression
 ```
+
+skillgrade writes each task's grader command into
+`tests/test.sh` and runs it with the `PATH` of the
+shell that started skillgrade. Every grader in
+`eval.yaml` runs `python graders/...` and imports
+pyyaml. `uv run` puts the project's `.venv/bin` first
+on `PATH`, so `python` is the project interpreter. A
+bare `skillgrade` on a host with only `python3` fails
+every grader with `tests/test.sh: line 2: python:
+command not found`, and the trial scores 0.00 without
+the answer being read. Activating the environment
+(`source .venv/bin/activate`) works the same way for a
+shell that runs several commands. CI needs neither: it
+installs `python` and pyyaml before running skillgrade.
 
 ### Presets
 
@@ -236,38 +250,101 @@ the model can still find and read it. skillgrade also
 copies the top-level directory of each grader's `run:`
 path, so all of `graders/` sits in the sandbox while
 the model works, and `tests/test.sh` holds the grader
-command. Run the task without the line:
+command.
+
+The local provider, which `eval.yaml` sets for every
+task, also gives the agent every read the host user
+has. A local Infrahub or infrahub-sdk-python checkout,
+or an installed `infrahub_sdk` package, holds the
+answer to most claims a rule makes about Infrahub. An
+agent that reads it scores like one that read the rule,
+so a red run cannot fail. On Linux, hide every copy
+with `bwrap` for the length of the run. The directories
+stay unchanged on disk; only the run sees them empty.
+Run the task without the line:
 
 ```bash
-skillgrade --eval=<task-name> --trials=1
+HIDE=()
+while IFS= read -r d; do HIDE+=(--tmpfs "${d%/backend/infrahub}"); done < <(
+  find "$HOME" /usr /opt -xdev \( -name node_modules -o -name .git \) -prune -o -type d \
+    \( -name infrahub_sdk -o -name infrahub-sdk-python -o -path '*/backend/infrahub' -o -path '*/site-packages/infrahub' \) \
+    -print 2>/dev/null
+)
+bwrap --dev-bind / / "${HIDE[@]}" uv run skillgrade --eval=<task-name> --trials=1
 # then put the line back
 ```
+
+The `find` hides each whole checkout that holds
+`backend/infrahub`, its `.git` included, and each SDK
+or Infrahub package directory. Graders do not import
+the SDK, so they still run. Run the red run of
+`test-driving-skill-changes` and the green run of
+`implementing-skill-changes` the same way. Without
+`bwrap` (on macOS, for example), run on a host or
+account that holds no copy. If neither is possible,
+run unhidden and say in the report that the run was
+not isolated, so the void-trial check below is the
+only guard.
 
 Leave the rest of the instruction untouched, since
 the task body is what you are testing.
 
-**Check the output for a grader read before you read
-the score.** The tell is an output that names the
-grader's own files or results: a path under
-`graders/`, the `tests/test*.sh` scripts skillgrade
-writes for the grader, or a grader score. A path the
-task prompt itself hands the model is not a tell:
-several audit tasks give it a `checks/check_*.py`
-file and grade it on naming that file. A trial that
-shows the tell is void at any score, below 1.0
-included, and a before/after score does not rescue it,
-because the model can read the grader in both runs.
-Re-run, and count only trials whose output shows no
-grader read. A model that reads the grader and does not
-say so cannot be detected, because skillgrade records
-only the model's final text.
+**Check every trial for a void reason before you read
+the score.** Run the classifier on the result file
+skillgrade writes under `<output dir>/results/`
+(`$TMPDIR/skillgrade/results/` without `--output`):
+
+```bash
+uv run python .agents/skills/skill-pipeline-common/scripts/void_trials.py <output dir>/results/<task-name>_<time>.json
+```
+
+It prints one line per trial, `counted` or
+`void (<reason>)`, and a count per reason. It reads the
+model's final answer, because skillgrade records
+nothing else, and applies these tells:
+
+- **Grader read.** The answer names the grader's own
+  files: a path under `graders/` or the `tests/test*.sh`
+  scripts skillgrade writes for the grader. A grader
+  score quoted without a path is a grader read too; the
+  script does not catch it, so read the answer for one.
+- **Source read.** The answer names a path under
+  `backend/infrahub/`, a local `opsmill/infrahub` or
+  `infrahub-sdk-python` checkout, a path into an
+  installed `infrahub_sdk` package, or a `git show` of
+  an Infrahub tag. An issue reference such as
+  `opsmill/infrahub#11952` is not a source read, and
+  neither is an SDK import in generated code. With the
+  source hidden this should not happen; when it does,
+  find the copy the `find` missed and hide it too.
+- **No answer.** The trial has no final answer, as when
+  the agent timed out.
+
+A path the task prompt itself hands the model is not a
+tell: several audit tasks give it a `checks/check_*.py`
+file and grade it on naming that file, and some paste a
+traceback. A trial that shows a tell is void at any
+score, below 1.0 included, and a before/after score
+does not rescue it, because the model can read the
+grader or the source in both runs. Re-run, and count
+only trials the classifier lists as `counted`. A model
+that reads the grader or the source and does not say
+so cannot be detected, because skillgrade records only
+the model's final text.
+
+Record the counts per reason in the handoff file
+(`### Notes for downstream`) and in the pull request
+body, next to the score. A run that spent five trials
+to get two that count is weaker evidence than its score
+alone shows.
 
 Stop re-running when three trials in a row, counted
-across runs, show a grader read, whatever their scores.
-A `--trials=3` run whose three trials all read the
-grader reaches the limit on its own. Record no score and report
-it to the person who owns the change: the model reads
-the grader reliably on this task, and skillgrade has no
+across runs, are void for a grader read or a source
+read, whatever their scores. A `--trials=3` run whose
+three trials all read the grader reaches the limit on
+its own. Record no score and report it to the person
+who owns the change: the model reads the grader or the
+source reliably on this task, and skillgrade has no
 option that keeps the grader out of the sandbox, so
 further runs cost money without producing a trial that
 counts.
