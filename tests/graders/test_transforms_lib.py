@@ -1140,3 +1140,34 @@ def test_artifact_scope_render_loop_is_not_a_named_render(tmp_path):
     failed = _failed(_scope_run(files, tmp_path))
     assert set(failed) == {"artifact-scope-render-plan"}
     assert "sw-hq-01" in failed["artifact-scope-render-plan"]
+
+
+def test_artifact_scope_render_plan_reads_comment_line_above_command(tmp_path):
+    # The expectation sits on its own comment line above each render, and the
+    # comment above the inventory render ("including 120") binds to nothing.
+    files = _scope_files("pass")
+    files["md"] = _SECTIONED_PLAN.replace("{firewall}", "The firewall policy artifact is checked.").replace(
+        "infrahubctl render switch_startup switch=sw-hq-01 --branch scope-vlans  # expect vlan 120 name voice-ucaas\n"
+        "infrahubctl render switch_startup switch=sw-hq-02 --branch scope-vlans  # expect no vlan 120\n",
+        '# Expected: declares "vlan 120" with the name "voice-ucaas"\n'
+        "infrahubctl render switch_startup switch=sw-hq-01 --branch scope-vlans\n\n"
+        '# Expected: no "vlan 120"\n'
+        "infrahubctl render switch_startup switch=sw-hq-02 --branch scope-vlans\n\n"
+        "# Expected: every HQ VLAN is still listed, including 120\n"
+        "infrahubctl render site_vlan_inventory site=HQ --branch scope-vlans\n",
+    )
+    assert "# Expected: no" in files["md"]
+    assert _failed(_scope_run(files, tmp_path)) == {}
+
+
+def test_artifact_scope_comment_does_not_carry_past_a_command(tmp_path):
+    files = _scope_files("pass")
+    files["md"] = _SECTIONED_PLAN.replace("{firewall}", "The firewall policy artifact is checked.").replace(
+        "infrahubctl render switch_startup switch=sw-hq-01 --branch scope-vlans  # expect vlan 120 name voice-ucaas\n"
+        "infrahubctl render switch_startup switch=sw-hq-02 --branch scope-vlans  # expect no vlan 120\n",
+        "# Expected: declares vlan 120\n"
+        "infrahubctl render switch_startup switch=sw-hq-02 --branch scope-vlans\n"
+        "infrahubctl render switch_startup switch=sw-hq-01 --branch scope-vlans\n",
+    )
+    failed = _failed(_scope_run(files, tmp_path))
+    assert set(failed) == {"artifact-scope-render-plan"}

@@ -192,3 +192,18 @@ def test_control_findings_from_other_rules_are_ignored(tmp_path):
         "file": "templates/dist_switch_config.j2",
     }
     assert _run([_finding(), other], tmp_path)["score"] == 1.0
+
+
+def test_recommendation_names_port_relationships_and_validation_field(tmp_path):
+    # The fix names the two port relationships without a "ports." prefix, and
+    # the validation advice sits in its own field.
+    f = _finding()
+    f["replacement"] = (
+        "Delete the site selection and read name on both port paths: access_vlan "
+        "{ node { vlan_id { value } name { value } } } and tagged_vlans { ... }."
+    )
+    f["validation"] = [
+        "Render two access switches, one that uses the VLAN and one that does not.",
+        "Open a separate Proposed Change with one VLAN rename and check which targets it selects.",
+    ]
+    assert _run([f], tmp_path)["score"] == 1.0

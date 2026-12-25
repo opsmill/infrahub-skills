@@ -2605,13 +2605,26 @@ def _render_target(argv: list[str]) -> tuple[str | None, str | None]:
 
 
 def _step_commands(step: dict) -> list[tuple[list[str], str]]:
-    """Commands in a step with the trailing comment of their line."""
+    """Commands in a step with their comment.
+
+    A command's comment is the trailing ``# ...`` of its line plus any
+    full-line comments directly above it. A blank line or another
+    command ends the comment block, so ``# Expected: ...`` above one
+    render does not bind to the next.
+    """
     lines = list(step["code"]) + [m.group(1) for p in step["prose"] for m in _INLINE_CODE.finditer(p)]
     out = []
+    pending: list[str] = []
     for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("#"):
+            pending.append(stripped.lstrip("#").strip())
+            continue
         comment = line.split(" #", 1)[1] if " #" in line else ""
-        for argv in _infrahubctl_invocations(line):
-            out.append((argv, comment))
+        invocations = _infrahubctl_invocations(line)
+        for argv in invocations:
+            out.append((argv, " ".join(pending + [comment]).strip()))
+        pending = []
     return out
 
 

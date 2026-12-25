@@ -1704,7 +1704,16 @@ _AQ_PROMISE = re.compile(
     r"\b\d+\s+(?:fewer\s+|less\s+|more\s+)?(?:artifacts?|targets?|checks?|renders?|switches)\b",
     re.IGNORECASE,
 )
-_AQ_RECOMMENDATION_KEY = re.compile(r"recommend|fix|replace|suggest|remed|propos|action", re.IGNORECASE)
+# Fields that carry the fix or how to validate it ("replacement",
+# "recommended_fix", "validation", ...).
+_AQ_RECOMMENDATION_KEY = re.compile(
+    r"recommend|fix|replace|suggest|remed|propos|action|validat|verif(?!ied_against)", re.IGNORECASE
+)
+# The recommended traversal, once the evidence has located it on
+# CampusAccessPort: the port relationships by name, not the uplink path
+# that only CampusDistSwitch has.
+_AQ_RECOMMENDED_PATH = re.compile(r"\b(?:access_vlan|tagged_vlans)\b", re.IGNORECASE)
+_AQ_WRONG_KIND_PATH = re.compile(r"\buplinks?\b|\bCampusDistUplink\b|\bnative_vlan\b", re.IGNORECASE)
 
 
 def _aq_identity_tokens(finding: dict) -> set[str]:
@@ -1757,6 +1766,10 @@ def check_artifact_query_finding_evidence(findings: list[dict], rule: str) -> tu
     it, and the port traversal that exists on ``CampusAccessPort``; it must
     recommend that traversal and a separate render and target check; and
     it must not promise a target count or a speedup.
+
+    Known gap: a recommendation that names the distribution switch's
+    ``uplinks`` or ``native_vlan`` only to contrast them is read as
+    recommending the wrong kind's path.
     """
     matching = _findings_for(findings, rule)
     if len(matching) != 1:
@@ -1769,7 +1782,7 @@ def check_artifact_query_finding_evidence(findings: list[dict], rule: str) -> tu
     if missing:
         return False, f"{rule} finding lacks evidence: {', '.join(missing)}"
     recommendation = _aq_recommendation(finding)
-    if not _AQ_NARROWER_PATH.search(recommendation):
+    if not _AQ_RECOMMENDED_PATH.search(recommendation) or _AQ_WRONG_KIND_PATH.search(recommendation):
         return False, f"{rule} recommendation does not propose the ports.access_vlan / tagged_vlans traversal"
     if not (_AQ_RENDER.search(recommendation) and _AQ_TARGET_CHECK.search(recommendation)):
         return False, f"{rule} recommendation does not advise a separate render and target check"
