@@ -1,0 +1,23 @@
+{%- set sw = data["CampusSwitch"]["edges"][0]["node"] -%}
+{%- set found = namespace(items=[]) -%}
+{%- for edge in sw.ports.edges -%}
+  {%- set port = edge.node -%}
+  {%- if port.access.node %}{% set found.items = found.items + [port.access.node] %}{% endif -%}
+  {%- if port.native.node %}{% set found.items = found.items + [port.native.node] %}{% endif -%}
+  {%- for t in port.tagged.edges %}{% set found.items = found.items + [t.node] %}{% endfor -%}
+  {%- if port.cable.node -%}
+    {%- for u in port.cable.node.firewall_port.node.units.edges -%}
+      {%- if u.node.unit_vlan.node %}{% set found.items = found.items + [u.node.unit_vlan.node] %}{% endif -%}
+    {%- endfor -%}
+  {%- endif -%}
+{%- endfor -%}
+{%- for s in sw.svis.edges -%}
+  {%- if s.node.svi_vlan.node %}{% set found.items = found.items + [s.node.svi_vlan.node] %}{% endif -%}
+{%- endfor %}
+hostname {{ sw.hostname.value }}
+!
+{% for v in found.items | unique(attribute="vlan_id.value") | sort(attribute="vlan_id.value") -%}
+vlan {{ v.vlan_id.value }}
+  name {{ v.name.value }}
+!
+{% endfor -%}

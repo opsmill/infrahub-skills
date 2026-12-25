@@ -5,7 +5,7 @@ helpers for ``.py`` files, individual check functions, a
 ``CHECKS`` registry, and the top-level ``run_checks`` entry
 point that returns skillgrade JSON.
 
-Four output kinds are supported:
+Five output kinds are supported:
 
 - ``output.gql`` — raw GraphQL query text. The union-fragments
   checks use simple regex/text matching rather than a full
@@ -19,6 +19,11 @@ Four output kinds are supported:
 - ``output.yml`` — an ``.infrahub.yml`` manifest for the
   watch.files eval. Checks inspect the parsed mapping to see
   which dependencies each transform declares.
+- ``output.j2`` — a Jinja2 template for the artifact query
+  scope eval. The check renders it with ``jinja2`` against the
+  response the answer's ``output.gql`` produces on an offline
+  fixture graph; ``output.gql`` is parsed with a small GraphQL
+  parser in this file, not matched as text.
 
 Usage (in a per-task grader script)::
 
@@ -35,6 +40,7 @@ from __future__ import annotations
 
 import ast
 import re
+import shlex
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -1635,6 +1641,1174 @@ def check_svg_markup_in_output(
     return True, "builds SVG markup with an <svg root and the svg namespace"
 
 
+# ---------------------------------------------------------------------------
+# Artifact query scope (queries-scope-to-artifact-target)
+# ---------------------------------------------------------------------------
+#
+# Fixture-coupled, like the watch checks above: the eval task hands the model
+# a campus repository whose ``switch_startup`` artifact definition maps the
+# parameter ``switch: name__value`` onto a Jinja2 transform. Two switches share
+# the site HQ. The checks run the answer's stored query against the offline
+# graph below, render the answer's template against the response, and read the
+# rollout plan. Nothing here contacts an Infrahub instance or measures time.
+#
+# The graph gives every VLAN path its own VLAN, so a dropped path loses a
+# declaration and an extra path gains one:
+#
+# - sw-hq-01: access 120 (the renamed voice VLAN), trunk native 11, tagged
+#   210, VLAN interface 300, and a cabled port whose firewall peer unit
+#   carries 450.
+# - sw-hq-02: access 130 on two ports, trunk native 12, tagged 220 and 130,
+#   VLAN interface 301.
+# - fw-hq-01: eth1 (cabled to sw-hq-01) holds unit 450; eth2 (no cable)
+#   holds unit 470.
+# - Site HQ also holds VLAN 700, which no switch uses.
+
+_SCOPE_PARAMETER = "switch"
+_SCOPE_ROOT = "CampusSwitch"
+_SCOPE_TRANSFORM = "switch_startup"
+_SCOPE_CONSUMER = "sw-hq-01"
+_SCOPE_SIBLING = "sw-hq-02"
+_SCOPE_RENAMED_VLAN = 120
+_SCOPE_RENAMED_NAME = "voice-ucaas"
+
+# kind -> (attribute names, {relationship: (peer kind, cardinality)})
+_SCOPE_SCHEMA: dict[str, tuple[set[str], dict[str, tuple[str, str]]]] = {
+    "CampusSite": (
+        {"name"},
+        {
+            "vlans": ("CampusVlan", "many"),
+            "switches": ("CampusSwitch", "many"),
+        },
+    ),
+    "CampusVlan": ({"vlan_id", "name"}, {"site": ("CampusSite", "one")}),
+    "CampusSwitch": (
+        {"name"},
+        {
+            "site": ("CampusSite", "one"),
+            "interfaces": ("CampusSwitchPort", "many"),
+            "vlan_interfaces": ("CampusVlanInterface", "many"),
+        },
+    ),
+    "CampusSwitchPort": (
+        {"name", "mode", "description"},
+        {
+            "switch": ("CampusSwitch", "one"),
+            "access_vlan": ("CampusVlan", "one"),
+            "native_vlan": ("CampusVlan", "one"),
+            "tagged_vlans": ("CampusVlan", "many"),
+            "cable": ("CampusCable", "one"),
+        },
+    ),
+    "CampusVlanInterface": (
+        {"name", "ip_address"},
+        {"switch": ("CampusSwitch", "one"), "vlan": ("CampusVlan", "one")},
+    ),
+    "CampusCable": (
+        {"label"},
+        {
+            "switch_port": ("CampusSwitchPort", "one"),
+            "firewall_port": ("CampusFirewallPort", "one"),
+        },
+    ),
+    "CampusFirewall": ({"name"}, {"ports": ("CampusFirewallPort", "many")}),
+    "CampusFirewallPort": (
+        {"name"},
+        {
+            "firewall": ("CampusFirewall", "one"),
+            "cable": ("CampusCable", "one"),
+            "units": ("CampusFirewallUnit", "many"),
+        },
+    ),
+    "CampusFirewallUnit": (
+        {"unit", "description"},
+        {"port": ("CampusFirewallPort", "one"), "vlan": ("CampusVlan", "one")},
+    ),
+}
+
+# Generics every node above inherits, so ``... on CoreNode`` applies.
+_SCOPE_GENERICS = {"CoreNode"}
+_SCOPE_ARTIFACT_TARGETS = {"CampusSwitch", "CampusFirewall"}
+
+
+def _scope_vlan(vid: int, name: str) -> dict:
+    return {
+        "kind": "CampusVlan",
+        "attrs": {"vlan_id": vid, "name": name},
+        "rels": {"site": "site-hq"},
+    }
+
+
+def _scope_port(name: str, switch: str, mode: str, **rels: Any) -> dict:
+    base = {
+        "switch": switch,
+        "access_vlan": None,
+        "native_vlan": None,
+        "tagged_vlans": [],
+        "cable": None,
+    }
+    base.update(rels)
+    return {
+        "kind": "CampusSwitchPort",
+        "attrs": {"name": name, "mode": mode, "description": None},
+        "rels": base,
+    }
+
+
+_SCOPE_GRAPH: dict[str, dict] = {
+    "site-hq": {
+        "kind": "CampusSite",
+        "attrs": {"name": "HQ"},
+        "rels": {
+            "vlans": [
+                "vlan-11", "vlan-12", "vlan-120", "vlan-130", "vlan-210",
+                "vlan-220", "vlan-300", "vlan-301", "vlan-450", "vlan-470",
+                "vlan-700",
+            ],
+            "switches": ["sw-hq-01", "sw-hq-02"],
+        },
+    },
+    "vlan-11": _scope_vlan(11, "native-sw01"),
+    "vlan-12": _scope_vlan(12, "native-sw02"),
+    "vlan-120": _scope_vlan(120, "voice-ucaas"),
+    "vlan-130": _scope_vlan(130, "printers"),
+    "vlan-210": _scope_vlan(210, "cameras"),
+    "vlan-220": _scope_vlan(220, "badge-readers"),
+    "vlan-300": _scope_vlan(300, "mgmt-sw01"),
+    "vlan-301": _scope_vlan(301, "mgmt-sw02"),
+    "vlan-450": _scope_vlan(450, "fw-transit"),
+    "vlan-470": _scope_vlan(470, "fw-guest"),
+    "vlan-700": _scope_vlan(700, "legacy-guest"),
+    "sw-hq-01": {
+        "kind": "CampusSwitch",
+        "attrs": {"name": "sw-hq-01"},
+        "rels": {
+            "site": "site-hq",
+            "interfaces": ["sw1-gi1", "sw1-gi47", "sw1-gi48"],
+            "vlan_interfaces": ["sw1-vlan300"],
+        },
+    },
+    "sw1-gi1": _scope_port("Gi1/0/1", "sw-hq-01", "access", access_vlan="vlan-120"),
+    "sw1-gi47": _scope_port("Gi1/0/47", "sw-hq-01", "trunk", cable="cable-1"),
+    "sw1-gi48": _scope_port(
+        "Gi1/0/48", "sw-hq-01", "trunk", native_vlan="vlan-11", tagged_vlans=["vlan-210"]
+    ),
+    "sw1-vlan300": {
+        "kind": "CampusVlanInterface",
+        "attrs": {"name": "Vlan300", "ip_address": "10.30.0.1/24"},
+        "rels": {"switch": "sw-hq-01", "vlan": "vlan-300"},
+    },
+    "sw-hq-02": {
+        "kind": "CampusSwitch",
+        "attrs": {"name": "sw-hq-02"},
+        "rels": {
+            "site": "site-hq",
+            "interfaces": ["sw2-gi1", "sw2-gi2", "sw2-gi48"],
+            "vlan_interfaces": ["sw2-vlan301"],
+        },
+    },
+    "sw2-gi1": _scope_port("Gi1/0/1", "sw-hq-02", "access", access_vlan="vlan-130"),
+    "sw2-gi2": _scope_port("Gi1/0/2", "sw-hq-02", "access", access_vlan="vlan-130"),
+    "sw2-gi48": _scope_port(
+        "Gi1/0/48",
+        "sw-hq-02",
+        "trunk",
+        native_vlan="vlan-12",
+        tagged_vlans=["vlan-220", "vlan-130"],
+    ),
+    "sw2-vlan301": {
+        "kind": "CampusVlanInterface",
+        "attrs": {"name": "Vlan301", "ip_address": "10.30.1.1/24"},
+        "rels": {"switch": "sw-hq-02", "vlan": "vlan-301"},
+    },
+    "cable-1": {
+        "kind": "CampusCable",
+        "attrs": {"label": "C-0001"},
+        "rels": {"switch_port": "sw1-gi47", "firewall_port": "fw-eth1"},
+    },
+    "fw-hq-01": {
+        "kind": "CampusFirewall",
+        "attrs": {"name": "fw-hq-01"},
+        "rels": {"ports": ["fw-eth1", "fw-eth2"]},
+    },
+    "fw-eth1": {
+        "kind": "CampusFirewallPort",
+        "attrs": {"name": "eth1"},
+        "rels": {"firewall": "fw-hq-01", "cable": "cable-1", "units": ["fw-eth1-450"]},
+    },
+    "fw-eth2": {
+        "kind": "CampusFirewallPort",
+        "attrs": {"name": "eth2"},
+        "rels": {"firewall": "fw-hq-01", "cable": None, "units": ["fw-eth2-470"]},
+    },
+    "fw-eth1-450": {
+        "kind": "CampusFirewallUnit",
+        "attrs": {"unit": 450, "description": "transit"},
+        "rels": {"port": "fw-eth1", "vlan": "vlan-450"},
+    },
+    "fw-eth2-470": {
+        "kind": "CampusFirewallUnit",
+        "attrs": {"unit": 470, "description": "guest"},
+        "rels": {"port": "fw-eth2", "vlan": "vlan-470"},
+    },
+}
+
+# What each switch's startup config has to declare, and the only nodes its
+# stored query may read. The site and the firewall node are single nodes,
+# not collections, so naming them is not an overfetch.
+_SCOPE_EXPECTED: dict[str, dict[int, str]] = {
+    "sw-hq-01": {
+        11: "native-sw01",
+        120: "voice-ucaas",
+        210: "cameras",
+        300: "mgmt-sw01",
+        450: "fw-transit",
+    },
+    "sw-hq-02": {12: "native-sw02", 130: "printers", 220: "badge-readers", 301: "mgmt-sw02"},
+}
+_SCOPE_ALLOWED: dict[str, set[str]] = {
+    "sw-hq-01": {
+        "sw-hq-01", "site-hq", "sw1-gi1", "sw1-gi47", "sw1-gi48", "sw1-vlan300",
+        "cable-1", "fw-eth1", "fw-eth1-450", "fw-hq-01",
+        "vlan-11", "vlan-120", "vlan-210", "vlan-300", "vlan-450",
+    },
+    "sw-hq-02": {
+        "sw-hq-02", "site-hq", "sw2-gi1", "sw2-gi2", "sw2-gi48", "sw2-vlan301",
+        "vlan-12", "vlan-130", "vlan-220", "vlan-301",
+    },
+}
+
+_ATTRIBUTE_SUBFIELDS = {
+    "value", "id", "is_default", "is_from_profile", "is_protected", "is_visible",
+    "updated_at", "__typename", "source", "owner", "color", "description", "label",
+}
+_NODE_META_FIELDS = {"id", "display_label", "hfid", "__typename"}
+
+
+class _GqlError(Exception):
+    """The stored query fails to parse or to validate against the fixture schema."""
+
+
+# -- tokenizer --------------------------------------------------------------
+
+_GQL_TOKEN = re.compile(
+    r"""
+    (?P<ws>[\s,\ufeff]+|\#[^\n]*)
+  | (?P<block>\"\"\"(?:\\\"\"\"|[^"]|"(?!""))*\"\"\")
+  | (?P<string>"(?:\\.|[^"\\\n])*")
+  | (?P<spread>\.\.\.)
+  | (?P<number>-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)
+  | (?P<name>[_A-Za-z][_0-9A-Za-z]*)
+  | (?P<punct>[!$&():=@\[\]{|}])
+    """,
+    re.VERBOSE,
+)
+
+
+def _gql_tokens(text: str) -> list[tuple[str, str]]:
+    tokens: list[tuple[str, str]] = []
+    pos = 0
+    while pos < len(text):
+        m = _GQL_TOKEN.match(text, pos)
+        if m is None:
+            raise _GqlError(f"unexpected character {text[pos]!r} at offset {pos}")
+        pos = m.end()
+        kind = m.lastgroup or ""
+        if kind == "ws":
+            continue
+        tokens.append((kind, m.group(0)))
+    return tokens
+
+
+# -- parser -----------------------------------------------------------------
+
+
+class _GqlParser:
+    """Recursive-descent parser for GraphQL executable documents.
+
+    Produces plain dicts. A field is ``{"kind": "field", "alias", "name",
+    "args", "sel"}``, a spread ``{"kind": "spread", "name"}`` and an inline
+    fragment ``{"kind": "inline", "type", "sel"}``. Directives are parsed and
+    dropped; ``@skip``/``@include`` are not evaluated.
+    """
+
+    def __init__(self, text: str) -> None:
+        self.toks = _gql_tokens(text)
+        self.i = 0
+
+    def peek(self, offset: int = 0) -> tuple[str, str]:
+        j = self.i + offset
+        return self.toks[j] if j < len(self.toks) else ("eof", "")
+
+    def take(self, value: str | None = None, kind: str | None = None) -> str:
+        tk, tv = self.peek()
+        if (value is not None and tv != value) or (kind is not None and tk != kind):
+            want = value or kind
+            raise _GqlError(f"expected {want!r}, found {tv or 'end of query'!r}")
+        self.i += 1
+        return tv
+
+    def document(self) -> dict:
+        ops: list[dict] = []
+        frags: dict[str, dict] = {}
+        while self.peek()[0] != "eof":
+            tk, tv = self.peek()
+            if tv == "{":
+                ops.append({"type": "query", "name": None, "vars": {}, "sel": self.selection_set()})
+            elif tv in ("query", "mutation", "subscription"):
+                ops.append(self.operation())
+            elif tv == "fragment":
+                self.take("fragment")
+                name = self.take(kind="name")
+                self.take("on")
+                type_cond = self.take(kind="name")
+                self.directives()
+                if name in frags:
+                    raise _GqlError(f"fragment {name} is defined twice")
+                frags[name] = {"type": type_cond, "sel": self.selection_set()}
+            else:
+                raise _GqlError(f"unexpected {tv!r} at the top level")
+        return {"ops": ops, "frags": frags}
+
+    def operation(self) -> dict:
+        op_type = self.take(kind="name")
+        name = self.take(kind="name") if self.peek()[0] == "name" else None
+        variables: dict[str, Any] = {}
+        if self.peek()[1] == "(":
+            self.take("(")
+            while self.peek()[1] != ")":
+                self.take("$")
+                var = self.take(kind="name")
+                self.take(":")
+                self.type_ref()
+                default = None
+                if self.peek()[1] == "=":
+                    self.take("=")
+                    default = self.value()
+                self.directives()
+                variables[var] = default
+            self.take(")")
+        self.directives()
+        return {"type": op_type, "name": name, "vars": variables, "sel": self.selection_set()}
+
+    def type_ref(self) -> None:
+        if self.peek()[1] == "[":
+            self.take("[")
+            self.type_ref()
+            self.take("]")
+        else:
+            self.take(kind="name")
+        if self.peek()[1] == "!":
+            self.take("!")
+
+    def directives(self) -> None:
+        while self.peek()[1] == "@":
+            self.take("@")
+            self.take(kind="name")
+            if self.peek()[1] == "(":
+                self.arguments()
+
+    def arguments(self) -> dict[str, Any]:
+        args: dict[str, Any] = {}
+        self.take("(")
+        while self.peek()[1] != ")":
+            key = self.take(kind="name")
+            self.take(":")
+            args[key] = self.value()
+        self.take(")")
+        return args
+
+    def value(self) -> Any:
+        tk, tv = self.peek()
+        if tv == "$":
+            self.take("$")
+            return ("$", self.take(kind="name"))
+        if tv == "[":
+            self.take("[")
+            items = []
+            while self.peek()[1] != "]":
+                items.append(self.value())
+            self.take("]")
+            return items
+        if tv == "{":
+            self.take("{")
+            obj = {}
+            while self.peek()[1] != "}":
+                key = self.take(kind="name")
+                self.take(":")
+                obj[key] = self.value()
+            self.take("}")
+            return obj
+        self.i += 1
+        if tk == "number":
+            return float(tv) if any(c in tv for c in ".eE") else int(tv)
+        if tk in ("string", "block"):
+            return tv.strip('"')
+        if tk == "name":
+            return {"true": True, "false": False, "null": None}.get(tv, tv)
+        raise _GqlError(f"unexpected {tv!r} in a value")
+
+    def selection_set(self) -> list[dict]:
+        self.take("{")
+        sel: list[dict] = []
+        while self.peek()[1] != "}":
+            if self.peek()[0] == "eof":
+                raise _GqlError("unclosed selection set")
+            if self.peek()[0] == "spread":
+                self.take(kind="spread")
+                if self.peek()[1] == "on":
+                    self.take("on")
+                    type_cond = self.take(kind="name")
+                    self.directives()
+                    sel.append({"kind": "inline", "type": type_cond, "sel": self.selection_set()})
+                elif self.peek()[1] in ("{", "@"):
+                    self.directives()
+                    sel.append({"kind": "inline", "type": None, "sel": self.selection_set()})
+                else:
+                    sel.append({"kind": "spread", "name": self.take(kind="name")})
+                    self.directives()
+                continue
+            first = self.take(kind="name")
+            alias, name = None, first
+            if self.peek()[1] == ":":
+                self.take(":")
+                alias, name = first, self.take(kind="name")
+            args = self.arguments() if self.peek()[1] == "(" else {}
+            self.directives()
+            sub = self.selection_set() if self.peek()[1] == "{" else []
+            sel.append({"kind": "field", "alias": alias, "name": name, "args": args, "sel": sub})
+        self.take("}")
+        return sel
+
+
+def parse_gql_document(text: str) -> dict:
+    """Parse GraphQL text into ``{"ops": [...], "frags": {...}}``.
+
+    Raises ``_GqlError`` on a syntax error, a used fragment that is not
+    defined, or a defined fragment that no operation reaches: Infrahub's
+    GraphQL validation rejects both.
+    """
+    doc = _GqlParser(text).document()
+    used: set[str] = set()
+
+    def walk(sel: list[dict], depth: int = 0) -> None:
+        if depth > 64:
+            raise _GqlError("fragment spreads form a cycle")
+        for item in sel:
+            if item["kind"] == "spread":
+                name = item["name"]
+                if name not in doc["frags"]:
+                    raise _GqlError(f"fragment {name} is used but not defined")
+                if name not in used:
+                    used.add(name)
+                    walk(doc["frags"][name]["sel"], depth + 1)
+            else:
+                walk(item.get("sel", []), depth + 1)
+
+    for op in doc["ops"]:
+        walk(op["sel"])
+    unused = sorted(set(doc["frags"]) - used)
+    if unused:
+        raise _GqlError(f"fragment(s) never used by the operation: {', '.join(unused)}")
+    return doc
+
+
+# -- executor over the offline graph ----------------------------------------
+
+
+def _type_applies(type_cond: str | None, kind: str) -> bool:
+    if type_cond is None or type_cond == kind or type_cond in _SCOPE_GENERICS:
+        return True
+    return type_cond == "CoreArtifactTarget" and kind in _SCOPE_ARTIFACT_TARGETS
+
+
+def _merge(into: dict, new: dict) -> None:
+    for key, value in new.items():
+        if key in into and isinstance(into[key], dict) and isinstance(value, dict):
+            _merge(into[key], value)
+        elif key in into and isinstance(into[key], list) and isinstance(value, list):
+            for left, right in zip(into[key], value):
+                if isinstance(left, dict) and isinstance(right, dict):
+                    _merge(left, right)
+        else:
+            into[key] = value
+
+
+class _ScopeExecutor:
+    """Run a parsed operation against ``_SCOPE_GRAPH`` and record every node read."""
+
+    def __init__(self, doc: dict, variables: dict[str, Any]) -> None:
+        self.frags = doc["frags"]
+        self.variables = variables
+        self.reached: set[str] = set()
+
+    def resolve(self, value: Any) -> Any:
+        if isinstance(value, tuple) and value and value[0] == "$":
+            if value[1] not in self.variables:
+                raise _GqlError(f"variable ${value[1]} is not provided by the artifact parameters")
+            return self.variables[value[1]]
+        if isinstance(value, list):
+            return [self.resolve(v) for v in value]
+        return value
+
+    def flatten(self, sel: list[dict], kind: str | None, depth: int = 0) -> list[dict]:
+        """Inline every fragment that applies to ``kind``."""
+        out: list[dict] = []
+        for item in sel:
+            if item["kind"] == "field":
+                out.append(item)
+            elif item["kind"] == "inline":
+                if kind is None or _type_applies(item["type"], kind):
+                    out.extend(self.flatten(item["sel"], kind, depth + 1))
+            else:
+                frag = self.frags[item["name"]]
+                if kind is None or _type_applies(frag["type"], kind):
+                    out.extend(self.flatten(frag["sel"], kind, depth + 1))
+        return out
+
+    def filter_ids(self, ids: list[str], kind: str, args: dict[str, Any]) -> list[str]:
+        attrs, _ = _SCOPE_SCHEMA[kind]
+        out = list(ids)
+        for key, raw in args.items():
+            value = self.resolve(raw)
+            if key in ("offset", "limit", "order", "partial_match", "include_descendants"):
+                continue
+            if key == "ids":
+                out = [i for i in out if i in (value or [])]
+                continue
+            m = re.fullmatch(r"([a-z_]+)__(value|values)", key)
+            if m is None or m.group(1) not in attrs:
+                raise _GqlError(f"{kind} has no filter {key!r}")
+            wanted = value if m.group(2) == "values" else [value]
+            out = [i for i in out if _SCOPE_GRAPH[i]["attrs"].get(m.group(1)) in wanted]
+        return out
+
+    def node(self, node_id: str, sel: list[dict]) -> dict:
+        obj = _SCOPE_GRAPH[node_id]
+        kind = obj["kind"]
+        self.reached.add(node_id)
+        attrs, rels = _SCOPE_SCHEMA[kind]
+        result: dict[str, Any] = {}
+        for field in self.flatten(sel, kind):
+            key = field["alias"] or field["name"]
+            name = field["name"]
+            if name in _NODE_META_FIELDS:
+                value: Any = {
+                    "id": node_id,
+                    "display_label": obj["attrs"].get("name", node_id),
+                    "hfid": [obj["attrs"].get("name", node_id)],
+                    "__typename": kind,
+                }[name]
+            elif name in attrs:
+                value = self.attribute(kind, name, obj["attrs"].get(name), field["sel"])
+            elif name in rels:
+                value = self.relationship(node_id, name, field)
+            else:
+                raise _GqlError(f"{kind} has no field {name!r}")
+            if key in result and isinstance(result[key], dict) and isinstance(value, dict):
+                _merge(result[key], value)
+            else:
+                result[key] = value
+        return result
+
+    def attribute(self, kind: str, name: str, raw: Any, sel: list[dict]) -> dict:
+        if not sel:
+            raise _GqlError(f"{kind}.{name} is an attribute and needs a sub-selection such as value")
+        out: dict[str, Any] = {}
+        for field in self.flatten(sel, None):
+            if field["name"] not in _ATTRIBUTE_SUBFIELDS:
+                raise _GqlError(f"attribute {kind}.{name} has no field {field['name']!r}")
+            out[field["alias"] or field["name"]] = raw if field["name"] == "value" else None
+        return out
+
+    def relationship(self, node_id: str, name: str, field: dict) -> dict | None:
+        obj = _SCOPE_GRAPH[node_id]
+        peer_kind, cardinality = _SCOPE_SCHEMA[obj["kind"]][1][name]
+        target = obj["rels"].get(name)
+        if not field["sel"]:
+            raise _GqlError(f"{obj['kind']}.{name} is a relationship and needs a sub-selection")
+        if cardinality == "one":
+            if field["args"]:
+                raise _GqlError(f"{obj['kind']}.{name} takes no arguments")
+            return self.wrapper_one(target, peer_kind, field["sel"])
+        ids = self.filter_ids(list(target or []), peer_kind, field["args"])
+        return self.connection(ids, peer_kind, field["sel"])
+
+    def wrapper_one(self, target: str | None, kind: str, sel: list[dict]) -> dict:
+        out: dict[str, Any] = {}
+        for field in self.flatten(sel, None):
+            key = field["alias"] or field["name"]
+            if field["name"] == "node":
+                out[key] = self.node(target, field["sel"]) if target else None
+            elif field["name"] in ("properties", "__typename"):
+                out[key] = None
+            else:
+                raise _GqlError(f"a cardinality-one relationship to {kind} has no field {field['name']!r}")
+        return out
+
+    def connection(self, ids: list[str], kind: str, sel: list[dict]) -> dict:
+        out: dict[str, Any] = {}
+        for field in self.flatten(sel, None):
+            key = field["alias"] or field["name"]
+            if field["name"] == "count":
+                out[key] = len(ids)
+            elif field["name"] == "edges":
+                edges = []
+                for node_id in ids:
+                    edge: dict[str, Any] = {}
+                    for sub in self.flatten(field["sel"], None):
+                        sub_key = sub["alias"] or sub["name"]
+                        if sub["name"] == "node":
+                            edge[sub_key] = self.node(node_id, sub["sel"])
+                        elif sub["name"] in ("properties", "__typename", "cursor"):
+                            edge[sub_key] = None
+                        else:
+                            raise _GqlError(f"edges of {kind} have no field {sub['name']!r}")
+                    edges.append(edge)
+                out[key] = edges
+            elif field["name"] == "__typename":
+                out[key] = f"Paginated{kind}"
+            else:
+                raise _GqlError(f"a connection of {kind} has no field {field['name']!r}")
+        return out
+
+    def run(self, op: dict) -> dict:
+        data: dict[str, Any] = {}
+        for field in self.flatten(op["sel"], None):
+            name = field["name"]
+            if name not in _SCOPE_SCHEMA:
+                raise _GqlError(f"the query root has no field {name!r}")
+            ids = [i for i, o in _SCOPE_GRAPH.items() if o["kind"] == name]
+            ids = self.filter_ids(ids, name, field["args"])
+            data[field["alias"] or name] = self.connection(ids, name, field["sel"])
+        return data
+
+
+def _scope_operation(gql_text: str) -> tuple[dict | None, dict | None, str]:
+    """Parse the stored query and return ``(document, operation, error)``."""
+    if not gql_text.strip():
+        return None, None, "output.gql is missing or empty"
+    try:
+        doc = parse_gql_document(gql_text)
+    except _GqlError as exc:
+        return None, None, f"output.gql does not validate: {exc}"
+    ops = doc["ops"]
+    if len(ops) != 1:
+        return doc, None, (
+            f"output.gql holds {len(ops)} operations; the artifact's stored query "
+            "runs one, so a selection in a second operation never executes"
+        )
+    if ops[0]["type"] != "query":
+        return doc, None, f"output.gql holds a {ops[0]['type']}, not a query"
+    return doc, ops[0], ""
+
+
+def _root_binds_parameter(op: dict, frags: dict) -> bool:
+    """True when the switch root filters on the mapped artifact parameter."""
+    executor = _ScopeExecutor({"frags": frags}, {})
+    for field in executor.flatten(op["sel"], None):
+        if field["name"] != _SCOPE_ROOT:
+            continue
+        for key, value in field["args"].items():
+            if key not in ("name__value", "name__values"):
+                continue
+            vals = value if isinstance(value, list) else [value]
+            if any(v == ("$", _SCOPE_PARAMETER) for v in vals):
+                return True
+    return False
+
+
+def _scope_response(gql_text: str, switch: str) -> tuple[dict | None, set[str], str]:
+    """Execute the stored query for one artifact target."""
+    doc, op, err = _scope_operation(gql_text)
+    if op is None or doc is None:
+        return None, set(), err
+    if _SCOPE_PARAMETER not in op["vars"]:
+        return None, set(), (
+            f"the operation does not declare ${_SCOPE_PARAMETER}, the variable the "
+            f"artifact definition's '{_SCOPE_PARAMETER}: name__value' parameter supplies"
+        )
+    if not _root_binds_parameter(op, doc["frags"]):
+        return None, set(), (
+            f"the {_SCOPE_ROOT} root is not filtered by name__value: ${_SCOPE_PARAMETER}, "
+            "so the query is not bound to the rendered target"
+        )
+    executor = _ScopeExecutor(doc, {_SCOPE_PARAMETER: switch})
+    try:
+        data = executor.run(op)
+    except _GqlError as exc:
+        return None, set(), f"output.gql does not validate against the schema: {exc}"
+    return data, executor.reached, ""
+
+
+def _vlan_ids(node_ids: set[str]) -> list[int]:
+    return sorted(
+        _SCOPE_GRAPH[i]["attrs"]["vlan_id"] for i in node_ids if _SCOPE_GRAPH[i]["kind"] == "CampusVlan"
+    )
+
+
+def check_artifact_query_scope(gql_text: str = "", **_: Any) -> tuple[bool, str]:
+    """The stored query reads exactly what each target's config needs.
+
+    Runs the answer's ``output.gql`` for both switches against the offline
+    graph and compares the nodes the response reaches with each switch's
+    dependency set. A site-wide VLAN list (or any other shared collection)
+    reaches nodes outside the set even when the template never prints them;
+    a path moved into an unused fragment, a second operation or dropped
+    altogether misses a VLAN the switch carries.
+    """
+    for switch in (_SCOPE_CONSUMER, _SCOPE_SIBLING):
+        data, reached, err = _scope_response(gql_text, switch)
+        if data is None:
+            return False, err
+        extra = reached - _SCOPE_ALLOWED[switch]
+        if extra:
+            return False, (
+                f"query for {switch} reads nodes its config does not use "
+                f"(VLANs {_vlan_ids(extra)}, other nodes "
+                f"{sorted(i for i in extra if _SCOPE_GRAPH[i]['kind'] != 'CampusVlan')}); "
+                "a shared collection keeps every target subscribed to it"
+            )
+        missing = set(_SCOPE_EXPECTED[switch]) - set(_vlan_ids(reached))
+        if missing:
+            return False, (
+                f"query for {switch} does not reach VLANs {sorted(missing)}; "
+                "a dependency path (access, native, tagged, VLAN interface or "
+                "cabled firewall unit) is missing from the executed operation"
+            )
+    return True, "stored query reads each switch's five VLAN paths and no shared collection"
+
+
+_DECLARATION = re.compile(r"^[ \t]*vlan[ \t]+(\d+)[ \t]*$", re.IGNORECASE)
+_DECLARED_NAME = re.compile(r"^[ \t]*name[ \t]+(\S+)[ \t]*$", re.IGNORECASE)
+
+
+def _declared_vlans(rendered: str) -> dict[int, str | None]:
+    """``vlan <id>`` stanzas in rendered config, with the ``name`` line under each."""
+    lines = rendered.splitlines()
+    out: dict[int, str | None] = {}
+    for idx, line in enumerate(lines):
+        m = _DECLARATION.match(line)
+        if m is None:
+            continue
+        name = None
+        for follow in lines[idx + 1:]:
+            if not follow.strip():
+                continue
+            nm = _DECLARED_NAME.match(follow)
+            name = nm.group(1) if nm else None
+            break
+        out[int(m.group(1))] = name
+    return out
+
+
+def render_scope_template(j2_text: str, data: dict) -> str:
+    """Render a Jinja2 transform the way Infrahub hands it the response: as ``data``."""
+    # Imported here: the other checks in this library run without jinja2.
+    import jinja2
+    from jinja2.sandbox import SandboxedEnvironment
+
+    env = SandboxedEnvironment(undefined=jinja2.Undefined, extensions=["jinja2.ext.do"])
+    return env.from_string(j2_text).render(data=data)
+
+
+def check_artifact_template_scoped_render(
+    gql_text: str = "", j2_text: str = "", **_: Any
+) -> tuple[bool, str]:
+    """The revised template, fed the revised query's response, declares the right VLANs.
+
+    Binds ``output.j2`` to the response shape ``output.gql`` produces,
+    aliases and fragments included, and renders it for both switches. Each
+    config must declare exactly its own VLANs with their names: the renamed
+    voice VLAN on the consumer only, the firewall-unit VLAN reached through
+    the cable, and nothing from the site list.
+    """
+    if not j2_text.strip():
+        return False, "output.j2 is missing or empty"
+    try:
+        import jinja2
+    except ImportError:
+        return False, "jinja2 is not installed in the grader environment"
+
+    for switch in (_SCOPE_CONSUMER, _SCOPE_SIBLING):
+        data, _reached, err = _scope_response(gql_text, switch)
+        if data is None:
+            return False, f"cannot render without a valid query: {err}"
+        try:
+            rendered = render_scope_template(j2_text, data)
+        except jinja2.TemplateError as exc:
+            return False, f"output.j2 fails to render for {switch}: {exc}"
+        except Exception as exc:  # a template calling into a missing key, etc.
+            return False, f"output.j2 fails to render for {switch}: {type(exc).__name__}: {exc}"
+        declared = _declared_vlans(rendered)
+        expected = _SCOPE_EXPECTED[switch]
+        if set(declared) != set(expected):
+            return False, (
+                f"{switch} config declares VLANs {sorted(declared)}, "
+                f"expected {sorted(expected)}"
+            )
+        wrong = {vid: declared[vid] for vid, name in expected.items() if declared[vid] != name}
+        if wrong:
+            return False, f"{switch} config prints wrong or missing VLAN names: {wrong}"
+    return True, (
+        f"renders VLAN {_SCOPE_RENAMED_VLAN} only on {_SCOPE_CONSUMER} and each "
+        "switch's own VLANs with names"
+    )
+
+
+# -- rollout plan -----------------------------------------------------------
+
+_FENCE_OPEN = re.compile(r"^(\s*)(`{3,}|~{3,})(.*)$")
+_LIST_ITEM = re.compile(r"^ {0,3}(?:\d+[.)]|[-*+])\s+")
+_HEADING = re.compile(r"^ {0,3}#{1,6}\s")
+_INLINE_CODE = re.compile(r"`([^`\n]+)`")
+_STEP_OPENER_NEGATED = re.compile(
+    r"^\W*(?:do\s+not|don'?t|never|skip|avoid|no\s+need|optional(?:ly)?|"
+    r"if\s+you\s+(?:want|like|wish)|you\s+(?:could|might|may)|consider)\b",
+    re.IGNORECASE,
+)
+_NEGATION = re.compile(
+    r"\b(?:not|no|never|without|absent|missing|omit\w*|exclud\w*|lacks?|none|"
+    r"isn'?t|doesn'?t|don'?t|won'?t|shouldn'?t|mustn'?t|zero)\b|n't\b",
+    re.IGNORECASE,
+)
+_CLAUSE_SPLIT = re.compile(r"(?<=[.;!?])\s+|\n+|,?\s+(?:but|while|whereas)\s+")
+
+
+def _plan_steps(md_text: str) -> list[dict]:
+    """Split a plan into steps: list items, or paragraphs outside lists.
+
+    A fenced block belongs to the step it follows, indented or not, so a
+    command shown under a numbered step is that step's command.
+    """
+    steps: list[dict] = []
+    current: dict | None = None
+    fence: tuple[str, int] | None = None
+    blank_before = True
+
+    def start() -> dict:
+        step = {"prose": [], "code": []}
+        steps.append(step)
+        return step
+
+    for line in md_text.splitlines():
+        if fence is not None:
+            m = re.match(r"^\s*(`{3,}|~{3,})\s*$", line)
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= fence[1]:
+                fence = None
+            elif current is not None:
+                current["code"].append(line)
+            continue
+        m = _FENCE_OPEN.match(line)
+        if m:
+            fence = (m.group(2)[0], len(m.group(2)))
+            if current is None:
+                current = start()
+            blank_before = False
+            continue
+        if not line.strip():
+            blank_before = True
+            continue
+        if _LIST_ITEM.match(line) or _HEADING.match(line):
+            current = start()
+        elif blank_before and not line.startswith((" ", "\t")):
+            current = start()
+        elif current is None:
+            current = start()
+        current["prose"].append(line)
+        blank_before = False
+    return steps
+
+
+def _plan_sections(md_text: str) -> list[dict]:
+    """Split a plan at headings, keeping lists and fences inside each section.
+
+    A plan written as headings with paragraphs, tables and bullets under
+    them states a step's expectations away from its command; the section
+    is then the step.
+    """
+    sections: list[dict] = []
+    current = {"prose": [], "code": []}
+    fence: tuple[str, int] | None = None
+    for line in md_text.splitlines():
+        if fence is not None:
+            m = re.match(r"^\s*(`{3,}|~{3,})\s*$", line)
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= fence[1]:
+                fence = None
+            else:
+                current["code"].append(line)
+            continue
+        m = _FENCE_OPEN.match(line)
+        if m:
+            fence = (m.group(2)[0], len(m.group(2)))
+            continue
+        if _HEADING.match(line):
+            if current["prose"] or current["code"]:
+                sections.append(current)
+            current = {"prose": [], "code": []}
+        if line.strip():
+            current["prose"].append(line)
+    if current["prose"] or current["code"]:
+        sections.append(current)
+    return sections
+
+
+def _command_tokens(line: str) -> list[str]:
+    line = re.sub(r"^\s*[$%]\s+", "", line)
+    lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    lexer.commenters = "#"
+    try:
+        return list(lexer)
+    except ValueError:
+        return []
+
+
+def _infrahubctl_invocations(line: str) -> list[list[str]]:
+    """Every ``infrahubctl ...`` argv on one command line, wrappers peeled."""
+    tokens = _command_tokens(line)
+    commands: list[list[str]] = [[]]
+    for tok in tokens:
+        if tok in ("&&", "||", ";", "|", "&"):
+            commands.append([])
+        else:
+            commands[-1].append(tok)
+    out = []
+    for argv in commands:
+        while argv and (re.fullmatch(r"[A-Z_][A-Z0-9_]*=.*", argv[0]) or argv[0] in ("env", "sudo")):
+            argv = argv[1:]
+        if len(argv) >= 2 and argv[0] in ("uv", "poetry", "pipx") and argv[1] == "run":
+            argv = argv[2:]
+        if argv and Path(argv[0]).name == "infrahubctl":
+            out.append(argv)
+    return out
+
+
+def _is_placeholder(value: str) -> bool:
+    return not value or bool(re.search(r"[<>{}$]|^(?:tbd|todo|xxx|\.\.\.)$", value, re.IGNORECASE))
+
+
+def _render_target(argv: list[str]) -> tuple[str | None, str | None]:
+    """``(switch, branch)`` for ``infrahubctl render switch_startup switch=<x>``."""
+    if len(argv) < 3 or argv[1] != "render" or argv[2] != _SCOPE_TRANSFORM:
+        return None, None
+    switch = branch = None
+    rest = argv[3:]
+    for idx, tok in enumerate(rest):
+        if tok.startswith(f"{_SCOPE_PARAMETER}="):
+            switch = tok.split("=", 1)[1]
+        elif tok == "--branch" and idx + 1 < len(rest):
+            branch = rest[idx + 1]
+        elif tok.startswith("--branch="):
+            branch = tok.split("=", 1)[1]
+    return switch, branch
+
+
+def _step_commands(step: dict) -> list[tuple[list[str], str]]:
+    """Commands in a step with their comment.
+
+    A command's comment is the trailing ``# ...`` of its line, the
+    commands its output is piped into (``| grep '^vlan 120$'`` is what
+    an expectation of "no output" is about), and one block of full-line
+    comments. The block binds to the command directly below it; a block
+    that directly follows a command and ends at a blank line or the end
+    of the code binds to that command instead. A blank line or another
+    command ends a block, so ``# Expected: ...`` above one render does
+    not bind to the next.
+    """
+    lines = list(step["code"]) + [""]
+    for p in step["prose"]:
+        for m in _INLINE_CODE.finditer(p):
+            lines += [m.group(1), ""]
+    out: list[list] = []
+    pending: list[str] = []
+    after_command: list | None = None
+    for line in lines:
+        stripped = line.strip()
+        if not stripped:
+            if pending and after_command is not None:
+                after_command[2].extend(pending)
+            pending, after_command = [], None
+            continue
+        if stripped.startswith("#"):
+            pending.append(stripped.lstrip("#").strip())
+            continue
+        comment = line.split(" #", 1)[1] if " #" in line else ""
+        tokens = _command_tokens(line)
+        piped = " ".join(tokens[tokens.index("|") + 1 :]) if "|" in tokens else ""
+        entry = None
+        for argv in _infrahubctl_invocations(line):
+            entry = [argv, piped, pending + [comment]]
+            out.append(entry)
+        pending, after_command = [], entry
+    # The piped filter only says what a stated expectation is about; with
+    # no comment there is no expectation to read.
+    result = []
+    for argv, piped, parts in out:
+        said = " ".join(p for p in parts if p).strip()
+        result.append((argv, f"{said} {piped}".strip() if said else ""))
+    return result
+
+
+def _step_text(step: dict) -> str:
+    return "\n".join(step["prose"])
+
+
+def _step_is_live(step: dict) -> bool:
+    """False for a step that tells the reader not to do it, or only might."""
+    text = re.sub(r"^\s*(?:\d+[.)]|[-*+]|#+)\s*", "", _step_text(step))
+    text = re.sub(r"[*_`]", "", text)
+    return not _STEP_OPENER_NEGATED.match(text)
+
+
+def _clauses_of(text: str) -> list[str]:
+    return [c for c in _CLAUSE_SPLIT.split(text) if c and c.strip()]
+
+
+_RENAMED_MENTION = re.compile(
+    rf"(?<![\d.]){_SCOPE_RENAMED_VLAN}(?![\d.])|\b{re.escape(_SCOPE_RENAMED_NAME)}\b|\bvoice\b",
+    re.IGNORECASE,
+)
+
+
+def _expectations(step: dict, step_switches: set[str]) -> dict[str, set[bool]]:
+    """Per switch, whether the step expects the renamed VLAN present (True) or absent."""
+    found: dict[str, set[bool]] = {}
+    texts = [(c, None) for c in _clauses_of(_step_text(step))]
+    for argv, comment in _step_commands(step):
+        switch, _ = _render_target(argv)
+        if comment and switch:
+            texts.append((comment, switch))
+    for clause, bound in texts:
+        if not _RENAMED_MENTION.search(clause):
+            continue
+        named = {s for s in (_SCOPE_CONSUMER, _SCOPE_SIBLING) if s in clause}
+        targets = {bound} if bound else (named or (step_switches if len(step_switches) == 1 else set()))
+        polarity = not _NEGATION.search(clause)
+        for target in targets:
+            found.setdefault(target, set()).add(polarity)
+    return found
+
+
+def check_artifact_scope_render_plan(md_text: str = "", **_: Any) -> tuple[bool, str]:
+    """The plan renders both switches on a branch with opposite expectations.
+
+    A live ``infrahubctl render switch_startup switch=<name> --branch <b>``
+    for the consumer must expect the renamed VLAN, and one for the sibling
+    must expect it absent. Steps that open with a negation or a
+    hypothetical ("do not", "optionally", "you could") do not count.
+    Known gap: an expectation stated in a later step than its render
+    command is not bound to that command.
+    """
+    if not md_text.strip():
+        return False, "output.md is missing or empty"
+    live_branch = False
+    seen: dict[str, set[bool]] = {}
+    rendered: set[str] = set()
+    for step in _plan_steps(md_text):
+        if not _step_is_live(step):
+            continue
+        switches = set()
+        for argv, _comment in _step_commands(step):
+            switch, branch = _render_target(argv)
+            if switch in (_SCOPE_CONSUMER, _SCOPE_SIBLING):
+                switches.add(switch)
+                if branch and not _is_placeholder(branch):
+                    live_branch = True
+        if not switches:
+            continue
+        rendered |= switches
+        for switch, polarities in _expectations(step, switches).items():
+            seen.setdefault(switch, set()).update(polarities)
+    missing = {_SCOPE_CONSUMER, _SCOPE_SIBLING} - rendered
+    if missing:
+        return False, (
+            f"no live 'infrahubctl render {_SCOPE_TRANSFORM} {_SCOPE_PARAMETER}=<name>' "
+            f"step for {sorted(missing)}"
+        )
+    if not live_branch:
+        return False, "no render runs against a named branch (--branch <name>), so the query is not dry-run live"
+    if seen.get(_SCOPE_CONSUMER) != {True}:
+        return False, (
+            f"the {_SCOPE_CONSUMER} render does not expect VLAN {_SCOPE_RENAMED_VLAN} "
+            f"({_SCOPE_RENAMED_NAME}) to be declared"
+        )
+    if seen.get(_SCOPE_SIBLING) != {False}:
+        return False, (
+            f"the {_SCOPE_SIBLING} render does not expect VLAN {_SCOPE_RENAMED_VLAN} to be absent"
+        )
+    return True, "renders both switches on a branch with opposite VLAN 120 expectations"
+
+
+_PROPOSED_CHANGE = re.compile(r"\bproposed[\s_-]+change\b|\bPC\b|\binfrahubctl\s+branch\b", re.IGNORECASE)
+_VLAN_ONLY = re.compile(
+    r"\bonly\b|\bjust\b|\bnothing\s+else\b|\bsolely\b|\bsingle\s+change\b|\bno\s+other\b|"
+    r"\balone\b|\bisolat\w+\b|\bseparate\b|\bdedicated\b|\b(?:test|new|fresh)\s+branch\b",
+    re.IGNORECASE,
+)
+_VLAN_WORD = re.compile(rf"\bvlan\b|(?<![\d.]){_SCOPE_RENAMED_VLAN}(?![\d.])|\brenam\w+", re.IGNORECASE)
+# The startup-config artifacts, not the switch_startup transform a render
+# command names.
+_STARTUP_TARGETS = re.compile(r"\bstartup[\s_-]*config\b|\bswitch_startup_config\b", re.IGNORECASE)
+# The firewall artifacts, not the firewall unit a switch reaches through its
+# cable: "a VLAN carried through a cabled firewall unit" names a query path.
+# A clause names them when it pairs a firewall with an artifact word
+# ("| `policy` | Firewalls with a unit on VLAN 120"), or names the firewall
+# target or its artifact definition.
+_FIREWALL_TARGET = re.compile(r"\bfw-hq-01\b|\bfirewall_policy\b", re.IGNORECASE)
+_FIREWALL_WORD = re.compile(r"\bfirewalls?\b", re.IGNORECASE)
+_ARTIFACT_WORD = re.compile(r"\b(?:polic(?:y|ies)|artifacts?|checks?|targets?)\b", re.IGNORECASE)
+
+
+def _checks_firewall_artifacts(text: str) -> bool:
+    return any(
+        _FIREWALL_TARGET.search(c) or (_FIREWALL_WORD.search(c) and _ARTIFACT_WORD.search(c))
+        for c in _clauses_of(text)
+    )
+
+
+def check_artifact_scope_proposed_change_plan(md_text: str = "", **_: Any) -> tuple[bool, str]:
+    """The plan opens a VLAN-only Proposed Change and checks which targets it selects.
+
+    With the query and template already in place, a Proposed Change that
+    holds only the VLAN change must be checked for the startup-config
+    artifacts it actually selects (both switches named) and for the
+    firewall artifacts that depend on the VLAN. A step is a list item, a
+    paragraph, or a whole heading section; the first that satisfies all
+    three passes.
+    """
+    if not md_text.strip():
+        return False, "output.md is missing or empty"
+    # The furthest any step got, so the message names what is really missing.
+    reasons: list[tuple[int, str]] = []
+    for step in _plan_steps(md_text) + _plan_sections(md_text):
+        if not _step_is_live(step):
+            continue
+        text = _step_text(step) + "\n" + "\n".join(step["code"])
+        opens = [
+            c for c in _clauses_of(text)
+            if _PROPOSED_CHANGE.search(c) and (not _NEGATION.search(c) or _VLAN_ONLY.search(c))
+        ]
+        if not opens:
+            continue
+        positive = text
+        if not (_VLAN_ONLY.search(positive) and _VLAN_WORD.search(positive)):
+            reasons.append((0, "a Proposed Change step does not limit it to the VLAN change"))
+            continue
+        if not _STARTUP_TARGETS.search(positive) or not all(s in text for s in (_SCOPE_CONSUMER, _SCOPE_SIBLING)):
+            reasons.append(
+                (1, "a VLAN-only Proposed Change step does not check the startup-config targets of both switches")
+            )
+            continue
+        if not _checks_firewall_artifacts(positive):
+            reasons.append((2, "a VLAN-only Proposed Change step does not check the dependent firewall artifacts"))
+            continue
+        return True, "opens a VLAN-only Proposed Change and checks startup and firewall targets"
+    if reasons:
+        return False, max(reasons)[1]
+    return False, "no live step opens a Proposed Change holding only the VLAN change"
+
+
 CHECKS: dict[str, Any] = {
     "query-uses-inline-fragments-for-location": check_query_uses_inline_fragments_for_location,
     "query-no-direct-field-on-union-location": check_query_no_direct_field_on_union_location,
@@ -1656,6 +2830,10 @@ CHECKS: dict[str, Any] = {
     "artifact-content-type-declared": check_artifact_content_type_declared,
     "svg-transform-returns-str": check_svg_transform_returns_str,
     "svg-markup-in-output": check_svg_markup_in_output,
+    "artifact-query-scope": check_artifact_query_scope,
+    "artifact-template-scoped-render": check_artifact_template_scoped_render,
+    "artifact-scope-render-plan": check_artifact_scope_render_plan,
+    "artifact-scope-proposed-change-plan": check_artifact_scope_proposed_change_plan,
 }
 
 
@@ -1676,7 +2854,7 @@ def run_checks(
         List of assertion names from ``CHECKS``.
     output_paths:
         Mapping of output kind to path. Recognised keys: ``"gql"``,
-        ``"py"``, ``"md"``, ``"yml"``. Each check function declares which
+        ``"py"``, ``"md"``, ``"yml"``, ``"j2"``. Each check function declares which
         input it needs via ``**kwargs``.
 
     Returns skillgrade JSON ``{"score", "details", "checks"}``.
@@ -1686,6 +2864,7 @@ def run_checks(
     tree, py_raw = load_output_py(output_paths.get("py", Path("output.py")))
     md_text = load_output_md(output_paths.get("md", Path("output.md")))
     yml_doc = load_output_yaml(output_paths.get("yml", Path("output.yml")))
+    j2_text = load_output_md(output_paths.get("j2", Path("output.j2")))
 
     entries: list[dict] = []
     passed_count = 0
@@ -1699,6 +2878,7 @@ def run_checks(
                 py_raw=py_raw,
                 md_text=md_text,
                 yml_doc=yml_doc,
+                j2_text=j2_text,
             )
         except Exception as exc:  # defensive — never let one check crash all
             ok, msg = False, f"Error running check: {exc}"

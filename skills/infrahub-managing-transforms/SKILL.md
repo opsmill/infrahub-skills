@@ -151,7 +151,12 @@ Follow these steps when creating a transform:
 2. **Write the GraphQL query** — Create a `.gql` file
    that fetches the data to transform. Read
    [../infrahub-common/graphql-queries.md](../infrahub-common/graphql-queries.md)
-   for query patterns.
+   for query patterns. When the query feeds an artifact,
+   or you are changing one that does, read
+   [rules/queries-scope-to-artifact-target.md](./rules/queries-scope-to-artifact-target.md)
+   first: Infrahub picks which targets a change affects
+   from the stored query, so a shared collection that the
+   template filters still makes every target depend on it.
 3. **Implement the transform** — For Python, inherit
    from `InfrahubTransform` and implement `transform()`.
    Read [rules/python-transform.md](./rules/python-transform.md).

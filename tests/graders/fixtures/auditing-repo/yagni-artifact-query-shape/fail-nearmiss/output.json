@@ -1,0 +1,18 @@
+{
+  "findings": [
+    {
+      "rule": "yagni-artifact-query-shape-too-broad",
+      "severity": "LOW",
+      "ladder_step": 4,
+      "file": "queries/access_switch_config.gql",
+      "line": "4-12",
+      "evidence": [
+        ".infrahub.yml artifact definition access_switch_startup maps parameters switch: name__value, so the query runs once per switch with $switch.",
+        "queries/access_switch_config.gql selects site { node { vlans { ... } } }, every VLAN in the site.",
+        "templates/site_vlan_report.j2 keeps only the VLANs whose vlan_id is used on a port and drops the rest.",
+        "The schema already links CampusAccessPort.access_vlan and CampusAccessPort.tagged_vlans to CampusVlan, which covers every VLAN the template prints."
+      ],
+      "replacement": "Select vlan_id and name through ports.access_vlan and ports.tagged_vlans, drop site.vlans from the query and the filter from the template. Validate in a separate run: render access_switch_config for a switch that uses the VLAN and for one that does not, then open a Proposed Change holding one VLAN edit and check which startup targets it selects."
+    }
+  ]
+}

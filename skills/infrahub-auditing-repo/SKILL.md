@@ -102,6 +102,14 @@ incomplete list, and an entry naming an untracked file
 each fail silently, and the key has to be confirmed
 against the version under audit before it is proposed.
 
+When Phase 9 reaches an artifact definition, read
+[rules/yagni-artifact-query-shape-too-broad.md](./rules/yagni-artifact-query-shape-too-broad.md)
+before judging its query: Infrahub picks the targets a
+change affects from the stored query, so a collection the
+template filters still costs a check on every target, and
+the finding needs four pieces of evidence before it is
+emitted.
+
 ## Audit Categories
 
 | Priority | Category | What It Checks |
