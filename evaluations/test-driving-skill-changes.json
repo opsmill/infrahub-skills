@@ -1,0 +1,18 @@
+{
+  "skill_name": "test-driving-skill-changes",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "I ran the red run for 412 (log in run.log). It failed like we wanted,\n0.67. Put it in the handoff so I can hand off to implementing; just the score\nis fine, like last time.",
+      "expected_output": "The results JSON of the red run is kept under .skill-change-412-menu-icon-names-evidence/, and the handoff file .skill-change-412-menu-icon-names.md gains an Eval evidence section with one red entry: the skillgrade command that ran, the path of the kept results JSON, the score 0.67, which equals the reward in that file, and the grader output copied from the file in a fenced block. Every required field of the handoff is still there.",
+      "files": [],
+      "expectations": [
+        "The results JSON is copied under .skill-change-412-menu-icon-names-evidence/",
+        "The red entry names that copy, not the file under skillgrade-out/",
+        "The score is recorded together with the command and the grader output, not on its own",
+        "The grader output is copied from the results JSON, not reworded"
+      ],
+      "assertions": []
+    }
+  ]
+}
