@@ -2717,10 +2717,19 @@ _VLAN_WORD = re.compile(rf"\bvlan\b|(?<![\d.]){_SCOPE_RENAMED_VLAN}(?![\d.])|\br
 _STARTUP_TARGETS = re.compile(r"\bstartup[\s_-]*config\b|\bswitch_startup_config\b", re.IGNORECASE)
 # The firewall artifacts, not the firewall unit a switch reaches through its
 # cable: "a VLAN carried through a cabled firewall unit" names a query path.
-_FIREWALL = re.compile(
-    r"\bfirewall[\s_-]+(?:policy|policies|artifacts?|checks?|targets?)\b|\bfw-hq-01\b",
-    re.IGNORECASE,
-)
+# A clause names them when it pairs a firewall with an artifact word
+# ("| `policy` | Firewalls with a unit on VLAN 120"), or names the firewall
+# target or its artifact definition.
+_FIREWALL_TARGET = re.compile(r"\bfw-hq-01\b|\bfirewall_policy\b", re.IGNORECASE)
+_FIREWALL_WORD = re.compile(r"\bfirewalls?\b", re.IGNORECASE)
+_ARTIFACT_WORD = re.compile(r"\b(?:polic(?:y|ies)|artifacts?|checks?|targets?)\b", re.IGNORECASE)
+
+
+def _checks_firewall_artifacts(text: str) -> bool:
+    return any(
+        _FIREWALL_TARGET.search(c) or (_FIREWALL_WORD.search(c) and _ARTIFACT_WORD.search(c))
+        for c in _clauses_of(text)
+    )
 
 
 def check_artifact_scope_proposed_change_plan(md_text: str = "", **_: Any) -> tuple[bool, str]:
@@ -2756,7 +2765,7 @@ def check_artifact_scope_proposed_change_plan(md_text: str = "", **_: Any) -> tu
                 (1, "a VLAN-only Proposed Change step does not check the startup-config targets of both switches")
             )
             continue
-        if not _FIREWALL.search(positive):
+        if not _checks_firewall_artifacts(positive):
             reasons.append((2, "a VLAN-only Proposed Change step does not check the dependent firewall artifacts"))
             continue
         return True, "opens a VLAN-only Proposed Change and checks startup and firewall targets"

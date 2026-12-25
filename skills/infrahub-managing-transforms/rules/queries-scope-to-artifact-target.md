@@ -218,11 +218,19 @@ what the query reads.
 
 1. Dry-run the new query live on a branch as
    [../../infrahub-common/rules/deployment-gql-dry-run.md](../../infrahub-common/rules/deployment-gql-dry-run.md)
-   describes. Render two targets that share the
-   collection, with opposite expectations: the one that
-   carries a VLAN declares it, the other does not.
-   Render any inventory artifact too and confirm it
-   still lists every member.
+   describes. Render, by name, two targets that share the
+   collection, and write the opposite expectation next
+   to each: the one that carries a VLAN declares it, the
+   other does not. A loop over every target is a useful
+   diff, but it does not say which result to expect from
+   which target. Render any inventory artifact too and
+   confirm it still lists every member.
+
+   ```bash
+   infrahubctl render device_startup device=leaf-01 --branch scope-query  # declares VLAN 120
+   infrahubctl render device_startup device=leaf-02 --branch scope-query  # no VLAN 120
+   ```
+
 2. After the query and template change is merged, open
    a separate Proposed Change that holds only a data
    change, such as one VLAN rename. Check which

@@ -1095,6 +1095,16 @@ infrahubctl branch create vlan-scope-a
     [
         pytest.param("The firewall policy artifact for fw-hq-01 is checked.", True, id="firewall-artifact"),
         pytest.param(
+            "Check the `policy` artifact checks: Firewalls with a unit on VLAN 120 are expected.",
+            True,
+            id="firewall-artifact-by-artifact-name",
+        ),
+        pytest.param(
+            "The firewall port stays cabled to sw-hq-01.",
+            False,
+            id="firewall-without-artifact",
+        ),
+        pytest.param(
             "Repeat with a VLAN a switch carries only through a cabled firewall unit.",
             False,
             id="firewall-unit-path-only",
