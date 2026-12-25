@@ -59,14 +59,50 @@ re-deriving a slug that would drift from the original.
 ### Notes for downstream
 
 <edge cases, risks, registration surfaces if a new skill>
+
+### Eval evidence
+
+- run: red | green | discrimination
+- command: `<the exact command, for example skillgrade --eval=<task> --trials=1 --output=.skill-change-<key>-evidence/red-1>`
+- results: `.skill-change-<key>-evidence/red-1/<repository directory name>/results/<task>_<timestamp>.json`
+- score: <the trial's reward>
+- void: <reason, only for a trial that showed a grader read, a timeout or a grader fault>
+- grader output, copied from `grader_results[].details` of the results JSON:
+
+  ```text
+  <the grader's details line, then one ✓ or ✗ line per check>
+  ```
 ````
+
+## Eval evidence
+
+The entrance stages leave `### Eval evidence` out: no test exists yet.
+`test-driving-skill-changes` adds one entry per red run, and
+`implementing-skill-changes` one per green run and discrimination run. Each
+`skillgrade` run passes `--output=.skill-change-<key>-evidence/<kind>-<n>`,
+where `<n>` counts the runs of that kind, so a re-run after a void trial
+does not overwrite the first. skillgrade deletes the trial directory, answer
+file included, after grading, and writes its results JSON under `$TMPDIR`
+unless `--output` says otherwise. The kept results JSON holds the
+instruction, the agent's final text, and each check's pass or fail line,
+which is what explains a score after the trial is gone. The evidence
+directory is never committed.
+
+For the `grader` and `script` classes, an entry records the pytest command
+and its failure or pass line instead of a results path and a score.
+
+The hand-off of `test-driving-skill-changes` needs a `red` entry that is not
+void and scores below 1.0. The close-out of `implementing-skill-changes`
+needs that entry and a `green` entry at 1.0 as well.
 
 ## Required fields
 
 A stage may not proceed past a handoff file missing any of: `Key`, `Branch`,
 `Defect class`, `Minimum change rung`, `Docs impact`, `Duplicate check`,
 `Sweep terms`, or a non-empty `Test plan`. Find one missing, name it, and stop
-there rather than guessing a value forward.
+there rather than guessing a value forward. `Eval evidence` is not one of
+them: only the two later stages need it, at the points
+[§ Eval evidence](#eval-evidence) names.
 
 `Docs impact` and `Sweep terms` are both satisfied by `none`, and `Duplicate
 check` by `none found`. An entrance that looked and found nothing has

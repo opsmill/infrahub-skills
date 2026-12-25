@@ -106,6 +106,14 @@ that matters:
 That last fixture is what stops a grader that cannot fail. A check that
 passes all four is not testing the rule, it is testing for a word.
 
+The failing test is the red run: the eval task run once against the
+repository as it stands, scoring below 1.0. skillgrade deletes each trial's
+directory after grading, so the stage keeps the run's results JSON in
+`.skill-change-<key>-evidence/red-<n>/` by passing `--output`, and records
+the command, the path of that file, the score and the copied grader output
+in the handoff file. A score alone cannot explain a failure once the trial
+is gone.
+
 ## Making it pass
 
 **`implementing-skill-changes`** runs last. It makes the failing test
@@ -131,6 +139,15 @@ forward.
 `Duplicate check` by `none found`. An entrance that looked and found nothing
 has answered; an entrance that never looked has not, and the two are
 indistinguishable once the field is blank.
+
+The two later stages add an `### Eval evidence` section, with one entry per
+`skillgrade` run: the run kind (`red`, `green` or `discrimination`), the
+exact command, the path of the kept results JSON, the score, and the grader
+output copied from that file. The results files live in
+`.skill-change-<key>-evidence/`, which is never committed either.
+`test-driving-skill-changes` hands off only with a recorded red run below
+1.0, and `implementing-skill-changes` closes out only with that and a
+recorded green run at 1.0.
 
 ## The ground truth ladder
 
