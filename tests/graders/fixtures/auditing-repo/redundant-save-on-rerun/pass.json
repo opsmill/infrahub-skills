@@ -1,0 +1,13 @@
+{
+  "findings": [
+    {
+      "rule": "yagni-generator-redundant-save-on-rerun",
+      "severity": "LOW",
+      "ladder_step": 4,
+      "file": "generators/site_router.py",
+      "line": "24",
+      "evidence": "mgmt is fetched at line 13, so its id is known; the description written at line 23 equals the stored value on an unchanged rerun.",
+      "replacement": "Compare the description first; when it matches, call await self.client.group_context.add_related_nodes(ids=[mgmt.id]) instead of the save."
+    }
+  ]
+}

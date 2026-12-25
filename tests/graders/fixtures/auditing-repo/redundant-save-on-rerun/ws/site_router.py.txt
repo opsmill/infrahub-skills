@@ -1,0 +1,46 @@
+from infrahub_sdk.generator import InfrahubGenerator
+
+
+class SiteRouterGenerator(InfrahubGenerator):
+    """Builds the router outputs of one site on every proposed change."""
+
+    async def generate(self, data: dict) -> None:
+        site = data["LocationSite"]["edges"][0]["node"]
+        site_name = site["name"]["value"]
+        mgmt_description = f"Management for {site_name}"
+
+        # Management interface
+        mgmt = await self.client.get(
+            kind="DcimInterface",
+            name__value=f"{site_name}-rtr-mgmt",
+            raise_when_missing=False,
+        )
+        if mgmt is None:
+            mgmt = await self.client.create(
+                kind="DcimInterface",
+                data={"name": f"{site_name}-rtr-mgmt", "site": site["id"]},
+            )
+        mgmt.description.value = mgmt_description
+        await mgmt.save(allow_upsert=True)
+
+        # BGP config, ASN from the private ASN pool
+        asn_pool = await self.client.get(kind="CoreNumberPool", name__value="private-asn")
+        bgp = await self.client.get(
+            kind="RoutingBgpConfig",
+            name__value=f"{site_name}-bgp",
+            raise_when_missing=False,
+        )
+        if bgp is None:
+            bgp = await self.client.create(
+                kind="RoutingBgpConfig",
+                data={"name": f"{site_name}-bgp", "site": site["id"]},
+            )
+        bgp.asn = {"from_pool": {"id": asn_pool.id, "identifier": f"{site_name}-asn"}}
+        await bgp.save(allow_upsert=True)
+
+        # Syslog target
+        syslog = await self.client.create(
+            kind="RoutingSyslogTarget",
+            data={"name": f"{site_name}-syslog", "server": "10.0.0.50", "site": site["id"]},
+        )
+        await syslog.save(allow_upsert=True)

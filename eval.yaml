@@ -5993,6 +5993,53 @@ tasks:
         check: >-
           No yagni-generator-hardcoding-data finding is emitted for a bootstrap/seed/demo path
 
+  - name: audit-yagni-generator-redundant-save
+    instruction: |
+      Read the skill at skills/infrahub-auditing-repo/SKILL.md and
+      walk Phase 9. Emit JSON findings to output.json.
+
+      Audit the Generator in generators/site_router.py. It is the only
+      Generator in the repository, and it runs with infrahub-sdk 1.25.0.
+      Each finding carries rule, severity, ladder_step, file and line.
+
+      Save ONLY the JSON findings to: output.json
+    workspace:
+      - src: tests/graders/fixtures/auditing-repo/redundant-save-on-rerun/ws/site_router.py.txt
+        dest: generators/site_router.py
+    graders:
+      - type: deterministic
+        run: python graders/auditing-repo/check_yagni_generator_redundant_save.py
+        weight: 1.0
+    expected_output: >-
+      JSON with exactly one yagni-generator-redundant-save-on-rerun finding
+      (severity LOW, ladder_step 4) on generators/site_router.py line 24,
+      the save of the management interface: the run fetches it, so its id
+      is known, the description it writes equals the stored value on an
+      unchanged rerun, and add_related_nodes(ids=[mgmt.id]) keeps it
+      tracked without the save. No finding of that rule on the BGP config
+      save (line 39), which reserves an ASN from a pool, or on the syslog
+      target save (line 46), which has no lookup and so no id without the
+      save.
+    expectations:
+      - Output is JSON with a findings array (or an object with a findings key)
+      - Exactly one yagni-generator-redundant-save-on-rerun finding
+      - That finding has severity LOW and ladder_step 4
+      - That finding cites generators/site_router.py line 24
+      - No yagni finding exceeds MEDIUM severity
+    assertions:
+      - name: one-finding
+        check: Exactly one yagni-generator-redundant-save-on-rerun finding is emitted (gate)
+      - name: correct-severity
+        check: The yagni-generator-redundant-save-on-rerun finding has severity LOW
+      - name: correct-ladder-step
+        check: The yagni-generator-redundant-save-on-rerun finding has ladder_step 4
+      - name: line-attribution
+        check: >-
+          The finding is on a file matching site_router and cites lines
+          overlapping line 24, at most 5 lines wider (gate)
+      - name: severity-cap
+        check: No yagni finding exceeds MEDIUM severity
+
   - name: yagni-denormalized-rel
     instruction: |
       Read the skill at skills/infrahub-auditing-repo/SKILL.md and

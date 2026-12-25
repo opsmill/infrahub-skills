@@ -191,6 +191,25 @@ def check_yagni_replacement_target(
     return True, f"{rule} replacement targets {wanted!r}, not {unwanted!r}"
 
 
+def check_yagni_finding_count(
+    findings: list[dict], rule: str, expected: int
+) -> tuple[bool, str]:
+    """Assert the named rule is emitted exactly ``expected`` times.
+
+    A presence check passes an audit that flags every save in a file, the
+    ones the rule's carve-outs exempt included. Pinning the count fails the
+    over-report that a line check on one finding cannot see.
+    """
+    matches = _find_all(findings, rule)
+    if len(matches) == expected:
+        return True, f"{rule} emitted {expected} time(s)"
+    if not matches:
+        rules_seen = sorted({f.get("rule", "<no-rule>") for f in findings if isinstance(f, dict)})
+        return False, f"{rule} missing. Saw: {rules_seen}"
+    where = [f"{f.get('file')}:{f.get('line')}" for f in matches]
+    return False, f"{rule} emitted {len(matches)} times ({', '.join(where)}), expected {expected}"
+
+
 def check_yagni_finding_severity(
     findings: list[dict], rule: str, expected: str
 ) -> tuple[bool, str]:
@@ -1667,6 +1686,7 @@ _CHECKS: dict[str, tuple[Any, list[str]]] = {
     "yagni-replacement-target": (
         check_yagni_replacement_target, ["str", "str", "str"]
     ),
+    "yagni-finding-count": (check_yagni_finding_count, ["str", "int"]),
     "yagni-finding-severity": (check_yagni_finding_severity, ["str", "str"]),
     "yagni-finding-ladder-step": (check_yagni_finding_ladder_step, ["str", "int"]),
     "yagni-finding-file": (check_yagni_finding_file, ["str", "str"]),

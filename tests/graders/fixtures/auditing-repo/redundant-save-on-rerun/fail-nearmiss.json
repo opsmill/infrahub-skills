@@ -1,0 +1,12 @@
+{
+  "findings": [
+    {
+      "rule": "yagni-generator-redundant-save-on-rerun",
+      "severity": "LOW",
+      "ladder_step": 4,
+      "file": "generators/site_router.py",
+      "line": "46",
+      "evidence": "Saved on every run with the same values, like the save at line 24."
+    }
+  ]
+}
