@@ -2352,6 +2352,7 @@ tasks:
       nodes:
         - name: Site
           namespace: Campus
+          inherit_from: [CoreArtifactTarget]
           attributes:
             - {name: name, kind: Text, unique: true}
           relationships:
@@ -6586,6 +6587,7 @@ tasks:
       nodes:
         - name: Site
           namespace: Campus
+          inherit_from: [CoreArtifactTarget]
           attributes:
             - {name: name, kind: Text, unique: true}
           relationships:
