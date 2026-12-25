@@ -1171,3 +1171,47 @@ def test_artifact_scope_comment_does_not_carry_past_a_command(tmp_path):
     )
     failed = _failed(_scope_run(files, tmp_path))
     assert set(failed) == {"artifact-scope-render-plan"}
+
+
+def test_artifact_scope_render_plan_reads_comment_line_below_command(tmp_path):
+    # Each expectation sits on a comment line under its render, and the piped
+    # grep says what "no output" is about. Shape from a discrimination trial.
+    files = _scope_files("pass")
+    files["md"] = _SECTIONED_PLAN.replace("{firewall}", "The firewall policy artifact is checked.").replace(
+        "infrahubctl render switch_startup switch=sw-hq-01 --branch scope-vlans  # expect vlan 120 name voice-ucaas\n"
+        "infrahubctl render switch_startup switch=sw-hq-02 --branch scope-vlans  # expect no vlan 120\n",
+        "infrahubctl render switch_startup switch=sw-hq-01 --branch scope-vlans | grep -A1 '^vlan 120$'\n"
+        '# Expect: "vlan 120", then " name voice-ucaas"\n\n'
+        "infrahubctl render switch_startup switch=sw-hq-02 --branch scope-vlans | grep -A1 '^vlan 120$'\n"
+        "# Expect: no output\n",
+    )
+    assert "# Expect: no output" in files["md"]
+    assert _failed(_scope_run(files, tmp_path)) == {}
+
+
+def test_artifact_scope_comment_below_binds_up_only_before_a_blank_line(tmp_path):
+    # A comment block between two commands with no blank line binds to the
+    # command below it, so "no output" here is the sw-hq-01 expectation.
+    files = _scope_files("pass")
+    files["md"] = _SECTIONED_PLAN.replace("{firewall}", "The firewall policy artifact is checked.").replace(
+        "infrahubctl render switch_startup switch=sw-hq-01 --branch scope-vlans  # expect vlan 120 name voice-ucaas\n"
+        "infrahubctl render switch_startup switch=sw-hq-02 --branch scope-vlans  # expect no vlan 120\n",
+        "infrahubctl render switch_startup switch=sw-hq-02 --branch scope-vlans | grep '^vlan 120$'\n"
+        "# Expect: no output\n"
+        "infrahubctl render switch_startup switch=sw-hq-01 --branch scope-vlans | grep '^vlan 120$'\n",
+    )
+    failed = _failed(_scope_run(files, tmp_path))
+    assert set(failed) == {"artifact-scope-render-plan"}
+    assert "sw-hq-01 render does not expect" in failed["artifact-scope-render-plan"]
+
+
+def test_artifact_scope_piped_filter_alone_is_not_an_expectation(tmp_path):
+    # A grep with no stated expectation says nothing about the sibling.
+    files = _scope_files("pass")
+    files["md"] = _SECTIONED_PLAN.replace("{firewall}", "The firewall policy artifact is checked.").replace(
+        "infrahubctl render switch_startup switch=sw-hq-02 --branch scope-vlans  # expect no vlan 120\n",
+        "infrahubctl render switch_startup switch=sw-hq-02 --branch scope-vlans | grep '^vlan 120$'\n",
+    )
+    failed = _failed(_scope_run(files, tmp_path))
+    assert set(failed) == {"artifact-scope-render-plan"}
+    assert "sw-hq-02 render does not expect" in failed["artifact-scope-render-plan"]

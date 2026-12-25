@@ -2607,25 +2607,47 @@ def _render_target(argv: list[str]) -> tuple[str | None, str | None]:
 def _step_commands(step: dict) -> list[tuple[list[str], str]]:
     """Commands in a step with their comment.
 
-    A command's comment is the trailing ``# ...`` of its line plus any
-    full-line comments directly above it. A blank line or another
-    command ends the comment block, so ``# Expected: ...`` above one
-    render does not bind to the next.
+    A command's comment is the trailing ``# ...`` of its line, the
+    commands its output is piped into (``| grep '^vlan 120$'`` is what
+    an expectation of "no output" is about), and one block of full-line
+    comments. The block binds to the command directly below it; a block
+    that directly follows a command and ends at a blank line or the end
+    of the code binds to that command instead. A blank line or another
+    command ends a block, so ``# Expected: ...`` above one render does
+    not bind to the next.
     """
-    lines = list(step["code"]) + [m.group(1) for p in step["prose"] for m in _INLINE_CODE.finditer(p)]
-    out = []
+    lines = list(step["code"]) + [""]
+    for p in step["prose"]:
+        for m in _INLINE_CODE.finditer(p):
+            lines += [m.group(1), ""]
+    out: list[list] = []
     pending: list[str] = []
+    after_command: list | None = None
     for line in lines:
         stripped = line.strip()
+        if not stripped:
+            if pending and after_command is not None:
+                after_command[2].extend(pending)
+            pending, after_command = [], None
+            continue
         if stripped.startswith("#"):
             pending.append(stripped.lstrip("#").strip())
             continue
         comment = line.split(" #", 1)[1] if " #" in line else ""
-        invocations = _infrahubctl_invocations(line)
-        for argv in invocations:
-            out.append((argv, " ".join(pending + [comment]).strip()))
-        pending = []
-    return out
+        tokens = _command_tokens(line)
+        piped = " ".join(tokens[tokens.index("|") + 1 :]) if "|" in tokens else ""
+        entry = None
+        for argv in _infrahubctl_invocations(line):
+            entry = [argv, piped, pending + [comment]]
+            out.append(entry)
+        pending, after_command = [], entry
+    # The piped filter only says what a stated expectation is about; with
+    # no comment there is no expectation to read.
+    result = []
+    for argv, piped, parts in out:
+        said = " ".join(p for p in parts if p).strip()
+        result.append((argv, f"{said} {piped}".strip() if said else ""))
+    return result
 
 
 def _step_text(step: dict) -> str:
