@@ -1,0 +1,7 @@
+{
+  "findings": [
+    {"rule": "yagni-generator-redundant-save-on-rerun", "severity": "LOW", "ladder_step": 4, "file": "generators/site_router.py", "line": "24"},
+    {"rule": "yagni-generator-redundant-save-on-rerun", "severity": "LOW", "ladder_step": 4, "file": "generators/site_router.py", "line": "39"},
+    {"rule": "yagni-generator-redundant-save-on-rerun", "severity": "LOW", "ladder_step": 4, "file": "generators/site_router.py", "line": "46"}
+  ]
+}

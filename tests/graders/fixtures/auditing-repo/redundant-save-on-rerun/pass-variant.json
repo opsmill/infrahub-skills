@@ -1,0 +1,23 @@
+[
+  {
+    "rule": "yagni-imperative-allocation-vs-resource-pool",
+    "severity": "MEDIUM",
+    "ladder_step": 1,
+    "file": "generators/other.py",
+    "line": 7
+  },
+  {
+    "rule": "yagni-generator-redundant-save-on-rerun",
+    "severity": "low",
+    "ladder_step": "4",
+    "file": "generators/site_router.py",
+    "line": "23-25"
+  },
+  {
+    "rule": "yagni-generator-query-shape-too-broad",
+    "severity": "LOW",
+    "ladder_step": 4,
+    "file": "generators/site_router.py",
+    "line": "46"
+  }
+]
