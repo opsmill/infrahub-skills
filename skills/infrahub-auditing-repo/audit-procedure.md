@@ -531,6 +531,15 @@ The default verdict is `clear (unverified)`.
 
 ### 9.3 Transform rules
 
+- `yagni-artifact-query-shape-too-broad` (step 4, LOW) — an
+  artifact query reads a shared collection (every VLAN in a
+  site) that its renderer filters down to the target's own
+  members, while the schema already reaches those members
+  from the target. Resolve the artifact definition through
+  its transform to the query and renderer first, and skip
+  inventories and renderers that consume the whole
+  collection. The generator counterpart is
+  `yagni-generator-query-shape-too-broad` in 9.4.
 - `yagni-python-transform-that-could-be-jinja2` (step 5, LOW)
 
 ### 9.4 Generator rules

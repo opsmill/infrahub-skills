@@ -51,6 +51,7 @@ Issues are grouped by category so the most critical problems are addressed first
 | Bootstrap data placed under `objects/` | Flags it, since every sync re-imports and overwrites edits made through the UI |
 | A Python transform or generator with no `watch` dependency declaration | Flags the missing key, which otherwise re-fingerprints the definition on every commit |
 | A proposed fix based on a sibling query rather than the schema itself | Verifies the filter or syntax against the actual schema and version before proposing it |
+| An artifact query that reads a shared collection its template filters down to the target's own members | Flags it as a LOW cost finding only when it can cite the parameter mapping, the broad selection, the template filter, and a narrower schema path on the target's kind; skips inventories and templates that print the whole collection |
 
 ## What it checks
 

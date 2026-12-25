@@ -47,6 +47,7 @@ The Transform Manager produces, modifies, and debugs data transforms that conver
 | Declaring an incomplete `watch` list that names some imports but not others | Names every first-party module and file the transform reads, since a partial list reads as complete while missing real dependencies |
 | A whole-directory `watch` entry | Names the specific modules, so an unrelated edit elsewhere in the directory doesn't re-render the artifact |
 | Missing `.infrahub.yml` registration under `python_transforms` or `jinja2_transforms` | Generates the registration entry alongside the transform |
+| An artifact query that reads a shared collection, such as every VLAN in a site, and filters it in the Jinja2 template | Reads each value through the rendered target's own relationships, because Infrahub picks the targets a change affects from the stored query, not the template |
 
 ## Transform types
 

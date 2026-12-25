@@ -39,4 +39,7 @@
    query that feeds the transform. Covers union-typed
    relationships (DcimDevice.location, Organization*) that
    require inline fragments (... on Type { fields }) to
-   avoid "Cannot query field 'X' on type 'Y'" errors.
+   avoid "Cannot query field 'X' on type 'Y'" errors, and
+   scoping an artifact's query to the rendered target so a
+   change to a shared collection does not select every
+   target.
