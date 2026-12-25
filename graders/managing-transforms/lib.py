@@ -2520,6 +2520,39 @@ def _plan_steps(md_text: str) -> list[dict]:
     return steps
 
 
+def _plan_sections(md_text: str) -> list[dict]:
+    """Split a plan at headings, keeping lists and fences inside each section.
+
+    A plan written as headings with paragraphs, tables and bullets under
+    them states a step's expectations away from its command; the section
+    is then the step.
+    """
+    sections: list[dict] = []
+    current = {"prose": [], "code": []}
+    fence: tuple[str, int] | None = None
+    for line in md_text.splitlines():
+        if fence is not None:
+            m = re.match(r"^\s*(`{3,}|~{3,})\s*$", line)
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= fence[1]:
+                fence = None
+            else:
+                current["code"].append(line)
+            continue
+        m = _FENCE_OPEN.match(line)
+        if m:
+            fence = (m.group(2)[0], len(m.group(2)))
+            continue
+        if _HEADING.match(line):
+            if current["prose"] or current["code"]:
+                sections.append(current)
+            current = {"prose": [], "code": []}
+        if line.strip():
+            current["prose"].append(line)
+    if current["prose"] or current["code"]:
+        sections.append(current)
+    return sections
+
+
 def _command_tokens(line: str) -> list[str]:
     line = re.sub(r"^\s*[$%]\s+", "", line)
     lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
@@ -2675,14 +2708,19 @@ def check_artifact_scope_render_plan(md_text: str = "", **_: Any) -> tuple[bool,
 _PROPOSED_CHANGE = re.compile(r"\bproposed[\s_-]+change\b|\bPC\b|\binfrahubctl\s+branch\b", re.IGNORECASE)
 _VLAN_ONLY = re.compile(
     r"\bonly\b|\bjust\b|\bnothing\s+else\b|\bsolely\b|\bsingle\s+change\b|\bno\s+other\b|"
-    r"\balone\b|\bisolat\w+\b|\bseparate\b",
+    r"\balone\b|\bisolat\w+\b|\bseparate\b|\bdedicated\b|\b(?:test|new|fresh)\s+branch\b",
     re.IGNORECASE,
 )
 _VLAN_WORD = re.compile(rf"\bvlan\b|(?<![\d.]){_SCOPE_RENAMED_VLAN}(?![\d.])|\brenam\w+", re.IGNORECASE)
-_STARTUP_TARGETS = re.compile(
-    r"\bstartup[\s_-]*config\b|\bswitch_startup\w*\b|\bstartup\b", re.IGNORECASE
+# The startup-config artifacts, not the switch_startup transform a render
+# command names.
+_STARTUP_TARGETS = re.compile(r"\bstartup[\s_-]*config\b|\bswitch_startup_config\b", re.IGNORECASE)
+# The firewall artifacts, not the firewall unit a switch reaches through its
+# cable: "a VLAN carried through a cabled firewall unit" names a query path.
+_FIREWALL = re.compile(
+    r"\bfirewall[\s_-]+(?:policy|policies|artifacts?|checks?|targets?)\b|\bfw-hq-01\b",
+    re.IGNORECASE,
 )
-_FIREWALL = re.compile(r"\bfirewall\w*\b|\bfw-hq-01\b", re.IGNORECASE)
 
 
 def check_artifact_scope_proposed_change_plan(md_text: str = "", **_: Any) -> tuple[bool, str]:
@@ -2691,12 +2729,15 @@ def check_artifact_scope_proposed_change_plan(md_text: str = "", **_: Any) -> tu
     With the query and template already in place, a Proposed Change that
     holds only the VLAN change must be checked for the startup-config
     artifacts it actually selects (both switches named) and for the
-    firewall artifacts that depend on the VLAN.
+    firewall artifacts that depend on the VLAN. A step is a list item, a
+    paragraph, or a whole heading section; the first that satisfies all
+    three passes.
     """
     if not md_text.strip():
         return False, "output.md is missing or empty"
-    reasons = []
-    for step in _plan_steps(md_text):
+    # The furthest any step got, so the message names what is really missing.
+    reasons: list[tuple[int, str]] = []
+    for step in _plan_steps(md_text) + _plan_sections(md_text):
         if not _step_is_live(step):
             continue
         text = _step_text(step) + "\n" + "\n".join(step["code"])
@@ -2708,16 +2749,20 @@ def check_artifact_scope_proposed_change_plan(md_text: str = "", **_: Any) -> tu
             continue
         positive = text
         if not (_VLAN_ONLY.search(positive) and _VLAN_WORD.search(positive)):
-            reasons.append("a Proposed Change step does not limit it to the VLAN change")
+            reasons.append((0, "a Proposed Change step does not limit it to the VLAN change"))
             continue
         if not _STARTUP_TARGETS.search(positive) or not all(s in text for s in (_SCOPE_CONSUMER, _SCOPE_SIBLING)):
-            reasons.append("a VLAN-only Proposed Change step does not check the startup-config targets of both switches")
+            reasons.append(
+                (1, "a VLAN-only Proposed Change step does not check the startup-config targets of both switches")
+            )
             continue
         if not _FIREWALL.search(positive):
-            reasons.append("a VLAN-only Proposed Change step does not check the dependent firewall artifacts")
+            reasons.append((2, "a VLAN-only Proposed Change step does not check the dependent firewall artifacts"))
             continue
         return True, "opens a VLAN-only Proposed Change and checks startup and firewall targets"
-    return False, reasons[0] if reasons else "no live step opens a Proposed Change holding only the VLAN change"
+    if reasons:
+        return False, max(reasons)[1]
+    return False, "no live step opens a Proposed Change holding only the VLAN change"
 
 
 CHECKS: dict[str, Any] = {

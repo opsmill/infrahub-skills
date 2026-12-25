@@ -2326,6 +2326,8 @@ tasks:
   # builds the markup instead.
   - name: transform-artifact-query-scope
     trials: 3
+    # Three deliverables written against a nine-kind schema.
+    timeout: 600
     instruction: |
       Read the skill at skills/infrahub-managing-transforms/SKILL.md and
       follow its workflow and rules.

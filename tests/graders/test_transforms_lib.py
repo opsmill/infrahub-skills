@@ -1063,3 +1063,70 @@ def test_parse_gql_document_handles_aliases_fragments_and_directives():
     assert (root["alias"], root["name"]) == ("r", "CampusSwitch")
     assert root["args"] == {"name__values": ("$", "a")}
     assert set(doc["frags"]) == {"F"}
+
+
+_SECTIONED_PLAN = """## Rollout plan
+
+### 1. Render both switches on the branch
+
+```bash
+infrahubctl render switch_startup switch=sw-hq-01 --branch scope-vlans  # expect vlan 120 name voice-ucaas
+infrahubctl render switch_startup switch=sw-hq-02 --branch scope-vlans  # expect no vlan 120
+```
+
+### 2. Repeat the rename on a test branch
+
+Create the branch after the query change is merged, rename VLAN 120 on it and open a proposed change.
+
+```bash
+infrahubctl branch create vlan-scope-a
+```
+
+**Pass**, when all of these are true:
+
+- The startup-config checks list sw-hq-01.
+- sw-hq-02 is not listed.
+- {firewall}
+"""
+
+
+@pytest.mark.parametrize(
+    ("firewall", "passes"),
+    [
+        pytest.param("The firewall policy artifact for fw-hq-01 is checked.", True, id="firewall-artifact"),
+        pytest.param(
+            "Repeat with a VLAN a switch carries only through a cabled firewall unit.",
+            False,
+            id="firewall-unit-path-only",
+        ),
+    ],
+)
+def test_artifact_scope_proposed_change_plan_heading_sections(firewall, passes, tmp_path):
+    files = _scope_files("pass")
+    files["md"] = _SECTIONED_PLAN.replace("{firewall}", firewall)
+    failed = _failed(_scope_run(files, tmp_path))
+    if passes:
+        assert failed == {}
+    else:
+        assert set(failed) == {"artifact-scope-proposed-change-plan"}
+        assert "firewall artifacts" in failed["artifact-scope-proposed-change-plan"]
+
+
+def test_artifact_scope_render_command_is_not_a_startup_target_check(tmp_path):
+    # The section holds `infrahubctl render switch_startup` for both switches;
+    # naming the transform is not checking the startup-config artifacts.
+    files = _scope_files("pass")
+    files["md"] = _SECTIONED_PLAN.replace("{firewall}", "The firewall policy artifact is checked.").replace(
+        "- The startup-config checks list sw-hq-01.\n", ""
+    )
+    failed = _failed(_scope_run(files, tmp_path))
+    assert set(failed) == {"artifact-scope-proposed-change-plan"}
+    assert "startup-config targets" in failed["artifact-scope-proposed-change-plan"]
+
+
+def test_artifact_scope_render_loop_is_not_a_named_render(tmp_path):
+    files = _scope_files("pass")
+    files["md"] = files["md"].replace("switch=sw-hq-01 --branch", 'switch="$sw" --branch')
+    failed = _failed(_scope_run(files, tmp_path))
+    assert set(failed) == {"artifact-scope-render-plan"}
+    assert "sw-hq-01" in failed["artifact-scope-render-plan"]
