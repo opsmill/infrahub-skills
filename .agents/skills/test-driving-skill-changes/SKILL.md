@@ -106,6 +106,7 @@ Read `Defect class` from the handoff file: `guidance` follows
 1. Read [`../../../dev/guides/adding-a-rule.md`](../../../dev/guides/adding-a-rule.md)
    §§2 to 5 and [`../../../dev/guidelines/graders.md`](../../../dev/guidelines/graders.md).
    Both describe the shape a guidance-class test has to take.
+
 2. Read [`../../../dev/guidelines/minimum-change.md`](../../../dev/guidelines/minimum-change.md)
    for the ladder, then answer two coverage questions before writing anything
    new:
@@ -116,22 +117,27 @@ Read `Defect class` from the handoff file: `guidance` follows
    - **Can it ride an existing eval task?** Add the assertion to a task whose
      prompt already produces the scenario. A new task costs trials times model
      runs on every regression sweep, forever.
+
 3. Write the check in `graders/<skill>/lib.py` and register it in `CHECKS`.
    Parse the artifact, never substring-match it. Strip comments and
    docstrings before asserting, or a contrast block in the answer satisfies a
    check meant to fail it. Extract every fenced block rather than the first,
    or an answer whose real output sits in the second fence passes on an
    empty check.
+
 4. Write `graders/<skill>/check_<task>.py`, bundling the new assertion with
    related baseline checks so the task also catches regressions in
    neighbouring rules.
+
 5. Add the `eval.yaml` task. Keep `trials: 3` in the file: that is the value
    the weekly regression suite runs against. Every local run in this skill
    still passes `--trials=1` on the command line, because a local check only
    needs one failing trial to prove the point, not a statistically reliable
    rate. The file value and the local flag are different on purpose.
+
 6. Build and run the four fixtures. See
    [## Four fixtures](#four-fixtures) below.
+
 7. Run the red run: `skillgrade --eval=<task> --trials=1` against the branch
    with the skill read normally and the new rule still absent. This is the
    failing test, and nothing before it is one. The fixtures prove the grader
@@ -147,12 +153,39 @@ Read `Defect class` from the handoff file: `guidance` follows
    unread, belongs to `implementing-skill-changes`: while the rule is absent
    the task scores below 1.0 whether the skill is read or not, so running it
    here proves nothing.
+
+   Keep the results of every red run, and record each run in the handoff.
+   skillgrade deletes the trial directory after grading, answer file
+   included, and by default writes its results JSON under `$TMPDIR`, where
+   the next run or a reboot can remove it. Pass `--output` so the results
+   JSON lands next to the handoff file:
+
+   ```bash
+   skillgrade --eval=<task> --trials=1 --output=.skill-change-<key>-evidence/red-<n>
+   ```
+
+   `<n>` counts the red runs, so a re-run after a void trial does not
+   overwrite the first one. skillgrade writes the file to
+   `<output>/<repository directory name>/results/<task>_<timestamp>.json`.
+   If a run already wrote its results somewhere else, copy that results JSON
+   into `.skill-change-<key>-evidence/red-<n>/` and record the command as it
+   ran. Then add one entry per run to the handoff's `### Eval evidence`
+   section, in the shape
+   [`../skill-pipeline-common/handoff-format.md`](../skill-pipeline-common/handoff-format.md)
+   gives: the run kind, the exact command, the path of the kept results
+   JSON, the score, and the grader output copied from the results JSON in a
+   fenced block. Mark a trial that showed a grader read, a timeout or a
+   grader fault `void: <reason>`. Record the full entry even when someone
+   asks for the score alone: the score cannot explain a failure once the
+   trial directory is gone.
+
 8. Add the four fixtures as accept and reject parameter cases in
    `tests/graders/test_<skill>_lib.py`, as the `grader` class does. Then run
    `uv run python scripts/sync-evals.py` and commit `eval.yaml`, the
    regenerated `evaluations/*.json`, the grader files, and that test together. The
    `evals-sync` job in CI regenerates them and fails the pull request on any
    diff, so skipping this turns into a red build rather than silent drift.
+
 9. Lint and run `uv run invoke test`.
 
 ## Four fixtures
@@ -208,11 +241,17 @@ some finding contains a substring, so a wrong or duplicated finding fails too.
 The separate four-fixture run and the red run do not apply here; the pytest is
 the whole test.
 
+Record the failing pytest in the handoff's `### Eval evidence` section as a
+`red` entry: the pytest command and its failure line, in place of a results
+JSON, which a pytest does not write.
+
 ## Close out
 
 Close out only once the red run, the fixture run, or the pytest, whichever the
-defect class produced, has actually confirmed the failure. See `## Hard gate`
-below before pushing anything.
+defect class produced, has actually confirmed the failure, and the handoff's
+`### Eval evidence` section records it. See `## Hard gate` below before
+pushing anything. Never commit the `.skill-change-<key>-evidence/` directory:
+`.gitignore` excludes it, like the handoff file.
 
 With `OPEN_PR`, push and open a draft PR whose body carries
 `AGENT_EVAL_COMPLETE`, reusing an existing PR for the branch rather than
@@ -247,16 +286,21 @@ Never hand off if the test does not fail. A test that passes on broken code
 is not a test. State plainly what you ran and what it printed, for the
 fixture run or the pytest, whichever the defect class produced.
 
-The required evidence differs by class. Guidance: the red run of step 7,
-scoring below 1.0 with the skill read and the rule absent, quoted with its
-score, alongside the fixture run. Grader and script: the failing pytest,
-quoted with its failure message.
+The required evidence differs by class, and it lives in the handoff's
+`### Eval evidence` section, not only in your report. Guidance: at least one
+`red` entry that is not void, scores below 1.0 with the skill read and the
+rule absent, names a results JSON under `.skill-change-<key>-evidence/` that
+exists, and copies that file's grader output, alongside the fixture run. A
+score stated without that entry is not enough. Grader and script: a `red`
+entry with the failing pytest's command and failure message.
 
 ## Escalation
 
 Stop and report rather than guessing forward, when:
 
 - the handoff file is missing or is missing a required field
+- the handoff's `### Eval evidence` section holds no recorded red run that
+  is not void and scores below 1.0
 - the working tree is dirty and cannot be cleaned safely
 - the test cannot be made to fail against the current code
 - the red run scores 1.0, meaning the model already produces the wanted
@@ -273,6 +317,7 @@ Stop and report rather than guessing forward, when:
 | Substring matching in the check | Passes an answer that mentions the trap and fails one worded differently |
 | Skipping the near-miss fixture | The check ships grading vocabulary instead of substance, and nobody notices |
 | Treating the fixture run as the failing test | Four files you wrote by hand are not the repository scoring below 1.0 |
+| Recording the red run's score alone | The trial directory is gone after grading, so nobody can explain the score later; the kept results JSON and the copied grader output can |
 | Committing `eval.yaml` without the regenerated `evaluations/*.json` | The `evals-sync` job regenerates them and fails the pull request on any diff |
 | Adding a new task where an existing one would carry the assertion | Every task costs trials times model runs on every regression sweep, forever |
 

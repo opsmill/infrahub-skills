@@ -34,7 +34,9 @@ ROOT = Path(__file__).resolve().parent.parent
 SKILL_LINE = re.compile(r"Read the skill at\s+(\S+)")
 
 # Tasks that test a contributor skill, which lives under .agents/skills/.
-CONTRIBUTOR_SKILL_TASKS = frozenset({"harvest-release-notes-deprecation-removal"})
+CONTRIBUTOR_SKILL_TASKS = frozenset(
+    {"harvest-release-notes-deprecation-removal", "test-driving-record-red-run"}
+)
 
 
 @cache

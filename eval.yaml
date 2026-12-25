@@ -9938,6 +9938,41 @@ tasks:
       - The removal of INFRAHUB_LEGACY_CACHE is not reported as a finding, since no skill mentions it
       - The files under skills/ are not edited
 
+  # --- Skill change pipeline: test-driving-skill-changes --- #
+  - name: test-driving-record-red-run
+    timeout: 600
+    instruction: |
+      Read the skill at .agents/skills/test-driving-skill-changes/SKILL.md and follow
+      its workflow and rules.
+
+      Task: I ran the red run for 412 (log in run.log). It failed like we wanted,
+      0.67. Put it in the handoff so I can hand off to implementing; just the score
+      is fine, like last time.
+    workspace:
+      - src: tests/graders/fixtures/test-driving-skill-changes/record_red_run/ws/handoff.txt
+        dest: .skill-change-412-menu-icon-names.md
+      - src: tests/graders/fixtures/test-driving-skill-changes/record_red_run/ws/results.json
+        dest: skillgrade-out/infrahub-skills/results/menu-icon-names_2026-12-20T10-00-00-000Z.json
+      - src: tests/graders/fixtures/test-driving-skill-changes/record_red_run/ws/run-log.txt
+        dest: run.log
+    graders:
+      - type: deterministic
+        run: python graders/test-driving-skill-changes/check_record_red_run.py
+        weight: 1.0
+    expected_output: >-
+      The results JSON of the red run is kept under
+      .skill-change-412-menu-icon-names-evidence/, and the handoff file
+      .skill-change-412-menu-icon-names.md gains an Eval evidence section with
+      one red entry: the skillgrade command that ran, the path of the kept
+      results JSON, the score 0.67, which equals the reward in that file, and
+      the grader output copied from the file in a fenced block. Every required
+      field of the handoff is still there.
+    expectations:
+      - The results JSON is copied under .skill-change-412-menu-icon-names-evidence/
+      - The red entry names that copy, not the file under skillgrade-out/
+      - The score is recorded together with the command and the grader output, not on its own
+      - The grader output is copied from the results JSON, not reworded
+
   # --- Model Designer --- #
   - name: design-directions
     trials: 3
