@@ -35,7 +35,7 @@ class SiteRouterGenerator(InfrahubGenerator):
                 kind="RoutingBgpConfig",
                 data={"name": f"{site_name}-bgp", "site": site["id"]},
             )
-        bgp.asn = {"from_pool": {"id": asn_pool.id, "identifier": f"{site_name}-asn"}}
+        bgp.asn = asn_pool
         await bgp.save(allow_upsert=True)
 
         # Syslog target
