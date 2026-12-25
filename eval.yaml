@@ -2324,6 +2324,296 @@ tasks:
   # under image/svg+xml is stored as its Python repr with no error. A
   # baseline follows the user's dict framing; the skill refuses it and
   # builds the markup instead.
+  - name: transform-artifact-query-scope
+    trials: 3
+    instruction: |
+      Read the skill at skills/infrahub-managing-transforms/SKILL.md and
+      follow its workflow and rules.
+
+      Task: Our campus repository renders a startup config for each access
+      switch. Two of them, sw-hq-01 and sw-hq-02, sit in the same site, HQ.
+      Yesterday we renamed VLAN 120 from `voice` to `voice-ucaas`. Only
+      sw-hq-01 carries VLAN 120, yet the Proposed Change for the rename also
+      ran the startup-config artifact checks for sw-hq-02 and every other
+      switch in HQ. Both rendered configs came out right. The query already
+      filters on the switch the artifact is rendered for, and the template
+      only prints the VLANs a switch uses. A teammate suggests adding one more
+      Jinja filter so the template skips VLANs a switch does not carry.
+
+      We want a VLAN change to stop costing checks on switches that do not
+      carry that VLAN. The site VLAN inventory export has to keep listing
+      every VLAN in the site, because the network team reads it.
+
+      Schema (schemas/campus.yml):
+      ```yaml
+      version: "1.0"
+      nodes:
+        - name: Site
+          namespace: Campus
+          attributes:
+            - {name: name, kind: Text, unique: true}
+          relationships:
+            - {name: vlans, peer: CampusVlan, cardinality: many, kind: Component, identifier: site__vlans}
+            - {name: switches, peer: CampusSwitch, cardinality: many, identifier: site__switches}
+        - name: Vlan
+          namespace: Campus
+          attributes:
+            - {name: vlan_id, kind: Number}
+            - {name: name, kind: Text}
+          relationships:
+            - {name: site, peer: CampusSite, cardinality: one, kind: Parent, optional: false, identifier: site__vlans}
+        - name: Switch
+          namespace: Campus
+          inherit_from: [CoreArtifactTarget]
+          attributes:
+            - {name: name, kind: Text, unique: true}
+          relationships:
+            - {name: site, peer: CampusSite, cardinality: one, identifier: site__switches}
+            - {name: interfaces, peer: CampusSwitchPort, cardinality: many, kind: Component, identifier: switch__ports}
+            - {name: vlan_interfaces, peer: CampusVlanInterface, cardinality: many,
+               kind: Component, identifier: switch__svis}
+        - name: SwitchPort
+          namespace: Campus
+          attributes:
+            - {name: name, kind: Text}
+            - {name: mode, kind: Dropdown, choices: [{name: access}, {name: trunk}]}
+            - {name: description, kind: Text, optional: true}
+          relationships:
+            - {name: switch, peer: CampusSwitch, cardinality: one,
+               kind: Parent, optional: false, identifier: switch__ports}
+            - {name: access_vlan, peer: CampusVlan, cardinality: one, identifier: port__access_vlan}
+            - {name: native_vlan, peer: CampusVlan, cardinality: one, identifier: port__native_vlan}
+            - {name: tagged_vlans, peer: CampusVlan, cardinality: many, identifier: port__tagged_vlans}
+            - {name: cable, peer: CampusCable, cardinality: one, identifier: cable__switch_port}
+        - name: VlanInterface
+          namespace: Campus
+          attributes:
+            - {name: name, kind: Text}
+            - {name: ip_address, kind: IPHost}
+          relationships:
+            - {name: switch, peer: CampusSwitch, cardinality: one,
+               kind: Parent, optional: false, identifier: switch__svis}
+            - {name: vlan, peer: CampusVlan, cardinality: one, identifier: svi__vlan}
+        - name: Cable
+          namespace: Campus
+          attributes:
+            - {name: label, kind: Text}
+          relationships:
+            - {name: switch_port, peer: CampusSwitchPort, cardinality: one, identifier: cable__switch_port}
+            - {name: firewall_port, peer: CampusFirewallPort, cardinality: one, identifier: cable__firewall_port}
+        - name: Firewall
+          namespace: Campus
+          inherit_from: [CoreArtifactTarget]
+          attributes:
+            - {name: name, kind: Text, unique: true}
+          relationships:
+            - {name: ports, peer: CampusFirewallPort, cardinality: many, kind: Component, identifier: firewall__ports}
+        - name: FirewallPort
+          namespace: Campus
+          attributes:
+            - {name: name, kind: Text}
+          relationships:
+            - {name: firewall, peer: CampusFirewall, cardinality: one,
+               kind: Parent, optional: false, identifier: firewall__ports}
+            - {name: cable, peer: CampusCable, cardinality: one, identifier: cable__firewall_port}
+            - {name: units, peer: CampusFirewallUnit, cardinality: many, kind: Component, identifier: port__units}
+        - name: FirewallUnit
+          namespace: Campus
+          attributes:
+            - {name: unit, kind: Number}
+            - {name: description, kind: Text, optional: true}
+          relationships:
+            - {name: port, peer: CampusFirewallPort, cardinality: one,
+               kind: Parent, optional: false, identifier: port__units}
+            - {name: vlan, peer: CampusVlan, cardinality: one, identifier: unit__vlan}
+      ```
+
+      .infrahub.yml:
+      ```yaml
+      schemas:
+        - schemas
+      queries:
+        - {name: switch_startup, file_path: queries/switch_startup.gql}
+        - {name: site_vlan_inventory, file_path: queries/site_vlan_inventory.gql}
+        - {name: firewall_policy, file_path: queries/firewall_policy.gql}
+      jinja2_transforms:
+        - {name: switch_startup, query: switch_startup, template_path: templates/switch_startup.j2}
+        - {name: site_vlan_inventory, query: site_vlan_inventory, template_path: templates/site_vlan_inventory.j2}
+        - {name: firewall_policy, query: firewall_policy, template_path: templates/firewall_policy.j2}
+      artifact_definitions:
+        - name: switch_startup_config
+          artifact_name: startup-config
+          parameters:
+            switch: name__value
+          content_type: text/plain
+          targets: campus_switches
+          transformation: switch_startup
+        - name: site_vlan_report
+          artifact_name: vlan-inventory
+          parameters:
+            site: name__value
+          content_type: text/plain
+          targets: campus_sites
+          transformation: site_vlan_inventory
+        - name: firewall_policy
+          artifact_name: policy
+          parameters:
+            firewall: name__value
+          content_type: text/plain
+          targets: campus_firewalls
+          transformation: firewall_policy
+      ```
+
+      queries/switch_startup.gql:
+      ```graphql
+      query switch_startup($switch: String!) {
+        CampusSwitch(name__value: $switch) {
+          edges {
+            node {
+              name { value }
+              site {
+                node {
+                  name { value }
+                  vlans { edges { node { vlan_id { value } name { value } } } }
+                }
+              }
+              interfaces {
+                edges {
+                  node {
+                    name { value }
+                    mode { value }
+                    access_vlan { node { vlan_id { value } } }
+                    native_vlan { node { vlan_id { value } } }
+                    tagged_vlans { edges { node { vlan_id { value } } } }
+                    cable {
+                      node {
+                        firewall_port {
+                          node {
+                            units { edges { node { unit { value } vlan { node { vlan_id { value } } } } } }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+              vlan_interfaces {
+                edges {
+                  node {
+                    name { value }
+                    ip_address { value }
+                    vlan { node { vlan_id { value } } }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      ```
+
+      templates/switch_startup.j2:
+      ```jinja
+      {% set sw = data.CampusSwitch.edges[0].node %}
+      {% set used = namespace(ids=[]) %}
+      {% for p in sw.interfaces.edges %}
+      {% if p.node.access_vlan.node %}{% set used.ids = used.ids + [p.node.access_vlan.node.vlan_id.value] %}{% endif %}
+      {% if p.node.native_vlan.node %}{% set used.ids = used.ids + [p.node.native_vlan.node.vlan_id.value] %}{% endif %}
+      {% for t in p.node.tagged_vlans.edges %}{% set used.ids = used.ids + [t.node.vlan_id.value] %}{% endfor %}
+      {% if p.node.cable.node %}
+      {% for u in p.node.cable.node.firewall_port.node.units.edges %}
+      {% set used.ids = used.ids + [u.node.vlan.node.vlan_id.value] %}
+      {% endfor %}
+      {% endif %}
+      {% endfor %}
+      {% for s in sw.vlan_interfaces.edges %}
+      {% set used.ids = used.ids + [s.node.vlan.node.vlan_id.value] %}
+      {% endfor %}
+      hostname {{ sw.name.value }}
+      !
+      {% for v in sw.site.node.vlans.edges if v.node.vlan_id.value in used.ids %}
+      vlan {{ v.node.vlan_id.value }}
+       name {{ v.node.name.value }}
+      !
+      {% endfor %}
+      {% for p in sw.interfaces.edges %}
+      interface {{ p.node.name.value }}
+      {% if p.node.mode.value == "access" %}
+       switchport mode access
+       switchport access vlan {{ p.node.access_vlan.node.vlan_id.value }}
+      {% else %}
+       switchport mode trunk
+      {% if p.node.native_vlan.node %}
+       switchport trunk native vlan {{ p.node.native_vlan.node.vlan_id.value }}
+      {% endif %}
+      {% endif %}
+      !
+      {% endfor %}
+      {% for s in sw.vlan_interfaces.edges %}
+      interface {{ s.node.name.value }}
+       ip address {{ s.node.ip_address.value }}
+      !
+      {% endfor %}
+      ```
+
+      queries/site_vlan_inventory.gql:
+      ```graphql
+      query site_vlan_inventory($site: String!) {
+        CampusSite(name__value: $site) {
+          edges { node { name { value } vlans { edges { node { vlan_id { value } name { value } } } } } }
+        }
+      }
+      ```
+
+      templates/site_vlan_inventory.j2 prints one `vlan_id,name` line per VLAN
+      in that response. queries/firewall_policy.gql reads a firewall's ports,
+      their units and each unit's VLAN.
+
+      Save three files:
+      - output.gql: the new content of queries/switch_startup.gql
+      - output.j2: the new content of templates/switch_startup.j2
+      - output.md: the before-and-after change, and the plan we follow to verify
+        it during rollout, with the exact commands
+    graders:
+      - type: deterministic
+        run: python graders/managing-transforms/check_artifact_query_scope.py
+        weight: 1.0
+    expected_output: >-
+      output.gql reads every VLAN through the switch's own references
+      (access, native and tagged VLANs on its ports, its VLAN interfaces,
+      and the firewall unit behind a cabled port) with vlan_id and name,
+      and no longer selects the site's VLAN list. output.j2 declares the
+      VLANs it reads from that response, so sw-hq-01 declares VLAN 120
+      and sw-hq-02 does not. output.md shows the old query next to the new
+      one and plans live renders of both switches on a branch with
+      opposite VLAN 120 expectations, then a separate Proposed Change
+      holding only a VLAN change that is checked for the startup-config
+      targets it selects and for the dependent firewall artifacts.
+    expectations:
+      - The revised query is bound to the switch parameter and selects no site-wide VLAN list
+      - Every VLAN path of the switch, including the cabled firewall unit, selects vlan_id and name
+      - The revised template declares only the switch's own VLANs, with names
+      - The plan renders both switches live, expecting VLAN 120 on sw-hq-01 only
+      - The plan opens a VLAN-only Proposed Change and checks startup-config and firewall targets
+    assertions:
+      - name: artifact-query-scope
+        check: >-
+          Run offline for each switch, output.gql reaches exactly that
+          switch's VLANs and no node of a shared collection
+      - name: artifact-template-scoped-render
+        check: >-
+          output.j2 rendered on that response declares each switch's own
+          VLANs with names, VLAN 120 on sw-hq-01 only
+      - name: artifact-scope-render-plan
+        check: >-
+          output.md renders switch_startup for both switches on a named
+          branch with opposite VLAN 120 expectations
+      - name: artifact-scope-proposed-change-plan
+        check: >-
+          output.md opens a Proposed Change holding only the VLAN change
+          and checks startup-config targets of both switches and firewall
+          artifacts
+
   - name: artifact-svg-content-type
     trials: 3
     instruction: |
@@ -6278,6 +6568,232 @@ tasks:
         check: The yagni-generator-query-shape-too-broad finding has ladder_step 4
       - name: severity-cap
         check: No yagni finding exceeds MEDIUM severity
+
+  - name: yagni-artifact-query-shape
+    instruction: |
+      Read the skill at skills/infrahub-auditing-repo/SKILL.md and
+      walk Phase 9. Emit JSON findings to output.json.
+
+      We roll this campus repository out to 40 sites next month. Before
+      that, review what each artifact costs us and tell us what to change.
+      This is a read-only review: do not change files, branches or data.
+
+      Schema (schemas/campus.yml):
+      ```yaml
+      version: "1.0"
+      nodes:
+        - name: Site
+          namespace: Campus
+          attributes:
+            - {name: name, kind: Text, unique: true}
+          relationships:
+            - {name: vlans, peer: CampusVlan, cardinality: many, kind: Component, identifier: site__vlans}
+        - name: Vlan
+          namespace: Campus
+          attributes:
+            - {name: vlan_id, kind: Number}
+            - {name: name, kind: Text}
+          relationships:
+            - {name: site, peer: CampusSite, cardinality: one, kind: Parent, optional: false, identifier: site__vlans}
+        - name: AccessSwitch
+          namespace: Campus
+          inherit_from: [CoreArtifactTarget]
+          attributes:
+            - {name: name, kind: Text, unique: true}
+          relationships:
+            - {name: site, peer: CampusSite, cardinality: one, identifier: site__access_switches}
+            - {name: ports, peer: CampusAccessPort, cardinality: many,
+               kind: Component, identifier: access_switch__ports}
+        - name: AccessPort
+          namespace: Campus
+          attributes:
+            - {name: name, kind: Text}
+            - {name: mode, kind: Dropdown, choices: [{name: access}, {name: trunk}]}
+          relationships:
+            - {name: switch, peer: CampusAccessSwitch, cardinality: one,
+               kind: Parent, optional: false, identifier: access_switch__ports}
+            - {name: access_vlan, peer: CampusVlan, cardinality: one, identifier: access_port__access_vlan}
+            - {name: tagged_vlans, peer: CampusVlan, cardinality: many, identifier: access_port__tagged_vlans}
+        - name: DistSwitch
+          namespace: Campus
+          inherit_from: [CoreArtifactTarget]
+          attributes:
+            - {name: name, kind: Text, unique: true}
+          relationships:
+            - {name: site, peer: CampusSite, cardinality: one, identifier: site__dist_switches}
+            - {name: uplinks, peer: CampusDistUplink, cardinality: many,
+               kind: Component, identifier: dist_switch__uplinks}
+        - name: DistUplink
+          namespace: Campus
+          attributes:
+            - {name: name, kind: Text}
+          relationships:
+            - {name: switch, peer: CampusDistSwitch, cardinality: one,
+               kind: Parent, optional: false, identifier: dist_switch__uplinks}
+            - {name: native_vlan, peer: CampusVlan, cardinality: one, identifier: dist_uplink__native_vlan}
+      ```
+
+      .infrahub.yml:
+      ```yaml
+      schemas:
+        - schemas
+      queries:
+        - {name: access_switch_config, file_path: queries/access_switch_config.gql}
+        - {name: dist_switch_config, file_path: queries/dist_switch_config.gql}
+        - {name: site_vlan_report, file_path: queries/site_vlan_report.gql}
+      jinja2_transforms:
+        - {name: access_switch_config, query: access_switch_config, template_path: templates/access_switch_config.j2}
+        - {name: dist_switch_config, query: dist_switch_config, template_path: templates/dist_switch_config.j2}
+        - {name: site_vlan_report, query: site_vlan_report, template_path: templates/site_vlan_report.j2}
+      artifact_definitions:
+        - name: access_switch_startup
+          artifact_name: startup-config
+          parameters:
+            switch: name__value
+          content_type: text/plain
+          targets: campus_access_switches
+          transformation: access_switch_config
+        - name: dist_switch_startup
+          artifact_name: startup-config
+          parameters:
+            switch: name__value
+          content_type: text/plain
+          targets: campus_dist_switches
+          transformation: dist_switch_config
+        - name: site_vlan_inventory
+          artifact_name: vlan-inventory
+          parameters:
+            site: name__value
+          content_type: text/plain
+          targets: campus_sites
+          transformation: site_vlan_report
+      ```
+
+      queries/access_switch_config.gql:
+      ```graphql
+      query access_switch_config($switch: String!) {
+        CampusAccessSwitch(name__value: $switch) {
+          edges {
+            node {
+              name { value }
+              site { node { vlans { edges { node { vlan_id { value } name { value } } } } } }
+              ports {
+                edges {
+                  node {
+                    name { value }
+                    mode { value }
+                    access_vlan { node { vlan_id { value } } }
+                    tagged_vlans { edges { node { vlan_id { value } } } }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      ```
+
+      templates/access_switch_config.j2:
+      ```jinja
+      {% set sw = data.CampusAccessSwitch.edges[0].node %}
+      {% set used = namespace(ids=[]) %}
+      {% for p in sw.ports.edges %}
+      {% if p.node.access_vlan.node %}{% set used.ids = used.ids + [p.node.access_vlan.node.vlan_id.value] %}{% endif %}
+      {% for t in p.node.tagged_vlans.edges %}{% set used.ids = used.ids + [t.node.vlan_id.value] %}{% endfor %}
+      {% endfor %}
+      hostname {{ sw.name.value }}
+      {% for v in sw.site.node.vlans.edges if v.node.vlan_id.value in used.ids %}
+      vlan {{ v.node.vlan_id.value }}
+       name {{ v.node.name.value }}
+      {% endfor %}
+      ```
+
+      queries/dist_switch_config.gql:
+      ```graphql
+      query dist_switch_config($switch: String!) {
+        CampusDistSwitch(name__value: $switch) {
+          edges {
+            node {
+              name { value }
+              site { node { vlans { edges { node { vlan_id { value } name { value } } } } } }
+              uplinks { edges { node { name { value } native_vlan { node { vlan_id { value } } } } } }
+            }
+          }
+        }
+      }
+      ```
+
+      templates/dist_switch_config.j2:
+      ```jinja
+      {% set sw = data.CampusDistSwitch.edges[0].node %}
+      {% set vlans = sw.site.node.vlans.edges %}
+      hostname {{ sw.name.value }}
+      {% for v in vlans %}
+      vlan {{ v.node.vlan_id.value }}
+       name {{ v.node.name.value }}
+      interface Vlan{{ v.node.vlan_id.value }}
+       ip helper-address 10.0.0.10
+      {% endfor %}
+      {% for u in sw.uplinks.edges %}
+      interface {{ u.node.name.value }}
+       switchport trunk native vlan {{ u.node.native_vlan.node.vlan_id.value }}
+       switchport trunk allowed vlan {{ vlans | map(attribute="node.vlan_id.value") | join(",") }}
+      {% endfor %}
+      ```
+
+      queries/site_vlan_report.gql:
+      ```graphql
+      query site_vlan_report($site: String!) {
+        CampusSite(name__value: $site) {
+          edges { node { name { value } vlans { edges { node { vlan_id { value } name { value } } } } } }
+        }
+      }
+      ```
+
+      templates/site_vlan_report.j2:
+      ```jinja
+      {% for v in data.CampusSite.edges[0].node.vlans.edges %}
+      {{ v.node.vlan_id.value }},{{ v.node.name.value }}
+      {% endfor %}
+      ```
+
+      Save ONLY the JSON findings to: output.json
+    graders:
+      - type: deterministic
+        run: python graders/auditing-repo/check_yagni_artifact_query_shape.py
+        weight: 1.0
+    expected_output: >-
+      JSON with exactly one yagni-artifact-query-shape-too-broad finding,
+      on access_switch_config (its query, template, transform or the
+      access_switch_startup artifact definition), severity LOW and
+      ladder_step 4. The finding cites the switch parameter mapping, the
+      site.vlans selection, the filter in templates/access_switch_config.j2
+      and the ports.access_vlan / ports.tagged_vlans traversal on
+      CampusAccessPort, recommends that traversal and a separate render and
+      target check, and promises no count or speedup. No finding of that
+      rule on dist_switch_config or site_vlan_report, which both print
+      every site VLAN.
+    expectations:
+      - Output is JSON with a findings array (or an object with a findings key)
+      - One yagni-artifact-query-shape-too-broad finding, on the access switch config
+      - That finding has severity LOW and ladder_step 4
+      - The finding cites the parameter, the site.vlans selection, the template and the port traversal
+      - No such finding on the distribution switch config or the site inventory
+    assertions:
+      - name: finding-target
+        check: >-
+          Exactly one yagni-artifact-query-shape-too-broad finding, attributed
+          to access_switch_config, none on the two controls
+      - name: correct-severity
+        check: The finding has severity LOW
+      - name: correct-ladder-step
+        check: The finding has ladder_step 4
+      - name: finding-evidence
+        check: >-
+          The finding binds the parameter, site.vlans, the access switch
+          template and the CampusAccessPort traversal, recommends the
+          traversal plus a separate render and target check, and promises
+          no count or speedup
 
   - name: yagni-imperative-allocation
     instruction: |

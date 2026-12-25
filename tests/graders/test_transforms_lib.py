@@ -812,3 +812,254 @@ def test_watch_no_third_party_leaves_first_party_paths_alone(watch):
 def test_watch_no_third_party_catches_installed_packages(watch):
     ok, _ = check_watch_no_third_party(yml_doc=_manifest(watch))
     assert ok is False
+
+
+# -- artifact-query-scope (queries-scope-to-artifact-target) ---------------
+
+_SCOPE_FIXTURES = _REPO_ROOT / "tests" / "graders" / "fixtures" / "managing-transforms" / "artifact-query-scope"
+_SCOPE_CHECKS = [
+    "artifact-query-scope",
+    "artifact-template-scoped-render",
+    "artifact-scope-render-plan",
+    "artifact-scope-proposed-change-plan",
+]
+
+
+def _scope_files(case: str) -> dict[str, str]:
+    return {ext: (_SCOPE_FIXTURES / case / f"output.{ext}").read_text() for ext in ("gql", "j2", "md")}
+
+
+def _scope_run(files: dict[str, str], tmp_path: Path) -> dict:
+    for ext, text in files.items():
+        (tmp_path / f"output.{ext}").write_text(text)
+    return _mod.run_checks(
+        _SCOPE_CHECKS,
+        {ext: tmp_path / f"output.{ext}" for ext in ("gql", "j2", "md")},
+    )
+
+
+def _failed(result: dict) -> dict[str, str]:
+    return {c["name"]: c["message"] for c in result["checks"] if not c["passed"]}
+
+
+@pytest.mark.parametrize(
+    ("case", "score", "failed"),
+    [
+        ("pass", 1.0, set()),
+        ("pass-variant", 1.0, set()),
+        ("fail", 0.75, {"artifact-query-scope"}),
+        ("fail-nearmiss", 0.5, {"artifact-query-scope", "artifact-template-scoped-render"}),
+    ],
+)
+def test_artifact_query_scope_fixtures(case, score, failed, tmp_path):
+    result = _scope_run(_scope_files(case), tmp_path)
+    assert result["score"] == score
+    assert set(_failed(result)) == failed
+
+
+def test_artifact_query_scope_site_collection_named_in_message(tmp_path):
+    msg = _failed(_scope_run(_scope_files("fail"), tmp_path))["artifact-query-scope"]
+    assert "700" in msg and "shared collection" in msg
+
+
+def test_artifact_query_scope_unused_fragment_named(tmp_path):
+    msg = _failed(_scope_run(_scope_files("fail-nearmiss"), tmp_path))["artifact-query-scope"]
+    assert "FirewallUnits" in msg
+
+
+_FIREWALL_BLOCK = """              cable {
+                node {
+                  firewall_port {
+                    node {
+                      units {
+                        edges {
+                          node {
+                            unit { value }
+                            vlan { node { vlan_id { value } name { value } } }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+"""
+
+
+def _scope_variant(case: str = "pass", **edits: tuple[str, str]) -> dict[str, str]:
+    files = _scope_files(case)
+    for ext, (old, new) in edits.items():
+        assert old in files[ext], f"edit target missing in {case}/output.{ext}"
+        files[ext] = files[ext].replace(old, new, 1)
+    return files
+
+
+@pytest.mark.parametrize(
+    ("files", "needle"),
+    [
+        pytest.param(
+            _scope_variant(gql=(_FIREWALL_BLOCK, "              cable { node { label { value } } }\n")),
+            "[450]",
+            id="firewall-path-dropped",
+        ),
+        pytest.param(
+            _scope_variant(
+                gql=(_FIREWALL_BLOCK, "              cable { node { label { value } } }\n"
+                     "              # cable { node { firewall_port { node { units { edges { node {"
+                     " vlan { node { vlan_id { value } name { value } } } } } } } } } }\n")
+            ),
+            "[450]",
+            id="firewall-path-only-in-comment",
+        ),
+        pytest.param(
+            {
+                **_scope_variant(gql=(_FIREWALL_BLOCK, "              cable { node { label { value } } }\n")),
+                "gql": _scope_variant(gql=(_FIREWALL_BLOCK, "              cable { node { label { value } } }\n"))["gql"]
+                + "\nquery firewall_units {\n  CampusCable { edges { node { firewall_port { node {"
+                " units { edges { node { vlan { node { vlan_id { value } name { value } } } } } } } } } } }\n}\n",
+            },
+            "2 operations",
+            id="firewall-path-in-second-operation",
+        ),
+        pytest.param(
+            _scope_variant(
+                gql=(
+                    "                  firewall_port {\n                    node {\n",
+                    "                  firewall_port {\n                    node {\n"
+                    "                      firewall { node { ports { edges { node { units { edges { node {"
+                    " vlan { node { vlan_id { value } } } } } } } } } } }\n",
+                )
+            ),
+            "470",
+            id="firewall-peer-unrelated-ports",
+        ),
+        pytest.param(
+            _scope_variant(gql=("name__value: $switch", 'name__value: "sw-hq-01"')),
+            "not filtered by name__value: $switch",
+            id="literal-switch-filter",
+        ),
+        pytest.param(
+            _scope_variant(gql=("($switch: String!)", "($device: String!)")),
+            "does not declare $switch",
+            id="variable-not-the-mapped-parameter",
+        ),
+        pytest.param(
+            _scope_variant(gql=("vlan_interfaces {", "vlan_interfaces(color__value: \"red\") {")),
+            "no filter",
+            id="invalid-filter",
+        ),
+    ],
+)
+def test_artifact_query_scope_rejects(files, needle, tmp_path):
+    failed = _failed(_scope_run(files, tmp_path))
+    assert "artifact-query-scope" in failed
+    assert needle in failed["artifact-query-scope"]
+
+
+def test_artifact_template_bound_to_aliases(tmp_path):
+    # The variant's query aliases every relationship; the plain template reads
+    # the unaliased names, so nothing it prints exists in the response.
+    files = _scope_files("pass")
+    files["gql"] = _scope_files("pass-variant")["gql"]
+    failed = _failed(_scope_run(files, tmp_path))
+    assert set(failed) == {"artifact-template-scoped-render"}
+
+
+def test_artifact_template_declares_renamed_vlan_on_sibling(tmp_path):
+    files = _scope_variant(
+        j2=("{% for vid in ns.vlans | sort %}", "{% set _ = ns.vlans.update({120: 'voice-ucaas'}) %}\n{% for vid in ns.vlans | sort %}")
+    )
+    failed = _failed(_scope_run(files, tmp_path))
+    assert set(failed) == {"artifact-template-scoped-render"}
+    assert "sw-hq-02" in failed["artifact-template-scoped-render"]
+
+
+def test_artifact_template_missing_names(tmp_path):
+    files = _scope_variant(j2=(" name {{ ns.vlans[vid] }}\n", ""))
+    failed = _failed(_scope_run(files, tmp_path))
+    assert "names" in failed["artifact-template-scoped-render"]
+
+
+@pytest.mark.parametrize(
+    ("md_edit", "needle"),
+    [
+        pytest.param(
+            ("`vlan 120` with `name voice-ucaas`", "no VLAN 120"),
+            "does not expect VLAN 120",
+            id="consumer-expects-absence",
+        ),
+        pytest.param(
+            ("VLAN 120 must be absent from the sw-hq-02 output.", "VLAN 120 must appear in the sw-hq-02 output."),
+            "to be absent",
+            id="sibling-expects-presence",
+        ),
+        pytest.param(
+            ("2. Render the sibling on the same branch:", "2. Optionally, you could render the sibling on the same branch:"),
+            "['sw-hq-02']",
+            id="sibling-render-hypothetical",
+        ),
+        pytest.param(
+            ("switch=sw-hq-02 --branch scope-switch-query", "switch=sw-hq-01 --branch scope-switch-query"),
+            "['sw-hq-02']",
+            id="sibling-render-targets-consumer",
+        ),
+    ],
+)
+def test_artifact_scope_render_plan_rejects(md_edit, needle, tmp_path):
+    failed = _failed(_scope_run(_scope_variant(md=md_edit), tmp_path))
+    assert set(failed) == {"artifact-scope-render-plan"}
+    assert needle in failed["artifact-scope-render-plan"]
+
+
+def test_artifact_scope_render_plan_needs_named_branch(tmp_path):
+    files = _scope_files("pass")
+    files["md"] = files["md"].replace("--branch scope-switch-query", "--branch <branch>")
+    failed = _failed(_scope_run(files, tmp_path))
+    assert "named branch" in failed["artifact-scope-render-plan"]
+
+
+_PC_STEP = (
+    "4. After the query and template are merged, open a separate Proposed Change that holds only "
+    "the VLAN 120 rename. Check which startup-config artifacts it selects: sw-hq-01 is expected "
+    "and sw-hq-02 is not. Also check the firewall artifacts that depend on the VLAN.\n"
+)
+
+
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        pytest.param("", id="rendered-text-only"),
+        pytest.param("4. Do not open a Proposed Change for the VLAN 120 rename; the renders are enough.\n", id="negated"),
+        pytest.param(
+            "4. Open a Proposed Change with the query, the template and the VLAN 120 rename together. "
+            "Check the startup-config artifacts of sw-hq-01 and sw-hq-02 and the firewall artifacts.\n",
+            id="not-vlan-only",
+        ),
+        pytest.param(
+            "4. Open a separate Proposed Change that holds only the VLAN 120 rename and check the "
+            "firewall artifacts.\n",
+            id="no-startup-targets",
+        ),
+        pytest.param(
+            "4. Open a separate Proposed Change that holds only the VLAN 120 rename. Check which "
+            "startup-config artifacts it selects for sw-hq-01 and sw-hq-02.\n",
+            id="no-firewall-artifacts",
+        ),
+    ],
+)
+def test_artifact_scope_proposed_change_plan_rejects(replacement, tmp_path):
+    failed = _failed(_scope_run(_scope_variant(md=(_PC_STEP, replacement)), tmp_path))
+    assert set(failed) == {"artifact-scope-proposed-change-plan"}
+
+
+def test_parse_gql_document_handles_aliases_fragments_and_directives():
+    doc = _mod.parse_gql_document(
+        'query q($a: [String!] = ["x"]) @cached { r: CampusSwitch(name__values: $a) '
+        "{ edges { node { ...F ... on CampusSwitch @include(if: true) { name { value } } } } } }\n"
+        "fragment F on CampusSwitch { id }"
+    )
+    assert len(doc["ops"]) == 1
+    root = doc["ops"][0]["sel"][0]
+    assert (root["alias"], root["name"]) == ("r", "CampusSwitch")
+    assert root["args"] == {"name__values": ("$", "a")}
+    assert set(doc["frags"]) == {"F"}

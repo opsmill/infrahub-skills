@@ -1,0 +1,37 @@
+# Startup config for one campus switch. Every VLAN is read through the
+# switch's own references, never through the site.
+query switch_startup($switch: String!) {
+  CampusSwitch(name__value: $switch) {
+    edges {
+      node {
+        hostname: name { value }
+        ports: interfaces { edges { node { ...PortVlans } } }
+        svis: vlan_interfaces {
+          edges { node { name { value } svi_vlan: vlan { node { ...VlanFields } } } }
+        }
+      }
+    }
+  }
+}
+
+fragment VlanFields on CampusVlan {
+  vlan_id { value }
+  name { value }
+}
+
+fragment PortVlans on CampusSwitchPort {
+  name { value }
+  mode { value }
+  access: access_vlan { node { ...VlanFields } }
+  native: native_vlan { node { ...VlanFields } }
+  tagged: tagged_vlans { edges { node { ...VlanFields } } }
+  cable {
+    node {
+      firewall_port {
+        node {
+          units { edges { node { unit { value } unit_vlan: vlan { node { ...VlanFields } } } } }
+        }
+      }
+    }
+  }
+}

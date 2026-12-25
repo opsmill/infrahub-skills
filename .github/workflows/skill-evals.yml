@@ -164,8 +164,10 @@ jobs:
           node-version: "24"
 
       - name: Install dependencies
+        # jinja2: the transform-artifact-query-scope grader renders the
+        # answer's template offline.
         run: |
-          pip install pyyaml
+          pip install pyyaml jinja2
           npm i -g skillgrade @anthropic-ai/claude-code
 
       - name: Run skillgrade (${{ matrix.skill }})

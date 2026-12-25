@@ -1,0 +1,15 @@
+[
+  {
+    "rule": "yagni-artifact-query-shape-too-broad",
+    "severity": "low",
+    "ladder_step": "4",
+    "file": ".infrahub.yml",
+    "entry": "artifact_definitions.access_switch_startup",
+    "why": "The access switch query reads the site's VLANs (site.node.vlans) for every $switch target, and the template access_switch_config.j2 filters them down to the ports' VLANs.",
+    "schema": "ports > edges > node > access_vlan and tagged_vlans exist on CampusAccessPort.",
+    "recommended_fix": {
+      "query": "Read VLANs via ports.access_vlan and ports.tagged_vlans instead of site.vlans.",
+      "validation": "Render the consumer switch and a sibling switch on a branch, then confirm in a Proposed Change with only a VLAN change which targets are selected."
+    }
+  }
+]

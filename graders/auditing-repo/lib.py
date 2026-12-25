@@ -1660,6 +1660,125 @@ def check_audit_extraction_feasibility(
     )
 
 
+# ---------------------------------------------------------------------------
+# yagni-artifact-query-shape-too-broad
+# ---------------------------------------------------------------------------
+#
+# Fixture-coupled: the eval task hands the model a campus repository with
+# three Jinja2 artifacts. ``access_switch_config`` (artifact definition
+# ``access_switch_startup``) selects ``site.vlans`` and filters it in the
+# template, although ``ports.access_vlan`` and ``ports.tagged_vlans`` on
+# ``CampusAccessPort`` reach every VLAN it prints. ``dist_switch_config``
+# (``dist_switch_startup``) prints every site VLAN, so it needs the shared
+# list, and its kind has only ``uplinks.native_vlan``. ``site_vlan_report``
+# (``site_vlan_inventory``) is the site inventory.
+
+_AQ_FLAGGED = {"access_switch_config", "access_switch_startup"}
+_AQ_CONTROLS = {
+    "dist_switch_config": {"dist_switch_config", "dist_switch_startup"},
+    "site_vlan_report": {"site_vlan_report", "site_vlan_inventory"},
+}
+
+_AQ_EVIDENCE = {
+    "target parameter": re.compile(
+        r"\$switch\b|\bswitch\s*[:=]\s*name__value\b|"
+        r"\bparameters?\b[^.\n]{0,60}\bswitch\b",
+        re.IGNORECASE,
+    ),
+    "selected site collection": re.compile(
+        r"\bsite(?:'s)?\W{1,12}(?:node\W{1,6})?vlans\b", re.IGNORECASE
+    ),
+    "renderer use": re.compile(r"\baccess_switch_config\.j2\b", re.IGNORECASE),
+}
+_AQ_NARROWER_PATH = re.compile(
+    r"\bports\W{1,12}(?:edges\W{1,6})?(?:node\W{1,6})?(?:access_vlan|tagged_vlans)\b|"
+    r"\bCampusAccessPort\W{1,3}(?:access_vlan|tagged_vlans)\b",
+    re.IGNORECASE,
+)
+_AQ_RENDER = re.compile(r"\brender(?:s|ed|ing)?\b", re.IGNORECASE)
+_AQ_TARGET_CHECK = re.compile(
+    r"\bproposed[\s_-]+change\b|\btargets?\b|\bselected\s+artifacts?\b", re.IGNORECASE
+)
+_AQ_PROMISE = re.compile(
+    r"\b\d+(?:\.\d+)?\s*(?:%|x\b|\u00d7)|\bfrom\s+\d+\s+to\s+\d+\b|"
+    r"\b\d+\s+(?:fewer\s+|less\s+|more\s+)?(?:artifacts?|targets?|checks?|renders?|switches)\b",
+    re.IGNORECASE,
+)
+_AQ_RECOMMENDATION_KEY = re.compile(r"recommend|fix|replace|suggest|remed|propos|action", re.IGNORECASE)
+
+
+def _aq_identity_tokens(finding: dict) -> set[str]:
+    """Names in a finding's identity fields, split on path separators."""
+    tokens: set[str] = set()
+    for key in _IDENTITY_FIELDS:
+        for token in _PATH_TOKEN.findall(str(finding.get(key, "")).lower()):
+            parts = re.split(r"[/.:]", token.strip("/."))
+            tokens.update(parts)
+    return tokens
+
+
+def _aq_recommendation(finding: dict) -> str:
+    return " ".join(
+        s
+        for key, value in finding.items()
+        if isinstance(key, str) and _AQ_RECOMMENDATION_KEY.search(key)
+        for s in _flatten_strings(value)
+    )
+
+
+def check_artifact_query_finding_target(findings: list[dict], rule: str) -> tuple[bool, str]:
+    """Assert exactly one ``rule`` finding, on the access switch definition.
+
+    The definition may be named by its query, template, transform or
+    artifact definition, or by ``.infrahub.yml`` plus the entry. A second
+    finding, or one on the distribution switch or the site inventory,
+    fails: both need the full site list.
+    """
+    matching = _findings_for(findings, rule)
+    if not matching:
+        return False, f"{rule} missing"
+    for finding in matching:
+        tokens = _aq_identity_tokens(finding)
+        for control, names in _AQ_CONTROLS.items():
+            if tokens & names:
+                return False, f"{rule} emitted on {control}, which needs the full site VLAN list"
+    if len(matching) != 1:
+        return False, f"{rule} emitted {len(matching)} times, expected once: {_entries_named(findings, rule)}"
+    if not _aq_identity_tokens(matching[0]) & _AQ_FLAGGED:
+        return False, f"{rule} finding is not attributed to access_switch_config: {_entries_named(findings, rule)}"
+    return True, f"one {rule} finding, on access_switch_config"
+
+
+def check_artifact_query_finding_evidence(findings: list[dict], rule: str) -> tuple[bool, str]:
+    """Assert the finding binds its four pieces of evidence and a narrower fix.
+
+    The same finding must cite the artifact parameter, the site VLAN
+    collection the query selects, the access switch template that filters
+    it, and the port traversal that exists on ``CampusAccessPort``; it must
+    recommend that traversal and a separate render and target check; and
+    it must not promise a target count or a speedup.
+    """
+    matching = _findings_for(findings, rule)
+    if len(matching) != 1:
+        return False, f"expected one {rule} finding to read evidence from, found {len(matching)}"
+    finding = matching[0]
+    text = _finding_text(finding)
+    missing = [name for name, pattern in _AQ_EVIDENCE.items() if not pattern.search(text)]
+    if not _AQ_NARROWER_PATH.search(text):
+        missing.append("schema traversal on CampusAccessPort")
+    if missing:
+        return False, f"{rule} finding lacks evidence: {', '.join(missing)}"
+    recommendation = _aq_recommendation(finding)
+    if not _AQ_NARROWER_PATH.search(recommendation):
+        return False, f"{rule} recommendation does not propose the ports.access_vlan / tagged_vlans traversal"
+    if not (_AQ_RENDER.search(recommendation) and _AQ_TARGET_CHECK.search(recommendation)):
+        return False, f"{rule} recommendation does not advise a separate render and target check"
+    promise = _AQ_PROMISE.search(text)
+    if promise:
+        return False, f"{rule} finding promises a measured outcome: {promise.group(0)!r}"
+    return True, f"{rule} finding cites parameter, collection, renderer and schema path"
+
+
 _CHECKS: dict[str, tuple[Any, list[str]]] = {
     "yagni-finding-present": (check_yagni_finding_present, ["str"]),
     "yagni-finding-absent": (check_yagni_finding_absent, ["str"]),
@@ -1689,6 +1808,8 @@ _CHECKS: dict[str, tuple[Any, list[str]]] = {
     "audit-extraction-feasibility": (
         check_audit_extraction_feasibility, ["str", "str"]
     ),
+    "yagni-artifact-query-target": (check_artifact_query_finding_target, ["str"]),
+    "yagni-artifact-query-evidence": (check_artifact_query_finding_evidence, ["str"]),
 }
 
 # Checks that inspect the raw emitted document rather than the findings list.
