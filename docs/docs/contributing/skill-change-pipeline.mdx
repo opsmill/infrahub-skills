@@ -145,9 +145,9 @@ The two later stages add an `### Eval evidence` section, with one entry per
 exact command, the path of the kept results JSON, the score, and the grader
 output copied from that file. The results files live in
 `.skill-change-<key>-evidence/`, which is never committed either.
-`test-driving-skill-changes` hands off only with a recorded red run below
-1.0, and `implementing-skill-changes` closes out only with that and a
-recorded green run at 1.0.
+Handoff requires red evidence and close-out requires both red and green.
+The [handoff format](https://github.com/opsmill/infrahub-skills/blob/main/.agents/skills/skill-pipeline-common/handoff-format.md#eval-evidence)
+specifies which classes use skillgrade scores and which use pytest results.
 
 ## The ground truth ladder
 

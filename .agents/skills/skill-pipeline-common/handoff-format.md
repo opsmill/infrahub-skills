@@ -88,12 +88,15 @@ instruction, the agent's final text, and each check's pass or fail line,
 which is what explains a score after the trial is gone. The evidence
 directory is never committed.
 
-For the `grader` and `script` classes, an entry records the pytest command
-and its failure or pass line instead of a results path and a score.
+Require a red entry before handoff and both red and green before close-out.
+Void entries never count. Use the row for the defect class.
 
-The hand-off of `test-driving-skill-changes` needs a `red` entry that is not
-void and scores below 1.0. The close-out of `implementing-skill-changes`
-needs that entry and a `green` entry at 1.0 as well.
+| Class | Red | Green |
+| --- | --- | --- |
+| `guidance` | Score below 1.0 with the skill read and the rule absent | Score of 1.0 with the skill read and the rule present |
+| `grader` or `script` | A failing pytest command and its failure message | The same pytest command and its passing result line |
+
+For pytest runs, omit the results path, score and grader output.
 
 ## Required fields
 

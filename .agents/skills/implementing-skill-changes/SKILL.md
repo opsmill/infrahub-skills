@@ -231,11 +231,9 @@ handoff's `Target` needs a fresh diagnosis, not a bigger commit.
 
 ## Close out
 
-Close out only once Verify, Sweep, and Scope check have all passed, and the
-handoff's `### Eval evidence` section holds a `red` entry that is not void
-and scores below 1.0, and a `green` entry that is not void and scores 1.0.
-The change is not done without a recorded failing red run and a recorded
-passing green run. Never commit the `.skill-change-<key>-evidence/`
+Close out only after Verify, Sweep and Scope check pass and the handoff
+meets the red and green [evidence requirements](../skill-pipeline-common/handoff-format.md#eval-evidence)
+for its defect class. Never commit the `.skill-change-<key>-evidence/`
 directory.
 
 In local mode there is no PR body to update, so push the branch, report its
@@ -273,9 +271,8 @@ Stop and report rather than guessing forward, when:
 - the PR body already contains `AGENT_IMPL_COMPLETE`
 - local mode, and the failing test already passes before any fix is applied
 - the fix the diagnosis calls for needs an artifact the recorded rung forbids
-- the handoff's `### Eval evidence` section lacks a recorded red run below
-  1.0 or a recorded green run at 1.0: the change is not done without a
-  recorded failing red run and a recorded passing green run
+- the handoff lacks the red or green entry specified by the
+  [evidence requirements](../skill-pipeline-common/handoff-format.md#eval-evidence) for its class
 - the targeted eval will not reach 1.0 after reasonable rewording
 - the discrimination run scores 1.0 with the skill unread and none of the
   readings in `dev/guides/running-evals.md` accounts for it

@@ -286,21 +286,18 @@ Never hand off if the test does not fail. A test that passes on broken code
 is not a test. State plainly what you ran and what it printed, for the
 fixture run or the pytest, whichever the defect class produced.
 
-The required evidence differs by class, and it lives in the handoff's
-`### Eval evidence` section, not only in your report. Guidance: at least one
-`red` entry that is not void, scores below 1.0 with the skill read and the
-rule absent, names a results JSON under `.skill-change-<key>-evidence/` that
-exists, and copies that file's grader output, alongside the fixture run. A
-score stated without that entry is not enough. Grader and script: a `red`
-entry with the failing pytest's command and failure message.
+Check the red entry against the
+[evidence requirements](../skill-pipeline-common/handoff-format.md#eval-evidence) for the defect class.
+For guidance, also verify that the results JSON exists under
+`.skill-change-<key>-evidence/` and that the entry copies its grader output.
 
 ## Escalation
 
 Stop and report rather than guessing forward, when:
 
 - the handoff file is missing or is missing a required field
-- the handoff's `### Eval evidence` section holds no recorded red run that
-  is not void and scores below 1.0
+- the red entry is missing or fails the
+  [evidence requirements](../skill-pipeline-common/handoff-format.md#eval-evidence) for its class
 - the working tree is dirty and cannot be cleaned safely
 - the test cannot be made to fail against the current code
 - the red run scores 1.0, meaning the model already produces the wanted
