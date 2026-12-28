@@ -91,11 +91,11 @@ with the built-in kind as the peer:
 
 ```yaml
 nodes:
-  - name: Site
-    namespace: Location
+  - name: Device
+    namespace: Dcim
     relationships:
-      - name: accounts
-        peer: CoreAccount          # built-in kind as the peer
+      - name: number_pools
+        peer: CoreNumberPool          # built-in kind as the peer
         cardinality: many
         optional: true
 ```
