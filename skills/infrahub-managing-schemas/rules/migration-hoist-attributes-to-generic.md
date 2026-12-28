@@ -6,13 +6,13 @@ tags: migration, generic, inherit_from, inherited, refactor
 
 ## Moving Node Attributes onto a Generic
 
-Moving attributes that several nodes declare onto a
-generic, new or existing, loads without an error and keeps
-every value. On an instance that already holds the node
-schemas, each node keeps its own copy of the attribute
-(`inherited: false`). Only an instance loaded from scratch
-gets the inherited copy. Verified against Infrahub 1.12.5
-and 1.12.6.
+In [#264](https://github.com/opsmill/infrahub-skills/issues/264),
+moving five attributes from two node kinds to a new generic
+on Infrahub 1.12.5 succeeded and kept every value. Both
+kinds kept their local copies (`inherited: false`). A fresh
+instance loaded from the same files inherited the attributes.
+The inheritance logic was unchanged in 1.12.6. Other schema
+changes can fail validation.
 
 ### Why it matters
 
@@ -20,9 +20,9 @@ A load merges the file into the stored schema. An
 attribute that the stored node has and the file no longer
 lists stays on the node, and inheritance skips a generic
 attribute when the node already has a local attribute with
-that name. The load reports nothing, and `inherit_from`
-lists the generic on both instances, so the refactor looks
-done.
+that name. In that example, `inherit_from`
+listed the generic on both instances, so the refactor
+looked complete.
 
 Later edits to the attribute on the generic (choices,
 default, constraints) reach the nodes on a new instance
