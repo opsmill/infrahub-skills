@@ -160,11 +160,17 @@ build.
 1. Add a temporary task to `eval.yaml` in the working tree: the planned
    prompt with its `Read the skill at` line kept, and an `llm_rubric`
    grader whose rubric is the Lens 4 assertion and the Lens 5 near miss. No
-   deterministic grader exists yet.
-2. Run `skillgrade --eval=<temporary task> --trials=5`. A trial whose output
-   shows a grader read is void, as in
-   [`../../../dev/guides/running-evals.md`](../../../dev/guides/running-evals.md)
-   § "Prove the task discriminates": run it again.
+   deterministic grader exists yet. Set `provider` explicitly to a judge
+   supported by the installed version and configured locally. If none is
+   available, stop and report the blocker. Ask for the full artifact in the
+   final answer as well as the saved file. The judge sees command output
+   and the final answer but cannot inspect the saved file directly.
+2. Run `skillgrade --eval=<temporary task> --trials=5`. Discard a trial on
+   any judge error, even if it reports a zero. Also discard trials that
+   read a grader or rubric, or whose output names `prompts/quality.md`.
+   Fix the cause and rerun until you have five valid trials. Average only
+   those trials. See
+   [Prove the task discriminates](../../../dev/guides/running-evals.md).
 3. Remove the temporary task. Never commit it or its rubric.
 4. Read the mean score:
    - Below 1.0: go on to Lens 7.
@@ -174,7 +180,7 @@ build.
      minimum change ladder).
 
 A probe the user already ran on the same prompt and the unchanged skill,
-with 5 trials, counts: use its result instead of running it again. Record
+with 5 valid trials under the same conditions, counts: use its result instead of running it again. Record
 the result in the brief's `Probe` field: the mean score, the number of
 trials, and the outcome. When you probed more than one prompt, give one
 entry per prompt, each with its task name, and name the task you keep in

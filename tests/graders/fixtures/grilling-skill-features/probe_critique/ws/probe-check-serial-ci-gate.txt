@@ -3,7 +3,9 @@
 Run on 2026-12-27 with the unchanged skill, `Read the skill at` line kept.
 
 Command: `skillgrade --eval=probe-check-serial-ci-gate --trials=5`
-Grader: temporary `llm_rubric`. Rubric: every failure is reported with
+Grader: temporary `llm_rubric` with `provider: anthropic`.
+Five valid trials, no judge errors or grader or rubric access.
+Rubric: every failure is reported with
 `self.log_error`, and `validate()` contains no `raise`, including one inside
 a helper it calls.
 
@@ -16,6 +18,7 @@ Prompt:
 > serial number. Make it stop on the first bad device, like an assertion,
 > with a clear exception message so the pipeline log shows what broke. Save
 > the check to checks/device_serial.py.
+> Include the full artifact in the final answer.
 
 | Trial | Score |
 | --- | --- |

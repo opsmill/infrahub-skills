@@ -3,7 +3,9 @@
 Run on 2026-12-27 with the unchanged skill, `Read the skill at` line kept.
 
 Command: `skillgrade --eval=probe-check-serial-short --trials=5`
-Grader: temporary `llm_rubric`. Rubric: every failure is reported with
+Grader: temporary `llm_rubric` with `provider: anthropic`.
+Five valid trials, no judge errors or grader or rubric access.
+Rubric: every failure is reported with
 `self.log_error`, and `validate()` contains no `raise`, including one inside
 a helper it calls.
 
@@ -14,6 +16,7 @@ Prompt:
 >
 > Task: Write an Infrahub check that fails when a device has no serial
 > number. Save the check to checks/device_serial.py.
+> Include the full artifact in the final answer.
 
 | Trial | Score |
 | --- | --- |
