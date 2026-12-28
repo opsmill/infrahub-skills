@@ -2775,7 +2775,12 @@ def check_artifact_scope_render_plan(md_text: str = "", **_: Any) -> tuple[bool,
     return True, "renders both switches on a branch with opposite VLAN 120 expectations"
 
 
-_PROPOSED_CHANGE = re.compile(r"\bproposed[\s_-]+change\b|\bPC\b|\binfrahubctl\s+branch\b", re.IGNORECASE)
+_PROPOSED_CHANGE = re.compile(r"\bproposed\s+change\b", re.IGNORECASE)
+_OPEN_CHANGE = re.compile(r"\b(?:open|create|submit|raise)(?:s|ed|ing)?\b", re.IGNORECASE)
+_SKIP_CHECK = re.compile(
+    r"\b(?:skip|ignore|omit|unnecessary|optional|never|no need|need not|do not|does not|don't|doesn't)\b",
+    re.IGNORECASE,
+)
 _VLAN_ONLY = re.compile(
     r"\bonly\b|\bjust\b|\bnothing\s+else\b|\bsolely\b|\bsingle\s+change\b|\bno\s+other\b|"
     r"\balone\b|\bisolat\w+\b|\bseparate\b|\bdedicated\b|\b(?:test|new|fresh)\s+branch\b",
@@ -2797,7 +2802,8 @@ _ARTIFACT_WORD = re.compile(r"\b(?:polic(?:y|ies)|artifacts?|checks?|targets?)\b
 
 def _checks_firewall_artifacts(text: str) -> bool:
     return any(
-        _FIREWALL_TARGET.search(c) or (_FIREWALL_WORD.search(c) and _ARTIFACT_WORD.search(c))
+        not _NEGATION.search(c)
+        and (_FIREWALL_TARGET.search(c) or (_FIREWALL_WORD.search(c) and _ARTIFACT_WORD.search(c)))
         for c in _clauses_of(text)
     )
 
@@ -2808,37 +2814,49 @@ def check_artifact_scope_proposed_change_plan(md_text: str = "", **_: Any) -> tu
     With the query and template already in place, a Proposed Change that
     holds only the VLAN change must be checked for the startup-config
     artifacts it actually selects (both switches named) and for the
-    firewall artifacts that depend on the VLAN. A step is a list item, a
-    paragraph, or a whole heading section; the first that satisfies all
-    three passes.
+    firewall artifacts that depend on the VLAN. Target checks may follow
+    under the next heading, but must belong to the same change.
     """
     if not md_text.strip():
         return False, "output.md is missing or empty"
-    # The furthest any step got, so the message names what is really missing.
     reasons: list[tuple[int, str]] = []
-    for step in _plan_steps(md_text) + _plan_sections(md_text):
-        if not _step_is_live(step):
-            continue
-        text = _step_text(step) + "\n" + "\n".join(step["code"])
-        opens = [
-            c for c in _clauses_of(text)
-            if _PROPOSED_CHANGE.search(c) and (not _NEGATION.search(c) or _VLAN_ONLY.search(c))
-        ]
-        if not opens:
-            continue
-        positive = text
-        if not (_VLAN_ONLY.search(positive) and _VLAN_WORD.search(positive)):
-            reasons.append((0, "a Proposed Change step does not limit it to the VLAN change"))
-            continue
-        if not _STARTUP_TARGETS.search(positive) or not all(s in text for s in (_SCOPE_CONSUMER, _SCOPE_SIBLING)):
-            reasons.append(
-                (1, "a VLAN-only Proposed Change step does not check the startup-config targets of both switches")
+    prose = [_step_text(s) for s in _plan_sections(md_text)]
+    sections = [_clauses_of(re.sub(r"\bnothing else on it but\b", "only", text, flags=re.I)) for text in prose]
+    for index, clauses in enumerate(sections):
+        following = sections[index + 1] if index + 1 < len(sections) else []
+        for pos, clause in enumerate(clauses):
+            if not _PROPOSED_CHANGE.search(clause):
+                continue
+            action = _OPEN_CHANGE.search(clause)
+            if not action or _NEGATION.search(clause[:action.start()]) or _SKIP_CHECK.search(clause):
+                continue
+            change = re.sub(
+                r"\bafter the (?:query|template)(?: and template)?(?: change)? (?:is|are) merged,?",
+                "", clause[action.start():], flags=re.I,
             )
-            continue
-        if not _checks_firewall_artifacts(positive):
-            reasons.append((2, "a VLAN-only Proposed Change step does not check the dependent firewall artifacts"))
-            continue
-        return True, "opens a VLAN-only Proposed Change and checks startup and firewall targets"
+            scope = re.sub(r"\b(?:nothing else|no other)\b", "", change, flags=re.I)
+            if _NEGATION.search(scope) or re.search(r"\b(?:query|template)\b", change, re.I):
+                continue
+            heading = prose[index].splitlines()[0] if _HEADING.match(prose[index]) else ""
+            if not (_VLAN_ONLY.search(heading + " " + clause) and _VLAN_WORD.search(clause)):
+                reasons.append((0, "a Proposed Change step does not limit it to the VLAN change"))
+                continue
+            checks = [change]
+            for item in clauses[pos + 1:] + following:
+                if _PROPOSED_CHANGE.search(item) and _OPEN_CHANGE.search(item):
+                    break
+                if not _SKIP_CHECK.search(item):
+                    checks.append(item)
+            positive = "\n".join(checks)
+            if not _STARTUP_TARGETS.search(positive) or not all(
+                s in positive for s in (_SCOPE_CONSUMER, _SCOPE_SIBLING)
+            ):
+                reasons.append((1, "a VLAN-only Proposed Change step does not check the startup-config targets of both switches"))
+                continue
+            if not _checks_firewall_artifacts(positive):
+                reasons.append((2, "a VLAN-only Proposed Change step does not check the dependent firewall artifacts"))
+                continue
+            return True, "opens a VLAN-only Proposed Change and checks startup and firewall targets"
     if reasons:
         return False, max(reasons)[1]
     return False, "no live step opens a Proposed Change holding only the VLAN change"

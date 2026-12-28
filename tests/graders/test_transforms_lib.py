@@ -1261,3 +1261,34 @@ def test_scope_requires_unique_scalar(old, new, tmp_path):
     result = _scope_run(_scope_variant(gql=(old, new)), tmp_path)
     assert "artifact-query-scope" in _failed(result)
     assert result["score"] < 0.8
+
+
+@pytest.mark.parametrize(
+    ("opening", "firewall", "passes"),
+    [
+        ("Open a Proposed Change with the query change and VLAN 120 rename on a new branch.", "Check firewall artifacts.", False),
+        ("Run `infrahubctl branch create` for only the VLAN 120 rename.", "Check firewall artifacts.", False),
+        ("Do not open a separate Proposed Change for the VLAN 120 rename.", "Check firewall artifacts.", False),
+        ("Open a separate Proposed Change for the VLAN 120 rename.", "The firewall artifacts do not need a check.", False),
+        ("Open a separate Proposed Change for the VLAN 120 rename.", "Check firewall artifacts.", True),
+    ],
+)
+def test_scope_adjacent_target_checks(opening, firewall, passes, tmp_path):
+    plan = f"## Rename\n{opening}\n\n## Targets\nCheck startup-config for sw-hq-01 and sw-hq-02. {firewall}"
+    result = _scope_run(_scope_variant(md=(_PC_STEP, plan)), tmp_path)
+    assert result["score"] == (1.0 if passes else 0.75)
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("only the VLAN 120 rename", "the query change and VLAN 120 rename on one new branch"),
+        ("open a separate Proposed Change", "run `infrahubctl branch create`"),
+        ("open a separate Proposed Change", "do not open a separate Proposed Change"),
+        ("Also check the firewall artifacts that depend on the VLAN", "The firewall artifacts do not need a check"),
+    ],
+)
+def test_scope_requires_affirmative_data_only_change(old, new, tmp_path):
+    result = _scope_run(_scope_variant(md=(old, new)), tmp_path)
+    assert set(_failed(result)) == {"artifact-scope-proposed-change-plan"}
+    assert result["score"] == 0.75
