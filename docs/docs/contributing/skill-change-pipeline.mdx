@@ -56,7 +56,9 @@ unchanged skill for 5 trials, so a prompt that already scores 1.0 never
 reaches the approver as ready. A separate reviewer reads the written
 brief and the repository without seeing the interview or the author’s
 reasoning. The reviewer critiques the brief and gives a verdict of `PROCEED`,
-`PROCEED WITH UPDATES` or `RETHINK`. The brief records both results in its
+`PROCEED WITH UPDATES` or `RETHINK`. Any remaining `Must-Address` after two rounds
+requires `RETHINK` and blocks approval. A changed prompt or assertion needs
+a fresh probe. The brief records both results in its
 `Probe` and `Critique` fields.
 
 Both entrances search for a pull request that already covers the change

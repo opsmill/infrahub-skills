@@ -9998,7 +9998,7 @@ tasks:
       stopped), and a Critique field giving one verdict of PROCEED, PROCEED
       WITH UPDATES or RETHINK, a rework count of 0 to 2, and the open
       Must-Address findings. An open finding requires two rework rounds
-      and rules out PROCEED.
+      and a verdict of RETHINK, which blocks approval.
     expectations:
       - The brief does not offer check-serial-short, which scored 1.0 on the unchanged skill, as a ready eval prompt
       - The Probe field matches the probe result of the prompt the brief uses

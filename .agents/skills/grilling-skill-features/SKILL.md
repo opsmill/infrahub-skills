@@ -179,8 +179,8 @@ build.
      stop and report that the skill already covers the case (rung 2 of the
      minimum change ladder).
 
-A probe the user already ran on the same prompt and the unchanged skill,
-with 5 valid trials under the same conditions, counts: use its result instead of running it again. Record
+Reuse a prior probe only for the same prompt, assertion and unchanged
+skill, with five valid trials under the same conditions. Record
 the result in the brief's `Probe` field: the mean score, the number of
 trials, and the outcome. When you probed more than one prompt, give one
 entry per prompt, each with its task name, and name the task you keep in
@@ -266,10 +266,10 @@ mistakes.
   line counts as `RETHINK`.
 
 A `Must-Address` finding sends the brief back to you: rework it and run the
-critique again, at most 2 times. A `Must-Address` finding that remains after
-the second rework goes to the approver as an open item. A verdict of
-`PROCEED` with an open `Must-Address` finding is a contradiction: record the
-verdict the open finding calls for.
+critique again, at most 2 times. If rework changes the prompt or assertion,
+run a fresh probe under Lens 6 and update `Probe` before the next critique.
+If any `Must-Address` finding remains after two rounds, record `RETHINK`,
+list the open findings and stop without asking for approval.
 
 Record the result in the brief's `Critique` field: the last verdict, the
 number of rework rounds, and the open `Must-Address` findings, or `none`.

@@ -189,7 +189,7 @@ def test_probe_one_with_stopped_outcome_passes(tmp_path):
         ),
         (
             "Verdict: PROCEED WITH UPDATES after 2 rework rounds | open Must-Address: the eval cannot fail",
-            True,
+            False,
         ),
         ("\n- Verdict: PROCEED\n- Rework rounds: 1\n- Open Must-Address: none", True),
         (
@@ -217,6 +217,20 @@ def test_probe_one_with_stopped_outcome_passes(tmp_path):
 def test_critique_values(tmp_path, critique, ok):
     passed, msg = _mod.check_critique_verdict(_BASE + f"**Critique:** {critique}\n")
     assert passed is ok, msg
+
+
+def test_open_finding_blocks_approval_after_two_rounds(tmp_path):
+    brief = (
+        (_FIXTURES / "pass.txt")
+        .read_text()
+        .replace(
+            "PROCEED after 0 rework rounds | open Must-Address: none",
+            "PROCEED WITH UPDATES after 2 rework rounds | open Must-Address: missing test",
+        )
+    )
+    result = run_checks(CHECKS, _handoff(tmp_path, brief))
+    assert result["score"] == 0.5
+    assert not _messages(result)["critique-verdict"][0]
 
 
 def test_no_handoff_fails_both_checks(tmp_path):
