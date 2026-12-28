@@ -26,11 +26,23 @@ class BranchOfficeGenerator(InfrahubGenerator):
                 data={"name": f"{office_name}-{suffix}", "source": {"id": office_id}},
             )
             await switch.save(allow_upsert=True)
+            uplink = await self.client.create(
+                kind="DcimInterface",
+                data={
+                    "name": {"value": "uplink", "source": {"id": office_id}},
+                    "device": switch.id,
+                },
+            )
+            await uplink.save(allow_upsert=True)
+```
 
-
-async def teardown_office(client, office_id):
-    nodes = await client.filters(kind="DcimDevice", only=["name"], property=True)
-    for node in nodes:
-        if node.name.source and node.name.source.id == office_id:
-            await client.delete(kind="DcimDevice", id=node.id)
+```python
+async def teardown_office(client, office_id: str) -> None:
+    for kind in ("DcimInterface", "DcimDevice"):
+        nodes = await client.filters(
+            kind=kind, only=["name"], property=True, populate_store=False
+        )
+        for node in nodes:
+            if node.name.source and node.name.source.id == office_id:
+                await client.delete(kind=kind, id=node.id)
 ```

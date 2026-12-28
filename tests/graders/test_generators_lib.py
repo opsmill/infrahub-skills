@@ -2112,9 +2112,7 @@ def test_output_source_lineage_follows_subscript_assignment(tmp_path):
             switch_data["name"] = {"value": f"{office_name}-{suffix}", "source": office_id}
             switch = await self.client.create(kind="DcimDevice", data=switch_data)''',
     )
-    body = body.replace(
-        '"name": {"value": "uplink", "source": {"id": office_id}},', '"name": "uplink",'
-    )
+
     ok, msg = _lineage_check(tmp_path, body)
     assert ok is True, msg
 
@@ -2154,4 +2152,20 @@ def test_lineage_independent_failures(tmp_path, old, new, reason):
     else:
         body = body.replace(old, new, 1)
     ok, message = _lineage_check(tmp_path, body)
+    assert not ok and reason in message, message
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "reason"),
+    [
+        (', "source": {"id": office_id}', "", "DcimDevice"),
+        ('"uplink", "source": {"id": office_id}', '"uplink"', "DcimInterface"),
+        ('("DcimInterface", "DcimDevice")', '("DcimDevice",)', "DcimInterface"),
+        ("if node.name.source", 'if "[office" in node.description.value or node.name.source', "description.value"),
+        ("await client.delete", "await node.save()\n                await client.delete", "save"),
+    ],
+)
+def test_lineage_teardown_and_output_kinds(tmp_path, old, new, reason):
+    body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text(encoding="utf-8")
+    ok, message = _lineage_check(tmp_path, body.replace(old, new, 1))
     assert not ok and reason in message, message

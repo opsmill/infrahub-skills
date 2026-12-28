@@ -4326,6 +4326,38 @@ def _ends_in_source_id(node: ast.AST, tree: ast.Module, readers: frozenset[str] 
     return False
 
 
+def _output_kinds(call: ast.Call, tree: ast.Module) -> set[str]:
+    kind = _kind_of_call(call)
+    for loop in ast.walk(tree):
+        if (isinstance(loop, ast.For) and isinstance(loop.target, ast.Name)
+                and loop.target.id == kind and isinstance(loop.iter, (ast.Tuple, ast.List, ast.Set))
+                and call in ast.walk(loop)):
+            return {v.value for v in loop.iter.elts if isinstance(v, ast.Constant) and isinstance(v.value, str)}
+    return {kind} if kind else set()
+
+
+def _saves_property_node(tree: ast.Module, lookups: list[ast.Call]) -> bool:
+    for loop in ast.walk(tree):
+        if not isinstance(loop, ast.For) or not isinstance(loop.target, ast.Name):
+            continue
+        reads = [loop.iter]
+        if isinstance(loop.iter, ast.Name):
+            reads.extend(a.value for a in ast.walk(tree) if isinstance(a, ast.Assign)
+                         and any(isinstance(t, ast.Name) and t.id == loop.iter.id for t in a.targets))
+        if not any(n in lookups for read in reads for n in ast.walk(read)):
+            continue
+        for stmt in loop.body:
+            if isinstance(stmt, ast.Assign) and any(
+                isinstance(t, ast.Name) and t.id == loop.target.id for t in stmt.targets
+            ):
+                break
+            if any(isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                   and n.func.attr == "save" and isinstance(n.func.value, ast.Name)
+                   and n.func.value.id == loop.target.id for n in ast.walk(stmt)):
+                return True
+    return False
+
+
 def _is_formatted_text(node: ast.AST, tree: ast.Module) -> bool:
     """An f-string with a placeholder, ``.format()``, ``%`` or ``+`` on strings."""
     if isinstance(node, ast.JoinedStr):
@@ -4356,7 +4388,7 @@ def check_output_source_lineage(output: dict, **_: Any) -> tuple[bool, str]:
     * ``design-kind-inherits-lineage-source``: a ``nodes`` entry in a
       ``yaml`` fence for ``Design`` / ``BranchOffice`` lists
       ``LineageSource`` in ``inherit_from``.
-    * ``create-sets-attribute-source``: a ``client.create()`` call passes a
+    * ``create-sets-attribute-source``: each output kind needs a create with a
       field whose value is a mapping with a ``source`` key that names a node:
       a mapping with an ``id`` key, or the ID itself (infrahub-sdk 1.25.0
       ``NodeProperty`` takes either). A ``source`` key at the top level of
@@ -4394,15 +4426,13 @@ def check_output_source_lineage(output: dict, **_: Any) -> tuple[bool, str]:
         return False, "; ".join(failures)
 
     creates = _create_calls(tree)
-    if not any(
-        _carries_attribute_source(value, tree)
-        for call in creates
-        for _key, value in _create_data_entries(call, tree)
-    ):
-        failures.append(
-            "create-sets-attribute-source: no client.create() passes an attribute "
-            'mapping with "source" naming a node ({"id": ...} or the ID)'
-        )
+    required = {"DcimDevice", "DcimInterface"}
+    sourced = set()
+    for call in creates:
+        if any(_carries_attribute_source(value, tree) for _, value in _create_data_entries(call, tree)):
+            sourced.update(_output_kinds(call, tree))
+    for kind in sorted(required - sourced):
+        failures.append(f"create-sets-attribute-source: missing attribute source on {kind}")
 
     lookups = [
         c for c in _calls_to(tree, _LOOKUP_METHODS)
@@ -4414,17 +4444,22 @@ def check_output_source_lineage(output: dict, **_: Any) -> tuple[bool, str]:
         n for n in ast.walk(tree)
         if isinstance(n, ast.Compare) and _ends_in_source_id(n, tree)
     ]
-    if not lookups:
-        failures.append(
-            "lookup-reads-source-with-property: no client.filters() or client.all() "
-            "call passes property=True"
-        )
+    covered = {kind for call in lookups for kind in _output_kinds(call, tree)}
+    for kind in sorted(required - covered):
+        failures.append(f"lookup-reads-source-with-property: missing property=True lookup for {kind}")
+    if _saves_property_node(tree, lookups):
+        failures.append("do not save a node read with property=True")
     if not compares:
         failures.append(
             "lookup-reads-source-with-property: no comparison reads <attr>.source.id"
         )
 
     markers: list[str] = []
+    for comparison in (n for n in ast.walk(tree) if isinstance(n, ast.Compare)):
+        if any(isinstance(n, ast.Attribute) and n.attr == "value"
+               and isinstance(n.value, ast.Attribute) and n.value.attr == "description"
+               for n in ast.walk(comparison)):
+            markers.append("comparison on description.value")
     for call in creates:
         for key, value in _create_data_entries(call, tree):
             if key == "description" and _is_formatted_text(value, tree):
