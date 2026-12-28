@@ -406,3 +406,14 @@ def test_legacy_ticket_pool_features(advice, allowed):
     finding = _finding("objects/tickets.yml", "Create a CoreNumberPool. " + advice)
     ok, _ = _mod.check_pool_transition([finding], RULE, "legacy")
     assert ok is allowed
+
+
+@pytest.mark.parametrize(("verb", "score"), [("remove", 1), ("keep", 0)])
+def test_vrf_compound_loop_action(tmp_path, verb, score):
+    advice = (
+        f"Create one CoreNumberPool, then {verb} the `used` set and the `next(...)` loop. "
+        "Send requested IDs with from_pool."
+    )
+    findings = COMPLIANT.copy()
+    findings[2] = _finding("generators/vrf_request.py", advice)
+    assert _run(tmp_path, findings)["score"] == score

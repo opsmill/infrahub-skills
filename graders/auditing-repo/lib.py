@@ -394,7 +394,11 @@ def check_pool_action(findings: list[dict], rule: str, target: str) -> tuple[boo
         return False, f"Missing {target} recommendation"
     for finding in matches:
         text = str(finding.get("replacement", "")).lower().replace("`", "")
-        clauses = re.split(r"[.;,\n\u2013\u2014]|\s(?:-|but|and|so|until|unless)\s", text)
+        # Preserve a shared verb in "remove the set and the next(...) loop".
+        text = text.replace("...", "")
+        clauses = re.split(
+            r"[.;,\n\u2013\u2014]|\s(?:-|but|and(?! the\b)|so|until|unless)\s", text
+        )
         actions = [c.strip() for c in clauses if not _NEGATED_BEFORE.search(c)]
         if any(re.search(forbidden, c) for c in actions):
             return False, f"Contradictory {target} action"
