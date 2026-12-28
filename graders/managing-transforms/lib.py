@@ -2411,6 +2411,41 @@ def render_scope_template(j2_text: str, data: dict) -> str:
     return env.from_string(j2_text).render(data=data)
 
 
+# Pinned to the original eval prompt by test_original_switch_configuration.
+_SCOPE_CONFIG = {
+    _SCOPE_CONSUMER: [
+        "hostname sw-hq-01",
+        "interface Gi1/0/1", "switchport mode access", "switchport access vlan 120",
+        "interface Gi1/0/47", "switchport mode trunk",
+        "interface Gi1/0/48", "switchport mode trunk", "switchport trunk native vlan 11",
+        "interface Vlan300", "ip address 10.30.0.1/24",
+    ],
+    _SCOPE_SIBLING: [
+        "hostname sw-hq-02",
+        "interface Gi1/0/1", "switchport mode access", "switchport access vlan 130",
+        "interface Gi1/0/2", "switchport mode access", "switchport access vlan 130",
+        "interface Gi1/0/48", "switchport mode trunk", "switchport trunk native vlan 12",
+        "interface Vlan301", "ip address 10.30.1.1/24",
+    ],
+}
+
+
+def _non_vlan_config(rendered: str) -> list[str]:
+    lines = []
+    declaration = False
+    for raw in rendered.splitlines():
+        line = raw.strip()
+        if not line or line == "!":
+            continue
+        if declaration and _DECLARED_NAME.fullmatch(line):
+            declaration = False
+            continue
+        declaration = bool(_DECLARATION.fullmatch(line))
+        if not declaration:
+            lines.append(line)
+    return lines
+
+
 def check_artifact_template_scoped_render(
     gql_text: str = "", j2_text: str = "", **_: Any
 ) -> tuple[bool, str]:
@@ -2449,6 +2484,8 @@ def check_artifact_template_scoped_render(
         wrong = {vid: declared[vid] for vid, name in expected.items() if declared[vid] != name}
         if wrong:
             return False, f"{switch} config prints wrong or missing VLAN names: {wrong}"
+        if _non_vlan_config(rendered) != _SCOPE_CONFIG[switch]:
+            return False, f"{switch} config changes hostname or interface commands outside the VLAN list"
     return True, (
         f"renders VLAN {_SCOPE_RENAMED_VLAN} only on {_SCOPE_CONSUMER} and each "
         "switch's own VLANs with names"

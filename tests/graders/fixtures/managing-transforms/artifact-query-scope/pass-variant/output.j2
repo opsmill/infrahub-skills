@@ -21,3 +21,21 @@ vlan {{ v.vlan_id.value }}
   name {{ v.name.value }}
 !
 {% endfor -%}
+{% for p in sw.ports.edges %}
+interface {{ p.node.name.value }}
+{% if p.node.mode.value == "access" %}
+ switchport mode access
+ switchport access vlan {{ p.node.access.node.vlan_id.value }}
+{% else %}
+ switchport mode trunk
+{% if p.node.native.node %}
+ switchport trunk native vlan {{ p.node.native.node.vlan_id.value }}
+{% endif %}
+{% endif %}
+!
+{% endfor %}
+{% for s in sw.svis.edges %}
+interface {{ s.node.name.value }}
+ ip address {{ s.node.ip_address.value }}
+!
+{% endfor %}

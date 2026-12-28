@@ -7,7 +7,7 @@ query switch_startup($switch: String!) {
         hostname: name { value }
         ports: interfaces { edges { node { ...PortVlans } } }
         svis: vlan_interfaces {
-          edges { node { name { value } svi_vlan: vlan { node { ...VlanFields } } } }
+          edges { node { name { value } ip_address { value } svi_vlan: vlan { node { ...VlanFields } } } }
         }
       }
     }

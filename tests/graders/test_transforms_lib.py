@@ -1223,3 +1223,26 @@ def test_artifact_template_rejects_do(tmp_path):
     result = _scope_run(files, tmp_path)
     assert result["score"] == 0.75
     assert "unknown tag 'do'" in _failed(result)["artifact-template-scoped-render"]
+
+
+def test_original_switch_configuration():
+    import yaml
+
+    tasks = yaml.safe_load((_REPO_ROOT / "eval.yaml").read_text())["tasks"]
+    prompt = next(t["instruction"] for t in tasks if t["name"] == "transform-artifact-query-scope")
+    query = prompt.split("queries/switch_startup.gql:\n```graphql\n")[1].split("```")[0]
+    template = prompt.split("templates/switch_startup.j2:\n```jinja\n")[1].split("```")[0]
+    for switch in (_mod._SCOPE_CONSUMER, _mod._SCOPE_SIBLING):
+        data, _, error = _mod._scope_response(query, switch)
+        assert data, error
+        rendered = _mod.render_scope_template(template, data)
+        assert _mod._non_vlan_config(rendered) == _mod._SCOPE_CONFIG[switch]
+
+
+@pytest.mark.parametrize("line", ["interface {{ s.node.name.value }}", " switchport access vlan {{ p.node.access_vlan.node.vlan_id.value }}"])
+def test_artifact_template_preserves_interfaces(line, tmp_path):
+    files = _scope_files("pass")
+    files["j2"] = files["j2"].replace(line, "")
+    result = _scope_run(files, tmp_path)
+    assert result["score"] == 0.75
+    assert set(_failed(result)) == {"artifact-template-scoped-render"}

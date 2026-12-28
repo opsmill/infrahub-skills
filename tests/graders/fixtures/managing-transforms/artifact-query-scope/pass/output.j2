@@ -36,3 +36,8 @@ interface {{ p.node.name.value }}
 {% endif %}
 !
 {% endfor %}
+{% for s in sw.vlan_interfaces.edges %}
+interface {{ s.node.name.value }}
+ ip address {{ s.node.ip_address.value }}
+!
+{% endfor %}
