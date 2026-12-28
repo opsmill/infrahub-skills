@@ -254,13 +254,17 @@ def cited_comments(entry: str, authors: dict[int, str]) -> set[int]:
 
     A handle takes precedence over a position: on GitHub the issue body counts
     as the first post, so "2nd comment, @<author of comment 1>" names comment
-    1. Positions are read only when the entry names no comment author.
+    1. Keep positions elsewhere in the entry.
     """
     plain = _strip(entry)
-    by_handle = {n for n, h in authors.items() if _handle_re(h).search(plain)}
-    if by_handle:
-        return by_handle
-    return {n for n in authors if _ordinal_re(n).search(plain)}
+    cited = {n for n, h in authors.items() if _handle_re(h).search(plain)}
+    handles = "|".join(_handle_re(authors[n]).pattern for n in cited)
+    adjacent = re.compile(rf"\s*[,:(-]?\s*(?:by\s+)?(?:{handles})", re.IGNORECASE)
+    for n in authors:
+        for ordinal in _ordinal_re(n).finditer(plain):
+            if not handles or not adjacent.match(plain, ordinal.end()):
+                cited.add(n)
+    return cited
 
 
 def _has_reason(entry: str) -> bool:

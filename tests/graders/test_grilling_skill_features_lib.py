@@ -179,6 +179,14 @@ def test_accepts_entry_shapes(tmp_path: Path, body: str):
     assert result["score"] == 1.0, result
 
 
+def test_numbered_source_with_another_named_comment(tmp_path: Path):
+    text = _fixture("pass").replace(
+        "Lens 9.", "Lens 9. Comment 2 by @pdubois only rewords the title.", 1
+    )
+    result = _run(tmp_path, text)
+    assert result["score"] == 1.0, result
+
+
 def test_missing_reason_in_reported_entry(tmp_path: Path):
     text = _fixture("pass").replace(
         " Kept because the user ruled them out in Lens 9.", ""
