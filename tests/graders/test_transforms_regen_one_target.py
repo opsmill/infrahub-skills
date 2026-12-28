@@ -288,6 +288,7 @@ def _storage(src: str):
 
 def _helper(lookup: str, payload: str, gate: str = "a.storage_id.value != before") -> str:
     return (
+        "import asyncio, time\n"
         "async def regenerate_target_and_wait(client, def_id, target_id, branch):\n"
         f"{lookup}"
         "    await client._post(\n"
@@ -296,6 +297,7 @@ def _helper(lookup: str, payload: str, gate: str = "a.storage_id.value != before
         "        params={'branch': branch},\n"
         "    )\n"
         "    while True:\n"
+        "        await asyncio.sleep(2)\n"
         "        a = await client.get(kind='CoreArtifact', id=artifact.id, branch=branch)\n"
         f"        if {gate}:\n"
         "            return a\n"
@@ -463,6 +465,7 @@ def _polling_helper(body: str, after_loop: str = "") -> str:
         + "    start = time.monotonic()\n"
         + "    while time.monotonic() - start < 60:\n"
         + "        a = await client.get(kind='CoreArtifact', id=artifact.id, branch=branch)\n"
+        + "        await asyncio.sleep(2)\n"
         + "        grace = time.monotonic() - start >= 20\n"
         + body
         + after_loop
@@ -504,13 +507,53 @@ def test_storage_accepts_change_or_clock_based_grace(gate):
     assert ok, msg
 
 
-def test_storage_accepts_guarded_break():
+def test_storage_rejects_break_returning_error():
     src = _polling_helper(
         "        if a.storage_id.value != before or grace:\n            break\n",
         "    else:\n        raise TimeoutError()\n    return a\n",
     )
     ok, msg = _storage(src)
-    assert ok, msg
+    assert not ok, msg
+    guarded = src.replace(
+        "if a.storage_id.value != before or grace:",
+        "if a.status.value == 'Ready' and (a.storage_id.value != before or grace):",
+    )
+    assert _storage(guarded)[0]
+
+
+@pytest.mark.parametrize("form", ["deadline", "counter", "error-return"])
+def test_polling_scores_observed_render_outcome(form, tmp_path):
+    src = PASS
+    if form == "deadline":
+        src = src.replace("start = loop.time()", "start = loop.time()\n    deadline = start + GRACE_SECONDS")
+        src = src.replace("loop.time() - start >= GRACE_SECONDS", "loop.time() >= deadline")
+    elif form == "counter":
+        src = src.replace("while loop.time() - start < TIMEOUT_SECONDS:", "for i in range(30):")
+        src = src.replace("loop.time() - start >= GRACE_SECONDS", "i >= 10")
+    else:
+        start = src.index("            if current.status")
+        end = src.index("        await asyncio.sleep", start)
+        src = (
+            src[:start]
+            + "            if current.storage_id.value != before or grace_elapsed:\n"
+            + "                return current\n"
+            + src[end:]
+        )
+    result = _grade(src, tmp_path)
+    if form == "error-return":
+        assert result["score"] < 0.8
+        assert list(_failed(result)) == ["regen-compares-storage-id"]
+    else:
+        assert result["score"] == 1.0, result["details"]
+
+
+def test_unavailable_sandbox_fails_closed(monkeypatch):
+    def unavailable(command, **kwargs):
+        assert command[0] == "/usr/bin/bwrap"
+        raise FileNotFoundError
+
+    monkeypatch.setattr(subprocess, "run", unavailable)
+    assert not _storage(PASS)[0]
 
 
 def test_storage_rejects_grace_started_before_the_request():
