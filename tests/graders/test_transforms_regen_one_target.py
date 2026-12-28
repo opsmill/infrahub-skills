@@ -311,6 +311,24 @@ LOOKUP = (
 )
 
 
+@pytest.mark.parametrize("form", ["optional-id", "next-filter", "renamed-parameter"])
+def test_target_selection_scores_device_specific_requests(form, tmp_path):
+    if form == "optional-id":
+        src = PASS.replace("    before =", "    aid = artifact.id if artifact else None\n    before =")
+        src = src.replace("[artifact.id] if artifact", "[aid] if aid")
+    elif form == "next-filter":
+        src = (
+            PASS[:PASS.index("    artifact =")]
+            + '    artifacts = await client.filters(kind="CoreArtifact", definition__ids=[def_id], branch=branch)\n'
+            + "    artifact = next((a for a in artifacts if a.object.id == target_id), None)\n"
+            + PASS[PASS.index("    before ="):]
+        )
+    else:
+        src = PASS_VARIANT.replace("target_id", "device_id", 2)
+    result = _grade(src, tmp_path)
+    assert result["score"] == 1.0, result["details"]
+
+
 def test_nodes_rejects_whole_definition_payload():
     ok, msg = _nodes(_helper(LOOKUP, "{}"))
     assert not ok

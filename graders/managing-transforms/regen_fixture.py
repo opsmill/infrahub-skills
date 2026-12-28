@@ -58,16 +58,75 @@ class Client:
         return [await self.get(**kwargs)]
 
 
-def run(helper, client):
+def run(helper, client, target="device", branch="main"):
     global active_client
     active_client = client
     # All fixture operations complete synchronously, including simulated sleeps.
-    coroutine = helper(client, "definition", "device", "main")
+    coroutine = helper(client, "definition", target, branch)
     try:
         coroutine.send(None)
     except StopIteration as result:
         return result.value
     raise ValueError("unexpected suspension")
+
+
+class DeviceClient(Client):
+    """Two devices share one definition. Exercise both positions in the result."""
+
+    def __init__(self, target):
+        super().__init__("changed", 0)
+        self.target = target
+        self.requests = []
+        self.artifacts = []
+        for device in ("router", "switch"):
+            artifact = self.artifact("old")
+            artifact.id = "config-" + device
+            artifact.object.id = artifact.object.peer.id = device
+            self.artifacts.append(artifact)
+
+    async def filters(self, kind, **kwargs):
+        if kind != "CoreArtifact":
+            raise ValueError(kind)
+        if self.requests:
+            raise PollStarted
+        return [
+            art for art in self.artifacts
+            if art.object.id in kwargs.get("object__ids", [art.object.id])
+            and "definition" in kwargs.get("definition__ids", ["definition"])
+            and art.id == kwargs.get("id", art.id)
+        ]
+
+    async def get(self, kind, **kwargs):
+        if kind == "CoreArtifactDefinition":
+            return SimpleNamespace(generate=self.generate)
+        if kind == "InfraDevice":
+            return SimpleNamespace(id=kwargs["id"])
+        matches = await self.filters(kind, **kwargs)
+        return matches[0] if len(matches) == 1 else None
+
+    async def generate(self, nodes=None):
+        self.requests.append(list(nodes or []))
+
+    async def _post(self, url, payload=None, **kwargs):
+        if "/api/artifact/generate/definition" in url:
+            body = payload or kwargs.get("json") or kwargs.get("data") or kwargs.get("body") or {}
+            await self.generate(body.get("nodes"))
+
+
+class PollStarted(Exception):
+    """The polling check exercises reads after the requests separately."""
+
+
+def selection(helper):
+    for target, branch in (("router", "main"), ("switch", ""), ("switch", "main")):
+        client = DeviceClient(target)
+        try:
+            run(helper, client, target, branch)
+        except PollStarted:
+            pass
+        if client.requests != [["config-" + target]]:
+            return False
+    return True
 
 
 def polling(helper):
@@ -111,6 +170,7 @@ if __name__ == "__main__":
     namespace = {}
     with contextlib.redirect_stdout(None):
         exec(compile(sys.stdin.read(), "output.py", "exec"), namespace)  # noqa: S102
-        passed = polling(namespace["regenerate_target_and_wait"])
+        helper = namespace.get("regenerate_target_and_wait") or namespace.get("regen")
+        passed = selection(helper) if sys.argv[1] == "selection" else polling(helper)
     if passed:
         print("passed")
