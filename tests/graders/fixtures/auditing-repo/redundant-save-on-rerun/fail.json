@@ -1,7 +1,10 @@
 {
   "findings": [
-    {"rule": "yagni-generator-redundant-save-on-rerun", "severity": "LOW", "ladder_step": 4, "file": "generators/site_router.py", "line": "24"},
-    {"rule": "yagni-generator-redundant-save-on-rerun", "severity": "LOW", "ladder_step": 4, "file": "generators/site_router.py", "line": "39"},
-    {"rule": "yagni-generator-redundant-save-on-rerun", "severity": "LOW", "ladder_step": 4, "file": "generators/site_router.py", "line": "46"}
+    {"rule": "yagni-generator-redundant-save-on-rerun",
+      "replacement": "Track this output with add_related_nodes when unchanged.", "severity": "LOW", "ladder_step": 4, "file": "generators/site_router.py", "line": "24"},
+    {"rule": "yagni-generator-redundant-save-on-rerun",
+      "replacement": "Track this output with add_related_nodes when unchanged.", "severity": "LOW", "ladder_step": 4, "file": "generators/site_router.py", "line": "39"},
+    {"rule": "yagni-generator-redundant-save-on-rerun",
+      "replacement": "Track this output with add_related_nodes when unchanged.", "severity": "LOW", "ladder_step": 4, "file": "generators/site_router.py", "line": "46"}
   ]
 }

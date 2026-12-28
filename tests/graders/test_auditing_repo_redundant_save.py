@@ -34,10 +34,11 @@ _FIXTURES = (
 )
 
 
-def _grade(name: str, tmp_path: Path) -> dict:
-    (tmp_path / "output.json").write_text(
-        (_FIXTURES / name).read_text(encoding="utf-8"), encoding="utf-8"
-    )
+def _grade(name: str, tmp_path: Path, **changes) -> dict:
+    data = json.loads((_FIXTURES / name).read_text(encoding="utf-8"))
+    if changes:
+        data["findings"][0].update(changes)
+    (tmp_path / "output.json").write_text(json.dumps(data), encoding="utf-8")
     proc = subprocess.run(
         [sys.executable, str(_GRADER)], cwd=tmp_path, capture_output=True, text=True, check=True
     )
@@ -82,3 +83,13 @@ def test_missing_output_scores_zero(tmp_path):
         [sys.executable, str(_GRADER)], cwd=tmp_path, capture_output=True, text=True, check=True
     )
     assert json.loads(proc.stdout)["score"] == 0.0
+
+
+@pytest.mark.parametrize(
+    "replacement",
+    ["when it matches, skip the save", "add_related_nodes(ids=previous.members.peer_ids)"],
+)
+def test_unsafe_replacement_alone_fails(replacement, tmp_path):
+    result = _grade("pass.json", tmp_path, replacement=replacement)
+    assert result["score"] == 0.0
+    assert set(_failed(result)) == {"yagni-replacement-target"}

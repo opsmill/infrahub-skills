@@ -8,6 +8,7 @@
   },
   {
     "rule": "yagni-generator-redundant-save-on-rerun",
+      "replacement": "Track this output with add_related_nodes when unchanged.",
     "severity": "low",
     "ladder_step": "4",
     "file": "generators/site_router.py",

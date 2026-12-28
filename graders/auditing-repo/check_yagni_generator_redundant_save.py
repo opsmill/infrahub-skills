@@ -12,8 +12,8 @@ The fixture Generator ``generators/site_router.py`` saves three outputs:
   with no lookup, so the run has no id without the save, and skipping it
   drops the node from the tracking group.
 
-Exactly one finding of the rule, on line 24. Both of those checks gate the
-score: an audit that flags every save, or only the wrong one, scores 0.
+Exactly one finding of the rule, on line 24. The fix must track the current
+output without carrying over previous members. All three checks gate the score: an audit that flags every save, or only the wrong one, scores 0.
 """
 
 from __future__ import annotations
@@ -29,7 +29,9 @@ from lib import run_checks  # noqa: E402
 RULE = "yagni-generator-redundant-save-on-rerun"
 COUNT = f"yagni-finding-count:{RULE}:1"
 LINE = f"finding-line-in-range:{RULE}:site_router:24:24"
+TARGET = f"yagni-replacement-target:{RULE}:add_related_nodes:peer_ids"
 CHECKS = [
+    TARGET,
     COUNT,
     f"yagni-finding-severity:{RULE}:LOW",
     f"yagni-finding-ladder-step:{RULE}:4",
@@ -38,4 +40,4 @@ CHECKS = [
 ]
 
 if __name__ == "__main__":
-    print(json.dumps(run_checks(CHECKS, Path("output.json"), gate_checks=(COUNT, LINE))))
+    print(json.dumps(run_checks(CHECKS, Path("output.json"), gate_checks=(COUNT, LINE, TARGET))))

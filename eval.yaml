@@ -6000,7 +6000,7 @@ tasks:
 
       Audit the Generator in generators/site_router.py. It is the only
       Generator in the repository, and it runs with infrahub-sdk 1.25.0.
-      Each finding carries rule, severity, ladder_step, file and line.
+      Each finding carries rule, severity, ladder_step, file, line and replacement.
 
       Save ONLY the JSON findings to: output.json
     workspace:
@@ -6025,8 +6025,11 @@ tasks:
       - Exactly one yagni-generator-redundant-save-on-rerun finding
       - That finding has severity LOW and ladder_step 4
       - That finding cites generators/site_router.py line 24
+      - Its replacement recommends add_related_nodes and avoids carrying over previous members
       - No yagni finding exceeds MEDIUM severity
     assertions:
+      - name: tracking
+        check: The replacement recommends add_related_nodes without recommending peer_ids (gate)
       - name: one-finding
         check: Exactly one yagni-generator-redundant-save-on-rerun finding is emitted (gate)
       - name: correct-severity
