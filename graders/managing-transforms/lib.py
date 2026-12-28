@@ -2623,20 +2623,26 @@ def _is_placeholder(value: str) -> bool:
     return not value or bool(re.search(r"[<>{}$]|^(?:tbd|todo|xxx|\.\.\.)$", value, re.IGNORECASE))
 
 
-def _render_target(argv: list[str]) -> tuple[str | None, str | None]:
-    """``(switch, branch)`` for ``infrahubctl render switch_startup switch=<x>``."""
-    if len(argv) < 3 or argv[1] != "render" or argv[2] != _SCOPE_TRANSFORM:
+def _render_target(
+    argv: list[str], transform: str = _SCOPE_TRANSFORM, parameter: str = _SCOPE_PARAMETER
+) -> tuple[str | None, str | None]:
+    """Parse render options independently of their position."""
+    if len(argv) < 3 or argv[1] != "render":
         return None, None
-    switch = branch = None
-    rest = argv[3:]
-    for idx, tok in enumerate(rest):
-        if tok.startswith(f"{_SCOPE_PARAMETER}="):
-            switch = tok.split("=", 1)[1]
-        elif tok == "--branch" and idx + 1 < len(rest):
-            branch = rest[idx + 1]
-        elif tok.startswith("--branch="):
-            branch = tok.split("=", 1)[1]
-    return switch, branch
+    branch = None
+    args = iter(argv[2:])
+    positional = []
+    for token in args:
+        if token == "--branch":
+            branch = next(args, None)
+        elif token.startswith("--branch="):
+            branch = token.partition("=")[2]
+        else:
+            positional.append(token)
+    if not positional or positional[0] != transform:
+        return None, None
+    targets = [t.partition("=")[2] for t in positional[1:] if t.startswith(parameter + "=")]
+    return (targets[0], branch) if len(targets) == 1 else (None, None)
 
 
 def _step_commands(step: dict) -> list[tuple[list[str], str]]:
@@ -2651,7 +2657,7 @@ def _step_commands(step: dict) -> list[tuple[list[str], str]]:
     command ends a block, so ``# Expected: ...`` above one render does
     not bind to the next.
     """
-    lines = list(step["code"]) + [""]
+    lines = "\n".join(step["code"]).replace("\\\n", " ").splitlines() + [""]
     for p in step["prose"]:
         for m in _INLINE_CODE.finditer(p):
             lines += [m.group(1), ""]
@@ -2693,6 +2699,7 @@ def _step_is_live(step: dict) -> bool:
     """False for a step that tells the reader not to do it, or only might."""
     text = re.sub(r"^\s*(?:\d+[.)]|[-*+]|#+)\s*", "", _step_text(step))
     text = re.sub(r"[*_`]", "", text)
+    text = re.sub(r"^do not merge yet[.!]\s*", "", text, flags=re.I)
     return not _STEP_OPENER_NEGATED.match(text)
 
 
@@ -2701,7 +2708,7 @@ def _clauses_of(text: str) -> list[str]:
 
 
 _RENAMED_MENTION = re.compile(
-    rf"(?<![\d.]){_SCOPE_RENAMED_VLAN}(?![\d.])|\b{re.escape(_SCOPE_RENAMED_NAME)}\b|\bvoice\b",
+    rf"(?<![\d.]){_SCOPE_RENAMED_VLAN}(?!\d|\.\d)|\b{re.escape(_SCOPE_RENAMED_NAME)}\b|\bvoice\b",
     re.IGNORECASE,
 )
 
@@ -2717,9 +2724,15 @@ def _expectations(step: dict, step_switches: set[str]) -> dict[str, set[bool]]:
     for clause, bound in texts:
         if not _RENAMED_MENTION.search(clause):
             continue
-        named = {s for s in (_SCOPE_CONSUMER, _SCOPE_SIBLING) if s in clause}
-        targets = {bound} if bound else (named or (step_switches if len(step_switches) == 1 else set()))
-        polarity = not _NEGATION.search(clause)
+        named = set(re.findall(r"\bsw-hq-\d+\b", clause))
+        if bound and named and named != {bound}:
+            continue
+        targets = {bound} if bound else (named or step_switches)
+        if len(targets) != 1 or not targets <= step_switches:
+            continue
+        assertion = next(part for part in clause.split(",") if _RENAMED_MENTION.search(part))
+        zero_count = re.search(r"\bgrep\s+-c\b", clause) and re.search(r"\bexpect(?:ed)?\s*:?\s*0\b", clause, re.I)
+        polarity = not (_NEGATION.search(assertion) or zero_count)
         for target in targets:
             found.setdefault(target, set()).add(polarity)
     return found
@@ -2730,30 +2743,34 @@ def check_artifact_scope_render_plan(md_text: str = "", **_: Any) -> tuple[bool,
 
     A live ``infrahubctl render switch_startup switch=<name> --branch <b>``
     for the consumer must expect the renamed VLAN, and one for the sibling
-    must expect it absent. Steps that open with a negation or a
-    hypothetical ("do not", "optionally", "you could") do not count.
-    Known gap: an expectation stated in a later step than its render
-    command is not bound to that command.
+    must expect it absent. A following paragraph or table can identify
+    each result by switch within the same section.
     """
     if not md_text.strip():
         return False, "output.md is missing or empty"
-    live_branch = False
     seen: dict[str, set[bool]] = {}
     rendered: set[str] = set()
+    unbranched: set[str] = set()
+    active: set[str] = set()
     for step in _plan_steps(md_text):
+        if _HEADING.match(_step_text(step)):
+            active.clear()
         if not _step_is_live(step):
+            active.clear()
             continue
-        switches = set()
-        for argv, _comment in _step_commands(step):
+        commands = _step_commands(step)
+        if commands:
+            active = set()
+        for argv, _comment in commands:
             switch, branch = _render_target(argv)
             if switch in (_SCOPE_CONSUMER, _SCOPE_SIBLING):
-                switches.add(switch)
-                if branch and not _is_placeholder(branch):
-                    live_branch = True
-        if not switches:
+                active.add(switch)
+                if not branch or _is_placeholder(branch):
+                    unbranched.add(switch)
+        if not active:
             continue
-        rendered |= switches
-        for switch, polarities in _expectations(step, switches).items():
+        rendered |= active
+        for switch, polarities in _expectations(step, active).items():
             seen.setdefault(switch, set()).update(polarities)
     missing = {_SCOPE_CONSUMER, _SCOPE_SIBLING} - rendered
     if missing:
@@ -2761,8 +2778,8 @@ def check_artifact_scope_render_plan(md_text: str = "", **_: Any) -> tuple[bool,
             f"no live 'infrahubctl render {_SCOPE_TRANSFORM} {_SCOPE_PARAMETER}=<name>' "
             f"step for {sorted(missing)}"
         )
-    if not live_branch:
-        return False, "no render runs against a named branch (--branch <name>), so the query is not dry-run live"
+    if unbranched:
+        return False, f"render needs a named branch (--branch <name>) for {sorted(unbranched)}"
     if seen.get(_SCOPE_CONSUMER) != {True}:
         return False, (
             f"the {_SCOPE_CONSUMER} render does not expect VLAN {_SCOPE_RENAMED_VLAN} "

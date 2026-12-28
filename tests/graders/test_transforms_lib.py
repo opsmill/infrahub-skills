@@ -1292,3 +1292,40 @@ def test_scope_requires_affirmative_data_only_change(old, new, tmp_path):
     result = _scope_run(_scope_variant(md=(old, new)), tmp_path)
     assert set(_failed(result)) == {"artifact-scope-proposed-change-plan"}
     assert result["score"] == 0.75
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "passes"),
+    [
+        ("plus 11", "not the old voice, plus 11", True),
+        ("2. Render", "2. Do not merge yet. Render", True),
+        ("render switch_startup", "render \\\n     switch_startup", True),
+        ("switch_startup switch=sw-hq-01 --branch scope-switch-query",
+         "--branch scope-switch-query switch_startup switch=sw-hq-01", True),
+        ("sw-hq-01 --branch scope-switch-query", "sw-hq-01", False),
+        ("sw-hq-02 --branch scope-switch-query", "sw-hq-02", False),
+    ],
+)
+def test_scope_render_per_command(old, new, passes, tmp_path):
+    result = _scope_run(_scope_variant(md=(old, new)), tmp_path)
+    assert result["score"] == (1.0 if passes else 0.75)
+
+
+@pytest.mark.parametrize(
+    "results",
+    [
+        "sw-hq-01 declares VLAN 120. sw-hq-02 has no VLAN 120.",
+        "| Switch | Output |\n|---|---|\n| sw-hq-01 | VLAN 120 |\n| sw-hq-02 | No VLAN 120 |",
+    ],
+)
+def test_scope_named_results_below_commands(results, tmp_path):
+    files = _scope_files("pass-variant")
+    files["md"] = files["md"].replace("  # expect vlan 120 name voice-ucaas", "").replace(
+        "  # expect no vlan 120", ""
+    ).replace("## Verify target selection", results + "\n\n## Verify target selection")
+    assert _scope_run(files, tmp_path)["score"] == 1.0
+
+
+def test_scope_grep_count(tmp_path):
+    files = _scope_variant("pass-variant", md=("# expect no vlan 120", "| grep -c '^vlan 120$' # expect 0"))
+    assert _scope_run(files, tmp_path)["score"] == 1.0
