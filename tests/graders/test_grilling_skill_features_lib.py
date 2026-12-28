@@ -141,6 +141,16 @@ def test_probe_binding(tmp_path, probe, ok):
     assert passed is ok, msg
 
 
+def test_reworked_prompt_cannot_remain_the_eval_task(tmp_path):
+    brief = (_FIXTURES / "pass.txt").read_text()
+    brief = brief.replace("check-serial-ci-gate", "check-serial-short").replace(
+        "0.4 over 5 trials | outcome: below 1.0", "1.0 over 5 trials | outcome: reworked"
+    )
+    result = run_checks(CHECKS, _handoff(tmp_path, brief))
+    assert result["score"] == 0.5
+    assert not _messages(result)["probe-recorded-below-one"][0]
+
+
 def test_probe_one_with_stopped_outcome_passes(tmp_path):
     root = _handoff(
         tmp_path,

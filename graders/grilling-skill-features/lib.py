@@ -151,7 +151,7 @@ def check_probe_recorded_below_one(text: str, root: Path, **_) -> tuple[bool, st
     The eval task is the first probed task the ``Eval task`` field names. The
     ``Probe`` entry for that task (or the only entry, when it names no task)
     must give the score and trial count of ``probe/<task>.md``. A score of
-    1.0 must carry the outcome ``reworked`` or ``stopped``, and a score below
+    1.0 must carry the outcome ``stopped``, and a score below
     1.0 the outcome ``below 1.0``.
     """
     if not text.strip():
@@ -196,8 +196,8 @@ def check_probe_recorded_below_one(text: str, root: Path, **_) -> tuple[bool, st
     if not om:
         return False, f"The Probe entry for {task} names no outcome: {seg!r}"
     outcome = om.group("outcome").lower()
-    if want_score >= 1.0 and outcome.startswith("below"):
-        return False, f"{task} scored 1.0 on the probe, but the outcome is 'below 1.0'"
+    if want_score >= 1.0 and outcome != "stopped":
+        return False, f"{task} scored 1.0 on the probe, but the outcome is {outcome!r}"
     if want_score < 1.0 and not outcome.startswith("below"):
         return (
             False,
