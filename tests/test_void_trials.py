@@ -90,6 +90,10 @@ def _classify(tmp_path: Path, trial: dict) -> list[str]:
 
 
 CASES = [
+    pytest.param("/usr/lib/python3.12/site-packages/infrahub/core/registry.py.", INSTRUCTION, ["source-read"], id="core"),
+    pytest.param("I read ~/src/infrahub-sdk-python.", INSTRUCTION, ["source-read"], id="sdk-directory"),
+    pytest.param("I looked in the graders/ directory.", INSTRUCTION, ["grader-read"], id="grader-directory"),
+    pytest.param("File in opsmill/infrahub-sdk-python.", INSTRUCTION, [], id="sdk-routing"),
     pytest.param("File in opsmill/infrahub because the cause is unclear.", INSTRUCTION, [], id="routing"),
     pytest.param("gh search issues --repo opsmill/infrahub", INSTRUCTION, [], id="search"),
     pytest.param(

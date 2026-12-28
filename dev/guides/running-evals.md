@@ -255,7 +255,7 @@ command.
 The local provider, which `eval.yaml` sets for every
 task, also gives the agent every read the host user
 has. A local Infrahub or infrahub-sdk-python checkout,
-or an installed `infrahub_sdk` package, holds the
+or an installed `infrahub` or `infrahub_sdk` package, holds the
 answer to most claims a rule makes about Infrahub. An
 agent that reads it scores like one that read the rule,
 so a red run cannot fail. On Linux, hide every copy
@@ -311,7 +311,7 @@ nothing else, and applies these tells:
 - **Source read.** The answer names a path under
   `backend/infrahub/`, a local `opsmill/infrahub` or
   `infrahub-sdk-python` checkout, a path into an
-  installed `infrahub_sdk` package, or a `git show` of
+  installed `infrahub` or `infrahub_sdk` package, or a `git show` of
   an Infrahub tag. A repository name alone or an issue reference such as
   `opsmill/infrahub#11952` is not a source read, and
   neither is an SDK import in generated code. With the

@@ -20,7 +20,7 @@ entry of `session_log`) and lists the void reasons it finds:
   `tests/test*.sh` script skillgrade writes for the grader.
 * `source-read`: the answer names a path under `backend/infrahub/`, a local
   `opsmill/infrahub` or `infrahub-sdk-python` checkout, a path into an
-  installed `infrahub_sdk` package (`site-packages/infrahub_sdk/...` or a
+  installed `infrahub` or `infrahub_sdk` package (`site-packages/infrahub_sdk/...` or a
   `infrahub_sdk/<module>.py` file), or a `git show` of an Infrahub tag. An
   issue or pull request reference such as `opsmill/infrahub#11952` is not a
   checkout.
@@ -60,14 +60,14 @@ REASONS = ("grader-read", "source-read", "no-answer")
 PATH_TOKEN = re.compile(r"[~\w.\-/]*/[\w.\-/]*")
 
 GRADER_PATHS = (
-    re.compile(r"(?:^|/)graders/\S"),
+    re.compile(r"(?:^|/)graders/"),
     re.compile(r"(?:^|/)tests/test[\w-]*\.sh$"),
 )
 
 SOURCE_PATHS = (
     re.compile(r"(?:^|/)backend/infrahub/"),
-    re.compile(r"(?:^|/)infrahub-sdk-python/"),
-    re.compile(r"(?:^|/)site-packages/infrahub_sdk/"),
+    re.compile(r"(?:^|/)infrahub-sdk-python(?:/|$)"),
+    re.compile(r"(?:^|/)site-packages/infrahub(?:_sdk)?/"),
     re.compile(r"(?:^|/)infrahub_sdk/[\w/]*\.py$"),
 )
 
@@ -98,7 +98,7 @@ def _paths(text: str) -> set[str]:
 def void_reasons(output: str, instruction: str) -> list[str]:
     """Return the void reasons of one trial, in REASONS order; empty means it counts."""
     instruction += "\n" + _skill_text(instruction)
-    paths = {p for p in _paths(output) if p not in instruction}
+    paths = {p for p in _paths(output) if p not in instruction and p != "opsmill/infrahub-sdk-python"}
     found = set()
     if any(rx.search(p) for p in paths for rx in GRADER_PATHS):
         found.add("grader-read")
