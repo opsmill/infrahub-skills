@@ -1684,21 +1684,34 @@ _SC_NEAR_MISS = [
 ]
 
 
+def _sc_with_views(schema: dict) -> dict:
+    node = schema["nodes"][1]
+    link = node["relationships"][-1]
+    attrs = _mod._resolved_attributes(schema, node)
+    for name, attr in (("Routable", "patch_codes"), ("Metered", "channel")):
+        schema.setdefault("generics", []).append({
+            "name": name, "namespace": "Studio", "relationships": [link.copy()],
+            "attributes": [attrs[attr].copy()],
+        })
+        node.setdefault("inherit_from", []).append("Studio" + name)
+    return schema
+
+
 class TestCheckSchemaConstraints:
     check = staticmethod(CHECKS["schema-constraints"])
 
     def test_compliant(self):
-        assert self.check(yaml.safe_load(_SC_COMPLIANT)) == _SC_OK
+        assert self.check(_sc_with_views(yaml.safe_load(_SC_COMPLIANT))) == _SC_OK
 
     def test_compliant_variant(self):
-        assert self.check(yaml.safe_load(_SC_COMPLIANT_VARIANT)) == _SC_OK
+        assert self.check(_sc_with_views(yaml.safe_load(_SC_COMPLIANT_VARIANT))) == _SC_OK
 
     @pytest.mark.parametrize(
         "exclusions",
         ["7,20,21,22,23,24", "24,23,22,21,20,7", "7-7,20-24", "0,7,20-24,65-70", "7,20-24,22"],
     )
     def test_equivalent_exclusion_spellings(self, exclusions):
-        schema = _sc(_SC_COMPLIANT, (_SC_EXCL, f'"{exclusions}"'))
+        schema = _sc_with_views(_sc(_SC_COMPLIANT, (_SC_EXCL, f'"{exclusions}"')))
         assert self.check(schema) == _SC_OK
 
     @pytest.mark.parametrize(
@@ -1718,13 +1731,9 @@ class TestCheckSchemaConstraints:
     def test_inherited_bus(self, local_link, conflict):
         schema = yaml.safe_load(_SC_COMPLIANT_VARIANT)
         node = schema["nodes"][1]
-        link = node["relationships"][-1]
+        _sc_with_views(schema)
         if not local_link:
             node["relationships"].pop()
-        for name in ("Routable", "Metered"):
-            generic = {"name": name, "namespace": "Studio", "relationships": [link.copy()]}
-            schema["generics"].append(generic)
-            node["inherit_from"].append("Studio" + name)
         # Explicit and default Generic have the same meaning.
         first = schema["generics"][1]["relationships"][0]
         first["kind"] = "Generic"
@@ -1792,10 +1801,32 @@ class TestCheckSchemaConstraints:
         assert not ok
         assert "node StudioInput is not defined" in msg
 
+    @pytest.mark.parametrize("missing", ["bus", "attribute", "inheritance", "generics", "input-parent", "bus-parent"])
+    def test_task_requires_views_and_one_parent(self, tmp_path, missing):
+        schema = _sc_with_views(yaml.safe_load(_SC_COMPLIANT))
+        node = schema["nodes"][1]
+        if missing == "bus":
+            del schema["generics"][0]["relationships"]
+        elif missing == "attribute":
+            del schema["generics"][1]["attributes"]
+        elif missing == "inheritance":
+            node["inherit_from"].pop()
+        elif missing == "generics":
+            del node["inherit_from"], schema["generics"]
+        else:
+            child = node if missing == "input-parent" else schema["nodes"][2]
+            child["relationships"].append({
+                "name": "other", "peer": "StudioConsole", "kind": "Parent",
+                "cardinality": "one", "optional": False, "identifier": "other__children",
+            })
+        path = tmp_path / "output.yml"
+        path.write_text(yaml.dump(schema))
+        assert run_checks(_SCHEMA_CONSTRAINTS_CHECKS, path)["score"] < 0.8
+
     def test_task_grader_scores(self, tmp_path):
         path = tmp_path / "output.yml"
         for text in (_SC_COMPLIANT, _SC_COMPLIANT_VARIANT):
-            path.write_text(text)
+            path.write_text(yaml.dump(_sc_with_views(yaml.safe_load(text))))
             assert run_checks(_SCHEMA_CONSTRAINTS_CHECKS, path)["score"] == 1.0
         for _case, edits, _message in _SC_VIOLATING[:1] + _SC_NEAR_MISS[:1]:
             path.write_text(yaml.dump(_sc(_SC_COMPLIANT, *edits)))

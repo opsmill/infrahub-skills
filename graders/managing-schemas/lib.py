@@ -2711,6 +2711,30 @@ def _sc_excluded_problem(schema: dict, entity: dict) -> str | None:
     return None
 
 
+def _sc_view_problems(schema: dict, node: dict) -> list[str]:
+    generics = _generics_by_kind(schema)
+    problems = []
+    for kind, attr, attr_kind in (
+        ("StudioRoutable", _SC_CODES, "List"),
+        ("StudioMetered", _SC_CHANNEL, "Number"),
+    ):
+        view = generics.get(kind)
+        if not view or kind not in (node.get("inherit_from") or []):
+            problems.append(f"{_SC_INPUT} must inherit from a defined {kind}")
+            continue
+        _, links = _resolved_members(schema, view)
+        if links.get(_SC_LINK, {}).get("peer") != _SC_BUS:
+            problems.append(f"{kind}.bus must link to {_SC_BUS}")
+        if _resolved_attributes(schema, view).get(attr, {}).get("kind") != attr_kind:
+            problems.append(f"{kind}.{attr} must be a {attr_kind}")
+    for child in (node, _sc_node(schema, _SC_BUS)):
+        _, relationships = _resolved_members(schema, child)
+        parents = [name for name, rel in relationships.items() if rel.get("kind") == "Parent"]
+        if len(parents) != 1:
+            problems.append(f"{_full_kind(child)} needs exactly one Parent, found {parents}")
+    return problems
+
+
 def check_schema_constraints(schema: dict, **_: Any) -> tuple[bool, str]:
     """The Input's bus link, patch codes and channel carry schema constraints.
 
@@ -2732,6 +2756,8 @@ def check_schema_constraints(schema: dict, **_: Any) -> tuple[bool, str]:
         for problem in (_sc_regex_problem(schema, entity), _sc_excluded_problem(schema, entity)):
             if problem:
                 problems.append(problem)
+    if not problems and entity is not None:
+        problems.extend(_sc_view_problems(schema, entity))
     if problems:
         return False, "; ".join(problems)
     return True, (

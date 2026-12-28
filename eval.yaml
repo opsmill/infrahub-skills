@@ -1328,7 +1328,9 @@ tasks:
         run: python graders/managing-schemas/check_schema_constraints.py
         weight: 1.0
     expected_output: >-
-      A schema where StudioInput and StudioBus each have a required,
+      StudioInput inherits StudioRoutable and StudioMetered. Both keep
+      bus, with patch_codes on Routable and channel on Metered.
+      StudioInput and StudioBus each have exactly one required,
       single `kind: Parent` relationship to StudioConsole under the same
       name, and StudioInput's `bus` relationship to StudioBus sets
       `common_parent` to that name, so Infrahub rejects a Bus of another
@@ -1345,7 +1347,9 @@ tasks:
         StudioInput.bus sets common_parent to a Parent relationship name
         that both StudioInput and StudioBus declare, pointing to
         StudioConsole, required and cardinality one. Inherited bus declarations
-        agree on common_parent.
+        agree on common_parent. StudioInput inherits StudioRoutable and
+        StudioMetered, both keep bus and their respective attributes, and
+        each child has exactly one Parent.
       - >-
         patch_codes is kind List with parameters.regex that accepts P00
         to P99 and rejects P07extra, P7, p07 and non-ASCII digits
@@ -1359,7 +1363,9 @@ tasks:
       - name: schema-constraints
         check: >-
           StudioInput.bus has common_parent on a required, single Parent
-          to StudioConsole shared by StudioInput and StudioBus;
+          to StudioConsole shared by StudioInput and StudioBus, each with
+          exactly one Parent. StudioInput inherits StudioRoutable and
+          StudioMetered, both retaining bus and their respective attributes;
           patch_codes has a whole-item regex; channel has bounds 1-64 and
           excluded_values that excludes exactly 7 and 20-24
 
