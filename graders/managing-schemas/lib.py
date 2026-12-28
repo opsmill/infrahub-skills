@@ -2181,7 +2181,7 @@ def check_builtin_link_on_own_node(
     of '<kind>'"). The relationship belongs on a node in the user's own
     namespace, with the built-in kind as its peer.
 
-    Two assertions, both on the parsed schema:
+    Three assertions on the parsed schema:
 
     1. No `extensions.nodes[].kind` parses to a restricted namespace. A kind
        that does not parse as Namespace+Name fails too (fail closed), since
@@ -2191,20 +2191,23 @@ def check_builtin_link_on_own_node(
        extension of a non-restricted kind. When required_peer is set, the
        relationship must point at that exact kind.
 
-    Known gaps: a peer named by a short kind (`Tag`) is not resolved, and a
-    node defined with `namespace: Core` is left to other checks (Infrahub
-    rejects it too).
+    3. No node or generic declares a restricted namespace.
+
+    Known gap: a peer named by a short kind (`Tag`) is not resolved.
     """
     if not schema:
         return False, "No schema content to inspect"
 
     malformed_extensions: list[str] = []
     restricted_extensions: list[str] = []
+    restricted_definitions: list[str] = []
     holders: list[tuple[str, dict]] = []
     for node in _all_nodes(schema) + _all_generics(schema):
         if not isinstance(node, dict):
             continue
-        if node.get("namespace") not in RESTRICTED_NAMESPACES:
+        if node.get("namespace") in RESTRICTED_NAMESPACES:
+            restricted_definitions.append(_full_kind(node))
+        else:
             holders.append((_full_kind(node), node))
     for ext in _all_extension_nodes(schema):
         if not isinstance(ext, dict):
@@ -2243,6 +2246,8 @@ def check_builtin_link_on_own_node(
         return False, (
             f"No relationship to {peer} is declared on a node in your own namespace"
         )
+    if restricted_definitions:
+        return False, f"Node or generic in a restricted namespace: {', '.join(restricted_definitions)}"
     return True, f"Built-in kind linked from own node: {', '.join(links)}"
 
 

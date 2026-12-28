@@ -1518,6 +1518,13 @@ class TestCheckBuiltinLinkOnOwnNode:
     [
         (_BUILTIN_LINK_COMPLIANT, 1.0),
         (_BUILTIN_LINK_COMPLIANT_VARIANT, 1.0),
+        (_BUILTIN_LINK_COMPLIANT + "  - name: Account\n    namespace: Core\n", 0.6667),
+        (
+            _BUILTIN_LINK_COMPLIANT.replace(
+                "nodes:", "generics:\n  - name: Account\n    namespace: Core\nnodes:"
+            ),
+            0.6667,
+        ),
         (_BUILTIN_LINK_VIOLATING, 0.6667),
         (_BUILTIN_LINK_NEAR_MISS, 0.6667),
         (
