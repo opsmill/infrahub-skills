@@ -2046,3 +2046,91 @@ def test_output_source_lineage_requires_source_dot_id_chain(tmp_path):
     ok, msg = _mod.check_output_source_lineage(_mod.load_output(path))
     assert ok is False
     assert "no comparison reads <attr>.source.id" in msg
+
+
+def _lineage_check(tmp_path, body: str):
+    path = tmp_path / "output.md"
+    path.write_text(body, encoding="utf-8")
+    return _mod.check_output_source_lineage(_mod.load_output(path))
+
+
+def test_output_source_lineage_accepts_string_source_and_alias(tmp_path):
+    """infrahub-sdk 1.25.0 NodeProperty takes the ID as a string; a helper may alias the source."""
+    body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text(encoding="utf-8")
+    body = body.replace('"source": {"id": office_id}', '"source": office_id')
+    body = body.replace(
+        "if node.name.source and node.name.source.id == office_id:",
+        "if source_id(node) == office_id:",
+    )
+    body = body.replace(
+        "async def teardown_office(",
+        "def source_id(node):\n    source = node.name.source\n    return source.id if source else None\n\n\n"
+        "async def teardown_office(",
+    )
+    ok, msg = _lineage_check(tmp_path, body)
+    assert ok is True, msg
+
+
+@pytest.mark.parametrize(
+    ("compare", "binding"),
+    [
+        ("node.source.id == office_id", ""),
+        ("label.id == office_id", "        label = node.name\n"),
+        ("node.name.id == office_id", ""),
+    ],
+)
+def test_output_source_lineage_rejects_non_attribute_source_reads(tmp_path, compare, binding):
+    """A node-level `source`, an alias of the attribute itself, or `<attr>.id` is not a source read."""
+    body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text(encoding="utf-8")
+    body = body.replace(
+        "            if node.name.source and node.name.source.id == office_id:",
+        binding.replace("        ", "            ") + f"            if {compare}:",
+    )
+    ok, msg = _lineage_check(tmp_path, body)
+    assert ok is False
+    assert "no comparison reads <attr>.source.id" in msg
+
+
+@pytest.mark.parametrize("value", ["None", "[office_id]", "42"])
+def test_output_source_lineage_rejects_source_that_names_no_node(tmp_path, value):
+    body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text(encoding="utf-8")
+    body = body.replace('"source": {"id": office_id}', f'"source": {value}')
+    ok, msg = _lineage_check(tmp_path, body)
+    assert ok is False
+    assert msg.startswith("create-sets-attribute-source:")
+
+
+def test_output_source_lineage_follows_subscript_assignment(tmp_path):
+    """`data["name"] = {...}` after `data = {...}` adds the attribute mapping."""
+    body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text(encoding="utf-8")
+    body = body.replace(
+        '''            switch = await self.client.create(
+                kind="DcimDevice",
+                data={"name": {"value": f"{office_name}-{suffix}", "source": {"id": office_id}}},
+            )''',
+        '''            switch_data = {}
+            switch_data["name"] = {"value": f"{office_name}-{suffix}", "source": office_id}
+            switch = await self.client.create(kind="DcimDevice", data=switch_data)''',
+    )
+    body = body.replace(
+        '"name": {"value": "uplink", "source": {"id": office_id}},', '"name": "uplink",'
+    )
+    ok, msg = _lineage_check(tmp_path, body)
+    assert ok is True, msg
+
+
+def test_output_source_lineage_subscript_source_at_top_level_fails(tmp_path):
+    """`data["source"] = {...}` is a field named source, not an attribute's source."""
+    body = (_LINEAGE_FIXTURES / "violating_near_miss.md.txt").read_text(encoding="utf-8")
+    body = body.replace(
+        '''            switch = await self.client.create(
+                kind="DcimDevice",
+                data={"name": f"{office_name}-{suffix}", "source": {"id": office_id}},
+            )''',
+        '''            switch_data = {"name": f"{office_name}-{suffix}"}
+            switch_data["source"] = {"id": office_id}
+            switch = await self.client.create(kind="DcimDevice", data=switch_data)''',
+    )
+    ok, msg = _lineage_check(tmp_path, body)
+    assert ok is False
+    assert msg.startswith("create-sets-attribute-source:")

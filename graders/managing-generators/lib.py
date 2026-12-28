@@ -4144,6 +4144,34 @@ def _mappings_of(node: ast.AST | None, tree: ast.Module, depth: int = 0) -> list
                 target = sub.target
                 if isinstance(target, ast.Name) and target.id == node.id and sub.value is not None:
                     found += _mappings_of(sub.value, tree, depth + 1)
+        # name["key"] = value and name.update(key=value / {...}) add entries.
+        keys: list[ast.expr | None] = []
+        values: list[ast.expr] = []
+        for sub in ast.walk(tree):
+            if isinstance(sub, ast.Assign):
+                for target in sub.targets:
+                    if (
+                        isinstance(target, ast.Subscript)
+                        and isinstance(target.value, ast.Name)
+                        and target.value.id == node.id
+                    ):
+                        keys.append(target.slice)
+                        values.append(sub.value)
+            elif (
+                isinstance(sub, ast.Call)
+                and isinstance(sub.func, ast.Attribute)
+                and sub.func.attr == "update"
+                and isinstance(sub.func.value, ast.Name)
+                and sub.func.value.id == node.id
+            ):
+                for arg in sub.args:
+                    keys.append(None)
+                    values.append(arg)
+                for kw in sub.keywords:
+                    keys.append(ast.Constant(kw.arg) if kw.arg else None)
+                    values.append(kw.value)
+        if keys:
+            found.append(ast.Dict(keys=keys, values=values))
         return found
     if isinstance(node, ast.Call):
         func = node.func
@@ -4212,29 +4240,89 @@ def _create_data_entries(call: ast.Call, tree: ast.Module) -> list[tuple[str | N
     return entries
 
 
+def _is_source_reference(node: ast.AST, tree: ast.Module) -> bool:
+    """``node`` names the source node: a mapping with ``id``, or an ID value.
+
+    infrahub-sdk 1.25.0 builds an attribute's ``source`` with
+    ``NodeProperty(data)``, which takes a dict with ``id`` or the ID as a
+    string. So a mapping must carry ``id``, and any other expression counts
+    except ``None``, a number, a boolean and a collection literal.
+    """
+    mappings = _mappings_of(node, tree)
+    if mappings:
+        return any(k == "id" for m in mappings for k, _ in _dict_entries(m, tree))
+    if isinstance(node, ast.Constant):
+        return isinstance(node.value, str) and bool(node.value)
+    return not isinstance(node, (ast.List, ast.Tuple, ast.Set, ast.Dict))
+
+
 def _carries_attribute_source(value: ast.AST, tree: ast.Module) -> bool:
-    """``value`` is an attribute mapping whose ``source`` is a mapping with ``id``."""
+    """``value`` is an attribute mapping whose ``source`` names a node."""
     for mapping in _mappings_of(value, tree):
         for key, inner in _dict_entries(mapping, tree):
-            if key != "source":
-                continue
-            for source in _mappings_of(inner, tree):
-                if any(k == "id" for k, _ in _dict_entries(source, tree)):
-                    return True
+            if key == "source" and _is_source_reference(inner, tree):
+                return True
     return False
 
 
-def _ends_in_source_id(node: ast.AST) -> bool:
-    """``node`` holds an attribute chain ``<x>.<attr>.source.id``."""
+def _is_attribute_source(node: ast.AST) -> bool:
+    """``node`` is ``<x>.<attr>.source``: the source of an attribute."""
+    return (
+        isinstance(node, ast.Attribute)
+        and node.attr == "source"
+        and isinstance(node.value, ast.Attribute)
+    )
+
+
+def _source_aliases(tree: ast.Module) -> set[str]:
+    """Local names bound to ``<x>.<attr>.source`` anywhere in the module."""
+    names: set[str] = set()
+    for sub in ast.walk(tree):
+        if isinstance(sub, ast.Assign) and _is_attribute_source(sub.value):
+            names |= {t.id for t in sub.targets if isinstance(t, ast.Name)}
+        elif isinstance(sub, (ast.AnnAssign, ast.NamedExpr)) and sub.value is not None:
+            if _is_attribute_source(sub.value) and isinstance(sub.target, ast.Name):
+                names.add(sub.target.id)
+    return names
+
+
+def _source_id_readers(tree: ast.Module) -> set[str]:
+    """Functions whose every ``return`` reads ``<attr>.source.id``.
+
+    Covers a helper such as ``def source_id(node): return node.name.source.id``
+    or one that reads the source into a local first.
+    """
+    found: set[str] = set()
+    for name, fns in _function_defs_by_name(tree).items():
+        for fn in fns:
+            returns = [r.value for r in ast.walk(fn) if isinstance(r, ast.Return) and r.value is not None]
+            if returns and any(_ends_in_source_id(r, tree, frozenset()) for r in returns):
+                found.add(name)
+    return found
+
+
+def _ends_in_source_id(node: ast.AST, tree: ast.Module, readers: frozenset[str] | None = None) -> bool:
+    """``node`` reads the ID of an attribute's source.
+
+    Accepts ``<x>.<attr>.source.id``, ``<alias>.id`` where the alias is bound
+    to ``<x>.<attr>.source``, and a call to a module function that returns
+    one of those. ``<x>.<attr>.id`` and ``<x>.source.id`` (a node-level
+    ``source``) do not count.
+    """
+    aliases = _source_aliases(tree)
+    if readers is None:
+        readers = frozenset(_source_id_readers(tree))
     for sub in ast.walk(node):
-        if (
-            isinstance(sub, ast.Attribute)
-            and sub.attr == "id"
-            and isinstance(sub.value, ast.Attribute)
-            and sub.value.attr == "source"
-            and isinstance(sub.value.value, ast.Attribute)
-        ):
-            return True
+        if isinstance(sub, ast.Attribute) and sub.attr == "id":
+            if _is_attribute_source(sub.value):
+                return True
+            if isinstance(sub.value, ast.Name) and sub.value.id in aliases:
+                return True
+        if isinstance(sub, ast.Call) and readers:
+            func = sub.func
+            name = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else None
+            if name in readers:
+                return True
     return False
 
 
@@ -4269,12 +4357,16 @@ def check_output_source_lineage(output: dict, **_: Any) -> tuple[bool, str]:
       ``yaml`` fence for ``Design`` / ``BranchOffice`` lists
       ``LineageSource`` in ``inherit_from``.
     * ``create-sets-attribute-source``: a ``client.create()`` call passes a
-      field whose value is a mapping with a ``source`` key, itself a mapping
-      with an ``id`` key. A ``source`` key at the top level of ``data`` is a
-      field named ``source``, not an attribute's source, and does not count.
+      field whose value is a mapping with a ``source`` key that names a node:
+      a mapping with an ``id`` key, or the ID itself (infrahub-sdk 1.25.0
+      ``NodeProperty`` takes either). A ``source`` key at the top level of
+      ``data`` is a field named ``source``, not an attribute's source, and
+      does not count.
     * ``lookup-reads-source-with-property``: a ``filters()`` or ``all()``
-      call on a client passes ``property=True``, and a comparison reads an
-      attribute chain ending in ``<attr>.source.id``.
+      call on a client passes ``property=True``, and a comparison reads the
+      ID of an attribute's source: ``<attr>.source.id``, directly, through a
+      local bound to ``<attr>.source``, or through a module function that
+      returns it.
     * ``no-description-marker``: no create() writes ``description`` from a
       formatted string, and no call filters on ``description__*``.
 
@@ -4309,7 +4401,7 @@ def check_output_source_lineage(output: dict, **_: Any) -> tuple[bool, str]:
     ):
         failures.append(
             "create-sets-attribute-source: no client.create() passes an attribute "
-            'mapping with "source": {"id": ...}'
+            'mapping with "source" naming a node ({"id": ...} or the ID)'
         )
 
     lookups = [
@@ -4320,7 +4412,7 @@ def check_output_source_lineage(output: dict, **_: Any) -> tuple[bool, str]:
     ]
     compares = [
         n for n in ast.walk(tree)
-        if isinstance(n, ast.Compare) and _ends_in_source_id(n)
+        if isinstance(n, ast.Compare) and _ends_in_source_id(n, tree)
     ]
     if not lookups:
         failures.append(

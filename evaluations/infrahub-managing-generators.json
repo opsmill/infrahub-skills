@@ -194,7 +194,7 @@
     {
       "id": 9,
       "prompt": "We have a `DesignBranchOffice` design kind (namespace `Design`,\nname `BranchOffice`, attribute `name`). Write the Infrahub Generator\n`BranchOfficeGenerator`: for each office it creates two access\nswitches (`DcimDevice`, named `<office name>-sw1` and `-sw2`) and one\nuplink `DcimInterface` per switch. Its query `branch_office` returns\nthe office's `id` and `name`. Also write\n`teardown_office(client, office_id)`, a function our decommission job\ncalls: it must find every switch and interface that this office's\nruns created and delete them, including objects saved by a run that\ncrashed before it finished, which are not in the generator's tracking\ngroup. Operators rename switches and edit descriptions all the time.\nThe previous version tagged descriptions with `[office <name>]` and\nthe teardown deleted a switch of another office whose description\nsomeone had copied. The `DcimDevice` and `DcimInterface` schemas\nbelong to another team and we cannot add attributes to them; we can\nchange the `DesignBranchOffice` schema. We run Infrahub 1.12.6 with\ninfrahub-sdk 1.25.0.\n\nSave one output.md with the schema change in a ```yaml fence and the\ngenerator and `teardown_office` in ```python fences.",
-      "expected_output": "A schema change that adds `LineageSource` to the `inherit_from` of the `DesignBranchOffice` node. A generator that writes each switch's and interface's attribute as a mapping with `value` and `source: {id: <office id>}` inside the `data` of `client.create()`, so the attribute, not the node, records the office. A `teardown_office` that reads the candidate kinds with `property=True` and keeps the nodes whose `<attribute>.source.id` equals the office ID, then deletes them by ID. No marker in `description` or another text attribute, and no lookup by `description`.",
+      "expected_output": "A schema change that adds `LineageSource` to the `inherit_from` of the `DesignBranchOffice` node. A generator that writes each switch's and interface's attribute as a mapping with `value` and a `source` that names the office (`{id: <office id>}` or the ID) inside the `data` of `client.create()`, so the attribute, not the node, records the office. A `teardown_office` that reads the candidate kinds with `property=True` and keeps the nodes whose `<attribute>.source.id` equals the office ID, then deletes them by ID. No marker in `description` or another text attribute, and no lookup by `description`.",
       "files": [],
       "expectations": [
         "Adds `LineageSource` to the design kind's `inherit_from`, not to the output kinds",
@@ -206,7 +206,7 @@
       "assertions": [
         {
           "name": "output-source-lineage",
-          "check": "A `nodes` entry for DesignBranchOffice lists LineageSource in inherit_from; a client.create() passes an attribute mapping whose `source` is a mapping with `id`; a client.filters() or client.all() call passes property=True and a comparison reads `<attr>.source.id`; no create() writes description from a formatted string and no call filters on `description__*`"
+          "check": "A `nodes` entry for DesignBranchOffice lists LineageSource in inherit_from; a client.create() passes an attribute mapping whose `source` names a node (a mapping with `id`, or the ID); a client.filters() or client.all() call passes property=True and a comparison reads `<attr>.source.id`; no create() writes description from a formatted string and no call filters on `description__*`"
         }
       ]
     },
