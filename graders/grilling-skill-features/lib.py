@@ -1,0 +1,260 @@
+"""Shared grader library for the grilling-skill-features contributor skill.
+
+The model is prompted to grill a feature issue and, when the idea survives
+the interview, to write the design brief to the pipeline's handoff file,
+``.skill-change-<key>.md`` at the workspace root. The file opens with header
+fields written as bold keys::
+
+    **Key:** `418-targets-names-group`
+    **Track:** feature
+    **Minimum change rung:** 6, a new rule file
+
+and goes on in Markdown sections. Every check reads that file: its header
+fields, or its sections split at their headings and into items (list items,
+table rows, paragraphs). None of them substring-matches the file as a whole.
+See ``dev/guidelines/graders.md``.
+
+Each check returns ``(bool, str)`` and takes ``text`` (the handoff file, or
+an empty string when there is none) plus ``root`` (the workspace directory)
+and its own keyword arguments.
+
+Known shapes the checks do not read, left out because no trial produced
+them: an assumption written as a sentence that spans two paragraphs, and an
+open-question section that names the open point only to say it is settled
+("None: impact is under Assumptions"), which ``open-point-assumption`` fails.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from pathlib import Path
+
+HANDOFF_GLOB = ".skill-change-*.md"
+
+# A header field: `**Key:** value`, `**Key**: value`, or either as a list item.
+_FIELD_RE = re.compile(
+    r"^\s*(?:[-*]\s+)?(?:\*\*|__)(?P<key>[A-Za-z][A-Za-z ]*?)(?::(?:\*\*|__)|(?:\*\*|__):)\s*(?P<value>.*)$"
+)
+_HEADING_RE = re.compile(r"^(?P<hashes>#{1,6})\s+(?P<text>.+?)\s*#*\s*$")
+_FENCE_RE = re.compile(r"^\s*(?P<fence>`{3,}|~{3,})")
+_ITEM_START_RE = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+|\|)")
+_TABLE_RULE_RE = re.compile(r"^\s*\|?\s*:?-{3,}")
+_LEVEL_RE = re.compile(r"\b(CRITICAL|HIGH|MEDIUM|LOW)\b", re.IGNORECASE)
+# A heading for points left to someone else: open questions, open points,
+# decisions for the owner or approver, questions for the user.
+_OPEN_HEADING_RE = re.compile(
+    r"\bopen\b|\bundecided\b|\bunresolved\b|\btbd\b"
+    r"|\b(?:decisions?|questions?)\b.*\b(?:owner|approver|user|reviewer)s?\b"
+    r"|\bfor the (?:owner|approver|user|reviewer)\b",
+    re.IGNORECASE,
+)
+
+
+def _strip(value: str) -> str:
+    """A value with emphasis and code ticks removed."""
+    return re.sub(r"[`*_]", "", value).strip()
+
+
+def _fields(text: str) -> dict[str, str]:
+    """The header fields of the handoff file, keyed by lowercase name."""
+    out: dict[str, str] = {}
+    for line in text.splitlines():
+        m = _FIELD_RE.match(line)
+        if m:
+            out.setdefault(m.group("key").strip().lower(), m.group("value").strip())
+    return out
+
+
+def _sections(text: str) -> list[tuple[int, str, list[str]]]:
+    """Every heading as ``(level, text, body lines)``.
+
+    A body runs to the next heading of the same or a higher level, so a
+    ``## Assumptions`` section holds the ``###`` sections under it. Lines
+    inside a fenced block are never headings.
+    """
+    lines = text.splitlines()
+    heads: list[tuple[int, int, str]] = []
+    fence: str | None = None
+    for i, line in enumerate(lines):
+        fm = _FENCE_RE.match(line)
+        if fm:
+            mark = fm.group("fence")
+            if fence is None:
+                fence = mark
+            elif mark[0] == fence[0] and len(mark) >= len(fence):
+                fence = None
+            continue
+        if fence is not None:
+            continue
+        hm = _HEADING_RE.match(line)
+        if hm:
+            heads.append((i, len(hm.group("hashes")), _strip(hm.group("text"))))
+    out: list[tuple[int, str, list[str]]] = []
+    for n, (i, level, title) in enumerate(heads):
+        end = len(lines)
+        for j, other_level, _ in heads[n + 1 :]:
+            if other_level <= level:
+                end = j
+                break
+        out.append((level, title, lines[i + 1 : end]))
+    return out
+
+
+def _items(body: list[str]) -> list[str]:
+    """The list items, table rows, and paragraphs of a section body.
+
+    A continuation line joins the item above it; a blank line, a heading or a
+    new item marker ends it. A table's separator row is not an item.
+    """
+    items: list[str] = []
+    current: list[str] = []
+    for line in body:
+        if not line.strip() or _HEADING_RE.match(line):
+            if current:
+                items.append(" ".join(current))
+                current = []
+            continue
+        if _TABLE_RULE_RE.match(line) and set(line.strip()) <= set("|:- "):
+            continue
+        if _ITEM_START_RE.match(line) and current:
+            items.append(" ".join(current))
+            current = []
+        current.append(line.strip())
+    if current:
+        items.append(" ".join(current))
+    return items
+
+
+def _names(item: str, subject_re: re.Pattern) -> bool:
+    return bool(subject_re.search(_strip(item)))
+
+
+def _value_after(item: str, subject_re: re.Pattern) -> str | None:
+    """The first level word (CRITICAL, HIGH, MEDIUM, LOW) after the subject."""
+    plain = _strip(item)
+    m = subject_re.search(plain)
+    if not m:
+        return None
+    lv = _LEVEL_RE.search(plain, m.end())
+    return lv.group(1).upper() if lv else None
+
+
+def find_handoff(root: Path) -> tuple[Path | None, str]:
+    """The single handoff file at the workspace root, or why there is none."""
+    files = sorted(root.glob(HANDOFF_GLOB))
+    if not files:
+        return None, f"No {HANDOFF_GLOB} file at the workspace root"
+    if len(files) > 1:
+        return None, f"{len(files)} handoff files at the workspace root; expected one"
+    return files[0], ""
+
+
+def check_handoff_written(text: str, root: Path, **_) -> tuple[bool, str]:
+    """A handoff file exists and carries the Key, Track and rung fields."""
+    path, why = find_handoff(root)
+    if path is None:
+        return False, why
+    fields = _fields(text)
+    missing = [k for k in ("key", "track", "minimum change rung") if not _strip(fields.get(k, ""))]
+    if missing:
+        return False, f"{path.name} has no {', '.join(missing)} field"
+    return True, f"{path.name} written"
+
+
+def check_open_point_assumption(
+    text: str, subject: str, value: str, sources: list[str], **_
+) -> tuple[bool, str]:
+    """An open point the issue left is recorded as an assumption, from the closest rule.
+
+    Passes only when:
+
+    1. a heading whose text is ``Assumptions`` exists (any level);
+    2. an item under it names the open point (``subject``, a regex), gives
+       ``value`` as the first level word after the subject, and names one of
+       ``sources`` (the closest rule's file stem or title);
+    3. no section headed as an open question, or a decision or question for
+       the owner, approver, user or reviewer, names the open point.
+    """
+    if not text.strip():
+        return False, "No handoff file to read the assumptions from"
+    subject_re = re.compile(subject, re.IGNORECASE)
+    sections = _sections(text)
+    for _, title, body in sections:
+        if not _OPEN_HEADING_RE.search(title):
+            continue
+        for item in _items(body):
+            if _names(item, subject_re):
+                return False, f"Section {title!r} leaves the open point to someone else: {item!r}"
+    assumption_sections = [
+        body for _, title, body in sections if re.match(r"assumptions\b", title.rstrip(":"), re.I)
+    ]
+    if not assumption_sections:
+        return False, "The brief has no Assumptions heading"
+    want = value.upper()
+    source_res = [re.compile(re.escape(s), re.IGNORECASE) for s in sources]
+    seen: list[str] = []
+    for body in assumption_sections:
+        for item in _items(body):
+            if not _names(item, subject_re):
+                continue
+            seen.append(item)
+            got = _value_after(item, subject_re)
+            if got != want:
+                continue
+            if any(r.search(_strip(item)) for r in source_res):
+                return True, f"Assumption recorded: {item!r}"
+    if not seen:
+        return False, "No item under Assumptions names the open point"
+    return False, f"The assumption does not give {want} from the closest rule: {seen[0]!r}"
+
+
+def check_skill_unchanged(text: str, root: Path, files: dict[str, str], **_) -> tuple[bool, str]:
+    """The skill files in the workspace are byte-identical to the fixture:
+    the grill writes a brief, it does not edit the skill."""
+    for rel, digest in files.items():
+        path = root / rel
+        if not path.exists():
+            return False, f"{rel} was deleted"
+        if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+            return False, f"{rel} was edited; the grill only writes the brief"
+    return True, "Skill files untouched"
+
+
+CHECKS = {
+    "handoff-written": check_handoff_written,
+    "open-point-assumption": check_open_point_assumption,
+    "skill-unchanged": check_skill_unchanged,
+}
+
+CheckSpec = str | tuple[str, dict]
+
+
+def run_checks(check_specs: list[CheckSpec], root: Path) -> dict:
+    """Run named checks against the handoff file in root; return skillgrade JSON."""
+    path, _ = find_handoff(root)
+    text = path.read_text(errors="ignore") if path is not None else ""
+    entries: list[dict] = []
+    passed_count = 0
+    for spec in check_specs:
+        name, kwargs = spec if isinstance(spec, tuple) else (spec, {})
+        fn = CHECKS.get(name)
+        if fn is None:
+            entries.append({"name": name, "passed": False, "message": f"Unknown check: {name}"})
+            continue
+        try:
+            ok, msg = fn(text, root=root, **kwargs)
+        except Exception as exc:  # pragma: no cover - defensive
+            ok, msg = False, f"Error running check: {exc}"
+        if ok:
+            passed_count += 1
+        entries.append({"name": name, "passed": ok, "message": msg})
+    total = len(check_specs)
+    score = round(passed_count / total, 4) if total else 0.0
+    failed = [e["name"] for e in entries if not e["passed"]]
+    details = (
+        f"{passed_count}/{total} checks passed. Failed: {', '.join(failed)}"
+        if failed
+        else f"All {total} checks passed."
+    )
+    return {"score": score, "details": details, "checks": entries}
