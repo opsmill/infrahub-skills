@@ -88,7 +88,7 @@ plus:
 | ---- | ----------- | ------------------ |
 | `Text` | Standard text | `regex`, `min_length`, `max_length` (via `parameters` block; top-level deprecated) |
 | `TextArea` | Multi-line text | Same as Text (via `parameters` block; top-level deprecated) |
-| `Number` | Integer | `min_value`, `max_value` |
+| `Number` | Integer | `min_value`, `max_value`, `excluded_values` under [`parameters`](#attribute-parameters-kind-specific) |
 | `Boolean` | True/false | - |
 | `Checkbox` | Boolean variant | - |
 | `DateTime` | Date and time | - |
@@ -102,7 +102,7 @@ plus:
 | `HashedPassword` | Pre-hashed password | - |
 | `JSON` | JSON data | - |
 | `Any` | Any type | - |
-| `List` | List of values | - |
+| `List` | List of values | [`parameters.regex`](#attribute-parameters-kind-specific) applies to each item |
 | `File` | File reference | - |
 | `Bandwidth` | Bandwidth value | - |
 | `Color` | Hex color | - |
@@ -131,7 +131,7 @@ plus:
 
 ### Attribute Parameters (kind-specific)
 
-**Text/TextArea parameters:**
+#### Text/TextArea parameters
 
 ```yaml
 - name: hostname
@@ -142,7 +142,25 @@ plus:
     max_length: 64
 ```
 
-**Number parameters:**
+#### List parameters
+
+On save, Infrahub converts each item to a string and
+applies Python `re.match` from the start. Anchor the
+end too. Without `\Z`, this pattern accepts `locality`.
+
+```yaml
+- name: route_types
+  kind: List
+  parameters:
+    regex: '^(?:local|remote)\Z'
+```
+
+On Infrahub 1.12.5 and 1.12.7, add the pattern before
+the attribute holds data. The schema-change validator
+matches the entire serialized list, so even `["local"]`
+can block the change. See [opsmill/infrahub#11952](https://github.com/opsmill/infrahub/issues/11952).
+
+#### Number parameters
 
 ```yaml
 - name: vlan_id
@@ -150,8 +168,16 @@ plus:
   parameters:
     min_value: 1
     max_value: 4094
-    excluded_values: "1,4094"    # Comma-separated or ranges
+    excluded_values: "1,1002-1005,4094"
 ```
+
+Use a comma-separated string of unsigned integers and
+inclusive `start-end` ranges without spaces. Start must
+be at most end. Only pairs of ranges undergo the overlap
+check. Even a shared endpoint counts, so `1002-1004,1004-1005`
+fails. Check that `schema_strict_mode` is enabled before
+replacing a Python Check. Infrahub checks Number bounds
+and exclusions on save only in strict mode.
 
 ### Computed Attributes
 
@@ -205,7 +231,7 @@ plus:
 | `read_only` | boolean | `false` | - | Cannot modify |
 | `allow_override` | enum | `"any"` | `"none"`/`"any"` | Profile override |
 | `state` | enum | `"present"` | - | `absent` to remove |
-| `common_parent` | string | null | - | Must share parent |
+| `common_parent` | string | null | Peer's `Parent` relationship name | The node needs a `Parent` of the same name and peer kind. Every peer must [share the same parent object](./rules/relationship-common-parent.md). |
 | `common_relatives` | list | null | - | Must share relatives |
 | `deprecation` | string | null | - | Deprecation msg |
 
