@@ -3245,6 +3245,13 @@ def check_generator_update_matches(output: dict, **_: Any) -> tuple[bool, str]:
             linked.setdefault(name, []).append((kind, item))
 
     problems: list[str] = []
+    hook_states = [
+        _scalar(item["active"])
+        for kind, item in items
+        if kind == _NODE_TRIGGER_KIND and _object_name(item) == "fabric-all-updates" and "active" in item
+    ]
+    if not hook_states or hook_states[-1] is not False:
+        problems.append("the existing fabric-all-updates hook must be disabled")
     covers: dict[str, list[str]] = {}
     for name, rule in rules:
         matches = [

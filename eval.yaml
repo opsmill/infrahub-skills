@@ -4599,7 +4599,8 @@ tasks:
       Task: Our generate_fabric Generator already targets all DcimDevice
       switches. We need it on the default branch when role becomes leaf or
       spine, or when an interface joins or leaves interfaces. The Generator
-      writes a description back. An update hook keeps running it again. Show
+      writes a description back. The CoreNodeTriggerRule fabric-all-updates
+      keeps running it again. Retain that rule for rollback. Show
       the event configuration for the existing definition and how to deploy
       it safely if loading a match by rule name fails.
 
@@ -4611,6 +4612,7 @@ tasks:
         run: python graders/managing-generators/check_generator_update_matches.py
         weight: 1.0
     expected_output: >-
+      The existing fabric-all-updates rule has active: false.
       A CoreGeneratorAction for generate_fabric and active CoreNodeTriggerRule
       objects on DcimDevice with mutation_action updated on the default
       branch, each pointing at that action. One rule carries a single
@@ -4626,7 +4628,7 @@ tasks:
     expectations:
       - "Each role value has its own update rule with one attribute match that tests the new value"
       - "The interfaces rule uses modification_type updated, or separate added and removed rules"
-      - "No update rule without a match runs generate_fabric"
+      - "Disable fabric-all-updates so no unfiltered rule runs generate_fabric"
       - >-
         The fallback for a failed match load creates the matches with the SDK
         by resolved rule ID and looks up an existing match by trigger and
@@ -4637,7 +4639,7 @@ tasks:
           Active default-branch DcimDevice update rules that run
           generate_fabric cover role leaf, role spine, and interfaces added
           and removed, each with a single match, and no update rule without a
-          match runs generate_fabric
+          match runs generate_fabric. The existing fabric-all-updates rule is disabled.
 
   - name: generator-definition-run
     trials: 3

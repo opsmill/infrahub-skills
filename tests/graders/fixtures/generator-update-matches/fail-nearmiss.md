@@ -19,6 +19,8 @@ kind: Object
 spec:
   kind: CoreNodeTriggerRule
   data:
+    - name: fabric-all-updates
+      active: false
     - name: device-role-leaf
       node_kind: DcimDevice
       mutation_action: updated

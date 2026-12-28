@@ -1986,6 +1986,7 @@ def _run_task_grader(script: str, fixture: Path, output: str, tmp_path: Path) ->
     [
         ("pass", True, "no unfiltered update rule reaches it"),
         ("pass-variant", True, "no unfiltered update rule reaches it"),
+        ("fail-existing-hook", False, "fabric-all-updates"),
         # modification_type omitted defaults to added: removals never fire.
         ("fail", False, "for: interfaces removed"),
         # The spine match is linked to a rule of another action, so the
