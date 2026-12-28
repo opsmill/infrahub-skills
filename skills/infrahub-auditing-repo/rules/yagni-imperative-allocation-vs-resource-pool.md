@@ -98,12 +98,6 @@ and the SDK's
    one, check for a pool whose `node_attribute` matches the attribute
    and whose `node` names the concrete kind or a generic it inherits
    from. See the [generic pool test on a concrete interface](https://github.com/opsmill/infrahub/blob/infrahub-v1.12.5/tests/e2e/resource-manager/test_number_pool.py#L263-L293).
-   When recommending a pool on Infrahub 1.12 or later, say to choose
-   ranges that cover every existing number, then attach those numbers
-   before the first allocation. Infrahub refuses to attach a number
-   outside the ranges. Until a held number is attached, the pool can
-   offer it again and the object's uniqueness constraint can reject the
-   write. See [Track existing numbers in a number pool](https://github.com/opsmill/infrahub/blob/infrahub-v1.12.5/docs/docs/resource-manager/track-existing-numbers.mdx#attach-a-number-to-a-pool).
 
 7. A number that only has to be unique within a parent (a
    `uniqueness_constraints` entry such as
@@ -130,6 +124,16 @@ and the SDK's
    [Allocate numbers per site with allocation scopes](https://github.com/opsmill/infrahub/blob/infrahub-v1.12.5/docs/docs/resource-manager/allocate-numbers-per-scope.mdx).
    The same check applies to a number unique per parent when people
    pick the next free value by hand without a pool.
+
+## Before allocating from a new number pool
+
+For every new number pool on Infrahub 1.12 or later, including a
+replacement scoped pool or a generator migration, tell the author to choose
+ranges that cover every existing number, then attach those numbers
+before the first allocation. Infrahub refuses to attach a number
+outside the ranges. Until a held number is attached, the pool can
+offer it again and the object's uniqueness constraint can reject the
+write. See [Track existing numbers in a number pool](https://github.com/opsmill/infrahub/blob/infrahub-v1.12.5/docs/docs/resource-manager/track-existing-numbers.mdx#attach-a-number-to-a-pool).
 
 ## Attributes a pool cannot allocate yet
 
@@ -208,4 +212,6 @@ later.
   attach those ASNs before the first allocation.
 - A sub-interface dot1q tag constrained by
   `[parent_interface, vlan_id__value]`, with one unscoped pool shared across parents.
-  Recommend a new pool with `allocation_scope: [parent_interface]`.
+  On Infrahub 1.12 or later, create a pool with
+  `allocation_scope: [parent_interface]`, cover the tags in use and
+  attach them before allocating.
