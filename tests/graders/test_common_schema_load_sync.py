@@ -329,3 +329,13 @@ def test_incomplete_recovery_fails_task(tmp_path, old, new):
         "schema-load-recovery"
     ]
     assert "bounded" in result["checks"][1]["message"]
+
+
+@pytest.mark.parametrize(
+    "suffix", ["--wait 30", "--wait=30", "--config-file lab.yml", "2>&1 | tee log"]
+)
+def test_schema_load_options_and_redirects(suffix):
+    script = (_FIXTURES / "pass.md").read_text()
+    path = "extensions/lab.yml"
+    assert check(script.replace(path, f"{path} {suffix}"))[0]
+    assert not check(script.replace(path, f"other.yml {suffix}"))[0]

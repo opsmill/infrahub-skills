@@ -1137,12 +1137,22 @@ def _shell_script_commands(text: str) -> tuple[list[list[str]], list[str]]:
                     line,
                     count=1,
                 )
-            lexer = shlex.shlex(
-                _PLACEHOLDER.sub(_PLACEHOLDER_WORD, line), posix=True, punctuation_chars=True
-            )
+            source = _PLACEHOLDER.sub(_PLACEHOLDER_WORD, line)
+            lexer = shlex.shlex(source, posix=True, punctuation_chars=True)
             lexer.whitespace_split = True
             try:
-                tokens = list(lexer)
+                tokens = []
+                for token in lexer:
+                    # shlex has read one character ahead. Only an adjacent
+                    # unquoted number is a descriptor, as in 2>&1.
+                    end = lexer.instream.tell() - 1
+                    if (
+                        token.isdecimal()
+                        and source[end : end + 1] in (">", "<")
+                        and source[end - len(token) : end] == token
+                    ):
+                        continue
+                    tokens.append(token)
             except ValueError:
                 pending = line
                 continue
@@ -1282,7 +1292,7 @@ def _lab_input(args: list[str], variables: dict[str, list[str]]) -> list[Path]:
     inputs = []
     words = iter(args)
     for word in words:
-        if word in {"--branch", "-b", "--address", "--token", "--timeout"}:
+        if word in _SCHEMA_LOAD_VALUE_OPTIONS or word in {"-b", "--address", "--token", "--timeout"}:
             next(words, None)
         elif not word.startswith("-"):
             match = re.fullmatch(r"\$(?:\{(\w+)\}|(\w+))", word)
