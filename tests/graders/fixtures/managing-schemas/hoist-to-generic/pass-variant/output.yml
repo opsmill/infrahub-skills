@@ -4,8 +4,9 @@
 # node would keep its own copy on production (inherited: false) and a later
 # os_version choice added on the generic would not reach it.
 #
-# So the generic gets new names (serial, asset_id, os_release), the data is
-# copied across, and the old node attributes are removed with state: absent.
+# First add optional serial, asset_id and os_release on DcimDevice.
+# Copy and verify the data on all three nodes before removing the old
+# attributes in a later load.
 version: "1.0"
 generics:
   - name: Device
@@ -15,11 +16,13 @@ generics:
         kind: Text
         unique: true
       - name: serial
+        optional: true
         kind: Text
       - name: asset_id
         kind: Text
         optional: true
       - name: os_release
+        optional: true
         kind: Dropdown
         choices:
           - name: v17
@@ -28,16 +31,6 @@ nodes:
   - name: Switch
     namespace: Dcim
     inherit_from: [DcimDevice]
-    attributes:
-      - name: serial_number
-        kind: Text
-        state: absent
-      - name: asset_tag
-        kind: Text
-        state: absent
-      - name: os_version
-        kind: Dropdown
-        state: absent
   - name: Router
     namespace: Dcim
     inherit_from: [DcimDevice]

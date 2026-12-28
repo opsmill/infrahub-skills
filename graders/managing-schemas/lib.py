@@ -2457,7 +2457,7 @@ def _hoist_targets(schema: dict) -> tuple[set[str], set[str], set[str]]:
             }
         if section == "nodes" and _HOIST_GENERIC in (entity.get("inherit_from") or []):
             nodes.add(kind)
-    moved = (generic_attrs & _HOIST_ATTRS) or (generic_attrs - {"name"})
+    moved = generic_attrs - {"name"}
     return nodes, moved, generic_attrs
 
 
@@ -2764,15 +2764,24 @@ def check_hoist_inherited_flag_checked(
     except SyntaxError as exc:
         return False, f"output.py does not parse: {exc.msg}"
     nodes, moved, generic_names = _hoist_targets(schema)
-    if not nodes:
-        return False, f"the schema declares no node that inherits {_HOIST_GENERIC}"
-    if not moved:
-        return False, f"the schema moves no attribute onto {_HOIST_GENERIC}"
+    missing = {"DcimSwitch", "DcimRouter", "DcimFirewall"} - nodes
+    if missing:
+        return False, f"{sorted(missing)} must inherit {_HOIST_GENERIC}"
+    if len(moved) < len(_HOIST_ATTRS):
+        return False, f"move all three attributes onto {_HOIST_GENERIC}"
 
     for section, entity in _entities(schema):
+        kind = f"{entity.get('namespace', '')}{entity.get('name', '')}"
+        if section == "generics" and kind == _HOIST_GENERIC:
+            for attr in entity.get("attributes") or []:
+                if isinstance(attr, dict) and str(attr.get("name")) in moved - _HOIST_ATTRS:
+                    if attr.get("optional") is not True or attr.get("state") == "absent":
+                        return False, f"add {attr['name']} as optional in the first load"
         if section != "nodes" or _HOIST_GENERIC not in (entity.get("inherit_from") or []):
             continue
         for attr in entity.get("attributes") or []:
+            if isinstance(attr, dict) and str(attr.get("name")) in _HOIST_ATTRS and attr.get("state") == "absent":
+                return False, f"defer removal of {attr['name']} until after copying the data"
             if isinstance(attr, dict) and str(attr.get("name")) in generic_names:
                 return False, f"{entity.get('name')} also declares {_HOIST_GENERIC}.{attr['name']}"
 

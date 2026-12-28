@@ -76,8 +76,9 @@ on that instance.
   each node.
 - Rebuild the instance from the schema files and reload
   the data, so every node gets the inherited copy.
-- Add the attribute to the generic under a new name,
-  migrate the data, and remove the node attribute with
+- In the first load, add the attribute to the generic under
+  a new name with `optional: true`. Copy and verify the data
+  on every node. In a later load, remove the old field with
   `state: absent`. Follow the rename steps in
   [migration-state-absent.md](migration-state-absent.md).
 

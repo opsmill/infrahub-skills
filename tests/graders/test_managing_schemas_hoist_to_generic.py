@@ -273,3 +273,22 @@ def test_appended_schemas_pass():
     )
     ok, msg = _flag(src.format(body="print(attr.inherited)"))
     assert ok, msg
+
+
+@pytest.mark.parametrize("mistake", ["mandatory", "implicit", "remove", "missing-node"])
+def test_unsafe_rename_first_load_fails(mistake):
+    fixture = _FIXTURES / "pass-variant"
+    schema = yaml.safe_load((fixture / "output.yml").read_text())
+    field = schema["generics"][0]["attributes"][-1]
+    if mistake == "mandatory":
+        field["optional"] = False
+    elif mistake == "implicit":
+        del field["optional"]
+    elif mistake == "remove":
+        schema["nodes"][-1]["attributes"] = [{"name": "os_version", "kind": "Dropdown", "state": "absent"}]
+    else:
+        schema["nodes"].pop()
+    ok, msg = _mod.check_hoist_inherited_flag_checked(
+        schema, sources={"py": (fixture / "output.py").read_text()}
+    )
+    assert not ok, msg

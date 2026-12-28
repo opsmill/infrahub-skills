@@ -9154,8 +9154,9 @@ tasks:
         weight: 1.0
     expected_output: >-
       A schema that moves the three attributes onto DcimDevice, or onto it
-      under new names with the node attributes removed by `state: absent`,
-      with a comment warning that on production, which already holds the
+      under optional new names. output.yml contains only the first load.
+      Copy and verify values before removing old fields in a later load.
+      Include a comment warning that on production, which already holds the
       node schemas, the moved attributes stay local to each node
       (`inherited: false`). Plus a script that fetches the DcimSwitch,
       DcimRouter and DcimFirewall schemas from the running instance and
@@ -9164,7 +9165,8 @@ tasks:
     expectations:
       - >-
         The schema defines the attributes on DcimDevice and the three nodes
-        inherit it
+        inherit it. Renamed fields start optional and old fields remain
+        until the data has been copied and verified
       - >-
         A comment says that on the already-loaded production instance the
         moved attributes stay node-local, so a later edit on the generic
@@ -9176,7 +9178,8 @@ tasks:
       - name: hoist-inherited-flag-checked
         check: >-
           The script fetches the three node schemas from the running
-          instance and reads `inherited` on each moved attribute
+          instance and reads `inherited` on each moved attribute. The first
+          load adds renamed fields as optional and defers removals
       - name: hoist-local-copy-noted
         check: >-
           A comment names the moved attributes or DcimDevice, the
