@@ -183,8 +183,11 @@ Three stages run the same check, each on its own output:
 - `grilling-skill-features`, on the design brief, before the approval gate.
 - `implementing-skill-changes`, on the finished diff, at its scope check.
 
-Compare the output with the issue body and with every comment, and list
-each difference under one of these kinds:
+Read the body and every comment. A later comment supersedes an earlier
+request only when the issue owner explicitly replaces it. If requests
+conflict without that decision, ask the owner which applies before classifying
+the difference. Compare the output only with requests that still apply.
+List each difference under one of these kinds:
 
 - `missing`: the issue or a comment asks for something the output does not
   cover.

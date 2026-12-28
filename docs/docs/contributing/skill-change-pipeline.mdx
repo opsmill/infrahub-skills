@@ -63,8 +63,10 @@ continue on a new one.
 Both entrances read an issue together with its comments, with
 `gh issue view <number> --json title,body,comments`, because a comment can
 add to or change what the issue asks. Before showing the root cause or the
-brief, each entrance compares it with the issue body and every comment, and
-lists each difference as `missing`, `added`, `changed`, `dropped`, or
+brief, each entrance compares it with the requests that still apply. Only
+the issue owner can explicitly replace an earlier request in a comment.
+The entrance asks the owner to settle any remaining conflict. It lists
+each difference as `missing`, `added`, `changed`, `dropped`, or
 `contradicted`, with the comment it comes from. The check only reports: the
 entrance either changes its output or keeps the difference and states why.
 
