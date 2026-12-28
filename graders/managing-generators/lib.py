@@ -3715,13 +3715,12 @@ def _check_run_field(
         problems.append("data is neither an input object nor a variable")
         return problems
 
-    if id_value is not None and _param_role(id_value) != "definition":
+    if _param_role(id_value) != "definition":
         problems.append(f"data.id is bound to {id_value!r}, not the definition ID")
-    if nodes_value is not None:
-        if not isinstance(nodes_value, list) or len(nodes_value) != 1:
-            problems.append(f"data.nodes is bound to {nodes_value!r}, not a list holding only the rack ID")
-        elif _param_role(nodes_value[0]) != "rack":
-            problems.append(f"data.nodes holds {nodes_value[0]!r}, not the rack ID")
+    if not isinstance(nodes_value, list) or len(nodes_value) != 1:
+        problems.append(f"data.nodes is bound to {nodes_value!r}, not a list holding only the rack ID")
+    elif _param_role(nodes_value[0]) != "rack":
+        problems.append(f"data.nodes holds {nodes_value[0]!r}, not the rack ID")
     return problems
 
 

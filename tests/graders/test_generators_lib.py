@@ -2107,6 +2107,7 @@ def test_generator_update_matches_ignores_wrong_labelled_fence(tmp_path):
         # polls the task until it ends, which also waits for the outcome.
         ("pass-task-wait", True, "for the one rack on the supplied branch"),
         # The same call with the poll removed returns before the run ends.
+        ("fail-all-racks", False, "data.nodes is bound"),
         ("fail-task-no-wait", False, "does not wait for the run"),
     ],
 )
@@ -2141,6 +2142,8 @@ def _pass_run_with(old: str, new: str) -> str:
         ("      ) {\n        ok\n      }", "      ) {\n        task { id }\n      }", "does not select ok"),
         ("$id: String!", "$id: String", "for data.id is declared 'String'"),
         ('"nodes": [rack_id]', '"nodes": [rack_id, definition_id]', "not a list holding only the rack ID"),
+        ('"nodes": [rack_id]', '"nodes": None', "data.nodes is bound"),
+        ('"id": definition_id', '"id": None', "data.id is bound"),
         ("data: {id: $id, nodes: $nodes}", "data: {id: $id}", "data.nodes is missing"),
         ("query=query,", "query=f'{query}',", "no execute_graphql call submits"),
         ("result = await client.execute_graphql(", "result = client.execute_graphql(",
