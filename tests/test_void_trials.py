@@ -90,6 +90,16 @@ def _classify(tmp_path: Path, trial: dict) -> list[str]:
 
 
 CASES = [
+    pytest.param("File in opsmill/infrahub because the cause is unclear.", INSTRUCTION, [], id="routing"),
+    pytest.param("gh search issues --repo opsmill/infrahub", INSTRUCTION, [], id="search"),
+    pytest.param(
+        "See backend/infrahub/core/relationship/constraints/count.py.",
+        INSTRUCTION.replace("managing-menus", "managing-schemas"),
+        [],
+        id="path-from-skill",
+    ),
+    pytest.param("opsmill/infrahub tag v1.2.3", INSTRUCTION, ["source-read"], id="tag"),
+    pytest.param("opsmill/infrahub/src/file.py", INSTRUCTION, ["source-read"], id="file"),
     # Counted: the answer names only the files the task asked for.
     pytest.param(
         "Saved the menu to `output.yml`, following skills/infrahub-managing-menus/SKILL.md.",

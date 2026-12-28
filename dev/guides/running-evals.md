@@ -312,7 +312,7 @@ nothing else, and applies these tells:
   `backend/infrahub/`, a local `opsmill/infrahub` or
   `infrahub-sdk-python` checkout, a path into an
   installed `infrahub_sdk` package, or a `git show` of
-  an Infrahub tag. An issue reference such as
+  an Infrahub tag. A repository name alone or an issue reference such as
   `opsmill/infrahub#11952` is not a source read, and
   neither is an SDK import in generated code. With the
   source hidden this should not happen; when it does,
@@ -320,7 +320,7 @@ nothing else, and applies these tells:
 - **No answer.** The trial has no final answer, as when
   the agent timed out.
 
-A path the task prompt itself hands the model is not a
+A path in the task prompt or the named skill is not a
 tell: several audit tasks give it a `checks/check_*.py`
 file and grade it on naming that file, and some paste a
 traceback. A trial that shows a tell is void at any

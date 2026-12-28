@@ -27,7 +27,7 @@ entry of `session_log`) and lists the void reasons it finds:
 * `no-answer`: the trial has no `agent_result` entry, as when the agent timed
   out. There is no answer to grade, so the trial is void.
 
-A path that also appears in the trial's own instruction is never a tell: some
+A path that also appears in the trial's own instruction or skill is never a tell: some
 tasks paste a traceback or hand the model a `checks/check_*.py` file. A
 dotted import such as `from infrahub_sdk.node import InfrahubNode` is not a
 path either, so generated code that imports the SDK counts.
@@ -71,11 +71,21 @@ SOURCE_PATHS = (
     re.compile(r"(?:^|/)infrahub_sdk/[\w/]*\.py$"),
 )
 
-# A checkout named in prose, with or without a path after it. The lookahead
-# leaves out `opsmill/infrahub#123` and `.../issues/`, `.../pull/` URLs.
+# A repository name alone is also a valid routing answer.
 CHECKOUT = re.compile(
-    r"(?<![\w-])opsmill/infrahub(?:-sdk-python)?(?![\w-])(?!#\d)(?!/(?:issues|pull|releases)\b)"
+    r"(?<![\w-])opsmill/infrahub(?:-sdk-python)?"
+    r"(?:/(?!issues\b|pull\b|releases\b)[\w./-]+|[, ]+\s*(?:commit|tag)\s+[`]?[\w.-]+)"
 )
+
+SKILL = re.compile(r"\bskills/(infrahub-[\w-]+)/SKILL\.md")
+
+
+def _skill_text(instruction: str) -> str:
+    root = Path(__file__).resolve().parents[4] / "skills"
+    return "\n".join(
+        path.read_text() for name in set(SKILL.findall(instruction)) for path in (root / name).rglob("*.md")
+    )
+
 
 GIT_SHOW_TAG = re.compile(r"git\s+show\s+(?:infrahub-)?v\d[\w.\-]*:\S+")
 
@@ -87,6 +97,7 @@ def _paths(text: str) -> set[str]:
 
 def void_reasons(output: str, instruction: str) -> list[str]:
     """Return the void reasons of one trial, in REASONS order; empty means it counts."""
+    instruction += "\n" + _skill_text(instruction)
     paths = {p for p in _paths(output) if p not in instruction}
     found = set()
     if any(rx.search(p) for p in paths for rx in GRADER_PATHS):
