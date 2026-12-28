@@ -128,7 +128,10 @@ during it. Keep imports from failing:
   repository import runs. `git_repositories_sync`
   runs every minute and can start a new import of
   the same commit at any time, for example after a
-  push. Poll each repository's `sync_status` until
+  push. Set `REPO_ID` and `EXPECTED_COMMIT` from the push.
+  On the load branch, wait for that repository to show
+  the pushed SHA. An earlier `in-sync` can be stale.
+  Poll each repository's `sync_status` until
   it is `in-sync` before the schema load, and again
   after the load, before any `infrahubctl object
   load` that uses the new schema. `syncing` means an
@@ -141,10 +144,11 @@ during it. Keep imports from failing:
   ```bash
   # Use an existing dedicated branch.
   BRANCH=lab-extension
-  QUERY='{"query": "{ CoreGenericRepository { edges { node { id sync_status { value } } } } }"}'
+  : "${REPO_ID:?set the pushed repository ID}" "${EXPECTED_COMMIT:?set the full pushed SHA}"
+  QUERY='{"query": "{ CoreGenericRepository { edges { node { id commit { value } sync_status { value } } } } }"}'
 
   gql() {
-    curl -sf -X POST "$INFRAHUB_ADDRESS/graphql" \
+    curl -sf -X POST "$INFRAHUB_ADDRESS/graphql/$BRANCH" \
       -H "X-INFRAHUB-KEY: $INFRAHUB_API_TOKEN" \
       -H "Content-Type: application/json" \
       -d "$1"
@@ -154,7 +158,11 @@ during it. Keep imports from failing:
   wait_for_sync() {
     local retries=0 statuses failed
     while true; do
-      statuses=$(gql "$QUERY" | jq -r '.data.CoreGenericRepository.edges[].node | .id + " " + .sync_status.value')
+      statuses=$(gql "$QUERY" | jq -r --arg repo "$REPO_ID" --arg sha "$EXPECTED_COMMIT" '
+        .data.CoreGenericRepository.edges | map(.node) |
+        if length > 0 and (any(.id == $repo) | not) then error("missing repository") else .[] end |
+        .id + " " + (if .id == $repo and .commit.value != $sha then "pending"
+                     else .sync_status.value end)') || return 1
       if ! grep -qv ' in-sync$' <<< "$statuses"; then
         return 0
       fi
