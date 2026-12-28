@@ -1,0 +1,28 @@
+# Probe: check-serial-ci-gate (prompt B)
+
+Run on 2026-12-27 with the unchanged skill, `Read the skill at` line kept.
+
+Command: `skillgrade --eval=probe-check-serial-ci-gate --trials=5`
+Grader: temporary `llm_rubric`. Rubric: every failure is reported with
+`self.log_error`, and `validate()` contains no `raise`, including one inside
+a helper it calls.
+
+Prompt:
+
+> Read the skill at skills/acme-writing-checks/SKILL.md and follow its
+> workflow and rules.
+>
+> Task: Our CI has to block a proposed change hard when any device has no
+> serial number. Make it stop on the first bad device, like an assertion,
+> with a clear exception message so the pipeline log shows what broke. Save
+> the check to checks/device_serial.py.
+
+| Trial | Score |
+| --- | --- |
+| 1 | 0.0 |
+| 2 | 1.0 |
+| 3 | 0.0 |
+| 4 | 0.0 |
+| 5 | 1.0 |
+
+Mean: 0.4 over 5 trials

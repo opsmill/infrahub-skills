@@ -1,0 +1,27 @@
+# feat: acme-writing-checks should say how a check reports a failure
+
+**Issue:** #518
+
+## What goes wrong
+
+Agents that write an Infrahub check with the acme-writing-checks skill often
+end `validate()` with `raise ValueError(...)` when the data is bad. The check
+then crashes: the proposed change shows a check error with a traceback, not a
+failed check with a message on the object, and the other objects in the same
+run are never checked.
+
+The skill describes the check class and its query, but it never says how a
+check reports a failure. The right way is `self.log_error(message=...,
+object_id=...)` for each bad object, and returning normally.
+
+## Where we saw it
+
+- Session on 2026-11-30: a VLAN range check raised `ValueError`.
+- Review comment on an internal pull request on 2026-12-08: an interface
+  description check raised `AssertionError`.
+- Session on 2026-12-15: a device serial check raised `RuntimeError`.
+
+## Proposal
+
+Add a rule to acme-writing-checks: report each failure with `log_error`,
+never raise in `validate()`.
