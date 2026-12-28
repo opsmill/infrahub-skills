@@ -1,8 +1,0 @@
-query device_interfaces($id: ID!) {
-  InfrahubDevice(ids: [$id]) {
-    edges { node { interfaces { edges { node {
-      name { value }
-      description { value }
-    } } } } }
-  }
-}
