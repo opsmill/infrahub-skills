@@ -6533,7 +6533,7 @@ tasks:
       - name: severity-cap
         check: No finding exceeds MEDIUM severity
       - name: verification
-        check: The finding states how reruns were verified or discloses that they could not be verified in verified_against
+        check: verified_against states how reruns were checked or why they could not be verified
       - name: correct-ladder-step
         check: The finding has ladder_step 4
       - name: ingress-subject
