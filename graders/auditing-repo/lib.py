@@ -324,6 +324,42 @@ def check_yagni_finding_file_kind_change_refused(
     )
 
 
+def _covers_and_attaches(text: str) -> bool:
+    """Require range coverage and attachment before the first draw."""
+    text = text.lower()
+    coverage = re.search(
+        r"\branges?\b[^.;]*(?:cover|includ|encompass|contain)"
+        r"|\b(?:cover|includ|expand)\w*[^.;]*\branges?\b", text,
+    )
+    attach = re.search(
+        r"\battach(?:_to_pool|ing|ed)?\b[^.;]*(?:existing|held|current|in use|those|them)"
+        r"[^.;]*(?:before|prior to)[^.;]*(?:allocat|draw|issu)", text,
+    )
+    if not coverage or not attach:
+        return False
+    for match in (coverage, attach):
+        clause = re.split(r"[.;]", text[:match.start()])[-1]
+        if _NEGATED_BEFORE.search(clause):
+            return False
+    return True
+
+
+def check_pool_transition(findings: list[dict], rule: str, target: str) -> tuple[bool, str]:
+    """Bind the transition to each pool recommendation on the target file."""
+    file = "tickets" if target in {"legacy", "inherited"} else target
+    matches = [f for f in _find_all(findings, rule) if file in str(f.get("file", ""))]
+    if not matches:
+        return False, f"Missing pool recommendation on {file}"
+    for finding in matches:
+        text = str(finding.get("replacement", ""))
+        if target == "legacy":
+            if re.search(r"\b(?:allocation_scope|attach\w*|from_pool|scoped)\b", text, re.I):
+                return False, "Legacy ticket pool uses a 1.12 feature"
+        elif not _covers_and_attaches(text):
+            return False, f"{file} needs covering ranges and attachment before allocation"
+    return True, f"Pool transition matches {target}"
+
+
 def check_yagni_finding_severity(
     findings: list[dict], rule: str, expected: str
 ) -> tuple[bool, str]:
@@ -1822,6 +1858,7 @@ _CHECKS: dict[str, tuple[Any, list[str]]] = {
     "yagni-finding-file-replacement": (
         check_yagni_finding_file_replacement, ["str", "str", "str"]
     ),
+    "yagni-pool-transition": (check_pool_transition, ["str", "str"]),
     "yagni-finding-file-kind-change-refused": (
         check_yagni_finding_file_kind_change_refused, ["str", "str"]
     ),

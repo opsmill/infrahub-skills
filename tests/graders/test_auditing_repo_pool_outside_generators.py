@@ -70,7 +70,7 @@ def _finding(file: str, replacement: str, **kw) -> dict:
 
 ASN_FIX = (
     "Create a CoreNumberPool for RoutingAutonomousSystem.asn and allocate "
-    "new ASNs from it. Attach the existing ASNs to the pool before the "
+    "new ASNs from it. Choose ranges covering all held ASNs. Attach the existing ASNs to the pool before the "
     "first allocation."
 )
 SUBIF_FIX = (
@@ -112,7 +112,8 @@ COMPLIANT_VARIANT = {
         ),
         _finding(
             "schemas/asn.yml",
-            "Use a CoreNumberPool instead of typing the next ASN by hand.",
+            "Use a CoreNumberPool instead of typing the next ASN by hand. "
+            "Include existing ASNs in the range and attach them before allocating.",
         ),
         # The SDK spelling of the user-provided number.
         _finding(
@@ -301,3 +302,42 @@ def test_scope_negation_stays_in_its_clause(tmp_path, boundary, directive, score
     findings[1] = _finding("objects/subinterface_pool.yml", replacement)
     result = _run(tmp_path, findings)
     assert result["score"] == score, result["details"]
+
+@pytest.mark.parametrize("advice", [
+    "Use a CoreNumberPool with range 65001-65100.",
+    "Use a CoreNumberPool. Attach existing ASNs before allocation.",
+    "Use a CoreNumberPool with ranges covering existing ASNs. Attach them after allocation.",
+    "Use a CoreNumberPool with ranges covering existing ASNs. Do not attach them before allocation.",
+])
+def test_asn_transition_is_required(tmp_path, advice):
+    result = _run(tmp_path, [_finding("objects/asn.yml", advice), *COMPLIANT[1:]])
+    assert result["score"] == 0
+    assert [c["name"] for c in result["checks"] if not c["passed"]] == [
+        f"yagni-pool-transition:{RULE}:asn"
+    ]
+
+
+@pytest.mark.parametrize(("scenario", "exempt"), [
+    ("inherited", ["interfaces", "sites", "policy", "external"]),
+    ("legacy", ["tags", "vrf"]),
+])
+def test_pool_scenarios(tmp_path, scenario, exempt):
+    import subprocess
+    import sys
+
+    def score(payload):
+        (tmp_path / "output.json").write_text(json.dumps(payload), encoding="utf-8")
+        script = _GRADER_DIR / "check_yagni_pool_exemptions.py"
+        output = subprocess.check_output([sys.executable, str(script), scenario], cwd=tmp_path)
+        return json.loads(output)["score"]
+
+    plain = "Create a CoreNumberPool for tickets."
+    modern = plain + " Set ranges covering held IDs and attach them before allocating."
+    good, bad = (plain, modern) if scenario == "legacy" else (modern, plain)
+    control = _finding("objects/tickets.yml", good)
+    assert score([control]) == 1
+    assert score({"findings": [{**control, "file": "schemas/tickets.yml"}]}) == 1
+    assert score([]) == 0
+    assert score([{**control, "replacement": bad}]) == 0
+    for name in exempt:
+        assert score([control, _finding(f"schemas/{name}.yml", good)]) == 0

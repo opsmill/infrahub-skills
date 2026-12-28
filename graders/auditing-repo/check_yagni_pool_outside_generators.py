@@ -36,6 +36,7 @@ GATES = (
     f"yagni-finding-severity:{RULE}:MEDIUM",
     f"yagni-findings-ladder-step:{RULE}:2",
     f"yagni-finding-file-replacement:{RULE}:asn:CoreNumberPool",
+    f"yagni-pool-transition:{RULE}:asn",
     f"yagni-finding-file-replacement:{RULE}:subinterface:allocation_scope",
     f"yagni-finding-file-replacement:{RULE}:vrf:from_pool|attach_to_pool",
     f"yagni-finding-file-replacement:{RULE}:mlag:Number",

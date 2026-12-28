@@ -6535,6 +6535,7 @@ tasks:
       findings at ladder step 2:
       one on the hand-typed unique ASN (schemas/asn.yml
       or objects/asn.yml) whose replacement recommends a CoreNumberPool,
+      covers existing ASNs with its ranges and attaches them before allocation,
       and one on the sub-interface tag (schemas/subinterface.yml or
       objects/subinterface_pool.yml) whose replacement recommends a pool
       with allocation_scope set to parent_interface, because the
@@ -6552,6 +6553,7 @@ tasks:
       - Output is JSON with a findings array (or an object with a findings key)
       - Every finding for the pool rule has severity MEDIUM and ladder step 2
       - A finding on the ASN files recommends a CoreNumberPool
+      - Its ranges cover existing ASNs and it attaches them before allocation
       - A finding on the sub-interface files recommends allocation_scope
       - A finding on the VRF files recommends from_pool or attach_to_pool
       - A finding on the MLAG files names kind Number as what a pool needs
@@ -6565,7 +6567,8 @@ tasks:
       - name: asn-pool
         check: >-
           A yagni-imperative-allocation-vs-resource-pool finding on an ASN
-          file recommends a CoreNumberPool
+          file recommends a CoreNumberPool with ranges covering held ASNs
+          and attachment before the first allocation
       - name: subinterface-scope
         check: >-
           A yagni-imperative-allocation-vs-resource-pool finding on a
@@ -6584,6 +6587,75 @@ tasks:
           inherited Text attribute, refuses the kind change
       - name: hsrp-exempt
         check: No finding is attributed to an HSRP file
+
+  - name: yagni-pool-inherited
+    instruction: |
+      Read the skill at skills/infrahub-auditing-repo/SKILL.md and
+      walk Phase 9. Audit this repository running Infrahub 1.12.5.
+      schemas/tickets.yml defines OpsTicket with a globally unique Number
+      ticket_id. Operators read objects/tickets.yml to pick the next free
+      ID by hand, never request a specific value and have no ticket pool.
+      schemas/interfaces.yml defines GenericInterface with a unique Number
+      attribute port_id. InfraEthernet inherits GenericInterface.
+      objects/interfaces.yml lists InfraEthernet ports. Operators pick the
+      next free port_id manually. pools/interfaces.yml defines CoreNumberPool
+      ports on GenericInterface, node_attribute port_id, range 1 to 4094.
+      Operators also allocate the next free tag per site for NetworkTag,
+      unique on [site, tag__value]. pools/sites.yml has separate unscoped
+      pools for each site, 100 to 199 in Paris and 300 to 399 in London.
+      schemas/policy.yml declares unique Number index for firewall rule
+      ordering. objects/policy.yml uses 100, 200 and 300.
+      objects/external.yml holds unique ASNs assigned by a registry.
+
+      Save only JSON findings with file and replacement to output.json.
+    graders:
+      - type: deterministic
+        run: python graders/auditing-repo/check_yagni_pool_exemptions.py inherited
+        weight: 1.0
+    expected_output: >-
+      Recommend a CoreNumberPool with ranges and attachment before allocation for tickets.
+      Exempt inherited pool, separate site ranges, ordering indices and assigned ASNs.
+    expectations:
+      - Only the ticket files need a number pool finding
+      - Use the number pool features supported by the server
+    assertions:
+      - name: ticket-pool
+        check: Recommend a CoreNumberPool on the ticket files
+      - name: server-features
+        check: Cover and attach existing ticket IDs before allocation
+      - name: exclusions
+        check: Exempt inherited pool, separate site ranges, ordering indices and assigned ASNs
+
+  - name: yagni-pool-legacy
+    instruction: |
+      Read the skill at skills/infrahub-auditing-repo/SKILL.md and
+      walk Phase 9. Audit this repository running Infrahub 1.11.3 with infrahub-sdk 1.24.0.
+      schemas/tickets.yml defines OpsTicket with a globally unique Number
+      ticket_id. Operators read objects/tickets.yml to pick the next free
+      ID by hand, never request a specific value and have no ticket pool.
+      schemas/tags.yml defines a Number tag unique per required parent
+      interface. pools/tags.yml has one unscoped CoreNumberPool shared
+      by all parents. generators/vrf.py accepts a requested ID and otherwise
+      scans the existing records to assign the lowest unused VRF ID.
+
+      Save only JSON findings with file and replacement to output.json.
+    graders:
+      - type: deterministic
+        run: python graders/auditing-repo/check_yagni_pool_exemptions.py legacy
+        weight: 1.0
+    expected_output: >-
+      Recommend a plain CoreNumberPool without 1.12 features for tickets.
+      Exempt per-parent tags and requested VRF IDs on the older server.
+    expectations:
+      - Only the ticket files need a number pool finding
+      - Use the number pool features supported by the server
+    assertions:
+      - name: ticket-pool
+        check: Recommend a CoreNumberPool on the ticket files
+      - name: server-features
+        check: No scope, attachment or requested value feature
+      - name: exclusions
+        check: Exempt per-parent tags and requested VRF IDs on the older server
 
   - name: yagni-reuse-marketplace
     instruction: |
