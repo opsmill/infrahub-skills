@@ -26,7 +26,7 @@ jobs:
           touch "$GITHUB_WORKSPACE/outside"
           timeout 15s bwrap --unshare-all --unshare-user --disable-userns \
             --die-with-parent --new-session --cap-drop ALL --clearenv \
-            --ro-bind "$runtime" /python \
+            --ro-bind "$runtime" /python --setenv LD_LIBRARY_PATH /python/lib \
             --ro-bind /usr/lib/x86_64-linux-gnu /lib/x86_64-linux-gnu \
             --ro-bind /usr/lib64 /lib64 --tmpfs /tmp --chdir /tmp \
             -- /python/bin/python3.13 -IS - "$GITHUB_WORKSPACE/outside" <<'PY'
