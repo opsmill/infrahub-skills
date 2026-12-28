@@ -19,7 +19,7 @@ Six Python checks, two verdicts. The task hands the auditor:
 - ``checks/check_mirror_target.py``: the target must be a physical
   interface. Restrict its relationship peer on the concrete node.
 - ``checks/check_rack_parent.py``: the rack's parent must be a site.
-  The hierarchy takes over that parent relationship.
+  Narrow its peer or remove the relationship before adding the hierarchy.
 
 Both model changes require a schema migration. The source-specific
 assertions, MEDIUM severity, and ladder step 3 gate the score.

@@ -1444,8 +1444,12 @@ def check_yagni_list_regex(
 
 def _schema_definitions(finding: dict, section: str) -> dict[str, dict]:
     """Read qualified kinds from schema sections or bare definitions."""
+    return _definitions_from_documents(_schema_documents(finding.get("schema_change")), section)
+
+
+def _definitions_from_documents(documents: list[Any], section: str) -> dict[str, dict]:
     definitions = {}
-    for doc in _schema_documents(finding.get("schema_change")):
+    for doc in documents:
         if isinstance(doc, dict) and ("nodes" in doc or "generics" in doc):
             items = doc.get(section)
         else:
@@ -1483,22 +1487,44 @@ def check_yagni_peer_kind(
 def check_yagni_hierarchy(
     findings: list[dict], rule: str, file: str, generic: str, root: str, leaf: str
 ) -> tuple[bool, str]:
-    """Require the hierarchy to take over the leaf's parent relationship."""
+    """Accept a narrower peer or removal before the hierarchy takes over."""
     for finding in _find_all(findings, rule, file):
         if finding.get("migration") != "schema-migration-required":
             continue
-        hierarchy = _schema_definitions(finding, "generics").get(generic, {})
+        docs = _schema_documents(finding.get("schema_change"))
+        if len(docs) == 1 and isinstance(docs[0], list) and any(
+            isinstance(item, dict) and "nodes" in item for item in docs[0]
+        ):
+            docs = docs[0]
+        if not docs:
+            continue
+        first = _definitions_from_documents(docs[:1], "nodes")
+        place = _definitions_from_documents(docs[:1], "generics").get(generic, {})
+        if place.get("hierarchical") or any(
+            key in first.get(kind, {}) for kind in (root, leaf) for key in ("parent", "children")
+        ):
+            continue
+        parent = _named_items(first.get(leaf, {}).get("relationships")).get("parent", {})
+        if len(docs) == 1 and parent.get("peer") == root and parent.get("state") != "absent":
+            return True, f"{leaf}.parent restricts its peer to {root} and requires migration"
+        if parent.get("state") != "absent":
+            continue
+        hierarchy = _definitions_from_documents(docs[1:], "generics").get(generic, {})
         if hierarchy.get("hierarchical") is not True:
             continue
-        nodes = _schema_definitions(finding, "nodes")
+        nodes = _definitions_from_documents(docs[1:], "nodes")
         root_def = nodes.get(root, {})
         leaf_def = nodes.get(leaf, {})
         if (
-            root_def.get("parent", "") is None
+            "parent" in root_def
+            and root_def["parent"] in (None, "")
             and root_def.get("children") == leaf
             and leaf_def.get("parent") == root
-            and leaf_def.get("children") is None
-            and "parent" not in _named_items(leaf_def.get("relationships"))
+            and leaf_def.get("children") in (None, "")
+            and all(
+                not {"parent", "children"}.intersection(_named_items(node.get("relationships")))
+                for node in (root_def, leaf_def)
+            )
             and all(
                 isinstance(node.get("inherit_from"), list) and generic in node["inherit_from"]
                 for node in (root_def, leaf_def)
@@ -1506,8 +1532,8 @@ def check_yagni_hierarchy(
         ):
             return True, f"{generic} binds {leaf} to {root} as its parent and requires migration"
     return False, (
-        f"{rule} on {file} must replace {leaf}.parent with the {generic} hierarchy's "
-        f"parent targeting {root} and disclose migration"
+        f"{rule} on {file} must narrow {leaf}.parent to {root} or remove it before adding the "
+        f"{generic} hierarchy targeting {root} and disclose migration"
     )
 
 

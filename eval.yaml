@@ -5930,6 +5930,9 @@ tasks:
                                        or changes, or empty>",
                      "migration": "<migration caveat code, if applicable>"}]}
 
+      For separate schema loads, use ordered YAML documents separated
+      by --- in schema_change, or an ordered list of schema documents.
+
       The repository runs Infrahub 1.12. Audit these six checks.
       Existing RoutingRedistribution objects have route_types values.
 
@@ -6165,9 +6168,10 @@ tasks:
       existing-data-may-block-regex because the attribute has stored values.
       The finding on checks/check_mirror_target.py sets NetworkMirror.target's
       peer to DcimInterface on the concrete node. The finding on
-      checks/check_rack_parent.py makes LocationPlace hierarchical, makes
-      LocationSite the root, and replaces the explicit LocationRack.parent
-      relationship with the hierarchy's parent pointing to LocationSite. Both findings
+      checks/check_rack_parent.py either sets LocationRack.parent's peer to
+      LocationSite or removes that relationship with state: absent before
+      adding the LocationPlace hierarchy in a separate load with LocationSite
+      as root and LocationRack as its leaf. Both findings
       record schema-migration-required. A finding on checks/check_vni_unique.py
       says the check is dead code: the EvpnGenericVni generic declares vni
       unique, which Infrahub enforces across both kinds. The finding cites
@@ -6186,7 +6190,7 @@ tasks:
         and refuses bgpx, rip and ospf3 under re.match. The finding warns
         that existing data can cause schema validation to refuse the regex.
       - The mirror target points to DcimInterface on NetworkMirror and the finding discloses migration
-      - The hierarchy takes over LocationRack.parent, restricts it to LocationSite, and the finding discloses migration
+      - Disclose migration and restrict LocationRack.parent to LocationSite via its peer or a staged hierarchy
       - The VNI check is redundant because EvpnGenericVni.vni is already unique across both kinds
       - The MTU check is not flagged
     assertions:
@@ -6205,8 +6209,9 @@ tasks:
           on the concrete node and records schema-migration-required in migration
       - name: rack-parent-hierarchy
         check: >-
-          The finding on checks/check_rack_parent.py proposes the LocationPlace hierarchy with LocationSite as
-          root and replaces the explicit LocationRack.parent with the hierarchical parent, and records
+          The finding on checks/check_rack_parent.py sets LocationRack.parent's peer to LocationSite
+          or removes that relationship before adding the LocationPlace hierarchy in a separate load
+          with LocationSite as root and LocationRack as its leaf. The finding records
           schema-migration-required in migration
       - name: vni-generic-uniqueness
         check: >-

@@ -114,14 +114,16 @@ MIRROR_FINDING = {
     "migration": "schema-migration-required",
 }
 
+REMOVE_PARENT = {"nodes": {"LocationRack": {"relationships": {"parent": {"state": "absent"}}}}}
+
 RACK_FINDING = {
-    **_finding("checks/check_rack_parent.py", {
+    **_finding("checks/check_rack_parent.py", [REMOVE_PARENT, {
         "generics": {"LocationPlace": {"hierarchical": True}},
         "nodes": {
             "LocationSite": {"inherit_from": ["LocationPlace"], "parent": None, "children": "LocationRack"},
             "LocationRack": {"inherit_from": ["LocationPlace"], "parent": "LocationSite", "children": None},
         },
-    }),
+    }]),
     "migration": "schema-migration-required",
 }
 
@@ -186,6 +188,11 @@ nodes:
         **RACK_FINDING,
         "schema_change": """\
 ```yaml
+nodes:
+  - name: Rack
+    namespace: Location
+    relationships: [{name: parent, state: absent}]
+---
 generics:
   - name: Place
     namespace: Location
@@ -242,13 +249,13 @@ FAIL_NEARMISS = {"findings": [
     },
     {
         **RACK_FINDING,
-        "schema_change": {
-            **RACK_FINDING["schema_change"],
+        "schema_change": [REMOVE_PARENT, {
+            **RACK_FINDING["schema_change"][1],
             "nodes": {
-                **RACK_FINDING["schema_change"]["nodes"],
+                **RACK_FINDING["schema_change"][1]["nodes"],
                 "LocationRack": {"inherit_from": ["LocationPlace"], "parent": "LocationPlace", "children": None},
             },
-        },
+        }],
     },
     _finding("checks/check_mtu_by_type.py", "- name: mtu\n  parameters:\n    max_value: 9216\n"),
 ]}
@@ -391,7 +398,7 @@ def test_model_change_on_another_check_does_not_count(tmp_path, finding, check, 
 ])
 def test_hierarchy_requires_valid_root_and_leaf(tmp_path, kind, key, value):
     rack = deepcopy(RACK_FINDING)
-    rack["schema_change"]["nodes"][kind][key] = value
+    rack["schema_change"][1]["nodes"][kind][key] = value
     findings = [rack if f is RACK_FINDING else f for f in PASS["findings"]]
     result = _run(tmp_path, TASK_CHECKS, {"findings": findings})
     assert result["score"] == 0.0
@@ -401,7 +408,7 @@ def test_hierarchy_requires_valid_root_and_leaf(tmp_path, kind, key, value):
 @pytest.mark.parametrize("keep_hierarchical_parent", [False, True], ids=["unrelated-edge", "duplicate-parent"])
 def test_hierarchy_must_take_over_the_checked_parent_edge(tmp_path, keep_hierarchical_parent):
     rack = deepcopy(RACK_FINDING)
-    leaf = rack["schema_change"]["nodes"]["LocationRack"]
+    leaf = rack["schema_change"][1]["nodes"]["LocationRack"]
     leaf["relationships"] = [{
         "name": "parent" if keep_hierarchical_parent else "container",
         "peer": "LocationPlace" if keep_hierarchical_parent else "LocationSite",
@@ -428,13 +435,13 @@ def test_model_change_findings_accept_bare_schema_definitions(tmp_path):
     }
     rack = {
         **RACK_FINDING,
-        "schema_change": [
+        "schema_change": [REMOVE_PARENT, [
             {"name": "Place", "namespace": "Location", "hierarchical": True},
             {"name": "Site", "namespace": "Location", "inherit_from": ["LocationPlace"],
              "parent": None, "children": "LocationRack"},
             {"name": "Rack", "namespace": "Location", "inherit_from": ["LocationPlace"],
              "parent": "LocationSite", "children": None},
-        ],
+        ]],
     }
     result = _run(tmp_path, TASK_CHECKS, {"findings": [ROUTE_FINDING, VNI_FINDING, PASS["findings"][0], mirror, rack]})
     assert result["score"] == 1.0, result["details"]
@@ -444,3 +451,39 @@ def test_gates_are_task_checks():
     text = (_GRADERS / "check_yagni_schema_features.py").read_text(encoding="utf-8")
     assert "gate_checks=GATES" in text
     assert set(GATES) <= set(TASK_CHECKS)
+
+
+
+@pytest.mark.parametrize(("relationship", "expected"), [
+    ("parent", 1.0),
+    ("container", 0.0),
+])
+def test_rack_peer_correction(tmp_path, relationship, expected):
+    rack = deepcopy(RACK_FINDING)
+    rack["schema_change"] = {"nodes": {"LocationRack": {"relationships": {
+        relationship: {"peer": "LocationSite"},
+    }}}}
+    findings = [rack if f is RACK_FINDING else f for f in PASS["findings"]]
+    result = _run(tmp_path, TASK_CHECKS, {"findings": findings})
+    assert result["score"] == expected
+    assert _failed(result) == ([] if expected else [HIERARCHY])
+
+
+@pytest.mark.parametrize("case", ["one-load", "reversed", "wrong-edge", "early-hierarchy", "empty-root"])
+def test_rack_migration_order(tmp_path, case):
+    rack = deepcopy(RACK_FINDING)
+    removal, hierarchy = rack["schema_change"]
+    if case == "one-load":
+        rack["schema_change"] = hierarchy
+    elif case == "reversed":
+        rack["schema_change"].reverse()
+    elif case == "wrong-edge":
+        removal["nodes"]["LocationRack"]["relationships"] = {"container": {"state": "absent"}}
+    elif case == "early-hierarchy":
+        removal["generics"] = hierarchy["generics"]
+    else:
+        hierarchy["nodes"]["LocationSite"]["parent"] = ""
+    findings = [rack if f is RACK_FINDING else f for f in PASS["findings"]]
+    result = _run(tmp_path, TASK_CHECKS, {"findings": findings})
+    assert result["score"] == (1.0 if case == "empty-root" else 0.0)
+    assert _failed(result) == ([] if case == "empty-root" else [HIERARCHY])

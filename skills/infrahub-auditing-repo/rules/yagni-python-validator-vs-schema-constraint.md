@@ -104,7 +104,11 @@ guess which one is authoritative.
     `hierarchical: true` generic with one kind per level and `parent`
     / `children` on each, as in
     [../../infrahub-managing-schemas/rules/hierarchy-setup.md](../../infrahub-managing-schemas/rules/hierarchy-setup.md).
-    Roots declare `parent: null`. For other levels, Infrahub makes
+    If a kind declares its own `parent` or `children` relationship,
+    remove it with `state: absent` in a separate load before adding the
+    hierarchy. Show each load as a separate YAML document in
+    `schema_change`. If narrowing the peer suffices, use check 10.
+    Roots declare `parent: null` or `parent: ""`. For other levels, Infrahub makes
     `parent` refuse other kinds and makes it mandatory unless it
     names the node's own kind or a generic. Two limits:
     - `children` restricts nothing, so only `parent` replaces the
