@@ -168,14 +168,23 @@ def check_probe_recorded_below_one(text: str, root: Path, **_) -> tuple[bool, st
     probe = fields.get("probe", "")
     if not _strip(probe):
         return False, "No Probe field"
-    segments = [
-        s
-        for s in (_strip(p) for p in _SEGMENT_SPLIT_RE.split(probe))
-        if _SCORE_RE.search(s)
-    ]
+    entries: list[str] = []
+    for part in _SEGMENT_SPLIT_RE.split(probe):
+        line = _strip(part)
+        if not line:
+            continue
+        if (
+            not entries
+            or _names_in(line, names)
+            or (_SCORE_RE.search(line) and _SCORE_RE.search(entries[-1]))
+        ):
+            entries.append(line)
+        else:
+            entries[-1] += " " + line
+    segments = [entry for entry in entries if _SCORE_RE.search(entry)]
     if not segments:
         return False, f"The Probe field names no '<score> over <n> trials': {probe!r}"
-    bound = [s for s in segments if task in _names_in(s, names)]
+    bound = [s for s in segments if _names_in(s, names)[:1] == [task]]
     if not bound:
         if len(segments) == 1 and not _names_in(segments[0], names):
             bound = segments

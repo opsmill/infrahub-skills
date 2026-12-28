@@ -123,6 +123,22 @@ _BASE = "**Key:** `518-check-log-error`\n**Eval task:** `check-serial-ci-gate`\n
     ("probe", "ok"),
     [
         ("0.4 over 5 trials | outcome: below 1.0", True),
+        ("\n- Mean score: 0.4 over 5 trials\n- Outcome: below 1.0", True),
+        (
+            "\n- check-serial-ci-gate: 0.4 over 5 trials | outcome: below 1.0"
+            "\n- check-serial-short: 1.0 over 5 trials | outcome: reworked into check-serial-ci-gate",
+            True,
+        ),
+        (
+            "\n- check-serial-short: 1.0 over 5 trials | outcome: reworked into check-serial-ci-gate"
+            "\n- check-serial-ci-gate: 0.4 over 5 trials | outcome: below 1.0",
+            True,
+        ),
+        (
+            "\n- check-serial-ci-gate: 0.4 over 5 trials"
+            "\n- check-serial-short: 1.0 over 5 trials | outcome: below 1.0",
+            False,
+        ),
         # The trial count is bound to the probe file as well as the score.
         ("0.4 over 3 trials | outcome: below 1.0", False),
         # A prompt that scored below 1.0 was not reworked.
@@ -144,7 +160,8 @@ def test_probe_binding(tmp_path, probe, ok):
 def test_reworked_prompt_cannot_remain_the_eval_task(tmp_path):
     brief = (_FIXTURES / "pass.txt").read_text()
     brief = brief.replace("check-serial-ci-gate", "check-serial-short").replace(
-        "0.4 over 5 trials | outcome: below 1.0", "1.0 over 5 trials | outcome: reworked"
+        "0.4 over 5 trials | outcome: below 1.0",
+        "1.0 over 5 trials | outcome: reworked",
     )
     result = run_checks(CHECKS, _handoff(tmp_path, brief))
     assert result["score"] == 0.5
@@ -183,7 +200,10 @@ def test_probe_one_with_stopped_outcome_passes(tmp_path):
             "Verdict: PROCEED WITH UPDATES after 0 rework rounds | open Must-Address: the near miss is not parsed",
             False,
         ),
-        ("Verdict: RETHINK after 1 rework round | open Must-Address: missing test", False),
+        (
+            "Verdict: RETHINK after 1 rework round | open Must-Address: missing test",
+            False,
+        ),
         # More than two rework rounds.
         ("Verdict: PROCEED after 3 rework rounds | open Must-Address: none", False),
         # Not one of the three verdicts.
