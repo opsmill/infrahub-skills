@@ -4267,8 +4267,7 @@ class _BatchFlow:
         if isinstance(node, ast.Subscript):
             base = self.tag(node.value, fn)
             out = set()
-            if "MAP" in base:
-                out.add("DEP")
+            out.update(_indexed_value(base))
             if "ROWS" in base:
                 out.add("ROW")
             if "POOLS" in base:
@@ -4282,6 +4281,8 @@ class _BatchFlow:
             if node.attr == "id":
                 if "REL" in base:
                     out.add("DEVID")
+                if "ROW" in base:
+                    out.add("ROWID")
                 if "DEP" in base:
                     out.add("DEPID")
                 if "PREFIX" in base:
@@ -4291,8 +4292,8 @@ class _BatchFlow:
             return out
         if isinstance(node, ast.DictComp):
             rows = any("ROWS" in self.tag(g.iter, fn) for g in node.generators)
-            if rows and "DEVID" in self.tag(node.key, fn) and "ROW" in self.tag(node.value, fn):
-                return {"MAP"}
+            if rows and "DEVID" in self.tag(node.key, fn):
+                return _index_tags(self.tag(node.value, fn))
             return set()
         if isinstance(node, (ast.List, ast.Tuple, ast.Set, ast.ListComp, ast.SetComp)):
             parts = node.elts if hasattr(node, "elts") else [node.elt]
@@ -4324,8 +4325,10 @@ class _BatchFlow:
         if method == _ALLOCATE:
             return {"PREFIX"}
         func = call.func
-        if isinstance(func, ast.Attribute) and func.attr == "get" and "MAP" in self.tag(func.value, fn):
-            return {"DEP"}
+        if isinstance(func, ast.Attribute) and func.attr == "get":
+            indexed = _indexed_value(self.tag(func.value, fn))
+            if indexed:
+                return indexed
         if isinstance(func, ast.Name) and func.id in ("str", "list", "set", "tuple", "sorted"):
             out = set()
             for arg in call.args:
@@ -4374,8 +4377,8 @@ class _BatchFlow:
                     changed |= self.add(fn, tgt.id, value_tags)
                 elif isinstance(tgt, ast.Subscript) and isinstance(tgt.value, ast.Name):
                     key = tgt.slice
-                    if "DEVID" in self.tag(key, fn) and "ROW" in value_tags:
-                        changed |= self.add(fn, tgt.value.id, {"MAP"})
+                    if "DEVID" in self.tag(key, fn):
+                        changed |= self.add(fn, tgt.value.id, _index_tags(value_tags))
         elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
             changed |= self._bind_loop_target(node.target, node.iter, fn)
         elif isinstance(node, ast.Return):
@@ -4412,6 +4415,14 @@ class _BatchFlow:
 
     def _bind_loop_target(self, target: ast.AST, iterable: ast.AST, fn: ast.AST) -> bool:
         """Tag a loop target from what its iterable yields."""
+        if isinstance(iterable, ast.Call) and isinstance(iterable.func, ast.Attribute):
+            method = iterable.func
+            if method.attr == "items" and isinstance(target, (ast.List, ast.Tuple)) and len(target.elts) == 2:
+                target = target.elts[1]
+            elif method.attr != "values":
+                method = None
+            if method and isinstance(target, ast.Name):
+                return self.add(fn, target.id, _indexed_value(self.tag(method.value, fn)))
         if isinstance(target, ast.Name):
             return self.add(fn, target.id, _singular(self.tag(iterable, fn)))
         if not isinstance(target, (ast.Tuple, ast.List)):
@@ -4516,6 +4527,18 @@ class _BatchFlow:
                     yield block
             for handler in getattr(node, "handlers", []) or []:
                 yield handler.body
+
+
+def _index_tags(value: set[str]) -> set[str]:
+    if "ROW" in value:
+        return {"MAP"}
+    return {"IDMAP"} if "ROWID" in value else set()
+
+
+def _indexed_value(tags: set[str]) -> set[str]:
+    if "MAP" in tags:
+        return {"DEP"}
+    return {"DEPID"} if "IDMAP" in tags else set()
 
 
 def _plural(inner: set[str]) -> set[str]:
@@ -4635,8 +4658,8 @@ def check_batch_lookups_use_returned_nodes(
             problems.extend(_check_batch_query(flow, call, fn))
 
     # 2. Rows indexed by the direct ID, with no store-dependent peer access.
-    has_map = any("MAP" in tags for tags in flow.tags.values()) or any(
-        "MAP" in tags for tags in flow.returns.values()
+    has_map = any(_indexed_value(tags) for tags in flow.tags.values()) or any(
+        _indexed_value(tags) for tags in flow.returns.values()
     )
     if not has_map:
         problems.append(

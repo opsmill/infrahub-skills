@@ -2362,3 +2362,17 @@ def test_batch_lookups_rejects_direct_save_without_upsert():
     ok, msg = check_batch_lookups(_swap("await prefix.save(allow_upsert=True)", "await prefix.save()"))
     assert ok is False
     assert "without allow_upsert=True" in msg
+
+
+@pytest.mark.parametrize("iteration", ["deployment in by_device.values()", "leaf_id, deployment in by_device.items()"])
+def test_batch_lookups_iterates_index(iteration):
+    tree = _swap("leaf_id in leaf_ids:\n            deployment = by_device[leaf_id]", f"{iteration}:")
+    ok, msg = check_batch_lookups(tree)
+    assert ok, msg
+
+
+@pytest.mark.parametrize(("value", "expected"), [("row.id", True), ("row.device.id", False)])
+def test_batch_lookups_indexes_deployment_ids(value, expected):
+    src = _compliant_src().replace("row.device.id: row for", f"row.device.id: {value} for")
+    ok, msg = check_batch_lookups(_parse(src.replace("deployment.id", "deployment")))
+    assert ok is expected, msg
