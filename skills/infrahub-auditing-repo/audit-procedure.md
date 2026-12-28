@@ -528,8 +528,10 @@ The default verdict is `clear (unverified)`.
   attribute (or one in a `uniqueness_constraints` entry)
   whose values the object files type by hand with no
   `CoreNumberPool`, a number unique per parent drawn from a
-  pool with no `allocation_scope`, and a hand-typed
-  `kind: Text` identifier. See 9.4 and the rule for the
+  single pool shared across parents without `allocation_scope`,
+  and a hand-typed
+  `kind: Text` identifier. Exempt separate pools with different
+  ranges per parent. See 9.4 and the rule for the
   finding text and the Infrahub 1.12 version gate.
 
 ### 9.2 Check rules

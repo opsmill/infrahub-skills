@@ -108,7 +108,8 @@ and the SDK's
 7. A number that only has to be unique within a parent (a
    `uniqueness_constraints` entry such as
    `[parent_interface, vlan_id__value]`), allocated from a
-   `CoreNumberPool` with no `allocation_scope`. Automatic allocations
+   one `CoreNumberPool` shared across parents with no `allocation_scope`.
+   Automatic allocations
    draw from one pool-wide sequence. Once a pool gives tag 100 to one
    parent, it skips 100 when allocating for another parent. Both parents
    can still use an explicitly provided tag 100 when the schema's
@@ -162,6 +163,8 @@ later.
 
 ## What NOT to flag
 
+- Separate unscoped pools per parent with distinct ranges. A single
+  scoped pool would lose those range differences.
 - Pure reporting/derivation that computes an address for *display or
   config rendering* without persisting an allocation (no `create` of an
   IPAM object follows the math).
@@ -200,5 +203,5 @@ later.
   Infrahub 1.12 or later, choose ranges covering every ASN in use and
   attach those ASNs before the first allocation.
 - A sub-interface dot1q tag constrained by
-  `[parent_interface, vlan_id__value]`, with a pool that has no scope.
+  `[parent_interface, vlan_id__value]`, with one unscoped pool shared across parents.
   Recommend a new pool with `allocation_scope: [parent_interface]`.
