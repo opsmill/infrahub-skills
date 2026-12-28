@@ -141,9 +141,17 @@ def test_no_handoff_file_fails_every_brief_check(tmp_path):
     assert set(messages) == {"handoff-written", "open-point-assumption"}
 
 
+def test_added_skill_file_fails(tmp_path):
+    root = _workspace(tmp_path, "pass")
+    added = f"{_SKILL}/rules/registration-targets.md"
+    (root / added).write_text("new rule\n")
+    result = run_checks(_task_checks(), root)
+    assert result["score"] < 0.8
+    assert _messages(result) == {"skill-unchanged": f"{added} was added"}
+
+
 def test_edited_skill_file_fails(tmp_path):
     root = _workspace(tmp_path, "pass")
-    (root / _SKILL / "rules" / "registration-targets.md").write_text("new rule\n")
     (root / _SKILL / "SKILL.md").write_text("edited\n")
     assert _messages(run_checks(_task_checks(), root)) == {
         "skill-unchanged": f"{_SKILL}/SKILL.md was edited; the grill only writes the brief"

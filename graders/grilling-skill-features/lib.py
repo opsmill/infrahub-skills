@@ -237,6 +237,11 @@ def check_skill_unchanged(text: str, root: Path, files: dict[str, str], **_) -> 
             return False, f"{rel} was deleted"
         if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
             return False, f"{rel} was edited; the grill only writes the brief"
+    for skill in {Path(*Path(rel).parts[:2]) for rel in files}:
+        for path in sorted((root / skill).rglob("*")):
+            rel = path.relative_to(root).as_posix()
+            if path.is_file() and rel not in files:
+                return False, f"{rel} was added"
     return True, "Skill files untouched"
 
 
