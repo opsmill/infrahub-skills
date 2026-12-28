@@ -27,7 +27,7 @@ re-deriving a slug that would drift from the original.
 **Defect class:** guidance | grader | script
 **Minimum change rung:** <1-6, and one line saying why it stopped there>
 **Docs impact:** <surfaces this change leaves stale, or: none>
-**Duplicate check:** <each matching PR with the user's choice and reason, or: none found>
+**Duplicate check:** <each matching PR with the overlapping files and why they are allowed, or the user's choice and reason, or: none found>
 
 **Target:** skills/<skill>/ | graders/<skill>/ | scripts/
 **Rule path:** `skills/<skill>/rules/<category>-<concern>.md` (or: none, edits <existing file>)
@@ -155,19 +155,21 @@ of these:
 - `matched: files (shared only)`;
 - `matched: files`, where each file in the `files:` column is a file this
   change does not edit, one of the files the script labels shared, or a
-  shared file this change edits in a different section than the PR does.
-  Those shared files are
-  `skills/infrahub-auditing-repo/audit-procedure.md`, a `SKILL.md`, and a
-  page under `docs/docs/skills-reference/`. Read the PR's diff of that file
-  to find the section it edits; the script cannot, because it does not know
-  which section this change edits.
+  file that passes the comparison below.
+
+Rule and reference files always stop the stage when both changes edit them.
+For every other file both changes edit, skip files the script labels shared
+and read the PR diff for the rest. This includes graders, tests, scripts,
+`audit-procedure.md`, `SKILL.md` and pages under `docs/docs/skills-reference/`.
+Continue if the changes edit different functions or sections. Stop and ask
+if they edit the same function or section.
 
 Record one line per match in `Duplicate check`: its number, the files that
 overlap, and why the overlap is allowed.
 
 Stop and ask the user when any match names the issue (`issue` in the
 `matched:` column), or edits the same rule file, the same reference file,
-or the same section of a shared file that this change edits. List each such
+or the same function or section of a file compared above. List each such
 PR with its number, title, branch, state, the `matched:` column and the
 overlapping files, and ask the user to choose one of:
 
