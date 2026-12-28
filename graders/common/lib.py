@@ -1152,7 +1152,12 @@ def _shell_script_commands(text: str) -> tuple[list[list[str]], list[str]]:
                         and source[end - len(token) : end] == token
                     ):
                         continue
-                    tokens.append(token)
+                    # shlex groups adjacent punctuation, including the
+                    # closing parenthesis and separator in $(date);.
+                    if token.startswith(")") and token[1:] in _SHELL_OPERATORS:
+                        tokens.extend((")", token[1:]))
+                    else:
+                        tokens.append(token)
             except ValueError:
                 pending = line
                 continue
@@ -1208,6 +1213,8 @@ def _parse_shell_tree(commands: list[list[str]]) -> tuple[list, dict[str, list]]
                         del stack[depth:]
                         break
             elif word == "case":
+                # The selector can invoke a status function via $(...).
+                stack[-1][1].append(("cmd", argv[:2]))
                 argv = []
             elif word in _PASS_KEYWORDS:
                 argv = argv[1:]

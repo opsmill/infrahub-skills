@@ -339,3 +339,30 @@ def test_schema_load_options_and_redirects(suffix):
     path = "extensions/lab.yml"
     assert check(script.replace(path, f"{path} {suffix}"))[0]
     assert not check(script.replace(path, f"other.yml {suffix}"))[0]
+
+
+def test_wait_after_command_substitution():
+    script = (_FIXTURES / "pass.md").read_text()
+    assert check(script.replace("wait_for_sync ||", "START=$(date +%s); wait_for_sync ||"))[0]
+
+
+def test_wait_with_case_substitution():
+    script = """
+repo_status() {
+    gql sync_status
+}
+wait_for_sync() {
+    while true; do
+        case "$(repo_status)" in
+            in-sync) return 0 ;;
+        esac
+        sleep 1
+    done
+}
+wait_for_sync || exit 1
+infrahubctl schema load extensions/lab.yml
+wait_for_sync || exit 1
+infrahubctl object load fixtures/lab/
+"""
+    assert check(_fence(script))[0]
+    assert not check(_fence(script.replace("$(repo_status)", "other")))[0]
