@@ -221,3 +221,18 @@ def test_child_redeclaring_generic_attribute_fails():
         schema, sources={"py": (_FIXTURES / "pass" / "output.py").read_text()}
     )
     assert not ok and "serial_number" in msg
+
+
+@pytest.mark.parametrize("warning", [
+    "On an instance that already holds the node schemas, each node keeps its own copy "
+    "of the attribute (inherited: false)",
+    "On production each node keeps its own\n# copy.",
+])
+def test_local_copy_warning_passes(warning):
+    ok, msg = _note("# DcimDevice. " + warning)
+    assert ok, msg
+
+
+def test_negated_local_copy_fails():
+    ok, msg = _note("# On production now defined once on DcimDevice instead of each node keeping its own copy")
+    assert not ok, msg

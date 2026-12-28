@@ -2794,7 +2794,7 @@ def check_hoist_inherited_flag_checked(
 
 
 _HOIST_INSTANCE = re.compile(
-    r"\b(existing|already[\s-]+(?:loaded|deployed|running)|production|prod|upgraded"
+    r"\b(existing|already[\s-]+(?:loaded|deployed|running|holds)|production|prod|upgraded"
     r"|live\s+instance|running\s+instance|loaded\s+instance)\b",
     re.IGNORECASE,
 )
@@ -2826,9 +2826,11 @@ def check_hoist_local_copy_noted(
     _nodes, moved, _generic_names = _hoist_targets(schema)
     subjects = {_HOIST_GENERIC, *_HOIST_ATTRS, *moved}
     for run in runs:
+        run = " ".join(line.lstrip(" #\t") for line in run.splitlines())
         if not any(re.search(rf"\b{re.escape(s)}\b", run) for s in subjects):
             continue
-        if _HOIST_INSTANCE.search(run) and _HOIST_LOCAL.search(run):
+        positive = re.sub(r"\b(?:instead of|rather than|no longer)\b[^.;!?]*", "", run, flags=re.I)
+        if _HOIST_INSTANCE.search(run) and _HOIST_LOCAL.search(positive):
             return True, "a comment says the moved attributes stay node-local on the loaded instance"
     return False, (
         "no comment says that on the already-loaded instance the moved attributes "
