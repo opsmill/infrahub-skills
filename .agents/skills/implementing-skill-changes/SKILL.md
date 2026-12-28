@@ -218,13 +218,16 @@ Read `git diff` against the base branch. Nothing unrelated widened, and no
 file changed that the handoff did not name. A fix that grew past the
 handoff's `Target` needs a fresh diagnosis, not a bigger commit.
 
-When the handoff names an issue, run the check in
+When the handoff names an issue, first read its `Alignment with the issue`
+section if present. Run the check in
 [`../skill-pipeline-common/handoff-format.md`](../skill-pipeline-common/handoff-format.md)
-§ "Checking alignment with the issue" on the diff, and add its result to the
-report you write at close out. Fix a difference that comes from your own
-diff. When a difference comes from the root cause or the brief, which is
-itself `missing` or `contradicted` against the issue, stop: it is not yours
-to fix, so name the entrance stage to run again, `analyzing-skill-bugs` or
+§ "Checking alignment with the issue" on the diff and report the result at
+close out. Fix any difference introduced by your own diff.
+
+For a difference inherited from the root cause or brief, check whether the
+approved handoff lists that same difference with a reason. If so, copy the
+entry and its reason into the report and continue. Otherwise, stop and name
+the entrance stage to run again, `analyzing-skill-bugs` or
 `grilling-skill-features`.
 
 ## Close out

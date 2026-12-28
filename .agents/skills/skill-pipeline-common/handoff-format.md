@@ -218,9 +218,11 @@ The check only reports. The stage that wrote the output acts on each entry:
   difference, or keeps the difference and states the reason in the entry,
   for example "the user ruled patch panels out of scope in Lens 9". It does
   not delete an entry it keeps.
-- `implementing-skill-changes` fixes a difference in its own diff. A
-  difference that comes from the brief or the root cause is not its to fix:
-  see its § Scope check.
+- `implementing-skill-changes` fixes a difference in its own diff.
+  For a difference inherited from the root cause or brief, check the
+  approved handoff's `Alignment with the issue` section. If it lists the
+  same difference with a reason, copy the entry and its reason into the
+  report and continue. Otherwise, stop and name the entrance to rerun.
 
 The section is a report, not a required field. A handoff file without it
 does not stop a later stage.

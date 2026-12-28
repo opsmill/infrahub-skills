@@ -119,9 +119,12 @@ passes all four is not testing the rule, it is testing for a word.
 **`implementing-skill-changes`** runs last. It makes the failing test
 pass, runs the repository's gates, sweeps every layer the change
 contradicts, adds the changelog fragment, and pushes. At its scope check
-it runs the same alignment check on the finished diff. It fixes a
-difference in its own diff, and stops and names the entrance stage to run
-again when the difference comes from the root cause or the brief.
+it runs the same alignment check on the finished diff. It fixes any
+difference it introduced. For a difference inherited from the root cause
+or brief, it checks the approved handoff's `Alignment with the issue`
+section. If the same difference appears there with a reason, it will
+copy the entry and its reason into the report and continue. Otherwise,
+it stops and names the entrance stage to run again.
 
 The sweep is the step people skip. A rule change that leaves the old
 claim standing in `examples.md`, in a grader comment, or in a docs page
