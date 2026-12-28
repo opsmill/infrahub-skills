@@ -51,14 +51,16 @@ nine lenses until it is a design a grader can actually assert. Who hits
 this and when. New rule or new skill. Which skill and which category
 prefix. What a grader can check. What the violating near miss looks like.
 What eval prompt exercises it. What it contradicts. Ground truth. Scope.
-Before it asks for approval, it runs the planned eval prompt on the
-unchanged skill for 5 trials, so a prompt that already scores 1.0 never
-reaches the approver as ready. A separate reviewer reads the written
+For guidance, it probes the prompt on the unchanged skill for five valid
+trials. A prompt scoring 1.0 cannot go forward. Script changes document
+pytest cases instead. A verified rule that no prompt can test needs
+trial evidence and a reason in the brief. Both exceptions still need
+critique. A separate reviewer reads the written
 brief and the repository without seeing the interview or the author’s
 reasoning. The reviewer critiques the brief and gives a verdict of `PROCEED`,
 `PROCEED WITH UPDATES` or `RETHINK`. Any remaining `Must-Address` after two rounds
 requires `RETHINK` and blocks approval. A changed prompt or assertion needs
-a fresh probe. The brief records both results in its
+a fresh probe for guidance. The brief records both results in its
 `Probe` and `Critique` fields.
 
 Both entrances search for a pull request that already covers the change

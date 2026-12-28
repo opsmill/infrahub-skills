@@ -138,8 +138,11 @@ vocabulary instead of substance.
 
 ## Lens 6: What eval prompt exercises it
 
-Describe a realistic user request that would naturally produce the
-scenario. Not a meta-prompt that asks the model to "follow the rule", and
+For a `script` change, skip the probe. Record `Probe: n/a (script)` and
+name the failing pytest and its cases in the test plan. Go to Lens 7.
+
+For `guidance`, describe a realistic request that would naturally produce
+the scenario. Not a meta-prompt that asks the model to "follow the rule", and
 not one that dictates the output schema back to it. Put the antipattern
 conditions in the prompt itself, so the model is tempted into the wrong
 shape rather than hoped to stumble into it on its own.
@@ -178,6 +181,14 @@ build.
      approval with it. Rework the prompt or the brief and probe again, or
      stop and report that the skill already covers the case (rung 2 of the
      minimum change ladder).
+   - A verified rule that no prompt can make the model break can proceed
+     without an eval only under
+     [When no task can score the rule](../../../dev/guidelines/rule-equals-test.md#when-no-task-can-score-the-rule).
+     For each claim, document the scenarios, trial counts, trial scores
+     and why a harder prompt would give away the answer. A single perfect
+     score is insufficient. Record `Probe: n/a (<reason>)` and cite that
+     evidence in the brief. Plan to record it in the guideline and PR.
+     Reassess the evidence if the assertion changes.
 
 Reuse a prior probe only for the same prompt, assertion and unchanged
 skill, with five valid trials under the same conditions. Record
@@ -224,7 +235,9 @@ needs a new file. Record the rung the idea stops at.
 4. Confirm `.skill-change-*.md` is covered by `.gitignore`. It is a working
    file for this pipeline, not a repository artifact.
 
-The `Test plan` section must name the eval task, the grader check and the
+For either documented exception, mark `Eval task` and `Grader` as
+`n/a (<reason>)` and use the test plan from Lens 6. Otherwise, the
+`Test plan` section must name the eval task, the grader check and the
 artifact it parses, and all four fixtures (compliant, compliant variant,
 violating, and violating near miss), because `test-driving-skill-changes`
 writes them from exactly this section and nothing else. A brief that skips
@@ -267,7 +280,8 @@ mistakes.
 
 A `Must-Address` finding sends the brief back to you: rework it and run the
 critique again, at most 2 times. If rework changes the prompt or assertion,
-run a fresh probe under Lens 6 and update `Probe` before the next critique.
+repeat Lens 6. Run a fresh probe for any changed prompt or assertion
+unless the change is a script. Update `Probe` before the next critique.
 If any `Must-Address` finding remains after two rounds, record `RETHINK`,
 list the open findings and stop without asking for approval.
 
@@ -277,9 +291,9 @@ number of rework rounds, and the open `Must-Address` findings, or `none`.
 ## Approval gate
 
 Show the brief in full, with its `Probe` and `Critique` fields, then stop
-and wait for an explicit yes. A brief whose probe scored 1.0, or whose last
-critique verdict is `RETHINK` or missing, is not ready: say so when you show
-it, and do not ask for approval as if it were. Do not
+and wait for an explicit yes. Ask for approval only with a valid probe
+below 1.0 or a documented exception from Lens 6. A missing verdict,
+`RETHINK` or any open `Must-Address` blocks approval in either case. Do not
 read silence, a follow-up question, or a related comment as approval, and
 do not carry on into test-driving or implementation on an implied
 approval.

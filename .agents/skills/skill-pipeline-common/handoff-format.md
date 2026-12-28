@@ -79,6 +79,12 @@ indistinguishable once the field is blank.
 `grilling-skill-features` writes them before its Approval gate. A bug-track
 handoff has neither, and no later stage requires them.
 
+For a feature that changes a script or meets the verified unscorable
+rule exception in Lens 6, write `n/a (<reason>)` in `Probe`, `Eval task` and
+`Grader`. Replace the eval fixtures in the test plan with the script's
+pytest cases or the rule's verification and trial evidence. Both still
+require critique.
+
 `Ground truth` is satisfied by `n/a` when the defect lives entirely inside this
 repository and makes no claim about how Infrahub behaves. That is not the same
 as `UNVERIFIED`, which means there was a claim and no rung could check it.

@@ -139,6 +139,9 @@ _BASE = "**Key:** `518-check-log-error`\n**Eval task:** `check-serial-ci-gate`\n
             "\n- check-serial-short: 1.0 over 5 trials | outcome: below 1.0",
             False,
         ),
+        # The supplied guidance task has a working probe, so neither exception applies.
+        ("n/a (script)", False),
+        ("n/a (no prompt can fail)", False),
         # The trial count is bound to the probe file as well as the score.
         ("0.4 over 3 trials | outcome: below 1.0", False),
         # A prompt that scored below 1.0 was not reworked.
