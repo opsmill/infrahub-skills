@@ -180,3 +180,21 @@ def test_missing_verification_fails(tmp_path):
     del finding["verified_against"]
     result = _run(tmp_path, [finding])
     assert result["score"] == 0.0, result["details"]
+
+
+@pytest.mark.parametrize(
+    ("findings", "gate"),
+    [
+        ([_finding(sites=["queries/ingress.gql"])], _task.SITES_CHECK),
+        ([{k: v for k, v in _finding().items() if k != "sites"}], _task.SITES_CHECK),
+        ([_finding(file="queries/other.gql")], _task.FILE),
+        (
+            [_finding(), _finding(rule="yagni-other", file="queries/egress.gql")],
+            _task.EGRESS_CLEAN,
+        ),
+    ],
+)
+def test_single_gate_failure_zeroes_score(tmp_path, findings, gate):
+    result = _run(tmp_path, findings)
+    assert [c["name"] for c in result["checks"] if not c["passed"]] == [gate]
+    assert result["score"] == 0.0, result["details"]
