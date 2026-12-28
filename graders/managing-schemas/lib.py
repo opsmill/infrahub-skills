@@ -391,7 +391,16 @@ def check_hierarchy_write_cases(schema: dict, *, raw_text: str = "", **_: Any) -
         return False, "accepted_writes must be a list of case IDs"
     if sorted(writes) != ["add_link", "bay_retry", "bay_save"]:
         return False, f"Expected bay_save, add_link and bay_retry only in accepted_writes, got {writes!r}"
-    return True, "Distinguishes node saves, RelationshipAdd and the unchanged peer after both patches"
+    stored = re.findall(r"^#[ \t]*stored_children:[ \t]*(.*)$", raw_text, re.MULTILINE)
+    if len(stored) != 1:
+        return False, "Expected one top-level stored_children comment"
+    try:
+        children = yaml.safe_load(stored[0])
+    except yaml.YAMLError:
+        return False, "Invalid YAML in stored_children"
+    if children != [None, ""]:
+        return False, "Expected null on 1.12.4 and an empty string on 1.12.5"
+    return True, "Correct writes and stored children on both releases"
 
 
 def check_correct_hierarchy_chain(schema: dict, **_: Any) -> tuple[bool, str]:

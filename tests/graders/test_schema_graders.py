@@ -311,13 +311,19 @@ class TestCheckCircuit:
 
 
 class TestCheckLocation:
-    accepted_writes = "# accepted_writes: [bay_save, add_link, bay_retry]\n"
+    writes = "# accepted_writes: [bay_save, add_link, bay_retry]\n"
+    stored = '# stored_children: [null, ""]\n'
+    accepted_writes = writes + stored
 
     def test_wrong_write_predictions_fail_even_with_correct_schema(self, tmp_path):
         schema = yaml.dump(GOOD_LOCATION_SCHEMA)
-        (tmp_path / "output.yml").write_text("# accepted_writes: [depot_save]\n" + schema)
+        (tmp_path / "output.yml").write_text(
+            "# accepted_writes: [depot_save]\n" + self.stored + schema
+        )
         data = _run_grader("check_location.py", tmp_path)
-        assert [c["name"] for c in data["checks"] if not c["passed"]] == ["hierarchy-write-cases"]
+        assert [c["name"] for c in data["checks"] if not c["passed"]] == [
+            "hierarchy-write-cases"
+        ]
         assert data["score"] == 0.0
 
     def test_each_endpoint_and_chain_failure_zeroes_score(self, tmp_path):
@@ -333,7 +339,9 @@ class TestCheckLocation:
                 del node[field]
             else:
                 node[field] = value
-            (tmp_path / "output.yml").write_text(self.accepted_writes + yaml.dump(schema))
+            (tmp_path / "output.yml").write_text(
+                self.accepted_writes + yaml.dump(schema)
+            )
             data = _run_grader("check_location.py", tmp_path)
             assert [c["name"] for c in data["checks"] if not c["passed"]] == [failure]
             assert data["score"] == 0.0, failure
@@ -353,7 +361,9 @@ class TestCheckLocation:
         path = tmp_path / "output.yml"
         for writes, expected in [
             (self.accepted_writes, 1.0),
-            ("# accepted_writes: [depot_save]\n", 0.0),
+            ("# accepted_writes: [depot_save]\n" + self.stored, 0.0),
+            (self.writes + '# stored_children: ["", ""]\n', 0.0),
+            (self.writes + "# stored_children: [null, null]\n", 0.0),
         ]:
             path.write_text(writes + yaml.dump(GOOD_LOCATION_SCHEMA))
             result = lib.run_checks(names, path)

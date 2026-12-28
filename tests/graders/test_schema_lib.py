@@ -738,9 +738,26 @@ class TestCheckHierarchyWriteCases:
         ],
     )
     def test_accepts_writes_from_child_and_relationship_mutation(self, note):
-        text = f"{note}\n{HIER_PASS}"
+        text = f'{note}\n# stored_children: [null, ""]\n{HIER_PASS}'
         ok, msg = CHECKS["hierarchy-write-cases"](yaml.safe_load(text), raw_text=text)
         assert ok, msg
+
+    @pytest.mark.parametrize(
+        ("prediction", "expected"),
+        [
+            ("#stored_children: [~, '']", True),
+            ('# stored_children: ["", null]', False),
+            ('# stored_children: ["null", ""]', False),
+            ("# stored_children: [null]", False),
+            ("# stored_children: [", False),
+            ('# stored_children: [null, ""]\n# stored_children: [null, ""]', False),
+            ("", False),
+        ],
+    )
+    def test_stored_children_by_release(self, prediction, expected):
+        text = f"# accepted_writes: [bay_save, add_link, bay_retry]\n{prediction}\n{HIER_PASS}"
+        ok, msg = CHECKS["hierarchy-write-cases"](yaml.safe_load(text), raw_text=text)
+        assert ok is expected, msg
 
     @pytest.mark.parametrize(
         ("note", "reason"),
