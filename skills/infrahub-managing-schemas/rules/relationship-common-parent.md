@@ -6,7 +6,8 @@ tags: relationship, common_parent, Parent, inheritance
 
 ## Require a shared parent on a peer relationship
 
-Put `common_parent` on the link between the children.
+Set `common_parent` on both sides of the link between the children.
+Otherwise, a write from the unconstrained side skips the check.
 Use the name of the peer's `Parent` relationship.
 Both children need that same name for a required,
 single `Parent` pointing to the same kind.
@@ -76,6 +77,7 @@ nodes:
         peer: DcimHsrpGroup
         cardinality: many
         identifier: interface__hsrp_groups
+        common_parent: device
   - name: HsrpGroup
     namespace: Dcim
     human_friendly_id: [device__name__value, group_id__value]
@@ -99,7 +101,8 @@ nodes:
 ### Incorrect
 
 Rename the group's Parent to `owner` as below and update
-its ID path to `owner__name__value`. Leave
+its ID path to `owner__name__value`. Remove `common_parent`
+from the interface’s `hsrp_groups` link and leave
 `common_parent: device` on the group's interface link.
 The group still has a Parent and the interface still has
 `device`, so the schema check can pass. Saving the link

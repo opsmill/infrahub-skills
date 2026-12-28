@@ -231,7 +231,7 @@ and exclusions on save only in strict mode.
 | `read_only` | boolean | `false` | - | Cannot modify |
 | `allow_override` | enum | `"any"` | `"none"`/`"any"` | Profile override |
 | `state` | enum | `"present"` | - | `absent` to remove |
-| `common_parent` | string | null | Peer's `Parent` relationship name | The node needs a `Parent` of the same name and peer kind. Every peer must [share the same parent object](./rules/relationship-common-parent.md). |
+| `common_parent` | string | null | Peer's `Parent` relationship name | The node needs a `Parent` of the same name and peer kind. Set it on both sides so writes from either side require peers to [share the same parent object](./rules/relationship-common-parent.md). |
 | `common_relatives` | list | null | - | Must share relatives |
 | `deprecation` | string | null | - | Deprecation msg |
 
