@@ -66,7 +66,10 @@ are required; read what is present and skip the rest.
 | `skills/<candidate>/rules/_sections.md` | the category prefixes a new rule has to fit or extend |
 | `skills/<candidate>/SKILL.md` | the workflow step a new rule would be linked from |
 
-When the input carries an issue number, run Part A of
+When the input carries an issue number, read the issue with
+`gh issue view <number> --json title,body,comments`. Its comments are part
+of the request: they can add to, narrow, or change what the body asks.
+Then run Part A of
 [`../skill-pipeline-common/handoff-format.md`](../skill-pipeline-common/handoff-format.md)
 § "Searching for existing pull requests" before the first question. An idea
 someone is already building does not need an interview.
@@ -189,6 +192,10 @@ needs a new file. Record the rung the idea stops at.
    one of `guidance` (a new rule) or `script` (a new consistency check).
 4. Confirm `.skill-change-*.md` is covered by `.gitignore`. It is a working
    file for this pipeline, not a repository artifact.
+5. Run the check in
+   [`../skill-pipeline-common/handoff-format.md`](../skill-pipeline-common/handoff-format.md)
+   § "Checking alignment with the issue" on the brief, and write its result
+   under `### Alignment with the issue`.
 
 The `Test plan` section must name the eval task, the grader check and the
 artifact it parses, and all four fixtures (compliant, compliant variant,
@@ -209,7 +216,8 @@ blank field is not.
 
 ## Approval gate
 
-Show the brief in full, then stop and wait for an explicit yes. Do not
+Show the brief in full, with its `### Alignment with the issue` section,
+then stop and wait for an explicit yes. Do not
 read silence, a follow-up question, or a related comment as approval, and
 do not carry on into test-driving or implementation on an implied
 approval.

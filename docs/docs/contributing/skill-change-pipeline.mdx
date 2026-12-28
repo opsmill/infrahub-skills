@@ -60,6 +60,14 @@ picks the target skill and again on the brief's final paths. On a match
 the stage stops and asks whether to stop, continue on that PR's branch, or
 continue on a new one.
 
+Both entrances read an issue together with its comments, with
+`gh issue view <number> --json title,body,comments`, because a comment can
+add to or change what the issue asks. Before showing the root cause or the
+brief, each entrance compares it with the issue body and every comment, and
+lists each difference as `missing`, `added`, `changed`, `dropped`, or
+`contradicted`, with the comment it comes from. The check only reports: the
+entrance either changes its output or keeps the difference and states why.
+
 Pick by whether the behavior is known-wrong. A defect goes left, an idea
 goes right. Either way the next stop is the same: the failing test comes
 before the fix, and the dashed edge below marks the shortcut around it as
@@ -110,7 +118,10 @@ passes all four is not testing the rule, it is testing for a word.
 
 **`implementing-skill-changes`** runs last. It makes the failing test
 pass, runs the repository's gates, sweeps every layer the change
-contradicts, adds the changelog fragment, and pushes.
+contradicts, adds the changelog fragment, and pushes. At its scope check
+it runs the same alignment check on the finished diff. It fixes a
+difference in its own diff, and stops and names the entrance stage to run
+again when the difference comes from the root cause or the brief.
 
 The sweep is the step people skip. A rule change that leaves the old
 claim standing in `examples.md`, in a grader comment, or in a docs page
@@ -131,6 +142,12 @@ forward.
 `Duplicate check` by `none found`. An entrance that looked and found nothing
 has answered; an entrance that never looked has not, and the two are
 indistinguishable once the field is blank.
+
+The entrances write the result of the alignment check under
+`### Alignment with the issue`, directly after the root cause or the
+brief: one entry per difference, `none` when the output matches the issue
+and its comments, or `n/a: no issue` without an issue. The section is a
+report, not a required field.
 
 ## The ground truth ladder
 

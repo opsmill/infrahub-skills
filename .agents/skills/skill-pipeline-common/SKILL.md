@@ -27,8 +27,9 @@ rung 2 is about.
 ## Contents
 
 - **[`handoff-format.md`](./handoff-format.md)** — the `.skill-change-<key>.md`
-  file: how the key is derived, the template, the required fields, and the
-  default-branch snippet every stage re-derives.
+  file: how the key is derived, the template, the required fields, the
+  default-branch snippet every stage re-derives, and the check of a root
+  cause, brief, or diff against the issue and its comments.
 - **[`scripts/find_existing_prs.py`](./scripts/find_existing_prs.py)** — the
   existing-PR search both entrances run before analysing or designing, as
   `handoff-format.md` § "Searching for existing pull requests" describes.

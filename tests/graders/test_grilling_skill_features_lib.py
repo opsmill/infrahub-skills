@@ -25,6 +25,7 @@ workspace files.
 
 import importlib.util
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -187,3 +188,16 @@ def test_section_inside_a_fence_is_not_read(tmp_path: Path):
         "has no 'Alignment with the issue' section"
         in failed["grill-issue-comment-alignment"]
     )
+
+
+def test_drift_kinds_match_the_reference():
+    """The grader's drift kinds are the kinds handoff-format.md defines, both ways.
+
+    The sandbox has the reference, but the grader keeps its own copy of the
+    list, so this test pins the copy to the prose.
+    """
+    ref = (_REPO_ROOT / ".agents" / "skills" / "skill-pipeline-common" / "handoff-format.md").read_text()
+    body = _lib.section(ref, re.compile(r"^checking alignment with the issue$", re.IGNORECASE))
+    assert body is not None, "handoff-format.md has no 'Checking alignment with the issue' section"
+    kinds = re.findall(r"^- `([a-z]+)`:", body, re.MULTILINE)
+    assert tuple(kinds) == _lib.DRIFT_KINDS
