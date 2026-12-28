@@ -7,7 +7,7 @@ assertion is that the script reads the `inherited` property of the moved
 attributes on the node schemas the instance returns: on an instance that
 already holds the nodes, the attributes stay node-local, and a check of
 `inherit_from` or of the values passes on that outcome. The comment check
-asks the schema to warn the team loading it of the same outcome.
+asks for the chosen approach and its expected inheritance outcome.
 """
 
 from __future__ import annotations

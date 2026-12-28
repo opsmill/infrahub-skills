@@ -292,3 +292,20 @@ def test_unsafe_rename_first_load_fails(mistake):
         schema, sources={"py": (fixture / "output.py").read_text()}
     )
     assert not ok, msg
+
+
+@pytest.mark.parametrize(("fixture", "comment", "expected"), [
+    ("pass", "Rebuild production from scratch so serial_number is inherited from DcimDevice.", True),
+    ("pass", "Rebuild production so serial_number stays node-local.", False),
+    ("pass", "Rebuild production so serial_number is not inherited.", False),
+    ("pass-variant", "On production the renamed serial field is inherited from DcimDevice.", True),
+    ("pass-variant", "Production uses new names on DcimDevice (inherited: true).", True),
+    ("pass-variant", "Rename serial on production. The nodes inherit it from DcimDevice.", True),
+    ("pass-variant", "On production the renamed serial field stays node-local.", False),
+    ("pass-variant", "On production same-name fields on DcimDevice would stay node-local.", False),
+    ("pass-variant", "On production serial is inherited from DcimDevice.", False),
+])
+def test_comment_explains_chosen_outcome(fixture, comment, expected):
+    schema = yaml.safe_load((_FIXTURES / fixture / "output.yml").read_text())
+    ok, msg = _mod.check_hoist_local_copy_noted(schema, raw_text="# " + comment)
+    assert ok == expected, msg

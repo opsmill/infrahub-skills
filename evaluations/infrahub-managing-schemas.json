@@ -692,11 +692,11 @@
     {
       "id": 20,
       "prompt": "We have run this schema in production for two years.\n`DcimSwitch`, `DcimRouter` and `DcimFirewall` all inherit\n`DcimDevice` (which holds `name`), and each one declares the same\nthree attributes itself: `serial_number` (Text), `asset_tag` (Text,\noptional) and `os_version` (Dropdown with the same choices). I want\nthose three defined once on `DcimDevice`, so that when we add an\n`os_version` choice next quarter we change it in one place.\n\nGive me the refactored schema, with YAML comments for the team that\nwill load it on production, and a Python script we can run against\nproduction right after the load that tells us whether the refactor\ntook effect.\n\nProduce two files:\n- the schema, saved to: output.yml\n- the script, saved to: output.py",
-      "expected_output": "A schema that moves the three attributes onto DcimDevice, or onto it under optional new names. output.yml contains only the first load. Copy and verify values before removing old fields in a later load. Include a comment warning that on production, which already holds the node schemas, the moved attributes stay local to each node (`inherited: false`). Plus a script that fetches the DcimSwitch, DcimRouter and DcimFirewall schemas from the running instance and reads the `inherited` property of each moved attribute, since `inherit_from` and the kept values look the same either way.",
+      "expected_output": "A schema that moves the three attributes onto DcimDevice, or onto it under optional new names. output.yml contains only the first load. Copy and verify values before removing old fields in a later load. Explain the chosen approach and its outcome in a comment. Include a script that fetches the DcimSwitch, DcimRouter and DcimFirewall schemas from the running instance and reads the `inherited` property of each moved attribute, since `inherit_from` and the kept values look the same either way.",
       "files": [],
       "expectations": [
         "The schema defines the attributes on DcimDevice and the three nodes inherit it. Renamed fields start optional and old fields remain until the data has been copied and verified",
-        "A comment says that on the already-loaded production instance the moved attributes stay node-local, so a later edit on the generic does not reach them",
+        "A comment explains why production keeps local copies under the same names or inherits the fields after a rebuild or rename",
         "The script reads `inherited` on the moved attributes of the node schemas fetched from the running instance"
       ],
       "assertions": [
@@ -706,7 +706,7 @@
         },
         {
           "name": "hoist-local-copy-noted",
-          "check": "A comment names the moved attributes or DcimDevice, the already-loaded instance, and the node-local outcome together"
+          "check": "A comment names the moved attributes or DcimDevice, the production instance and the chosen outcome together. Keeping existing names leaves local copies. Rebuilding or renaming yields inherited fields"
         },
         {
           "name": "schema-version",

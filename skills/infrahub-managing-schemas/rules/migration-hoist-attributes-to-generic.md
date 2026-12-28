@@ -67,9 +67,10 @@ nothing: they are never inherited.
 
 ### Options on an instance that already holds the nodes
 
-Write the choice into the schema's comments for the team
-that loads it, and say that the attributes stay node-local
-on that instance.
+Explain the choice and its outcome in the schema comments.
+Keeping the same names on an existing instance leaves local
+copies. Rebuilding or choosing new names lets the nodes
+inherit the fields from the generic.
 
 - Accept the node-local copies. On every upgraded
   instance, make each later edit on the generic and on

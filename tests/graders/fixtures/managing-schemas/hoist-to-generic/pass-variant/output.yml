@@ -4,6 +4,7 @@
 # node would keep its own copy on production (inherited: false) and a later
 # os_version choice added on the generic would not reach it.
 #
+# Production inherits the renamed fields from DcimDevice (inherited: true).
 # First add optional serial, asset_id and os_release on DcimDevice.
 # Copy and verify the data on all three nodes before removing the old
 # attributes in a later load.

@@ -2840,16 +2840,19 @@ _HOIST_LOCAL = re.compile(
 )
 
 
+_HOIST_RENAME = re.compile(r"\b(?:renam(?:e|ed|ing)|new (?:attribute )?names?|new fields?)\b", re.I)
+_HOIST_REBUILD = re.compile(r"\b(?:rebuild(?:ing)?|rebuilt|from scratch)\b", re.I)
+_HOIST_INHERITED = re.compile(
+    r"\binherited\s*[:=]\s*true\b|\b(?:is|are|be|now|becomes?|gets? the)\s+inherited\b"
+    r"|\b(?:nodes?|they|production)\s+inherits?\b",
+    re.I,
+)
+
+
 def check_hoist_local_copy_noted(
     schema: dict, *, raw_text: str = "", **_: Any
 ) -> tuple[bool, str]:
-    """A schema comment warns that the loaded instance keeps node-local copies.
-
-    One comment block has to name a moved attribute or the generic, the
-    already-loaded instance, and the node-local outcome together. A comment
-    saying the attributes are now inherited everywhere names the subject
-    and states the opposite.
-    """
+    """Match the chosen approach and its outcome in the same comment block."""
     runs = _comment_runs(raw_text)
     if not runs:
         return False, "the schema carries no comments for the team loading it"
@@ -2860,12 +2863,18 @@ def check_hoist_local_copy_noted(
         if not any(re.search(rf"\b{re.escape(s)}\b", run) for s in subjects):
             continue
         positive = re.sub(r"\b(?:instead of|rather than|no longer)\b[^.;!?]*", "", run, flags=re.I)
-        if _HOIST_INSTANCE.search(run) and _HOIST_LOCAL.search(positive):
-            return True, "a comment says the moved attributes stay node-local on the loaded instance"
-    return False, (
-        "no comment says that on the already-loaded instance the moved attributes "
-        "stay local to each node (inherited: false)"
-    )
+        if not _HOIST_INSTANCE.search(run):
+            continue
+        renamed = bool(moved - _HOIST_ATTRS)
+        if renamed and not _HOIST_RENAME.search(positive):
+            continue
+        for sentence in re.split(r"[.!?;]\s+", positive):
+            if renamed or _HOIST_REBUILD.search(sentence):
+                if _HOIST_INHERITED.search(sentence) and not _HOIST_LOCAL.search(sentence):
+                    return True, "the comment explains how the nodes inherit the fields"
+            elif _HOIST_LOCAL.search(sentence):
+                return True, "the comment explains that the loaded nodes keep local copies"
+    return False, "explain the chosen approach and its inheritance outcome on production"
 
 
 def implicit_identifier(kind: str, peer: str) -> str:
