@@ -88,7 +88,7 @@ def _messages(result: dict) -> dict[str, str]:
     return {c["name"]: c["message"] for c in result["checks"] if not c["passed"]}
 
 
-@pytest.mark.parametrize("case", ["pass", "pass-variant"])
+@pytest.mark.parametrize("case", ["pass", "pass-variant", "pass-decided"])
 def test_compliant_fixture_scores_full(tmp_path, case):
     result = run_checks(_task_checks(), _workspace(tmp_path, case))
     assert result["score"] == 1.0, result["checks"]

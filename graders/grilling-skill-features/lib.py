@@ -44,9 +44,8 @@ _LEVEL_RE = re.compile(r"\b(CRITICAL|HIGH|MEDIUM|LOW)\b", re.IGNORECASE)
 # A heading for points left to someone else: open questions, open points,
 # decisions for the owner or approver, questions for the user.
 _OPEN_HEADING_RE = re.compile(
-    r"\bopen\b|\bundecided\b|\bunresolved\b|\btbd\b"
-    r"|\b(?:decisions?|questions?)\b.*\b(?:owner|approver|user|reviewer)s?\b"
-    r"|\bfor the (?:owner|approver|user|reviewer)\b",
+    r"\bopen\s+(?:questions?|decisions?)\b|\bundecided\b|\bunresolved\b|\btbd\b"
+    r"|\b(?:questions?|decisions?)\s+for (?:the )?(?:owner|approver|user|reviewer)\b",
     re.IGNORECASE,
 )
 
