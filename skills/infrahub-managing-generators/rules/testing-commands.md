@@ -88,20 +88,25 @@ async def run_for_target(client, definition_id: str, target_id: str, branch: str
         query=RUN_DEFINITION,
         variables={"id": definition_id, "nodes": [target_id]},
         branch_name=branch,
+        timeout=900,
     )
     return result["CoreGeneratorDefinitionRun"]["ok"]
 ```
 
 - `id` is the definition's ID. `nodes` lists the
   target IDs to run, each a member of the
-  definition's target group.
+  definition's target group. An empty list runs every
+  member. Infrahub skips nonmembers, so `ok: true`
+  alone does not prove the target ran.
 - Declare `$nodes` as `[String!]`. The input field
   takes non-null strings, so a `[String]` variable
   fails validation.
 - The run uses the branch of the request, so pass
   `branch_name` on the call.
 - `wait_until_completion: true` (the default) returns
-  when the run ends.
+  when the run ends. Set `timeout` in seconds for the
+  expected run time. The SDK defaults to 60 seconds.
+  A request timeout does not cancel the server run.
 
 ### Debugging Tips
 

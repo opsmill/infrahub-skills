@@ -114,8 +114,12 @@ A Generator runs automatically in three cases:
 
     Add a `fabric-role-spine` rule the same way.
     `CoreNodeTriggerAttributeMatch` takes
-    `attribute_name`, `value` and `value_match` (`value`
-    by default, or `value_previous`, `value_full`).
+    `attribute_name` and a `value_match` mode. The default
+    mode reads `value` (new). To match a role leaving
+    leaf, set `value_match: value_previous` and
+    `value_previous: leaf`. The `value_full` mode checks
+    both `value_previous` and `value`. Use `any` for
+    any change to the attribute.
     `CoreNodeTriggerRelationshipMatch` takes
     `relationship_name`, `modification_type` and an
     optional `peer` (a node ID). Its default
@@ -126,9 +130,12 @@ A Generator runs automatically in three cases:
     rule that already runs the same action; loading new
     rules does not delete it.
 
-  - Rules, matches and actions are branch-agnostic in
-    the schema, so loading them on a branch does not
-    keep them off the default branch. An inactive rule
+  - Create rules, matches and actions on the default
+    branch alongside the Generator definition. Infrahub
+    reads rules there. A rule created on another branch
+    can load without error and never fire. Use
+    `branch_scope` to select which branches trigger it.
+    An inactive rule
     (`active: false`) never fires and covers nothing.
     Ship the rules active, each with its match in the
     same file.
