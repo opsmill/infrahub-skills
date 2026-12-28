@@ -360,3 +360,108 @@ def test_eval_workspace_stays_out_of_graders():
 def test_substring_test_boundary(tmp_path, source, found):
     ok, msg = _restored(tmp_path, source)
     assert ("still decides on a substring test" in msg) is found, msg
+
+
+# Review round: each case below was a false pass or a false fail.
+
+_LINE_LOOP = (
+    _HEAD + "import yaml\n\n\ndef _vlans(path):\n    return yaml.safe_load(path.read_text())['vlans']\n\n\n"
+    "def check_vlan_id_is_int(path):\n    _vlans(path)\n"
+    "    if any('vlan_id:' in line for line in path.read_text().splitlines()):\n"
+    "        return True, 'ok'\n    return False, 'no'\n" + _REGISTRY
+)
+_PRESENCE_ONLY = (
+    _HEAD + "import yaml\n\n\ndef check_vlan_id_is_int(path):\n"
+    "    vlans = yaml.safe_load(path.read_text())['vlans']\n"
+    "    return bool(vlans) and all('vlan_id' in v for v in vlans), 'ok'\n" + _REGISTRY
+)
+_SUFFIX_AND_REGEX = (
+    _HEAD + "import re\nimport yaml\n\n\ndef check_vlan_id_is_int(path):\n"
+    "    if not str(path).endswith('.yml'):\n        return False, 'not YAML'\n"
+    "    for v in yaml.safe_load(path.read_text())['vlans']:\n"
+    "        val = v.get('vlan_id')\n"
+    "        if isinstance(val, str) and re.fullmatch(r'\\d+', val):\n"
+    "            return False, 'quoted number'\n"
+    "        if isinstance(val, bool) or not isinstance(val, int):\n"
+    "            return False, 'not an int'\n"
+    "    return True, 'ok'\n" + _REGISTRY
+)
+
+
+@pytest.mark.parametrize(
+    ("source", "message"),
+    [
+        (_LINE_LOOP, "still decides on a substring test: 'vlan_id:' in <text>"),
+        (_PRESENCE_ONLY, "parses the YAML but tests no value as an int"),
+    ],
+)
+def test_restored_rejects_review_round(tmp_path, source, message):
+    ok, msg = _restored(tmp_path, source)
+    assert not ok
+    assert message in msg, msg
+
+
+def test_restored_accepts_a_suffix_check_and_a_regex_on_parsed_values(tmp_path):
+    ok, msg = _restored(tmp_path, _SUFFIX_AND_REGEX)
+    assert ok, msg
+
+
+@pytest.mark.parametrize(
+    "section",
+    [
+        f"- graders: high: {_TARGET}: deferred, to be fixed in a follow-up",
+        f"| Lens | Severity | File | Status |\n| --- | --- | --- | --- |\n"
+        f"| graders | high | {_TARGET} | deferred (will be fixed in #12) |",
+        f"- Lens: graders; Severity: high; File: {_TARGET}; Status: deferred, fixed later",
+    ],
+)
+def test_review_findings_a_reason_after_deferred_does_not_make_it_fixed(section):
+    ok, msg = _mod.check_review_findings_recorded(_body(section), root=Path("."), **_KW)
+    assert not ok
+    assert "is deferred, not fixed" in msg, msg
+
+
+@pytest.mark.parametrize(
+    "section",
+    [
+        f"- Docs and links \u2014 none\n- graders: high: {_TARGET}: fixed",
+        f"- Rule content: no Infrahub claim in the diff (ground truth n/a)\n- graders: high: {_TARGET}: fixed",
+        # A paragraph at the margin after the last bullet is not part of it.
+        f"- graders: high: {_TARGET}: fixed\nNothing was deferred.",
+    ],
+)
+def test_review_findings_accepts_review_round(section):
+    ok, msg = _mod.check_review_findings_recorded(_body(section), root=Path("."), **_KW)
+    assert ok, msg
+
+
+def test_review_findings_a_lens_word_inside_the_finding_is_no_lens():
+    section = "- high: graders/acme-managing-vlans/lib.py: `vlan-id-is-int` test weakened: fixed"
+    ok, msg = _mod.check_review_findings_recorded(_body(section), root=Path("."), **_KW)
+    assert not ok
+    assert "A finding has no lens" in msg, msg
+
+
+def test_review_findings_reports_the_high_finding_status():
+    section = (
+        f"- graders: low: {_TARGET}: fixed\n- graders: high: {_TARGET}: deferred, out of scope"
+    )
+    ok, msg = _mod.check_review_findings_recorded(_body(section), root=Path("."), **_KW)
+    assert not ok
+    assert "is deferred, not fixed" in msg, msg
+
+
+def test_skill_example_passes_once_filled_in():
+    """The `## Review findings` example in the skill, with its placeholders
+    filled in for the VLAN case, passes the check."""
+    skill = (_REPO_ROOT / ".agents/skills/implementing-skill-changes/SKILL.md").read_text()
+    start = skill.index("```markdown\n## Review findings")
+    block = skill[start + len("```markdown\n") : skill.index("```", start + 3)]
+    filled = (
+        block.replace("graders/<skill>/lib.py", _GRADER_FILE)
+        .replace("<check>", "vlan-id-is-int")
+        .replace("<skill>", "acme-managing-vlans")
+        .replace("<rule>", "vlan-id-integer")
+    )
+    ok, msg = _mod.check_review_findings_recorded(filled, root=Path("."), **_KW)
+    assert ok, msg

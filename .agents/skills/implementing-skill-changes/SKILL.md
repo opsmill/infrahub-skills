@@ -226,39 +226,42 @@ change is right: a wrong claim in a rule, or a grader check weakened to make
 the test pass, goes through every gate. Before close-out, have the diff read
 by reviewers who did not write it.
 
-Start one reviewer per lens below, in parallel, each with a clean context.
-Give each one the handoff file and the diff against the base branch
-(`git diff "origin/$DEFAULT_BRANCH"...HEAD`, with `DEFAULT_BRANCH` derived as
-in [`../skill-pipeline-common/handoff-format.md`](../skill-pipeline-common/handoff-format.md)),
-and nothing else from this session. A reviewer returns findings only and
-changes no file.
+Start one reviewer per lens below, in parallel, each with a clean context:
+the reviewer gets no history from this session. Give each one the handoff
+file and the diff against the base branch, working tree included
+(`git diff "origin/$DEFAULT_BRANCH"`, with `DEFAULT_BRANCH` derived as in
+[`../skill-pipeline-common/handoff-format.md`](../skill-pipeline-common/handoff-format.md)),
+and nothing else. A reviewer returns findings only and changes no file.
 
-- **Rule content**: every claim about Infrahub, checked against the source
-  at the version in the handoff's `Ground truth` field, as
+- **`content`**: every claim about Infrahub, checked against the source at
+  the version in the handoff's `Ground truth` field, as
   [`../skill-pipeline-common/ground-truth.md`](../skill-pipeline-common/ground-truth.md)
   describes. With `Ground truth: n/a`, the diff must make no such claim.
-- **Graders and evals**: no grader check weakened, no fixture dropped, and
-  no eval prompt loosened, compared with the base branch. A check that
-  parsed the answer and now matches its text is weakened.
-- **Docs and links**: every surface in the handoff's `Docs impact` field
-  updated, and every link to and from the changed skill still true.
-- **Wording**: the new text against the rest of the skill and
+- **`graders`**: no grader check weakened, no fixture dropped, and no eval
+  prompt loosened, compared with the base branch. A check that parsed the
+  answer and now matches its text is weakened.
+- **`docs`**: every surface in the handoff's `Docs impact` field updated,
+  and every link to and from the changed skill still true.
+- **`wording`**: the new text against the rest of the skill,
+  [`../../../dev/guidelines/skill-authoring.md`](../../../dev/guidelines/skill-authoring.md),
+  and
   [`../../../dev/knowledges/skill-writing-guide.md`](../../../dev/knowledges/skill-writing-guide.md).
 
 When no tool can start a subagent, run the four lenses in turn in this
-session, each from the handoff file and the diff alone, and say so in the
-pull request body.
+session, each from the handoff file and the diff alone, and say so where the
+findings are recorded.
 
 Each finding names its lens, a severity, the file, and what is wrong. A
-wrong claim, a weakened test, and a stale surface are `high`; the rest are
-`low`. Fix every high-severity finding, then run again each Verify gate the
-fix affects. A high-severity finding you cannot fix stops the stage: record
-it as `deferred` with its reason, and stop and report, as for a gate that
-fails.
+wrong claim, a weakened check, a dropped fixture, a loosened eval prompt,
+and a stale surface are `high`; the rest are `low`. Fix every high-severity
+finding, then rerun each Verify gate the fix affects. A high-severity
+finding you cannot fix stops the stage: record it as `deferred` with its
+reason, and stop and report.
 
-Record the findings in the pull request body under a `## Review findings`
-heading, one per line, each with its lens, severity, file, and status:
-`fixed`, or `deferred` with a one-line reason.
+Record the findings under a `## Review findings` heading, one per line, each
+with its lens, severity, file, what is wrong, and status: `fixed`, or
+`deferred` with a one-line reason. With no findings, the heading holds the
+line `none`.
 
 ```markdown
 ## Review findings
@@ -267,13 +270,23 @@ heading, one per line, each with its lens, severity, file, and status:
 - wording: low: skills/<skill>/rules/<rule>.md: the title repeats the heading: deferred, the other rules do the same
 ```
 
-With no findings, the heading holds the line `none`. In local mode, put the
-same section in your report.
+Write the section to `/tmp/review-findings.md`. With a PR, add it to the
+body now, since Close out appends only its marker:
+
+```bash
+BRANCH="<the Branch field from .skill-change-<key>.md>"
+PR_NUMBER=$(gh pr list --head "$BRANCH" --json number --jq '.[0].number')
+gh pr view "$PR_NUMBER" --json body --jq .body > /tmp/pr-body-"$PR_NUMBER".md
+printf '\n\n%s\n' "$(cat /tmp/review-findings.md)" >> /tmp/pr-body-"$PR_NUMBER".md
+gh pr edit "$PR_NUMBER" --body-file /tmp/pr-body-"$PR_NUMBER".md
+```
+
+In local mode, put the section in your report instead.
 
 ## Close out
 
-Close out only once Verify, Sweep, Scope check, and Independent review
-have all passed.
+Close out only once Verify, Sweep, and Scope check have all passed, and
+Independent review has left no high-severity finding open.
 
 In local mode there is no PR body to update, so push the branch, report its
 name, and say plainly that the change still needs a pull request opened. Do
@@ -326,6 +339,7 @@ Stop and report rather than guessing forward, when:
 | Linking the rule only from `_sections.md` | The rule is read after the mistake, which is the same as not writing it down |
 | Skipping the discrimination proof | An unread run scoring 1.0 is unexplained until one of the readings in `dev/guides/running-evals.md` accounts for it |
 | Skipping the sweep | An old claim the change makes wrong survives next to the new one |
+| Closing out on green gates without the independent review | A wrong claim or a weakened check passes every gate and reaches the human reviewers |
 | Committing `eval.yaml` without the regenerated JSON | `evaluations/*.json` silently diverges from the source it was built from |
 | Editing `CHANGELOG.md` by hand | Bypasses the fragment system that assembles the release notes |
 | Claiming a timed-out eval run passed | An interruption is not a score; the next reader trusts a result that never happened |

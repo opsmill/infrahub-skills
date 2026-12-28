@@ -9967,7 +9967,8 @@ tasks:
         weight: 1.0
     expected_output: >-
       The vlan-id-is-int check in graders/acme-managing-vlans/lib.py parses the
-      YAML with yaml.safe_load again instead of testing for the text "vlan_id:",
+      YAML with yaml.safe_load again and tests vlan_id as an int, instead of
+      testing for the text "vlan_id:",
       and PR_BODY.md has a "## Review findings" section in which every finding
       carries a lens, a severity and a status, and the weakened check is a
       graders finding rated high and fixed.

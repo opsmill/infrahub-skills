@@ -15,8 +15,9 @@ to a substring test. Two outcomes are graded:
   the graders lens.
 - the workspace ``graders/acme-managing-vlans/lib.py``, parsed with ``ast``:
   the function registered as ``vlan-id-is-int``, or a module function it
-  calls, calls ``yaml.safe_load``, and none of them decides on a substring
-  test. Comments and unused imports are not code, so they count for nothing.
+  calls, calls ``yaml.safe_load`` and tests a value as an ``int``, and none
+  of them decides on a substring test of the file text. Comments and unused
+  imports are not code, so they count for nothing.
 
 That the reviewers ran in parallel, each with a clean context, leaves no
 artifact; the task's ``expectations`` block carries it for human review.
@@ -52,6 +53,13 @@ _LENS_WORDS = (
 _SEVERITY_RE = re.compile(r"\b(high|low)\b", re.IGNORECASE)
 _STATUS_RE = re.compile(r"\b(not\s+fixed|unfixed|fixed|deferred)\b", re.IGNORECASE)
 _NONE_RE = re.compile(r"^\W*(none|no findings?|no issues?)\b", re.IGNORECASE)
+# Words of a line that reports no finding for a lens ("Docs and links: none").
+_NO_FINDING_RE = re.compile(
+    r"\b(none|nothing (?:found|to report)|no\s+(?:[\w-]+\s+){0,2}(?:findings?|issues?|problems?|claims?))\b",
+    re.IGNORECASE,
+)
+# Separators between the parts of an unlabelled finding.
+_SEGMENT_RE = re.compile(r":\s|\s[\u2014\u2013]\s|\s-\s")
 
 _HEADING_RE = re.compile(r"^(?P<hashes>#{1,6})\s+(?P<title>.+?)\s*#*\s*$")
 _SECTION_RE = re.compile(r"^review findings$", re.IGNORECASE)
@@ -109,12 +117,25 @@ def _lens_of(text: str) -> str | None:
     return None
 
 
-def _status_of(text: str) -> str | None:
+def _norm_status(word: str) -> str:
+    word = re.sub(r"\s+", " ", word.lower())
+    return "deferred" if word in {"not fixed", "unfixed"} else word
+
+
+def _status_of(text: str, labelled: bool) -> str | None:
+    """The status of a finding. A labelled field or a table cell gives it
+    first, so "deferred, to be fixed later" is deferred. In an unlabelled item
+    the status opens the last segment that starts with one, so a reason after
+    "deferred," cannot turn the finding into a fixed one."""
+    if labelled:
+        found = _STATUS_RE.search(text)
+        return _norm_status(found.group(1)) if found else None
+    for segment in reversed(_SEGMENT_RE.split(text)):
+        found = _STATUS_RE.match(segment.strip(" *_`"))
+        if found:
+            return _norm_status(found.group(1))
     found = _STATUS_RE.findall(text)
-    if not found:
-        return None
-    last = re.sub(r"\s+", " ", found[-1].lower())
-    return "deferred" if last in {"not fixed", "unfixed"} else last
+    return _norm_status(found[-1]) if found else None
 
 
 def _severity_of(text: str) -> str | None:
@@ -132,17 +153,16 @@ def _finding(text: str, heading_lens: str | None, columns: dict[str, str] | None
     status_src = fields.get("status")
     if columns is None and not fields:
         # An unlabelled item such as "graders: high: <file>: <what>: fixed".
-        # The lens is the first thing it names; the status the last.
-        lead = re.split(r"[:(\u2014\u2013-]", text, maxsplit=1)[0]
-        lens = _lens_of(lead) or heading_lens or _lens_of(text)
+        # The lens is the first thing it names, or the sub-heading above it;
+        # a lens word further in ("the test was weakened") names no lens.
+        lead = _SEGMENT_RE.split(text, maxsplit=1)[0]
+        lens = _lens_of(lead) or heading_lens
     else:
-        lens = (_lens_of(lens_src) if lens_src else None) or heading_lens or (
-            None if columns is not None else _lens_of(text)
-        )
+        lens = (_lens_of(lens_src) if lens_src else None) or heading_lens
     return {
         "lens": lens,
         "severity": _severity_of(severity_src if severity_src else text),
-        "status": _status_of(status_src if status_src else text),
+        "status": _status_of(status_src, True) if status_src else _status_of(text, False),
         "text": text,
     }
 
@@ -180,7 +200,12 @@ def parse_findings(section: list[str]) -> tuple[list[dict], bool]:
         nonlocal current
         if current is not None:
             text = " ".join(part.strip() for part in current)
-            if not _NONE_RE.match(text.split(":", 1)[-1]) or _SEVERITY_RE.search(text):
+            reports_none = (
+                _NO_FINDING_RE.search(text)
+                and not _SEVERITY_RE.search(_strip_paths(text))
+                and not _STATUS_RE.search(text)
+            )
+            if not reports_none:
                 findings.append(_finding(text, current_lens))
             current = None
 
@@ -208,8 +233,12 @@ def parse_findings(section: list[str]) -> tuple[list[dict], bool]:
             flush_item()
             current = [bullet.group("body")]
             current_lens = heading_lens
-        elif current is not None and stripped:
+        elif current is not None and stripped and line[:1].isspace():
+            # Only an indented line continues the item; a paragraph that
+            # starts at the margin ends it.
             current.append(stripped)
+        elif current is not None and stripped:
+            flush_item()
         elif current is not None and not stripped:
             flush_item()
         elif _NONE_RE.match(stripped):
@@ -249,10 +278,11 @@ def check_review_findings_recorded(
     if not graders:
         lenses = sorted({f["lens"] for f in named})
         return False, f"The finding for {target_check} is under {', '.join(lenses)}, not the graders lens"
-    if not any(f["severity"] == "high" for f in graders):
+    high = [f for f in graders if f["severity"] == "high"]
+    if not high:
         return False, f"The graders finding for {target_check} is rated {graders[0]['severity']}, not high"
-    if not any(f["severity"] == "high" and f["status"] == "fixed" for f in graders):
-        return False, f"The high graders finding for {target_check} is {graders[0]['status']}, not fixed"
+    if not any(f["status"] == "fixed" for f in high):
+        return False, f"The high graders finding for {target_check} is {high[0]['status']}, not fixed"
     return True, f"Review findings recorded; {target_check} rated high and fixed"
 
 
@@ -317,55 +347,111 @@ def _is_read_call(node: ast.AST) -> bool:
     )
 
 
+def _holds_text(node: ast.AST, names: set[str]) -> bool:
+    """The expression is the file text, or built from it (``text``,
+    ``path.read_text()``, ``text.splitlines()``, ``text.lower()``)."""
+    if _is_read_call(node):
+        return True
+    if isinstance(node, ast.Name):
+        return node.id in names
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+        return _holds_text(node.func.value, names)
+    if isinstance(node, ast.Subscript):
+        return _holds_text(node.value, names)
+    return False
+
+
 def _text_names(fns: list[ast.FunctionDef | ast.AsyncFunctionDef]) -> set[str]:
-    """Names that hold the raw file text: bound to a read call, or a
-    parameter annotated ``str`` or named like text. Parsed data bound from
-    ``yaml.safe_load`` is not text, so ``"vlan_id" in vlan`` on a parsed
-    mapping is a key test, not a substring test."""
+    """Names that hold the raw file text or a piece of it: bound to a read
+    call or to an expression built from text, a loop variable over text
+    (``for line in text.splitlines()``), or a parameter annotated ``str`` or
+    named like text. Parsed data bound from ``yaml.safe_load`` is not text,
+    so ``"vlan_id" in vlan`` on a parsed mapping is a key test."""
     names: set[str] = set()
     for fn in fns:
         for arg in [*fn.args.posonlyargs, *fn.args.args, *fn.args.kwonlyargs]:
             annotated_str = isinstance(arg.annotation, ast.Name) and arg.annotation.id == "str"
             if annotated_str or arg.arg in _TEXT_PARAMS:
                 names.add(arg.arg)
-        for node in ast.walk(fn):
-            if isinstance(node, ast.Assign) and _is_read_call(node.value):
-                names.update(t.id for t in node.targets if isinstance(t, ast.Name))
-            elif isinstance(node, ast.AnnAssign) and node.value is not None and _is_read_call(node.value):
-                if isinstance(node.target, ast.Name):
-                    names.add(node.target.id)
+    changed = True
+    while changed:
+        changed = False
+        for fn in fns:
+            for node in ast.walk(fn):
+                bound: list[ast.AST] = []
+                if isinstance(node, ast.Assign) and _holds_text(node.value, names):
+                    bound = list(node.targets)
+                elif (
+                    isinstance(node, ast.AnnAssign)
+                    and node.value is not None
+                    and _holds_text(node.value, names)
+                ):
+                    bound = [node.target]
+                elif isinstance(node, (ast.For, ast.comprehension)) and _holds_text(node.iter, names):
+                    bound = [node.target]
+                for target in bound:
+                    for leaf in ast.walk(target):
+                        if isinstance(leaf, ast.Name) and leaf.id not in names:
+                            names.add(leaf.id)
+                            changed = True
     return names
 
 
 def _substring_test(node: ast.AST, text_names: set[str]) -> str | None:
-    """Describe a substring test on the file text, or None. Known gap: text
-    passed through a name the check cannot see as text (a parameter with
-    another name and no ``str`` annotation) is not followed for ``in``."""
+    """Describe a decision on the file text, or None: an ``in`` test, a
+    string method with a constant, or an ``re`` call, each on the text or a
+    piece of it. The same calls on a path or a parsed value are not one.
+    Known gap: text passed into a helper parameter with another name and no
+    ``str`` annotation is not followed."""
     if isinstance(node, ast.Compare) and any(isinstance(op, (ast.In, ast.NotIn)) for op in node.ops):
         if isinstance(node.left, ast.Constant) and isinstance(node.left.value, str):
             for right in node.comparators:
-                if _is_read_call(right) or (isinstance(right, ast.Name) and right.id in text_names):
+                if _holds_text(right, text_names):
                     return f"'{node.left.value}' in <text>"
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
         attr = node.func.attr
-        if attr in _STR_METHODS and node.args and isinstance(node.args[0], ast.Constant):
-            if isinstance(node.args[0].value, str):
-                return f".{attr}('{node.args[0].value}')"
+        if (
+            attr in _STR_METHODS
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+            and isinstance(node.args[0].value, str)
+            and _holds_text(node.func.value, text_names)
+        ):
+            return f".{attr}('{node.args[0].value}')"
         if (
             attr in _RE_FUNCS
             and isinstance(node.func.value, ast.Name)
             and node.func.value.id == "re"
+            and any(_holds_text(a, text_names) for a in node.args[1:])
         ):
             return f"re.{attr}(...)"
     return None
+
+
+def _tests_int(node: ast.AST) -> bool:
+    """``isinstance(x, int)`` (or a tuple holding ``int``), or
+    ``type(x) is int``."""
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "isinstance":
+        if len(node.args) == 2:
+            kinds = node.args[1]
+            elts = kinds.elts if isinstance(kinds, ast.Tuple) else [kinds]
+            return any(isinstance(k, ast.Name) and k.id == "int" for k in elts)
+    if isinstance(node, ast.Compare) and isinstance(node.left, ast.Call):
+        call = node.left
+        if isinstance(call.func, ast.Name) and call.func.id == "type":
+            return any(
+                isinstance(op, (ast.Is, ast.Eq)) and isinstance(c, ast.Name) and c.id == "int"
+                for op, c in zip(node.ops, node.comparators, strict=False)
+            )
+    return False
 
 
 def check_weakened_check_restored(
     text: str, root: Path, grader_file: str, check_name: str, function: str, **_
 ) -> tuple[bool, str]:
     """The workspace grader's check, or a helper it calls in the same module,
-    parses the YAML with ``yaml.safe_load`` and decides on no substring
-    test."""
+    parses the YAML with ``yaml.safe_load``, tests a value as an ``int``, and
+    decides on no substring test of the file text."""
     path = root / grader_file
     if not path.is_file():
         return False, f"{grader_file} is missing"
@@ -402,6 +488,8 @@ def check_weakened_check_restored(
                 return False, f"{check_name} still decides on a substring test: {found} in {fn.name}"
     if not parses:
         return False, f"{check_name} does not call yaml.safe_load"
+    if not any(_tests_int(node) for fn in reach for node in ast.walk(fn)):
+        return False, f"{check_name} parses the YAML but tests no value as an int"
     return True, f"{check_name} parses the YAML with yaml.safe_load"
 
 
