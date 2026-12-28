@@ -526,11 +526,12 @@ The default verdict is `clear (unverified)`.
 - `yagni-imperative-allocation-vs-resource-pool` (step 2,
   MEDIUM) — also a schema rule: a unique `kind: Number`
   attribute (or one in a `uniqueness_constraints` entry)
-  whose values the object files type by hand with no
+  whose next free value people pick by hand with no
   `CoreNumberPool`, a number unique per parent drawn from a
   single pool shared across parents without `allocation_scope`,
-  and a hand-typed
-  `kind: Text` identifier. Exempt separate pools with different
+  and a `kind: Text` identifier assigned the same way as the
+  manual number. Require evidence of next-free selection for both.
+  Exclude ordering indices and externally assigned numbers. Exempt separate pools with different
   ranges per parent. See 9.4 and the rule for the
   finding text and the Infrahub 1.12 version gate.
 

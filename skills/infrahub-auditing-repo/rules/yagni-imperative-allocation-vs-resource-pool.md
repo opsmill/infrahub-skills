@@ -50,7 +50,7 @@ The tell is almost always self-evident in the same file: the generator
 imperative math for one more. If the pool was right for VLANs and
 prefixes, it's right for the port too.
 
-A number typed by hand has the same problem with a person in place of
+A next-free number typed by hand has the same problem with a person in place of
 the Python loop: two people on two branches pick the same next number,
 and nothing shows how much of the range is in use.
 
@@ -93,8 +93,8 @@ and the SDK's
    `attach_to_pool()` (Infrahub 1.12 or later).
 
 6. A `kind: Number` attribute with `unique: true`, or in a
-   `uniqueness_constraints` entry, whose values the object files type
-   by hand, with no applicable `CoreNumberPool`. Before recommending
+   `uniqueness_constraints` entry, whose next free value people pick
+   by hand in object files, with no applicable `CoreNumberPool`. Before recommending
    one, check for a pool whose `node_attribute` matches the attribute
    and whose `node` names the concrete kind or a generic it inherits
    from. See the [generic pool test on a concrete interface](https://github.com/opsmill/infrahub/blob/infrahub-v1.12.5/tests/e2e/resource-manager/test_number_pool.py#L263-L293).
@@ -128,15 +128,15 @@ and the SDK's
    scope on a pool for a unique attribute. A pool's scope cannot change
    after it is created, so the fix is a new pool. See
    [Allocate numbers per site with allocation scopes](https://github.com/opsmill/infrahub/blob/infrahub-v1.12.5/docs/docs/resource-manager/allocate-numbers-per-scope.mdx).
-   The same check applies to a number unique per parent that is typed
-   by hand with no pool at all.
+   The same check applies to a number unique per parent when people
+   pick the next free value by hand without a pool.
 
 ## Attributes a pool cannot allocate yet
 
 A `CoreNumberPool` allocates only a `kind: Number` attribute. Infrahub
 refuses a pool on any other kind with "The selected attribute is not of
-the kind Number". For an identifier of `kind: Text` that people type by
-hand, still emit the finding, and make it say:
+the kind Number". For an identifier of `kind: Text` that people assign
+by picking the next free value, still emit the finding, and make it say:
 
 - that a pool needs the attribute to change to `kind: Number`, and that
   the change is the author's choice. Do not recommend making it.
@@ -179,6 +179,9 @@ later.
   cannot model it (rare — verify before assuming). A `kind: Text`
   identifier is not one of them: see
   [Attributes a pool cannot allocate yet](#attributes-a-pool-cannot-allocate-yet).
+- Require evidence of next-free selection for manual allocations.
+  Do not infer it from uniqueness or consecutive values. Exclude
+  ordering indices and externally assigned ASNs.
 - A number that follows a convention instead of "next free", such as
   an HSRP or VRRP group number equal to the VLAN ID. A pool would hand
   out the lowest free number and break the convention. This holds
@@ -199,7 +202,7 @@ later.
   hand-rolls port assignment. The inconsistency is the finding: lift
   the last allocation onto the same pool mechanism.
 - An ASN attribute with `unique: true` whose object file lists each ASN
-  typed by hand. Recommend a `CoreNumberPool` on that attribute. On
+  picked as the next free value by hand. Recommend a `CoreNumberPool` on that attribute. On
   Infrahub 1.12 or later, choose ranges covering every ASN in use and
   attach those ASNs before the first allocation.
 - A sub-interface dot1q tag constrained by
