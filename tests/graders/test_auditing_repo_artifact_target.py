@@ -132,8 +132,25 @@ def test_accepts(tmp_path, findings):
     assert result["score"] == 1.0, result["details"]
 
 
-def test_rejects_generator_target_flagged(tmp_path):
-    result = _grade(tmp_path, FAIL)
+@pytest.mark.parametrize(
+    "findings",
+    [
+        FAIL,
+        PASS["findings"]
+        + [
+            {
+                "rule": RULE,
+                "severity": "INFO",
+                "file": "schemas/topology.yml",
+                "entry": "TopologyFabric",
+                "description": "Generator-only targets need no CoreArtifactTarget.",
+            }
+        ],
+    ],
+    ids=["high", "info-exemption"],
+)
+def test_rejects_generator_target_flagged(tmp_path, findings):
+    result = _grade(tmp_path, findings)
     assert result["score"] == 0.0
     failed = [c for c in result["checks"] if not c["passed"]]
     assert [c["name"] for c in failed] == [SPARES_GENERATOR_KIND]
