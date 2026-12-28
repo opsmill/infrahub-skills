@@ -2,7 +2,7 @@
 
 **Skill**: acme-deploying-infrahub
 **Type**: feature
-**Confidence**: no agent session has hit this. Found by reading source during a release-notes harvest.
+**Confidence**: unconfirmed single observation. Found by reading source, not in a session: no run has hit it yet.
 **Infrahub version**: the change was read in Infrahub source at `infrahub-v1.12.3` and `infrahub-v1.12.4`. The Infrahub 1.12.4 release notes describe it.
 **Tracker search**: `INFRAHUB_INSTANCE_LABEL`, `instance color`, `staging banner` in the tracker, open and closed: no report.
 
