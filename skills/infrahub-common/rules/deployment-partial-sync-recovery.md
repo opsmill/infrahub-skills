@@ -142,13 +142,14 @@ during it. Keep imports from failing:
   this:
 
   ```bash
+  set -o pipefail
   # Use an existing dedicated branch.
   BRANCH=lab-extension
   : "${REPO_ID:?set the pushed repository ID}" "${EXPECTED_COMMIT:?set the full pushed SHA}"
   QUERY='{"query": "{ CoreGenericRepository { edges { node { id commit { value } sync_status { value } } } } }"}'
 
   gql() {
-    curl -sf -X POST "$INFRAHUB_ADDRESS/graphql/$BRANCH" \
+    curl --max-time 20 -sf -X POST "$INFRAHUB_ADDRESS/graphql/$BRANCH" \
       -H "X-INFRAHUB-KEY: $INFRAHUB_API_TOKEN" \
       -H "Content-Type: application/json" \
       -d "$1"
@@ -156,28 +157,46 @@ during it. Keep imports from failing:
 
   # Wait until every repository is in-sync. Re-import a failed one at most twice.
   wait_for_sync() {
-    local retries=0 statuses failed
+    local deadline=$((SECONDS + 600)) statuses id status ready retries
+    local -A attempts=() next_retry=()
     while true; do
-      statuses=$(gql "$QUERY" | jq -r --arg repo "$REPO_ID" --arg sha "$EXPECTED_COMMIT" '
-        .data.CoreGenericRepository.edges | map(.node) |
-        if length > 0 and (any(.id == $repo) | not) then error("missing repository") else .[] end |
-        .id + " " + (if .id == $repo and .commit.value != $sha then "pending"
-                     else .sync_status.value end)') || return 1
-      if ! grep -qv ' in-sync$' <<< "$statuses"; then
-        return 0
-      fi
-      failed=$(grep ' error-import$' <<< "$statuses" | cut -d' ' -f1 || true)
-      if [ -n "$failed" ]; then
-        if [ "$retries" -ge 2 ]; then
-          echo "repository import still fails after 2 re-imports" >&2
-          return 1
-        fi
-        retries=$((retries + 1))
-        for id in $failed; do
-          gql "{\"query\": \"mutation { InfrahubRepositoryProcess(data: {id: \\\"$id\\\"}) { ok } }\"}" >/dev/null
-        done
-      fi
-      sleep 10
+      (( SECONDS < deadline )) || return 1
+      statuses=$(gql "$QUERY" | jq -sr --arg repo "$REPO_ID" --arg sha "$EXPECTED_COMMIT" '
+        if length != 1 then error("expected one response") end | .[0] |
+        if (.errors // [] | length) != 0 then error("query failed") end |
+        .data.CoreGenericRepository.edges |
+        if type != "array" then error("missing edges") end |
+        map(.node) |
+        if length > 0 and (any(.id == $repo) | not) then error("missing repository") end |
+        .[] |
+        if (.id | test("^[A-Za-z0-9_-]+$") | not) then error("invalid id") end |
+        if (.sync_status.value | IN("syncing", "in-sync", "error-import") | not) then error("unknown status") end |
+        .id + " " + (if .id == $repo and .commit.value != $sha and .sync_status.value == "in-sync"
+                     then "pending" else .sync_status.value end)') || return 1
+      [[ -n "$statuses" ]] || return 0
+      ready=yes
+      while read -r id status; do
+        case "$status" in
+          in-sync) continue ;;
+          syncing|pending) ready=no ;;
+          error-import)
+            ready=no
+            (( SECONDS >= ${next_retry[$id]:-0} )) || continue
+            retries=${attempts[$id]:-0}
+            if [ "$retries" -ge 2 ]; then
+              return 1
+            fi
+            retries=$((retries + 1))
+            attempts[$id]=$retries
+            next_retry[$id]=$((SECONDS + 60))
+            gql "{\"query\": \"mutation { InfrahubRepositoryProcess(data: {id: \\\"$id\\\"}) { ok } }\"}" |
+              jq -e '(.errors // [] | length) == 0 and .data.InfrahubRepositoryProcess.ok == true' >/dev/null || return 1
+            ;;
+          *) return 1 ;;
+        esac
+      done <<< "$statuses"
+      [[ "$ready" == yes ]] && return 0
+      sleep 10 || return 1
     done
   }
 
@@ -187,11 +206,12 @@ during it. Keep imports from failing:
   infrahubctl object load fixtures/lab/ --branch "$BRANCH"
   ```
 
-  An empty or failed query never counts as
-  `in-sync`: the script keeps polling, or stops when
-  it runs under `set -o pipefail`. It never loads
-  during an import it cannot see. Add a timeout if
-  the job must not wait forever.
+  Use Bash 4+ and jq 1.6+. Only a confirmed empty list
+  means there are no imports to wait for. Query failures,
+  unknown states and failed mutations stop the job. Each
+  wait has a ten-minute deadline and allows two retries
+  per repository, at least a minute apart so repeated
+  polls do not immediately exhaust the limit.
 
 - Run `infrahubctl schema check schemas/` locally
   before committing any schema change. The check
