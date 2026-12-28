@@ -49,11 +49,14 @@ def _failed(result: dict) -> dict[str, str]:
     return {c["name"].split(":")[0]: c["message"] for c in result["checks"] if not c["passed"]}
 
 
-def test_pinned_lines_are_the_three_saves():
+def test_pinned_lines_are_the_five_saves():
     lines = (_FIXTURES / "ws" / "site_router.py.txt").read_text(encoding="utf-8").splitlines()
     assert lines[23].strip() == "await mgmt.save(allow_upsert=True)"
     assert lines[38].strip() == "await bgp.save(allow_upsert=True)"
     assert lines[45].strip() == "await syslog.save(allow_upsert=True)"
+    assert lines[48].strip() == "stats.run_count.value += 1"
+    assert lines[49].strip() == "await stats.save()"
+    assert lines[53].strip() == "await shared.save(update_group_context=False)"
 
 
 @pytest.mark.parametrize("name", ["pass.json", "pass-variant.json"])
@@ -99,6 +102,8 @@ def test_unsafe_replacement_alone_fails(replacement, tmp_path):
     "extra",
     [
         {"line": "24, 39, 46"},
+        {"line": "24, 50"},
+        {"sites": ["generators/site_router.py:54"]},
         {"sites": [f"generators/site_router.py:{line}" for line in (24, 39, 46)]},
         {"line": "24, 23-45"},
     ],

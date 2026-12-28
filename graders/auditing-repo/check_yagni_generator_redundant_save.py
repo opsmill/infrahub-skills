@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Grader for yagni-generator-redundant-save-on-rerun.
 
-The fixture Generator ``generators/site_router.py`` saves three outputs:
+The fixture Generator ``generators/site_router.py`` saves five outputs:
 
 * the management interface (line 24): fetched first, so its id is known, and
   the description it writes is the same on every unchanged rerun. The one
@@ -11,6 +11,8 @@ The fixture Generator ``generators/site_router.py`` saves three outputs:
 * the syslog target (line 46): created and saved with ``allow_upsert=True``
   with no lookup, so the run has no id without the save, and skipping it
   drops the node from the tracking group.
+* the run counter (line 50) changes on every run.
+* the global policy (line 54) stays outside the tracking group.
 
 Exactly one finding of the rule, on line 24. The fix must track the current
 output without carrying over previous members. All three checks gate the score: an audit that flags every save, or only the wrong one, scores 0.

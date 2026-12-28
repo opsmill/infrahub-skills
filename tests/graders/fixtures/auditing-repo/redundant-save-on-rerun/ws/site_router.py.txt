@@ -44,3 +44,11 @@ class SiteRouterGenerator(InfrahubGenerator):
             data={"name": f"{site_name}-syslog", "server": "10.0.0.50", "site": site["id"]},
         )
         await syslog.save(allow_upsert=True)
+
+        stats = await self.client.get(kind="RoutingRunStats", name__value=site_name)
+        stats.run_count.value += 1
+        await stats.save()
+
+        shared = await self.client.get(kind="RoutingPolicy", name__value="global")
+        shared.description.value = "Default policy for all sites"
+        await shared.save(update_group_context=False)

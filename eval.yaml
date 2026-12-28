@@ -6019,7 +6019,8 @@ tasks:
       tracked without the save. No finding of that rule on the BGP config
       save (line 39), which reserves an ASN from a pool, or on the syslog
       target save (line 46), which has no lookup and so no id without the
-      save.
+      save. Also exempt the changing counter (line 50) and the shared
+      policy saved with update_group_context=False (line 54).
     expectations:
       - Output is JSON with a findings array (or an object with a findings key)
       - Exactly one yagni-generator-redundant-save-on-rerun finding
