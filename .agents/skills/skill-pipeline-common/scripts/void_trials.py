@@ -12,7 +12,7 @@ Usage
 -----
     python void_trials.py [--json] RESULT.json [RESULT.json ...]
 
-Each RESULT.json is a file skillgrade writes under `<output>/results/`. For
+Each RESULT.json is a file skillgrade writes under `<output>/<project directory>/results/`. For
 every trial the script reads the agent's final answer (the `agent_result`
 entry of `session_log`) and lists the void reasons it finds:
 

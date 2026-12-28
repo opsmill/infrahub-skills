@@ -291,11 +291,11 @@ the task body is what you are testing.
 
 **Check every trial for a void reason before you read
 the score.** Run the classifier on the result file
-skillgrade writes under `<output dir>/results/`
-(`$TMPDIR/skillgrade/results/` without `--output`):
+skillgrade writes under `<output dir>/<project directory>/results/`
+(`$TMPDIR/skillgrade/<project directory>/results/` without `--output`):
 
 ```bash
-uv run python .agents/skills/skill-pipeline-common/scripts/void_trials.py <output dir>/results/<task-name>_<time>.json
+uv run python .agents/skills/skill-pipeline-common/scripts/void_trials.py <output dir>/<project directory>/results/<task-name>_<time>.json
 ```
 
 It prints one line per trial, `counted` or
