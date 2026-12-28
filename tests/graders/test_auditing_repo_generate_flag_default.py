@@ -230,9 +230,13 @@ def test_rejects_two_repository_wide_findings(tmp_path):
     assert _failed(result) == [GROUPED]
 
 
-def _task_result(tmp_path: Path, payload: list[dict] | dict) -> dict:
+def _task_result(
+    tmp_path: Path,
+    payload: list[dict] | dict,
+    script="check_yagni_unused_generate_flag_default.py",
+) -> dict:
     (tmp_path / "output.json").write_text(json.dumps(payload), encoding="utf-8")
-    task = _LIB_PATH.with_name("check_yagni_unused_generate_flag_default.py")
+    task = _LIB_PATH.with_name(script)
     result = subprocess.run(
         [sys.executable, str(task)], cwd=tmp_path, check=True, capture_output=True
     )
@@ -290,8 +294,32 @@ def test_task_rejects_fixtures(tmp_path, payload):
 
 @pytest.mark.parametrize("kind", ["DcimEndpoint", "DcimDevice", "DcimRack", "DcimSite"])
 def test_task_requires_each_kind_in_fix(tmp_path, kind):
-    replacement = PASS[0]["replacement"].replace(kind, "" if kind == "DcimEndpoint" else kind + "Extra")
+    replacement = PASS[0]["replacement"].replace(
+        kind, "" if kind == "DcimEndpoint" else kind + "Extra"
+    )
     payload = [{**PASS[0], "replacement": replacement, "description": kind}]
     result = _task_result(tmp_path, payload)
     assert result["score"] < 0.8
     assert _failed(result) == [f"yagni-profile-target:{RULE}:{kind}"]
+
+
+@pytest.mark.parametrize(
+    ("replacement", "expected"),
+    [
+        (
+            "Set generate_profile: false and generate_template: false on DcimDevice.",
+            1.0,
+        ),
+        (
+            "Remove generate_profile: true and generate_template: true from DcimDevice.",
+            0.0,
+        ),
+    ],
+)
+def test_explicit_flags_task(tmp_path, replacement, expected):
+    result = _task_result(
+        tmp_path,
+        [{**PASS[0], "replacement": replacement}],
+        "check_yagni_unused_generate_flag.py",
+    )
+    assert result["score"] == expected
