@@ -104,22 +104,29 @@ def _items(body: list[str]) -> list[str]:
     """The list items, table rows, and paragraphs of a section body.
 
     A continuation line joins the item above it; a blank line, a heading or a
-    new item marker ends it. A table's separator row is not an item.
+    sibling marker ends it. Subheadings provide context for each item. A table's separator row is not an item.
     """
     items: list[str] = []
     current: list[str] = []
+    heading = ""
+    indent = 0
     for line in body:
-        if not line.strip() or _HEADING_RE.match(line):
-            if current:
-                items.append(" ".join(current))
-                current = []
-            continue
+        title = _HEADING_RE.match(line)
         if _TABLE_RULE_RE.match(line) and set(line.strip()) <= set("|:- "):
             continue
-        if _ITEM_START_RE.match(line) and current:
+        depth = len(line) - len(line.lstrip())
+        marker = _ITEM_START_RE.match(line)
+        if current and (title or not line.strip() or (marker and depth <= indent)):
             items.append(" ".join(current))
             current = []
-        current.append(line.strip())
+        if title:
+            heading = title.group("text")
+        elif line.strip():
+            if not current:
+                indent = depth
+                if heading:
+                    current.append(heading)
+            current.append(line.strip())
     if current:
         items.append(" ".join(current))
     return items
@@ -129,14 +136,17 @@ def _names(item: str, subject_re: re.Pattern) -> bool:
     return bool(subject_re.search(_strip(item)))
 
 
-def _value_after(item: str, subject_re: re.Pattern) -> str | None:
-    """The first level word (CRITICAL, HIGH, MEDIUM, LOW) after the subject."""
+def _subject_value(item: str, subject_re: re.Pattern) -> str | None:
+    """The first level word (CRITICAL, HIGH, MEDIUM, LOW) after the subject, or the last before it."""
     plain = _strip(item)
     m = subject_re.search(plain)
     if not m:
         return None
     lv = _LEVEL_RE.search(plain, m.end())
-    return lv.group(1).upper() if lv else None
+    if lv:
+        return lv.group(1).upper()
+    before = _LEVEL_RE.findall(plain, 0, m.start())
+    return before[-1].upper() if before else None
 
 
 def find_handoff(root: Path) -> tuple[Path | None, str]:
@@ -170,7 +180,7 @@ def check_open_point_assumption(
 
     1. a heading whose text is ``Assumptions`` exists (any level);
     2. an item under it names the open point (``subject``, a regex), gives
-       ``value`` as the first level word after the subject, and names one of
+       ``value`` as the first level word after the subject (or last before it), and names one of
        ``sources`` (the closest rule's file stem or title);
     3. outside Assumptions, no item leaves the point open or asks for a choice.
     """
@@ -208,7 +218,7 @@ def check_open_point_assumption(
             if not _names(item, subject_re):
                 continue
             seen.append(item)
-            got = _value_after(item, subject_re)
+            got = _subject_value(item, subject_re)
             if got != want:
                 continue
             if any(r.search(_strip(item)) for r in source_res):
