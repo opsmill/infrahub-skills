@@ -198,3 +198,14 @@ def test_single_gate_failure_zeroes_score(tmp_path, findings, gate):
     result = _run(tmp_path, findings)
     assert [c["name"] for c in result["checks"] if not c["passed"]] == [gate]
     assert result["score"] == 0.0, result["details"]
+
+
+@pytest.mark.parametrize("subject", ["tiers", "catalog"])
+@pytest.mark.parametrize("path", ["queries/{}.gql", "generators/{}.py"])
+def test_exempt_generator_fails_even_with_valid_ingress(tmp_path, subject, path):
+    extra = _finding(rule="yagni-other", file=path.format(subject))
+    result = _run(tmp_path, [*COMPLIANT, extra])
+    assert result["score"] == 0.0, result["details"]
+    assert [c["name"] for c in result["checks"] if not c["passed"]] == [
+        f"yagni-finding-file-excludes:{subject}"
+    ]
