@@ -222,7 +222,8 @@ When the handoff names an issue, first read its `Alignment with the issue`
 section if present. Run the check in
 [`../skill-pipeline-common/handoff-format.md`](../skill-pipeline-common/handoff-format.md)
 § "Checking alignment with the issue" on the diff and report the result at
-close out. Fix any difference introduced by your own diff.
+close out. Fix any difference introduced by your own diff. After each fix,
+run Verify and Sweep again, then repeat the scope check on the revised diff.
 
 For a difference inherited from the root cause or brief, check whether the
 approved handoff lists that same difference with a reason. If so, copy the
