@@ -22,9 +22,10 @@ assignment. Check the third link before writing a Python Check.
 - **At schema load**, Infrahub looks for any Parent on
   the source. It then checks that the named relationship
   exists on the peer and has `kind: Parent`.
-- **On save**, Infrahub looks up that name on **both**
-  children. It compares the source's parent object ID
-  with the parent ID of every linked peer.
+- **When a save includes the link**, Infrahub compares the
+  parent IDs of both children. Changing only a child's
+  `Parent` skips existing links. If children can move,
+  use a Python Check to recheck those links after a move.
 
 If two generics supply the same relationship, both must
 agree on `common_parent`. Setting it on just one fails
