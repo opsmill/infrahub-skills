@@ -80,6 +80,25 @@ theirs. Prefer multiple choice over an open prompt, so the user can answer
 in a word. Stop the moment a lens rules the idea out, and say plainly which
 rung of the minimum change ladder ended the interview and why.
 
+### Open points that do not change the design
+
+Some lenses leave a value open that does not change the design: a value
+inside the shape the other lenses already fixed, such as the `impact` of a
+new rule, the `ladder_step` of a new audit rule, or a category prefix that
+sibling rules of the same kind already use. Do not stop or ask for such a
+value. Take it from the closest existing rule (the same skill, the same
+category prefix, the same kind of mistake) and record it under the brief's
+`Assumptions` heading: the open point, the value, and the rule you took it
+from. Do not list it again as an open question or a decision for the
+owner. The approval gate shows every assumption, so the user still approves
+or overturns it, and that is why recording one is not answering on their
+behalf.
+
+A point that changes the design is still a question: the target skill, a
+rule against a new skill, the rule file, what the grader asserts or whether
+it can, the scope, and the Lens 1 evidence. So is a value that no existing
+rule shows, because there is nothing to take it from.
+
 ## Lens 1: Who hits this and when
 
 Name what an agent does wrong today, in concrete terms, and how that was
@@ -207,9 +226,14 @@ the router's pair table if one applies. "The registration surfaces" is not an
 answer. `none` is a complete answer for a change to an existing skill; a
 blank field is not.
 
+The `Assumptions` section lists every open point you settled from an existing
+rule, as § "Open points that do not change the design" says, or `none`.
+
 ## Approval gate
 
-Show the brief in full, then stop and wait for an explicit yes. Do not
+Show the brief in full, `Assumptions` included, then stop and wait for an
+explicit yes. The approver overturns an assumption here, before the
+failing test is built on it. Do not
 read silence, a follow-up question, or a related comment as approval, and
 do not carry on into test-driving or implementation on an implied
 approval.
