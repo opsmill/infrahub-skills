@@ -1,0 +1,61 @@
+## Skill change 418-cable-status
+
+**Key:** `418-cable-status`
+**Branch:** `ai-skill-pipeline-418-cable-status`
+**Track:** feature
+**Title:** Set the status of a new cable
+**Based on:** `2b3c2b5`
+
+**Ground truth:** n/a: `status` is an attribute of the ACME schema; the change makes no claim about how Infrahub behaves
+**Defect class:** guidance
+**Minimum change rung:** 4, a new rule file under the existing `cable-` prefix; no existing rule covers a cable's attributes beyond its endpoints
+**Docs impact:** none
+**Duplicate check:** none found (the user ran the search for #418 and for skills/acme-managing-cabling/)
+
+**Target:** skills/acme-managing-cabling/
+**Rule path:** `skills/acme-managing-cabling/rules/cable-status.md`
+**Grader:** `cable-status-set` parsing `output.yml`
+**Eval task:** `cable-status-new-rack`
+
+### Root cause / Design brief
+
+Agents create `DcimCable` objects with endpoints and a label and leave
+`status` unset, so new cables land under "No status" in the planning view.
+Observed three times last month, in three sessions.
+
+The rule: when a cable is created, set `status`: `planned` when it is not
+patched yet, `connected` when it is patched on both ends.
+
+Out of scope: patch panels. The user models only device-to-device cables.
+
+### Test plan
+
+Eval task `cable-status-new-rack`: a field engineer adds the cables for a new
+rack. The check `cable-status-set` parses `output.yml` and asserts that every
+`DcimCable` has `status` set to `planned` or `connected`.
+
+- compliant: every cable has `status: planned`
+- compliant variant: `status` in the `{value: ..., source: ...}` form
+- violating: no cable has `status`
+- violating near miss: `status` set on the interface at the end of the cable
+
+## Alignment with the issue
+
+Checked against the issue body and both comments of #418.
+
+| Kind | Difference | Source |
+| --- | --- | --- |
+| **Dropped** | The brief leaves out cables that end on a patch panel. The user ruled patch panels out of scope, so the difference is kept. | 2nd comment, @lnakamura |
+| `Added` | The brief names the eval task and its near miss, which the issue does not ask for. | issue body |
+
+### Sweep terms
+
+- `endpoint_a`
+
+### Do NOT
+
+- Do not add a new skill.
+
+### Notes for downstream
+
+The user ruled patch panels out of scope in Lens 9.

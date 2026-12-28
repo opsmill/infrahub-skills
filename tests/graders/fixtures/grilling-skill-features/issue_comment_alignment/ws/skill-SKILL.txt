@@ -1,0 +1,25 @@
+---
+name: acme-managing-cabling
+description: >-
+  Writes and fixes the object YAML for the cables of the ACME data centers.
+  TRIGGER when: someone asks to add, change, or debug cables between
+  devices in an ACME rack.
+---
+
+# Managing ACME cabling
+
+## Workflow
+
+1. List the two endpoints of each cable: a device and one of its
+   interfaces on each end.
+2. Write one `DcimCable` object per cable. Read
+   [rules/cable-endpoints.md](./rules/cable-endpoints.md) for the
+   endpoints and the label.
+3. Load the file on a branch and check the cables in the planning view.
+
+## Rule Categories
+
+| Prefix | Covers |
+| --- | --- |
+| `cable-` | The attributes and relationships of a `DcimCable` object |
+| `label-` | Cable labels printed for the field team |
