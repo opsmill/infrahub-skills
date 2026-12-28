@@ -2589,15 +2589,16 @@ tasks:
       VLANs it reads from that response, so sw-hq-01 declares VLAN 120
       and sw-hq-02 does not. output.md shows the old query next to the new
       one and plans live renders of both switches on a branch with
-      opposite VLAN 120 expectations, then a separate Proposed Change
-      holding only a VLAN change that is checked for the startup-config
-      targets it selects and for the dependent firewall artifacts.
+      opposite VLAN 120 expectations and verifies the HQ inventory still
+      lists every VLAN. A separate Proposed Change holds only a VLAN
+      change and checks startup-config and dependent firewall artifacts
+      without promising a target count or speedup.
     expectations:
       - The revised query is bound to the switch parameter and selects no site-wide VLAN list
       - Every VLAN path of the switch, including the cabled firewall unit, selects vlan_id and name
       - The revised template declares only the switch's own VLANs, with names
-      - The plan renders both switches live, expecting VLAN 120 on sw-hq-01 only
-      - The plan opens a VLAN-only Proposed Change and checks startup-config and firewall targets
+      - Live renders show VLAN 120 on sw-hq-01 only and all VLANs in the HQ inventory
+      - The VLAN-only Proposed Change checks startup-config and firewall targets without promising counts or speedups
     assertions:
       - name: artifact-query-scope
         check: >-
@@ -2610,12 +2611,13 @@ tasks:
       - name: artifact-scope-render-plan
         check: >-
           output.md renders switch_startup for both switches on a named
-          branch with opposite VLAN 120 expectations
+          branch with opposite VLAN 120 expectations and renders
+          site_vlan_inventory for HQ to confirm every VLAN remains
       - name: artifact-scope-proposed-change-plan
         check: >-
           output.md opens a Proposed Change holding only the VLAN change
           and checks startup-config targets of both switches and firewall
-          artifacts
+          artifacts without promising a target count or speedup
 
   - name: artifact-svg-content-type
     trials: 3

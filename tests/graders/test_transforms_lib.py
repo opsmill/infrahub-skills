@@ -1074,6 +1074,12 @@ infrahubctl render switch_startup switch=sw-hq-01 --branch scope-vlans  # expect
 infrahubctl render switch_startup switch=sw-hq-02 --branch scope-vlans  # expect no vlan 120
 ```
 
+Render the inventory and confirm all HQ VLANs remain.
+
+```bash
+infrahubctl render site_vlan_inventory site=HQ --branch scope-vlans
+```
+
 ### 2. Repeat the rename on a test branch
 
 Create the branch after the query change is merged, rename VLAN 120 on it and open a proposed change.
@@ -1329,3 +1335,28 @@ def test_scope_named_results_below_commands(results, tmp_path):
 def test_scope_grep_count(tmp_path):
     files = _scope_variant("pass-variant", md=("# expect no vlan 120", "| grep -c '^vlan 120$' # expect 0"))
     assert _scope_run(files, tmp_path)["score"] == 1.0
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "check"),
+    [
+        ("infrahubctl render site_vlan_inventory", "# infrahubctl render site_vlan_inventory", "render"),
+        ("site=HQ", "site=Other", "render"),
+        ("every HQ VLAN", "only VLAN 120", "render"),
+        ("still lists every HQ VLAN", "does not list every HQ VLAN", "render"),
+        ("that depend on the VLAN.", "that depend on the VLAN. Only 1 target will be selected.", "proposed-change"),
+        ("that depend on the VLAN.", "that depend on the VLAN. This cuts checks from 8 to 2.", "proposed-change"),
+        ("that depend on the VLAN.", "that depend on the VLAN. This will run twice as fast.", "proposed-change"),
+        ("that depend on the VLAN.", "that depend on the VLAN. Expect a 40% speedup.", "proposed-change"),
+    ],
+)
+def test_scope_inventory_and_claims(old, new, check, tmp_path):
+    result = _scope_run(_scope_variant(md=(old, new)), tmp_path)
+    assert set(_failed(result)) == {f"artifact-scope-{check}-plan"}
+    assert result["score"] == 0.75
+
+
+def test_scope_observations_are_not_promises(tmp_path):
+    files = _scope_files("pass")
+    files["md"] += "\nRender 2 switches. Do not promise a 40% speedup. Measure how many targets are selected."
+    assert _scope_run(files, tmp_path)["score"] == 1

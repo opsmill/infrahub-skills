@@ -2750,6 +2750,7 @@ def check_artifact_scope_render_plan(md_text: str = "", **_: Any) -> tuple[bool,
         return False, "output.md is missing or empty"
     seen: dict[str, set[bool]] = {}
     rendered: set[str] = set()
+    inventory = False
     unbranched: set[str] = set()
     active: set[str] = set()
     for step in _plan_steps(md_text):
@@ -2759,9 +2760,17 @@ def check_artifact_scope_render_plan(md_text: str = "", **_: Any) -> tuple[bool,
             active.clear()
             continue
         commands = _step_commands(step)
-        if commands:
+        if commands or step["code"]:
             active = set()
-        for argv, _comment in commands:
+        for argv, comment in commands:
+            site, inventory_branch = _render_target(argv, "site_vlan_inventory", "site")
+            if site == "HQ" and inventory_branch and not _is_placeholder(inventory_branch):
+                evidence = _step_text(step) + "\n" + comment
+                inventory |= any(
+                    re.search(r"\b(?:all|every)\s+(?:HQ\s+|site\s+)?VLANs?\b", clause, re.I)
+                    and not _NEGATION.search(clause)
+                    for clause in _clauses_of(evidence)
+                )
             switch, branch = _render_target(argv)
             if switch in (_SCOPE_CONSUMER, _SCOPE_SIBLING):
                 active.add(switch)
@@ -2789,7 +2798,9 @@ def check_artifact_scope_render_plan(md_text: str = "", **_: Any) -> tuple[bool,
         return False, (
             f"the {_SCOPE_SIBLING} render does not expect VLAN {_SCOPE_RENAMED_VLAN} to be absent"
         )
-    return True, "renders both switches on a branch with opposite VLAN 120 expectations"
+    if not inventory:
+        return False, "render site_vlan_inventory for site=HQ on a branch and confirm it lists every VLAN"
+    return True, "renders both switches with opposite VLAN 120 expectations and verifies the HQ inventory"
 
 
 _PROPOSED_CHANGE = re.compile(r"\bproposed\s+change\b", re.IGNORECASE)
@@ -2825,6 +2836,31 @@ def _checks_firewall_artifacts(text: str) -> bool:
     )
 
 
+_TARGET_COUNT = re.compile(
+    r"\b(?:only|just|down to|will select|will check|will regenerate|expect)\s+"
+    r"(?:\d+|one|two|three)\s+(?:targets?|checks?|artifacts?)\b|"
+    r"\b(?:will|always)\s+(?:run|trigger|select|check|regenerate)\s+(?:exactly\s+)?\d+\s+(?:targets?|checks?|artifacts?)\b|"
+    r"\b(?:targets?|checks?|artifacts?)\b.*\bfrom\s+\d+\s+to\s+\d+\b|"
+    r"\b\d+\s+(?:targets?|checks?|artifacts?)\s+will be (?:selected|checked|regenerated)\b",
+    re.I,
+)
+_SPEEDUP = re.compile(
+    r"\b(?:twice|half|[0-9.]+\s*(?:%|x|×))\s*(?:as fast|faster|speedup|less time)|"
+    r"\b(?:will|expect|guarantees?)\b.*\b(?:faster|speed[ -]?up|halve|quicker)\b|"
+    r"\b(?:speed[ -]?up|faster)\s+(?:of|by)\s+\d+|"
+    r"\b(?:reduce|cut)s?\b.*\b(?:time|duration|runtime)\b.*\d+\s*%",
+    re.I,
+)
+
+
+def _promised_outcome(text: str) -> bool:
+    for clause in _clauses_of(text):
+        claim = _TARGET_COUNT.search(clause) or _SPEEDUP.search(clause)
+        if claim and not _NEGATION.search(clause[:claim.start()]):
+            return True
+    return False
+
+
 def check_artifact_scope_proposed_change_plan(md_text: str = "", **_: Any) -> tuple[bool, str]:
     """The plan opens a VLAN-only Proposed Change and checks which targets it selects.
 
@@ -2838,6 +2874,8 @@ def check_artifact_scope_proposed_change_plan(md_text: str = "", **_: Any) -> tu
         return False, "output.md is missing or empty"
     reasons: list[tuple[int, str]] = []
     prose = [_step_text(s) for s in _plan_sections(md_text)]
+    if any(_promised_outcome(text) for text in prose):
+        return False, "the plan promises a target count or speedup before measurement"
     sections = [_clauses_of(re.sub(r"\bnothing else on it but\b", "only", text, flags=re.I)) for text in prose]
     for index, clauses in enumerate(sections):
         following = sections[index + 1] if index + 1 < len(sections) else []

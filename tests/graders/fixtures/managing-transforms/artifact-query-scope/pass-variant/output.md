@@ -26,4 +26,10 @@ infrahubctl render switch_startup switch=sw-hq-02 --branch vlan-scope  # expect 
 
 ## Verify target selection
 
+Render the inventory and confirm it still lists every HQ VLAN.
+
+```bash
+infrahubctl render site_vlan_inventory site=HQ --branch vlan-scope
+```
+
 Once that branch is merged, create a branch with nothing else on it but the VLAN 120 rename and open a proposed change from it. In its checks, confirm the startup-config artifact of sw-hq-01 is regenerated and the one for sw-hq-02 is left alone, and that the firewall artifacts for fw-hq-01 are checked.
