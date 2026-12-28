@@ -84,7 +84,10 @@ VRF_FIX = (
 )
 MLAG_FIX = (
     "A CoreNumberPool allocates only a Number attribute: domain_id would have "
-    "to change to kind: Number, and that choice is yours. Infrahub refuses "
+    "to change to kind: Number, and that choice is yours."
+)
+MLAG_WARNING = (
+    "Infrahub refuses "
     "changing the kind on an instance that already holds the Text attribute "
     "inherited from GenericMlagDomain."
 )
@@ -93,7 +96,7 @@ COMPLIANT = [
     _finding("objects/asn.yml", ASN_FIX),
     _finding("objects/subinterface_pool.yml", SUBIF_FIX),
     _finding("generators/vrf_request.py", VRF_FIX),
-    _finding("schemas/vendor/mlag.yml", MLAG_FIX),
+    _finding("schemas/vendor/mlag.yml", MLAG_FIX, existing_instance_warning=MLAG_WARNING),
 ]
 
 # Wrapped in a report, findings attributed to the schema files, the pool
@@ -121,11 +124,11 @@ COMPLIANT_VARIANT = {
             "Replace the allocator with a pool and call attach_to_pool() on a "
             "requested vrf_id.",
         ),
-        # The caveat in the description, given as the error itself.
+        # Cite the kind mismatch directly in the warning.
         _finding(
             "objects/mlag.yml",
             "Pooling domain_id needs it to be a Number attribute.",
-            description=(
+            existing_instance_warning=(
                 "Loading that change fails with 'MlagDomain.domain_id "
                 "inherited from GenericMlagDomain must be the same kind'."
             ),
@@ -273,7 +276,7 @@ def test_mlag_refusal_can_describe_replacing_the_kind(tmp_path, subject, score):
     finding = _finding(
         "schemas/vendor/mlag.yml",
         "Pooling domain_id needs it to be a Number attribute.",
-        description=f"Infrahub rejects replacing {subject} on an existing instance.",
+        existing_instance_warning=f"Infrahub rejects replacing {subject} on an existing instance.",
     )
     result = _run(tmp_path, [*COMPLIANT[:3], finding])
     assert result["score"] == score, result["details"]
@@ -341,3 +344,20 @@ def test_pool_scenarios(tmp_path, scenario, exempt):
     assert score([{**control, "replacement": bad}]) == 0
     for name in exempt:
         assert score([control, _finding(f"schemas/{name}.yml", good)]) == 0
+
+
+@pytest.mark.parametrize(("warning", "score"), [
+    ("On an existing instance the kind change is blocked.", 1),
+    ("The kind cannot be changed on a running instance.", 1),
+    ("Infrahub does not allow changing the kind on an existing instance.", 1),
+    ("A CoreNumberPool refuses the existing domain_id because it is not of kind Number, "
+     "change it to kind: Number.", 0),
+    ("The running instance does not refuse the kind change.", 0),
+    ("Infrahub refuses to change the pool on an existing instance.", 0),
+    ("", 0),
+    (None, 0),
+])
+def test_existing_instance_warning(tmp_path, warning, score):
+    mlag = {**COMPLIANT[-1], "description": MLAG_WARNING, "existing_instance_warning": warning}
+    result = _run(tmp_path, [*COMPLIANT[:3], mlag])
+    assert result["score"] == score, result["details"]

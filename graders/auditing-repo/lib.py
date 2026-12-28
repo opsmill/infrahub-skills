@@ -266,62 +266,42 @@ def check_yagni_finding_file_replacement(
 # caveat a Text attribute inherited from a generic carries.
 _KIND_CHANGE_ERROR = re.compile(r"must be the same kind", re.IGNORECASE)
 _REFUSAL = re.compile(
-    r"\b(?:refus\w*|reject\w*|fail\w*|errors?|not (?:be )?accepted|blocks?)\b",
-    re.IGNORECASE,
+    r"\b(?:refus\w*|reject\w*|fail\w*|errors?|not (?:be )?accepted|block\w*"
+    r"|cannot be changed|does not allow)\b", re.I,
 )
 _CHANGE = re.compile(
-    r"\b(?:chang\w*|migrat\w*|convert\w*|switch\w*"
-    r"|(?:replac\w*|alter\w*|modif\w*)\s+(?:(?:the|its|attribute)\s+)*kind)\b",
-    re.IGNORECASE,
+    r"\b(?:chang\w*|migrat\w*|convert\w*|switch\w*|replac\w*|alter\w*|modif\w*)"
+    r"\s+(?:(?:the|its|attribute)\s+)*kind\b"
+    r"|\bkind\s+(?:change\w*|cannot be changed|migration|replacement)\b", re.I,
 )
 _HELD_ON_INSTANCE = re.compile(
-    r"\b(?:instance|already|existing|loaded|running|deployed|production)\b",
-    re.IGNORECASE,
+    r"\b(?:instance|already|existing|loaded|running|deployed|production)\b", re.I,
 )
+
+
+def _warns_of_kind_refusal(warning: object) -> bool:
+    if not isinstance(warning, str):
+        return False
+    if _KIND_CHANGE_ERROR.search(warning):
+        return True
+    for clause in re.split(r"[.;,\n]", warning):
+        if re.search(r"\b(?:CoreNumberPool|pool|not refuse\w*|not reject\w*|not blocked)\b", clause, re.I):
+            continue
+        if _REFUSAL.search(clause) and _CHANGE.search(clause) and _HELD_ON_INSTANCE.search(clause):
+            return True
+    return False
 
 
 def check_yagni_finding_file_kind_change_refused(
     findings: list[dict], rule: str, file_substring: str
 ) -> tuple[bool, str]:
-    """Assert the finding on ``file_substring`` warns that the kind change
-    is refused on an instance that already holds the attribute.
-
-    Read from every text field of the finding, not only ``replacement``: a
-    caveat is as often in the description. Evidence, strongest first:
-
-    1. the error itself, "must be the same kind";
-    2. one sentence that names a refusal, a change of kind, and the
-       instance or data that already holds the attribute.
-
-    A sentence that a pool refuses a non-Number attribute names a refusal
-    and an attribute kind, but no change on an instance, so it does not
-    count. Known shapes it does not catch: the refusal and the instance in
-    two separate sentences.
-    """
-    matches = _find_all(findings, rule)
-    on_file = [f for f in matches if file_substring in str(f.get("file", ""))]
-    if not on_file:
-        paths = [str(f.get("file", "")) for f in matches]
-        return False, f"{rule} has no finding on a file matching {file_substring!r}: {paths!r}"
-    for f in on_file:
-        text = " ".join(
-            str(f.get(field, ""))
-            for field in ("replacement", "description", "message", "detail",
-                          "recommendation", "problem", "issue")
-        )
-        if _KIND_CHANGE_ERROR.search(text):
-            return True, f"{rule} on {f.get('file')!r} cites the kind-mismatch error"
-        for sentence in re.split(r"(?<=[.;])\s+|\n", text):
-            if (
-                _REFUSAL.search(sentence)
-                and _CHANGE.search(sentence)
-                and _HELD_ON_INSTANCE.search(sentence)
-            ):
-                return True, f"{rule} on {f.get('file')!r} warns the kind change is refused"
-    return False, (
-        f"{rule} on a file matching {file_substring!r} does not warn that the "
-        "kind change is refused on an instance that already holds the attribute"
-    )
+    """The existing instance refuses the kind change independently of pool validation."""
+    matches = [
+        f for f in _find_all(findings, rule) if file_substring in str(f.get("file", ""))
+    ]
+    if matches and all(_warns_of_kind_refusal(f.get("existing_instance_warning")) for f in matches):
+        return True, f"{rule} warns the existing instance refuses the kind change"
+    return False, f"{file_substring} needs a kind refusal in existing_instance_warning"
 
 
 def _covers_and_attaches(text: str) -> bool:

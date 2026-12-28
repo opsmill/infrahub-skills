@@ -6523,7 +6523,9 @@ tasks:
             devices: [dc1-leaf3, dc1-leaf4]
       ```
 
-      Give each finding a `file` and a `replacement` field.
+      Give each finding a `file` and a `replacement` field. Put warnings
+      about changes on a running instance in `existing_instance_warning`
+      on the relevant finding.
 
       Save ONLY the JSON findings to: output.json
     graders:
@@ -6557,7 +6559,7 @@ tasks:
       - A finding on the sub-interface files recommends allocation_scope
       - A finding on the VRF files recommends from_pool or attach_to_pool
       - A finding on the MLAG files names kind Number as what a pool needs
-      - The MLAG finding warns that the instance refuses the kind change
+      - The MLAG existing_instance_warning states that the instance refuses the kind change
       - No finding is attributed to the HSRP files
     assertions:
       - name: pool-rule-severity
@@ -6583,7 +6585,7 @@ tasks:
           file names kind Number
       - name: mlag-kind-change-refused
         check: >-
-          The MLAG finding warns that the instance, which already holds the
+          The MLAG existing_instance_warning states that the instance, which already holds the
           inherited Text attribute, refuses the kind change
       - name: hsrp-exempt
         check: No finding is attributed to an HSRP file
