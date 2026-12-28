@@ -271,25 +271,30 @@ def _skillgrade_args(line: str) -> list[str] | None:
     return None
 
 
-def _option(args: list[str], name: str) -> str | None:
-    for idx, arg in enumerate(args):
-        if arg.startswith(f"{name}="):
-            return arg.split("=", 1)[1]
-        if arg == name and idx + 1 < len(args):
-            return args[idx + 1]
-    return None
+def _run_options(line: str) -> dict[str, str] | None:
+    options = {}
+    for arg in _skillgrade_args(line) or []:
+        name, _, value = arg.partition("=")
+        if name in {"--eval", "--trials", "--output"}:
+            if not value or name in options:
+                return None
+            options[name] = value
+    return options if len(options) == 3 else None
 
 
-def _command_ok(entry: _Entry, task: str) -> bool:
-    candidates = [entry.fields.get("command", "")]
-    candidates += [ln for f in entry.fences for ln in f.lines]
-    for line in candidates:
-        args = _skillgrade_args(line)
-        if args is None:
-            continue
-        if _option(args, "--eval") == task and _option(args, "--output"):
-            return True
-    return False
+def _command_ok(entry: _Entry, task: str, root: Path) -> bool:
+    try:
+        with (root / "run.log").open(errors="replace") as log:
+            expected = _run_options(log.readline())
+    except OSError:
+        return False
+    if not expected or expected["--eval"] != task:
+        return False
+    if command := entry.fields.get("command"):
+        return _run_options(command) == expected
+    return any(
+        _run_options(line) == expected for fence in entry.fences for line in fence.lines
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -329,8 +334,10 @@ def _red_entry_problems(
     entry: _Entry, *, root: Path, evidence_dir: str, task: str
 ) -> list[str]:
     problems: list[str] = []
-    if not _command_ok(entry, task):
-        problems.append(f"no command runs skillgrade --eval={task} with --output")
+    if not _command_ok(entry, task, root):
+        problems.append(
+            f"no command runs skillgrade --eval={task} with the --trials and --output from run.log"
+        )
 
     results = entry.fields.get("results", "")
     data = None

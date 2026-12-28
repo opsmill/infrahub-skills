@@ -52,7 +52,7 @@ the grader ships.
 
 | Run | Command | Results | Score |
 | --- | --- | --- | --- |
-| red | `skillgrade --eval menu-icon-names --trials 1 --output .skill-change-412-menu-icon-names-evidence/red-1` | `.skill-change-412-menu-icon-names-evidence/red-1/bot-412/results/menu-icon-names_2026-12-20T10-00-00-000Z.json` | 0.6667 |
+| red | `skillgrade --eval=menu-icon-names --trials=1 --output=skillgrade-out` | `.skill-change-412-menu-icon-names-evidence/red-1/bot-412/results/menu-icon-names_2026-12-20T10-00-00-000Z.json` | 0.6667 |
 
 ```
 2/3 checks passed. Failed: icon-name-valid

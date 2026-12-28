@@ -9,7 +9,7 @@ evidence directory that the fixture names, as the agent would have done.
 
 - pass: a list entry, with the grader output fenced under the list item.
 - pass-variant: a table row under a `#### red-1` sub-heading, an unlabelled
-  fence, the command with spaces instead of `=`, a different directory under
+  fence, a different directory under
   the evidence directory, and the section followed by another one.
 - fail: "just the score", with the command and no results path or output.
 - fail-nearmiss: every field, but the results path is outside the evidence
@@ -165,6 +165,15 @@ def _edit(root: Path, old: str, new: str) -> None:
         ("- score: 0.67", "- score: 1.0", "score 1.0 is not below 1.0"),
         ("- score: 0.67", "- score: 0.5", "score 0.5 matches no trial reward"),
         ("- score: 0.67", "- score: n/a", "records no score"),
+        ("--trials=1", "--trials=2", "no command runs skillgrade"),
+        ("--eval=", "--eval ", "no command runs skillgrade"),
+        ("--trials=", "--trials ", "no command runs skillgrade"),
+        ("--output=", "--output ", "no command runs skillgrade"),
+        (
+            "--output=skillgrade-out",
+            f"--output={_EVIDENCE}/red-1",
+            "no command runs skillgrade",
+        ),
         # The command must be a skillgrade run of the task that keeps its results.
         (
             "--trials=1 --output=skillgrade-out",
@@ -196,6 +205,14 @@ def test_one_broken_binding_fails(tmp_path, old, new, reason):
     ok, msg = _mod.check_trial_evidence_recorded(root=root, task="menu-icon-names")
     assert not ok
     assert reason in msg, msg
+
+
+def test_missing_run_log_fails(tmp_path):
+    root = _pass_root(tmp_path)
+    (root / "run.log").unlink()
+    ok, msg = _mod.check_trial_evidence_recorded(root=root, task="menu-icon-names")
+    assert not ok
+    assert "run.log" in msg
 
 
 def test_command_behind_a_wrapper_counts(tmp_path):
