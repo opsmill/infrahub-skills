@@ -77,9 +77,10 @@ instead of the save.
   the allocation.
 - A save that also writes a value that changes between runs
   (a counter, a timestamp, an allocation result).
-- A reconciliation or recovery write: a save meant to put back
-  a value someone changed by hand, or to finish what a failed
-  run left half done.
+- A reconciliation or recovery write only when the code or a
+  comment explicitly shows that the save repairs manual changes
+  or completes a failed run. An unconditional save of a constant
+  value alone does not establish recovery intent.
 - A node shared between targets and saved with
   `update_group_context=False`. It stays outside the
   Generator's tracking group by design; adding it with

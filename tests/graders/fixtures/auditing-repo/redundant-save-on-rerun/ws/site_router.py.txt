@@ -52,3 +52,8 @@ class SiteRouterGenerator(InfrahubGenerator):
         shared = await self.client.get(kind="RoutingPolicy", name__value="global")
         shared.description.value = "Default policy for all sites"
         await shared.save(update_group_context=False)
+
+        # Restore the interface description after failed provisioning leaves it blank.
+        recovery = await self.client.get(kind="DcimInterface", name__value=f"{site_name}-backup")
+        recovery.description.value = f"Backup for {site_name}"
+        await recovery.save(allow_upsert=True)
