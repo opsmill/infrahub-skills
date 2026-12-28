@@ -74,10 +74,11 @@ turns the kind off until it is needed.
   repo uses. A node's object template receives a `profiles`
   relationship when the node or one of its generics generates a
   Profile kind, so the flags on the node and on its generics are
-  linked. Whether `generate_profile: false` on the node stops the
-  generic's Profile from applying to it is not known. Do not
-  recommend the flag for that node; name it in the finding as a
-  question for the author.
+  linked. On Infrahub 1.12.6, a node with
+  `generate_profile: false` rejects new Profile assignments,
+  including Profiles of its generics. Existing assignments
+  were not tested. Do not recommend the flag for that node.
+  Ask the author to check its assignments.
 - Nodes in a schema-only / library package whose data lives in a
   separate repo (state this assumption in the finding if the
   repo is clearly a shared schema library).
@@ -109,9 +110,9 @@ When the finding recommends `generate_profile: false`, the
 
 - the fix changes the schema in the repo only;
 - `generate_profile` has the update mode `validate_constraint`,
-  and what Infrahub does when the flag changes to false while
-  Profile objects of that kind exist is not known, so the author
-  checks a running instance for Profile objects of each kind
+  and Infrahub 1.12.6 rejects the schema load if the flag
+  changes to false while Profile objects of that kind exist.
+  Check a running instance for Profile objects of each kind
   before loading the change.
 
 `{ "rule": "yagni-unused-generate-flag", "severity": "MEDIUM", "ladder_step": 3, "file": "<schema file>", "line": "<n>", "replacement": "<per-node change and the instance check>" }`

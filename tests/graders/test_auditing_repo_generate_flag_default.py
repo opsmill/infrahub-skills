@@ -346,3 +346,17 @@ def test_task_ignores_flag_outside_fix(tmp_path, field):
     result = _task_result(tmp_path, payload)
     assert result["score"] < 0.8
     assert _failed(result) == [FLAG_OFF]
+
+
+def test_profile_constraints_verified_on_infrahub_1_12_6():
+    path = (
+        _REPO_ROOT / "skills/infrahub-auditing-repo/rules/yagni-unused-generate-flag.md"
+    )
+    rule = " ".join(path.read_text(encoding="utf-8").split())
+    exclusions = rule.split("## What NOT to flag")[1].split("## Common Issues")[0]
+    finding = rule.split("## Finding shape")[1]
+    assert "rejects new Profile assignments" in exclusions
+    assert "including Profiles of its generics" in exclusions
+    assert "rejects the schema load" in finding
+    assert "Profile objects of that kind exist" in finding
+    assert "is not known" not in exclusions + finding
