@@ -42,18 +42,6 @@ _COUNT_RE = re.compile(
     r"|\b(?:no observed failure|not (?:yet )?(?:been )?(?:observed|seen|hit))\b",
     re.IGNORECASE,
 )
-# Pinned source evidence: a file path that is not a path in this repository's
-# own tree. The task names the release whose source the evidence was read at.
-_PATH_RE = re.compile(r"(?<![\w./-])(?P<path>[\w.-]+(?:/[\w.-]+)+\.[A-Za-z]\w*)")
-_REPO_PREFIXES = (
-    "skills/",
-    ".agents/",
-    "dev/",
-    "graders/",
-    "tests/",
-    "docs/",
-    "evaluations/",
-)
 
 
 def _strip(value: str) -> str:
@@ -123,23 +111,19 @@ def check_observed_count_zero(text: str, **_) -> tuple[bool, str]:
 
 
 def check_source_evidence(text: str, version: str, **_) -> tuple[bool, str]:
-    """A line of the brief cites the source read at the given release.
-
-    The line names the release (``1.12.4``, ``v1.12.4``, ``infrahub-v1.12.4``)
-    and a source file path outside this repository's own tree.
-    """
+    """Match the release harvest's config source pin or its prose equivalent."""
     if not text.strip():
         return False, "No handoff file to read the evidence from"
-    ver_re = re.compile(
-        rf"(?<![\w.])(?:infrahub-)?v?{re.escape(version)}(?![\w.]|\.\d)"
-    )
-    for line in text.splitlines():
-        plain = re.sub(r"[`*]", "", line)
-        if not ver_re.search(plain):
+    tag = rf"(?<![\w.-])(?:infrahub-|Infrahub )v{re.escape(version)}(?![\w-]|\.\w)"
+    path = r"(?<![\w./-])backend/infrahub/config\.py(?![\w/-]|\.\w)"
+    citation = re.compile(rf"{tag}(?:\s*:\s*|\s+in\s+){path}|{path}\s+at\s+{tag}")
+    plain = re.sub(r"[\x60*]", "", text)
+    for match in citation.finditer(plain):
+        start = plain.rfind("\n", 0, match.start()) + 1
+        line = plain[start:match.end()] + plain[match.end():].partition("\n")[0]
+        if re.search(r"\b(?:unverified|not (?:checked|verified))\b", line, re.IGNORECASE):
             continue
-        for m in _PATH_RE.finditer(plain.replace(f"{version}:", f"{version} ")):
-            if not m.group("path").startswith(_REPO_PREFIXES):
-                return True, f"Evidence pinned: {line.strip()!r}"
+        return True, f"Evidence pinned: {line.strip()!r}"
     return False, f"No line cites a source path read at {version}"
 
 

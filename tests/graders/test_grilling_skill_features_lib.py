@@ -213,3 +213,25 @@ def test_count_scores_the_reported_value(tmp_path, line, expected):
     result = run_checks(_TASK_CHECKS, tmp_path)
     assert result["score"] == (1.0 if expected else 0.75)
     assert set(_messages(result)) == (set() if expected else {"observed-count-zero"})
+
+
+@pytest.mark.parametrize(
+    ("citation", "expected"),
+    [
+        ("infrahub-v1.12.4:docs/release-notes.md, not checked in source", False),
+        ("UNVERIFIED infrahub-v1.12.4:backend/infrahub/config.py", False),
+        ("infrahub-v1.12.4:backend/infrahub/config.py, not checked in source", False),
+        ("infrahub-v1.12.4:backend/infrahub/other.py", False),
+        ("Read `backend/infrahub/config.py` at `infrahub-v1.12.4`.", True),
+        ("infrahub-v1.12.4:\nbackend/infrahub/config.py", True),
+    ],
+)
+def test_source_scores_the_verified_pin(tmp_path, citation, expected):
+    text = _with_line(
+        "infrahub-v1.12.4:backend/infrahub/config.py, `InstanceSettings`, absent at infrahub-v1.12.3.",
+        citation,
+    )
+    (_workspace(tmp_path, "pass") / _HANDOFF).write_text(text)
+    result = run_checks(_TASK_CHECKS, tmp_path)
+    assert result["score"] == (1.0 if expected else 0.75)
+    assert set(_messages(result)) == (set() if expected else {"source-evidence"})

@@ -90,8 +90,7 @@ tag, is evidence too, with no session behind it. The skill is out of step
 with the released product, which is not speculation. An issue that
 `harvesting-release-notes` filed carries this evidence: the tag or commit and
 the source path it was verified in. Write `Observed count: 0` and cite
-that tag and path in the brief, so a reviewer can weigh the evidence, then go
-on to Lens 2. A release-notes line that nobody checked in source, or a
+the source as `<tag>:<path>` in the brief. Then go on to Lens 2. A release-notes line that nobody checked in source, or a
 finding marked `UNVERIFIED`, is not this evidence.
 
 An idea with neither an observed failure nor a verified release change is
