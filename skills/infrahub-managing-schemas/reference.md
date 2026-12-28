@@ -155,10 +155,14 @@ end too. Without `\Z`, this pattern accepts `locality`.
     regex: '^(?:local|remote)\Z'
 ```
 
-On Infrahub 1.12.5 and 1.12.7, add the pattern before
-the attribute holds data. The schema-change validator
-matches the entire serialized list, so even `["local"]`
-can block the change. See [opsmill/infrahub#11952](https://github.com/opsmill/infrahub/issues/11952).
+On Infrahub 1.12.5 and 1.12.7, schema validation matches
+the entire serialized list. Even `["local"]` can block a
+schema change. Defining the pattern before loading data
+still leaves branch writes at risk. Proposed changes, merges
+and rebases can run the same check when only the data changed.
+An item that passes on save can then block a merge. If you
+use branches, validate items with a Python Check instead of
+a List `regex` until Infrahub fixes [opsmill/infrahub#11952](https://github.com/opsmill/infrahub/issues/11952).
 
 #### Number parameters
 
