@@ -3107,8 +3107,8 @@ _MATCH_KINDS = (_ATTRIBUTE_MATCH_KIND, _RELATIONSHIP_MATCH_KIND)
 def _inline_items(value: Any, kind: str | None = None) -> list[tuple[str, dict]]:
     """``(kind, item)`` pairs of an inline ``{kind, data}`` peer value.
 
-    ``data`` may be one mapping or a list of them, and the value may be a
-    list of such peers. With ``kind`` set, only peers of that kind count.
+    Each peer in a list needs a mapping. A standalone peer may group
+    several rows under ``data``.
     """
     out: list[tuple[str, dict]] = []
     peers = value if isinstance(value, list) else [value]
@@ -3118,7 +3118,7 @@ def _inline_items(value: Any, kind: str | None = None) -> list[tuple[str, dict]]
         if kind is not None and peer["kind"] != kind:
             continue
         data = peer.get("data")
-        rows = data if isinstance(data, list) else [data]
+        rows = data if isinstance(data, list) and not isinstance(value, list) else [data]
         out.extend((peer["kind"], row) for row in rows if isinstance(row, dict))
     return out
 

@@ -40,8 +40,8 @@ spec:
       matches:
         - kind: CoreNodeTriggerAttributeMatch
           data:
-            - attribute_name: role
-              value: spine
+            attribute_name: role
+            value: spine
     - name: device-audit-on-any-update
       node_kind: DcimDevice
       mutation_action: updated

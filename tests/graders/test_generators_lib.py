@@ -2197,3 +2197,13 @@ def test_generator_update_matches_names_inactive_rules(tmp_path):
     ok, msg = _update_matches(tmp_path, body)
     assert ok is False
     assert "rules not counted: device-role-leaf (active: false)" in msg
+
+def test_generator_update_matches_rejects_nested_list(tmp_path):
+    variant = _FIXTURE_ROOT / "generator-update-matches" / "pass-variant.md"
+    body = variant.read_text(encoding="utf-8").replace(
+        "            attribute_name: role\n            value: spine",
+        "            - attribute_name: role\n              value: spine",
+    )
+    ok, msg = _update_matches(tmp_path, body)
+    assert not ok
+    assert "rule device-role-spine runs generate_fabric on every" in msg
