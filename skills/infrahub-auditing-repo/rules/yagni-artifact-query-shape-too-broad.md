@@ -30,10 +30,9 @@ so nothing fails: the cost shows up only as extra checks
 on every data change. Narrowing the query fixes it
 without a schema change.
 
-How to write the narrower query, and how to validate it,
-is in
+For how to write the narrower query, link the finding to
 [../../infrahub-managing-transforms/rules/queries-scope-to-artifact-target.md](../../infrahub-managing-transforms/rules/queries-scope-to-artifact-target.md).
-Link to it from the finding instead of restating it.
+Keep the validation steps in `replacement`.
 
 ## Checks
 

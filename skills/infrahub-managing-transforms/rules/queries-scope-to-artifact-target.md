@@ -34,9 +34,11 @@ which is why the cost goes unnoticed. Adding another
 template filter does not remove a single check.
 
 This was checked against the Infrahub 1.12.7 source.
-The same target selection is present in 1.11.0 and
-absent from 1.10.0. Check the release you deploy to
-before you predict which targets a change selects.
+In 1.11.0 through 1.11.5, changing a node read through
+a relationship selects every target. Starting in 1.11.6,
+Infrahub can trace that change back to the affected
+targets. Paths through fragments, as in the example
+below, require 1.11.8 or later.
 
 ### Trace the query from the artifact definition
 
@@ -180,7 +182,7 @@ query device_startup($device: String!) {
     {% set _ = found.vlans.update({t.node.vlan_id.value: t.node.name.value}) %}
   {% endfor %}
   {% for e in (n.cable.node.endpoints.edges if n.cable and n.cable.node else []) %}
-    {% for u in (e.node.units.edges if e.node.units else []) %}
+    {% for u in (e.node.units.edges if e.node.units else []) if u.node.vlan.node %}
       {% set _ = found.vlans.update({u.node.vlan.node.vlan_id.value: u.node.vlan.node.name.value}) %}
     {% endfor %}
   {% endfor %}
