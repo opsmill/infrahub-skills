@@ -1120,7 +1120,15 @@ def _called_names(node: ast.AST) -> list[str]:
     ]
 
 
-def _reachable_functions(tree: ast.Module, depth: int = 3) -> list[ast.AST]:
+def _batch_method(call: ast.Call) -> str | None:
+    if isinstance(call.func, ast.Attribute) and call.func.attr == "add":
+        task = get_kwarg(call, "task")
+        if isinstance(task, ast.Attribute) and isinstance(task.value, ast.Name) and task.value.id == "self":
+            return task.attr
+    return None
+
+
+def _reachable_functions(tree: ast.Module, depth: int = 3, *, batch_tasks: bool = False) -> list[ast.AST]:
     """``generate()`` plus the module functions and methods it calls."""
     defs = _function_defs(tree)
     seen: list[ast.AST] = []
@@ -1131,6 +1139,10 @@ def _reachable_functions(tree: ast.Module, depth: int = 3) -> list[ast.AST]:
             if any(fn is s for s in seen):
                 continue
             seen.append(fn)
+            if batch_tasks:
+                for call in ast.walk(fn):
+                    if isinstance(call, ast.Call) and (method := _batch_method(call)):
+                        nxt.extend(defs.get(method, []))
             for name in _called_names(fn):
                 nxt.extend(defs.get(name, []))
         frontier = nxt
@@ -4112,7 +4124,7 @@ class _BatchFlow:
     def __init__(self, tree: ast.Module) -> None:
         self.tree = tree
         self.consts = _module_strings(tree)
-        self.functions = _reachable_functions(tree, depth=4)
+        self.functions = _reachable_functions(tree, depth=4, batch_tasks=True)
         self.fn_ids = {id(fn) for fn in self.functions}
         self.defs = _function_defs(tree)
         self.client_names = {"client"}
@@ -4181,7 +4193,7 @@ class _BatchFlow:
         visit(fn, False)
 
     def helpers(self, call: ast.Call) -> list[ast.AST]:
-        name = _callee(call)
+        name = _batch_method(call) or _callee(call)
         if name is None:
             return []
         return [fn for fn in self.defs.get(name, []) if id(fn) in self.fn_ids]
@@ -4223,6 +4235,10 @@ class _BatchFlow:
             return node.value
         if isinstance(node, ast.Name):
             return self.consts.get(node.id, node.id)
+        if isinstance(node, ast.Attribute):
+            if isinstance(node.value, ast.Name) and node.value.id in ("self", "cls"):
+                return self.consts.get(node.attr)
+            return node.attr
         return None
 
     def client_method(self, call: ast.Call) -> str | None:

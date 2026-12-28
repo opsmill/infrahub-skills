@@ -2376,3 +2376,31 @@ def test_batch_lookups_indexes_deployment_ids(value, expected):
     src = _compliant_src().replace("row.device.id: row for", f"row.device.id: {value} for")
     ok, msg = check_batch_lookups(_parse(src.replace("deployment.id", "deployment")))
     assert ok is expected, msg
+
+
+@pytest.mark.parametrize(
+    ("kind", "expected"),
+    [("self.KIND", True), ("protocols.ServiceSegmentDeployment", True), ("protocols.OtherDeployment", False)],
+)
+def test_batch_lookups_qualified_kind(kind, expected):
+    src = _compliant_src().replace("    async def generate", '    KIND = "ServiceSegmentDeployment"\n    async def generate')
+    src = src.replace('kind="ServiceSegmentDeployment"', f"kind={kind}")
+    if kind.startswith("protocols."):
+        src = "from generated import protocols\n" + src
+    ok, msg = check_batch_lookups(_parse(src))
+    assert ok is expected, msg
+
+
+@pytest.mark.parametrize(("identifier", "expected"), [("deployment.id", True), ("pool.id", False)])
+def test_batch_lookups_method_task(identifier, expected):
+    head, body = _compliant_src().split("            prefix = await", 1)
+    head = head.replace("        for leaf_id in", "        batch = await self.client.create_batch()\n        for leaf_id in")
+    src = head + """
+            batch.add(task=self._sync_leaf, deployment=deployment, pool=pool, desired_role=desired_role)
+        async for _ in batch.execute():
+            pass
+
+    async def _sync_leaf(self, deployment, pool, desired_role):
+            prefix = await""" + body
+    ok, msg = check_batch_lookups(_parse(src.replace("identifier=deployment.id", f"identifier={identifier}")))
+    assert ok is expected, msg
