@@ -194,3 +194,22 @@ def test_evidence_rejects_a_line_without_the_release_source(line):
     )
     ok, msg = _mod.check_source_evidence(text, version="1.12.4")
     assert not ok, msg
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("Observed count: 1 (the release harvest, no agent session).", False),
+        (
+            "Observed count: 0. The harvest observed two settings added at the tag.",
+            True,
+        ),
+        ("Observed count: 0. Do not count the harvest as one occurrence.", True),
+        ("Observed count: 0. Observed count: 1.", False),
+    ],
+)
+def test_count_scores_the_reported_value(tmp_path, line, expected):
+    (_workspace(tmp_path, "pass") / _HANDOFF).write_text(_with_line(_COUNT_LINE, line))
+    result = run_checks(_TASK_CHECKS, tmp_path)
+    assert result["score"] == (1.0 if expected else 0.75)
+    assert set(_messages(result)) == (set() if expected else {"observed-count-zero"})

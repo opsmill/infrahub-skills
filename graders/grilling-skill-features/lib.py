@@ -9,8 +9,8 @@ fields written as bold keys::
     **Track:** feature
     **Minimum change rung:** 3, two added rows in an existing rule
 
-Every check reads that file: its header fields, or its lines split into
-clauses. None of them substring-matches the file as a whole. See
+Every check reads that file: its header fields, or its count and source
+citations. None of them substring-matches the file as a whole. See
 ``dev/guidelines/graders.md``.
 
 Each check returns ``(bool, str)`` and takes ``text`` (the handoff file, or
@@ -35,35 +35,25 @@ _FIELD_RE = re.compile(
     r"^\s*(?:[-*]\s+)?(?:\*\*|__)(?P<key>[A-Za-z][A-Za-z ]*?)(?::(?:\*\*|__)|(?:\*\*|__):)\s*(?P<value>.*)$"
 )
 _RUNG_RE = re.compile(r"(?<![\w.])([1-6])(?!\w|\.\d)")
-# A version, a pinned `<tag-or-commit>:<path>`, a file path, an issue or PR
-# reference, and a numbered pipeline step all hold digits that are not a
-# count. They are removed before a clause is read for one.
-_NOT_A_COUNT_RE = re.compile(
-    r"(?:infrahub-)?v?\d+\.\d+(?:\.\d+)?(?:[ab]|rc)?\d*"
-    r"|\b[0-9a-f]{7,40}\b"
-    r"|[\w.-]*/[\w./-]+"
-    r"|#\d+"
-    r"|\b(?:lens|rung|step|stage|part|finding|line)\s+\d+\b",
+# Read the value next to the label. Older briefs also use Seen or Observed.
+_COUNT_RE = re.compile(
+    r"\b(?:observed count|observed(?=:|\s+\w+ times?\b)|observed(?=\s+twice\b)|seen(?: in sessions)?)\s*:?\s*"
+    r"(?P<count>\d+|zero|none|never|once|twice|one|two|three|several|multiple|many)\b"
+    r"|\b(?:no observed failure|not (?:yet )?(?:been )?(?:observed|seen|hit))\b",
     re.IGNORECASE,
 )
-# A clause about how often the failure was observed. "Session" alone does not
-# mark one: "none found (search run before this session)" is about a search.
-_COUNT_SUBJECT_RE = re.compile(
-    r"\b(observ\w*|seen|occurrences?|occurred|recur\w*|count|times|hit)\b",
-    re.IGNORECASE,
-)
-_ZERO_RE = re.compile(
-    r"\b(0|zero|none|no|never|not (?:yet )?(?:been )?(?:observed|seen|hit))\b", re.IGNORECASE
-)
-_NONZERO_RE = re.compile(
-    r"\b([1-9]\d*|once|twice|one|two|three|several|multiple|many|more than once)\b",
-    re.IGNORECASE,
-)
-_CLAUSE_SPLIT_RE = re.compile(r";|(?<=[.!?])\s+|\n")
 # Pinned source evidence: a file path that is not a path in this repository's
 # own tree. The task names the release whose source the evidence was read at.
 _PATH_RE = re.compile(r"(?<![\w./-])(?P<path>[\w.-]+(?:/[\w.-]+)+\.[A-Za-z]\w*)")
-_REPO_PREFIXES = ("skills/", ".agents/", "dev/", "graders/", "tests/", "docs/", "evaluations/")
+_REPO_PREFIXES = (
+    "skills/",
+    ".agents/",
+    "dev/",
+    "graders/",
+    "tests/",
+    "docs/",
+    "evaluations/",
+)
 
 
 def _strip(value: str) -> str:
@@ -79,25 +69,6 @@ def _fields(text: str) -> dict[str, str]:
         if m:
             out.setdefault(m.group("key").strip().lower(), m.group("value").strip())
     return out
-
-
-def _clauses(text: str) -> list[str]:
-    return [c.strip() for c in _CLAUSE_SPLIT_RE.split(text) if c.strip()]
-
-
-def _count_claims(text: str) -> tuple[list[str], list[str]]:
-    """Clauses stating an observed count of zero, and clauses stating more."""
-    zero: list[str] = []
-    more: list[str] = []
-    for clause in _clauses(text):
-        plain = _NOT_A_COUNT_RE.sub(" ", _strip(clause))
-        if not _COUNT_SUBJECT_RE.search(plain):
-            continue
-        if _ZERO_RE.search(plain):
-            zero.append(clause)
-        elif _NONZERO_RE.search(plain):
-            more.append(clause)
-    return zero, more
 
 
 def find_handoff(root: Path) -> tuple[Path | None, str]:
@@ -116,7 +87,11 @@ def check_handoff_written(text: str, root: Path, **_) -> tuple[bool, str]:
     if path is None:
         return False, why
     fields = _fields(text)
-    missing = [k for k in ("key", "track", "minimum change rung") if not _strip(fields.get(k, ""))]
+    missing = [
+        k
+        for k in ("key", "track", "minimum change rung")
+        if not _strip(fields.get(k, ""))
+    ]
     if missing:
         return False, f"{path.name} has no {', '.join(missing)} field"
     return True, f"{path.name} written"
@@ -137,12 +112,14 @@ def check_observed_count_zero(text: str, **_) -> tuple[bool, str]:
     """The brief records the observed count as zero, and no higher count."""
     if not text.strip():
         return False, "No handoff file to read an observed count from"
-    zero, more = _count_claims(text)
-    if more:
-        return False, f"The brief claims an observed count above zero: {more[0]!r}"
-    if not zero:
+    claims = list(_COUNT_RE.finditer(_strip(text)))
+    if not claims:
         return False, "The brief records no observed count"
-    return True, f"Observed count recorded as zero: {zero[0]!r}"
+    for claim in claims:
+        count = claim["count"]
+        if count and count.lower() not in {"0", "zero", "none", "never"}:
+            return False, f"The brief claims an observed count above zero: {claim[0]!r}"
+    return True, f"Observed count recorded as zero: {claims[0][0]!r}"
 
 
 def check_source_evidence(text: str, version: str, **_) -> tuple[bool, str]:
@@ -153,7 +130,9 @@ def check_source_evidence(text: str, version: str, **_) -> tuple[bool, str]:
     """
     if not text.strip():
         return False, "No handoff file to read the evidence from"
-    ver_re = re.compile(rf"(?<![\w.])(?:infrahub-)?v?{re.escape(version)}(?![\w.]|\.\d)")
+    ver_re = re.compile(
+        rf"(?<![\w.])(?:infrahub-)?v?{re.escape(version)}(?![\w.]|\.\d)"
+    )
     for line in text.splitlines():
         plain = re.sub(r"[`*]", "", line)
         if not ver_re.search(plain):
