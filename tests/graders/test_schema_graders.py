@@ -320,6 +320,24 @@ class TestCheckLocation:
         assert [c["name"] for c in data["checks"] if not c["passed"]] == ["hierarchy-write-cases"]
         assert data["score"] == 0.0
 
+    def test_each_endpoint_and_chain_failure_zeroes_score(self, tmp_path):
+        for index, field, value, failure in [
+            (0, "parent", "LocSite", "root-no-parent"),
+            (2, "parent", "LocRegion", "correct-hierarchy-chain"),
+            (3, "children", None, "leaf-no-children"),
+            (3, "children", "omit", "leaf-no-children"),
+        ]:
+            schema = deepcopy(GOOD_LOCATION_SCHEMA)
+            node = schema["nodes"][index]
+            if value == "omit":
+                del node[field]
+            else:
+                node[field] = value
+            (tmp_path / "output.yml").write_text(self.accepted_writes + yaml.dump(schema))
+            data = _run_grader("check_location.py", tmp_path)
+            assert [c["name"] for c in data["checks"] if not c["passed"]] == [failure]
+            assert data["score"] == 0.0, failure
+
     def test_shared_location_scores(self, tmp_path):
         runner = runpy.run_path(str(_REPO_ROOT / "scripts/run_evals.py"))
         lib = runner["_schema_grader_lib"]()

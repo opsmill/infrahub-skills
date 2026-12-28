@@ -2671,7 +2671,12 @@ CHECKS: dict[str, Any] = {
 # ---------------------------------------------------------------------------
 
 
-GATE_CHECKS = ("hierarchy-write-cases",)
+GATE_CHECKS = (
+    "root-no-parent",
+    "leaf-no-children",
+    "correct-hierarchy-chain",
+    "hierarchy-write-cases",
+)
 
 
 def score_checks(
