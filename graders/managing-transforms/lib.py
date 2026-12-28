@@ -2405,10 +2405,9 @@ def _declared_vlans(rendered: str) -> dict[int, str | None]:
 def render_scope_template(j2_text: str, data: dict) -> str:
     """Render a Jinja2 transform the way Infrahub hands it the response: as ``data``."""
     # Imported here: the other checks in this library run without jinja2.
-    import jinja2
     from jinja2.sandbox import SandboxedEnvironment
 
-    env = SandboxedEnvironment(undefined=jinja2.Undefined, extensions=["jinja2.ext.do"])
+    env = SandboxedEnvironment(trim_blocks=True, lstrip_blocks=True, enable_async=True)
     return env.from_string(j2_text).render(data=data)
 
 

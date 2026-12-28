@@ -1215,3 +1215,11 @@ def test_artifact_scope_piped_filter_alone_is_not_an_expectation(tmp_path):
     failed = _failed(_scope_run(files, tmp_path))
     assert set(failed) == {"artifact-scope-render-plan"}
     assert "sw-hq-02 render does not expect" in failed["artifact-scope-render-plan"]
+
+
+def test_artifact_template_rejects_do(tmp_path):
+    files = _scope_files("pass")
+    files["j2"] += "{% do [].append(1) %}"
+    result = _scope_run(files, tmp_path)
+    assert result["score"] == 0.75
+    assert "unknown tag 'do'" in _failed(result)["artifact-template-scoped-render"]
