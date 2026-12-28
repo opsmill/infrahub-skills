@@ -339,15 +339,10 @@ to get two that count is weaker evidence than its score
 alone shows.
 
 Stop re-running when three trials in a row, counted
-across runs, are void for a grader read or a source
-read, whatever their scores. A `--trials=3` run whose
-three trials all read the grader reaches the limit on
-its own. Record no score and report it to the person
-who owns the change: the model reads the grader or the
-source reliably on this task, and skillgrade has no
-option that keeps the grader out of the sandbox, so
-further runs cost money without producing a trial that
-counts.
+across runs, are void for any reason, including `no-answer`
+and `grader-error`. A single run with three void trials
+reaches the limit. Record no score and report the
+reasons to the person who owns the change.
 
 On a trial that counts, a score below 1.0 proves the
 task discriminates. A 1.0 does not prove the opposite.
