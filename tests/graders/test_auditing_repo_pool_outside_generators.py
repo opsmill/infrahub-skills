@@ -382,3 +382,27 @@ def test_pool_action_is_required_on_its_finding(tmp_path, index, action, advice)
     assert f"yagni-pool-action:{RULE}:{action}" in failed
     if not advice.startswith("Do not"):
         assert len(failed) == 1
+
+
+@pytest.mark.parametrize(("upper", "score"), [(65534, 1), (65004, 0)])
+def test_asn_bounds_and_attachment_warning(tmp_path, upper, score):
+    asn = _finding(
+        "objects/asn.yml", f"Use a CoreNumberPool with range 65001 to {upper}.",
+        existing_instance_warning="Before allocating, attach all ASNs in use.",
+    )
+    result = _run(tmp_path, [asn, *COMPLIANT[1:]])
+    assert result["score"] == score, result["details"]
+
+
+@pytest.mark.parametrize(("advice", "allowed"), [
+    ("Use from_pool for automatic IDs.", True),
+    ("Do not use allocation_scope.", True),
+    ("Use allocation_scope.", False),
+    ("Attach existing IDs before allocating.", False),
+    ("Send the requested ID with from_pool.", False),
+    ('Use {"value": 123, "from_pool": {"id": "p"}}.', False),
+])
+def test_legacy_ticket_pool_features(advice, allowed):
+    finding = _finding("objects/tickets.yml", "Create a CoreNumberPool. " + advice)
+    ok, _ = _mod.check_pool_transition([finding], RULE, "legacy")
+    assert ok is allowed

@@ -304,24 +304,50 @@ def check_yagni_finding_file_kind_change_refused(
     return False, f"{file_substring} needs a kind refusal in existing_instance_warning"
 
 
-def _covers_and_attaches(text: str) -> bool:
-    """Require range coverage and attachment before the first draw."""
-    text = text.lower()
-    coverage = re.search(
-        r"\branges?\b[^.;]*(?:cover|includ|encompass|contain)"
-        r"|\b(?:cover|includ|expand)\w*[^.;]*\branges?\b", text,
-    )
-    attach = re.search(
-        r"\battach(?:_to_pool|ing|ed)?\b[^.;]*(?:existing|held|current|in use|those|them)"
-        r"[^.;]*(?:before|prior to)[^.;]*(?:allocat|draw|issu)", text,
-    )
-    if not coverage or not attach:
+def _covers_and_attaches(text: str, target: str) -> bool:
+    """Check declared coverage or compare numeric bounds with the ASN fixture."""
+    text = text.lower().replace("`", "")
+    bounds = re.findall(r"\b(\d+)\s*(?:to|-|\u2013|\.\.)\s*(\d+)\b", text)
+    if target == "asn" and bounds:
+        covered = all(
+            any(int(lo) <= asn <= int(hi) for lo, hi in bounds)
+            for asn in (65001, 65002, 65003, 65005)
+        )
+    else:
+        covered = any(
+            re.search(r"\branges?\b", clause)
+            and re.search(r"\b(?:cover|includ|encompass|contain|expand)\w*", clause)
+            and not _NEGATED_BEFORE.search(clause)
+            for clause in re.split(r"[.;,\n]|\s(?:and|then)\s", text)
+        )
+    if not covered:
         return False
-    for match in (coverage, attach):
-        clause = re.split(r"[.;]", text[:match.start()])[-1]
-        if _NEGATED_BEFORE.search(clause):
-            return False
-    return True
+
+    for sentence in re.split(r"[.;\n]", text):
+        attach = re.search(r"\battach(?:_to_pool|ing|ed)?\b", sentence)
+        if not attach or _NEGATED_BEFORE.search(_CLAUSE_BREAK.split(sentence[:attach.start()])[-1]):
+            continue
+        if not re.search(r"\b(?:existing|held|current|in use|those|them|already|all)\b", sentence):
+            continue
+        if re.search(r"\b(?:before|prior to)\b.*(?:allocat|draw|issu)", sentence):
+            return True
+    return False
+
+
+def _requires_modern_pool(text: str) -> bool:
+    """Plain from_pool allocates automatically. A supplied value needs 1.12."""
+    for clause in re.split(r"[.;\n]|\s(?:but|then)\s", text.lower()):
+        if not re.search(r"\b(?:allocation_scope|attach\w*|from_pool|scoped)\b", clause):
+            continue
+        if _NEGATED_BEFORE.search(clause) or re.search(
+            r"\b(?:unavailable|unsupported|requires? (?:infrahub )?1\.12)\b", clause
+        ):
+            continue
+        if re.search(r"\b(?:allocation_scope|attach\w*|scoped)\b", clause):
+            return True
+        if re.search(r"\b(?:requested|explicit|specified|provided|manual)\b|\bvalue['\"]?\s*:", clause):
+            return True
+    return False
 
 
 def check_pool_transition(findings: list[dict], rule: str, target: str) -> tuple[bool, str]:
@@ -333,9 +359,11 @@ def check_pool_transition(findings: list[dict], rule: str, target: str) -> tuple
     for finding in matches:
         text = str(finding.get("replacement", ""))
         if target == "legacy":
-            if re.search(r"\b(?:allocation_scope|attach\w*|from_pool|scoped)\b", text, re.I):
+            if _requires_modern_pool(text):
                 return False, "Legacy ticket pool uses a 1.12 feature"
-        elif not _covers_and_attaches(text):
+        elif not _covers_and_attaches(
+            text + ". " + str(finding.get("existing_instance_warning", "")), target
+        ):
             return False, f"{file} needs covering ranges and attachment before allocation"
     return True, f"Pool transition matches {target}"
 
