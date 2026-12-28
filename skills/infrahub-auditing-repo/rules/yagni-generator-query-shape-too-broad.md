@@ -103,6 +103,13 @@ both the `.gql` and the Python need to change together.
    the `.gql` file and the generator's Python file in the
    finding's `sites`, with `file` on either one.
 
+   Search `.infrahub.yml` for every definition that names the
+   stored query. Before proposing a removal, list all consumers
+   in `sites` as required by
+   [audit-cites-all-reference-sites](./audit-cites-all-reference-sites.md).
+   If another consumer needs the field, recommend a separate query
+   for this generator and leave the shared query intact.
+
    Recommend returning IDs and match keys first, keeping the
    Python choice as it is, and loading the details for the
    chosen IDs only. Prefer folding that read into a request the
