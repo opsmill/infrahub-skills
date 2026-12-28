@@ -2,8 +2,9 @@
 name: implementing-skill-changes
 description: >-
   Implements the fix for a skill change whose failing test already exists, runs
-  the repository's gates, sweeps the layers the change contradicts, and pushes
-  the branch, updating the pull request when one exists.
+  the repository's gates, sweeps the layers the change contradicts, has
+  independent reviewers read the diff, and pushes the branch, updating the
+  pull request when one exists.
   Follow the workflow in the body; the description does not summarize it. TRIGGER when: a .skill-change-<key>.md handoff file and
   a failing test both exist and you are ready to make the test pass; you are at
   the final step of the skill-change pipeline. DO NOT TRIGGER when: no failing
@@ -218,9 +219,61 @@ Read `git diff` against the base branch. Nothing unrelated widened, and no
 file changed that the handoff did not name. A fix that grew past the
 handoff's `Target` needs a fresh diagnosis, not a bigger commit.
 
+## Independent review
+
+The gates in Verify prove that the test passes. They do not prove that the
+change is right: a wrong claim in a rule, or a grader check weakened to make
+the test pass, goes through every gate. Before close-out, have the diff read
+by reviewers who did not write it.
+
+Start one reviewer per lens below, in parallel, each with a clean context.
+Give each one the handoff file and the diff against the base branch
+(`git diff "origin/$DEFAULT_BRANCH"...HEAD`, with `DEFAULT_BRANCH` derived as
+in [`../skill-pipeline-common/handoff-format.md`](../skill-pipeline-common/handoff-format.md)),
+and nothing else from this session. A reviewer returns findings only and
+changes no file.
+
+- **Rule content**: every claim about Infrahub, checked against the source
+  at the version in the handoff's `Ground truth` field, as
+  [`../skill-pipeline-common/ground-truth.md`](../skill-pipeline-common/ground-truth.md)
+  describes. With `Ground truth: n/a`, the diff must make no such claim.
+- **Graders and evals**: no grader check weakened, no fixture dropped, and
+  no eval prompt loosened, compared with the base branch. A check that
+  parsed the answer and now matches its text is weakened.
+- **Docs and links**: every surface in the handoff's `Docs impact` field
+  updated, and every link to and from the changed skill still true.
+- **Wording**: the new text against the rest of the skill and
+  [`../../../dev/knowledges/skill-writing-guide.md`](../../../dev/knowledges/skill-writing-guide.md).
+
+When no tool can start a subagent, run the four lenses in turn in this
+session, each from the handoff file and the diff alone, and say so in the
+pull request body.
+
+Each finding names its lens, a severity, the file, and what is wrong. A
+wrong claim, a weakened test, and a stale surface are `high`; the rest are
+`low`. Fix every high-severity finding, then run again each Verify gate the
+fix affects. A high-severity finding you cannot fix stops the stage: record
+it as `deferred` with its reason, and stop and report, as for a gate that
+fails.
+
+Record the findings in the pull request body under a `## Review findings`
+heading, one per line, each with its lens, severity, file, and status:
+`fixed`, or `deferred` with a one-line reason.
+
+```markdown
+## Review findings
+
+- graders: high: graders/<skill>/lib.py: `<check>` matches text instead of parsing the YAML: fixed
+- wording: low: skills/<skill>/rules/<rule>.md: the title repeats the heading: deferred, the other rules do the same
+```
+
+With no findings, the heading holds the line `none`. In local mode, put the
+same section in your report.
+
 ## Close out
 
-Close out only once Verify, Sweep, and Scope check have all passed.
+Close out only once Verify, Sweep, Scope check, and Independent review
+have all passed.
 
 In local mode there is no PR body to update, so push the branch, report its
 name, and say plainly that the change still needs a pull request opened. Do
