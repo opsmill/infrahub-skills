@@ -76,7 +76,8 @@ someone is already building does not need an interview.
 One question at a time, in your own message, never batched into a list the
 user answers all at once. Never answer a question on the user's behalf to
 save a round trip: a design produced that way ends up being yours, not
-theirs. Prefer multiple choice over an open prompt, so the user can answer
+theirs. An open point that does not change the design is the one exception,
+below. Prefer multiple choice over an open prompt, so the user can answer
 in a word. Stop the moment a lens rules the idea out, and say plainly which
 rung of the minimum change ladder ended the interview and why.
 
