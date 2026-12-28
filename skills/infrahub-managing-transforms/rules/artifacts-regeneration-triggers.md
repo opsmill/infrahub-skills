@@ -36,8 +36,11 @@ Follow relationships to the fields the file uses. If a
 check or another transform shares a query you cannot
 change, register a separate query and set the Python
 class's `query` to its name. Move existing lookups there
-too. For a deep traversal, consider starting closer to
-the data and filtering by the target.
+too. Filter each query root to one node. Start closer to
+the data only if a depth limit blocks the traversal.
+For example, filtering interfaces by device ID can return
+several interfaces. Infrahub then renders every target
+again when a field the query reads changes on any device.
 
 Suppose a device label includes its rack's name.
 This query leaves a rack rename untracked if Python
@@ -67,7 +70,12 @@ query device_label($device: String!) {
 If an input must come from another branch, the client can
 still read it. Have the consumer compare fresh output with
 the stored file or request generation with
-`POST /api/artifact/generate/<definition id>?branch=<target branch>` and
-[poll until the content is ready](./artifacts-async-regen-polling.md).
+`POST /api/artifact/generate/<definition id>?branch=<target branch>`.
+For a new artifact, [poll until the content is ready](./artifacts-async-regen-polling.md).
+An existing artifact stays `Ready` during the render.
+To detect changed content, read its `checksum` before the
+POST and poll until it changes. Set a timeout because an
+identical render leaves the checksum unchanged.
+
 The built-in event actions in these versions run generators
 or manage groups. Neither action regenerates artifacts.
