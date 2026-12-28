@@ -16,7 +16,7 @@ tags: audit, yagni, generator, query-shape, cross-references
 Generator queries whose shape fetches more than the generator
 actually needs to act on, typically as a workaround for a missing
 schema inverse or a conflation between the trigger contract and the
-data contract. Three patterns:
+data contract. Four patterns:
 
 1. The generator's trigger group (the group its `targets:` names,
    of any `CoreGroup` kind) appears inside its data query — the membership that dispatched the
@@ -28,6 +28,10 @@ data contract. Three patterns:
 3. The generator's `.gql` has three or more top-level kind sections
    that could collapse to one traversal if the schema declared the
    right inverse.
+4. **Fetch all, then pick.** The query returns nested details
+   for every candidate in a collection that grows, while the
+   Python picks one or a few winners using only match keys
+   and IDs, and reads the details from the winners alone.
 
 ## Why it matters
 
@@ -65,11 +69,13 @@ both the `.gql` and the Python need to change together.
    (`CoreStandardGroup(name__value: "<targets>")`,
    `CoreGeneratorGroup(...)`, or another `CoreGroup` kind). The trigger group belongs
    only in `.infrahub.yml` `targets:`.
+
 2. **No focal-exclude loops in the generator's Python**: scan the
    generator file for an outer loop over `data[<Kind>]["edges"]` (or
    a `.get` chain equivalent) whose body's first conditional
    compares an attribute on the loop variable to the same attribute
    on `focal` / `self.focal` and immediately `continue`s.
+
 3. **Top-level kind sections — review when >2**: count the top-level
    fields under the `query` root in the generator's `.gql`. Two or
    fewer is normal (the focal kind plus one related anchor). Three
@@ -79,6 +85,37 @@ both the `.gql` and the Python need to change together.
    an inverse and the query is paying for it." Cross-reference
    [yagni-missing-inverse-forces-python-filter](./yagni-missing-inverse-forces-python-filter.md)
    when the answer is yes.
+
+4. **Fetch all, then pick**: trace the registered query to the
+   Python that consumes it. Flag it when all of these hold:
+   - a top-level collection in the `.gql` carries nested
+     details (a relationship's `edges { node { ... } }`, or
+     attributes beyond the match keys) for every candidate;
+   - the selection logic (a ranking loop, `max()`, a
+     specificity score) reads only match keys and IDs, and
+     needs logic the available GraphQL filters cannot
+     express, such as glob or wildcard ranking;
+   - the nested details are read only from the one or few
+     winners.
+
+   Raise one finding for the generator. Cite the exact nested
+   query field and the Python selection site together: list
+   the `.gql` file and the generator's Python file in the
+   finding's `sites`, with `file` on either one.
+
+   Recommend returning IDs and match keys first, keeping the
+   Python choice as it is, and loading the details for the
+   chosen IDs only. Prefer folding that read into a request the
+   generator already makes over adding a new one, and never one
+   read per candidate. Before recommending that a field leave
+   the stored query, check whether edits to it must trigger a
+   generator rerun on a proposed change: the fields the stored
+   query selects are one input to which generators rerun, so a
+   field the generator depends on may have to stay in it even
+   when the run itself no longer needs it. Verify how the
+   audited Infrahub version decides reruns before recommending
+   a mechanism, and say so in `verified_against` when you could
+   not.
 
 ## What NOT to flag
 
@@ -91,6 +128,16 @@ both the `.gql` and the Python need to change together.
 - Generators where the trigger group appears only inside a
   fragment used by other queries and the inclusion is incidental
   (rare; verify before suppressing).
+- Fetch all, then pick, when the collection is small and bounded
+  by design (a fixed set of tiers or regions, a schema-enforced
+  limit). Say what bounds it in the report and raise no finding.
+  A small sample in the repository proves no bound.
+- Queries that already return only keys and IDs for the
+  candidates and load the winner's details afterwards: that is
+  the fixed shape.
+- Computations that need every candidate's details (a sum, a
+  conflict check across all candidates, a merge of rules from
+  several matches).
 
 ## Common Issues
 
@@ -105,13 +152,21 @@ both the `.gql` and the Python need to change together.
   — often a sign that one section's anchor could traverse to the
   others, but the inverse relationship doesn't exist on the schema
   so the author re-anchored via a separate query root.
+- An address-block generator whose query returns every
+  allocation label with its nested `blocks { edges { node { ... } } }`,
+  while the Python matches labels by wildcard and specificity on
+  the label's keys and reads `blocks` from the winning label only.
+  Every run returns the blocks of every label to use one label's
+  blocks.
 
 ## Related
 
 - Schema-side cause:
   [yagni-missing-inverse-forces-python-filter](./yagni-missing-inverse-forces-python-filter.md).
   Cascade-shape findings on a generator are often a flag that the
-  missing-inverse rule will fire on its schema too.
+  missing-inverse rule will fire on its schema too. A fetch-all-then-pick
+  finding is not one of them: ranking candidates in Python says nothing
+  about a missing inverse on its own.
 - `from_graphql` adoption for N+1 round trips inside the generator is
   a separate but adjacent concern. See
   [patterns-hydration](../../infrahub-managing-generators/rules/patterns-hydration.md)
