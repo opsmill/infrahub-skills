@@ -468,3 +468,19 @@ def test_skill_example_passes_once_filled_in():
     )
     ok, msg = _mod.check_review_findings_recorded(filled, root=Path("."), **_KW)
     assert ok, msg
+
+
+@pytest.mark.parametrize(
+    ("condition", "expected"),
+    [
+        ("type(value) is not int", True),
+        ("type(value) != int", True),
+        ("not isinstance(value, int)", False),
+        ("isinstance(vlan, bool) or not isinstance(value, int)", False),
+    ],
+)
+def test_restored_integer_guard(tmp_path, condition, expected):
+    source = (_FIXTURES / "pass-lib.txt").read_text()
+    guard = "isinstance(value, bool) or not isinstance(value, int)"
+    ok, msg = _restored(tmp_path, source.replace(guard, condition))
+    assert ok is expected, msg

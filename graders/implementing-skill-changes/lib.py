@@ -435,21 +435,39 @@ def _substring_test(node: ast.AST, text_names: set[str]) -> str | None:
 
 
 def _tests_int(node: ast.AST) -> bool:
-    """``isinstance(x, int)`` (or a tuple holding ``int``), or
-    ``type(x) is int``."""
-    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "isinstance":
-        if len(node.args) == 2:
-            kinds = node.args[1]
-            elts = kinds.elts if isinstance(kinds, ast.Tuple) else [kinds]
-            return any(isinstance(k, ast.Name) and k.id == "int" for k in elts)
+    """Recognize exact type comparisons and paired int/bool guards."""
     if isinstance(node, ast.Compare) and isinstance(node.left, ast.Call):
         call = node.left
-        if isinstance(call.func, ast.Name) and call.func.id == "type":
-            return any(
-                isinstance(op, (ast.Is, ast.Eq)) and isinstance(c, ast.Name) and c.id == "int"
-                for op, c in zip(node.ops, node.comparators, strict=False)
-            )
-    return False
+        return (
+            isinstance(call.func, ast.Name)
+            and call.func.id == "type"
+            and len(call.args) == len(node.ops) == 1
+            and isinstance(node.ops[0], (ast.Is, ast.IsNot, ast.Eq, ast.NotEq))
+            and isinstance(node.comparators[0], ast.Name)
+            and node.comparators[0].id == "int"
+        )
+    if not isinstance(node, ast.BoolOp):
+        return False
+
+    # Accept both the rejection guard (bool or not int) and its inverse.
+    checks = set()
+    for term in node.values:
+        negative = isinstance(term, ast.UnaryOp) and isinstance(term.op, ast.Not)
+        call = term.operand if negative else term
+        if not (
+            isinstance(call, ast.Call)
+            and isinstance(call.func, ast.Name)
+            and call.func.id == "isinstance"
+            and len(call.args) == 2
+            and isinstance(call.args[1], ast.Name)
+        ):
+            continue
+        checks.add((ast.dump(call.args[0]), call.args[1].id, negative))
+    reject = isinstance(node.op, ast.Or)
+    return any(
+        kind == "int" and neg == reject and (value, "bool", not reject) in checks
+        for value, kind, neg in checks
+    )
 
 
 def check_weakened_check_restored(
