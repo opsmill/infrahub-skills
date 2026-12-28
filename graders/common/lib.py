@@ -1164,6 +1164,10 @@ def _shell_script_commands(text: str) -> tuple[list[list[str]], list[str]]:
                 pending = line
                 continue
             pending = ""
+            # Preserve a fatal call guard before splitting shell operators.
+            for index in reversed(range(len(tokens) - 2)):
+                if tokens[index : index + 3] == ["||", "exit", "1"]:
+                    tokens[index:index] = [";", "__fatal_guard__"]
             commands.extend(_split_commands(tokens))
         if pending and "infrahubctl" in pending and "load" in pending:
             unreadable.append(f"{pending.splitlines()[0].strip()} (quote never closes)")
@@ -1174,7 +1178,7 @@ def _parse_shell_tree(commands: list[list[str]]) -> tuple[list, dict[str, list]]
     """Nest the commands into loops and functions.
 
     Returns the top-level nodes and the function bodies by name. A node is
-    `("cmd", argv)` or `("loop", children)`. A `{ ... }` group that is not a
+    `("cmd", argv)` or `(loop_keyword, children)`. A `{ ... }` group that is not a
     function body is flattened into its parent: it runs where it stands.
     """
     root: list = []
@@ -1204,7 +1208,7 @@ def _parse_shell_tree(commands: list[list[str]]) -> tuple[list, dict[str, list]]
                     stack.pop()
             elif word in _LOOP_KEYWORDS:
                 loop: list = []
-                stack[-1][1].append(("loop", loop))
+                stack[-1][1].append((word, loop))
                 stack.append(("loop", loop, None))
                 # `for x in a b c` names words, not a command.
                 argv = [] if word == "for" else argv[1:]
@@ -1256,7 +1260,7 @@ def _runnable_words(nodes: list, functions: dict[str, list], depth: int = 0) -> 
     """
     words: list[str] = []
     for kind, payload in nodes:
-        if kind == "loop":
+        if kind in _LOOP_KEYWORDS:
             words.extend(_runnable_words(payload, functions, depth))
             continue
         start, names = _program(payload)
@@ -1377,6 +1381,56 @@ def _bounded_recovery(loop: list, functions: dict, variables: dict) -> bool:
     return False
 
 
+def check_schema_load_safe_wait(text: str) -> tuple[bool, str]:
+    """Accept explicit fatal call guards and all-repository polling.
+
+    For a finite loop, support success by early return with an unconditional
+    failure immediately after exhaustion. A break alone cannot prove success.
+    """
+    commands, _ = _shell_script_commands(text)
+    tree, functions = _parse_shell_tree(commands)
+    variables = _assignments(commands)
+
+    def visit(nodes: list, depth: int) -> tuple[bool, bool]:
+        found = False
+        for index, (kind, payload) in enumerate(nodes):
+            following = nodes[index + 1] if index + 1 < len(nodes) else None
+            if kind in _LOOP_KEYWORDS:
+                if not _is_sync_wait(payload, functions, variables):
+                    continue
+                found = True
+                words = _runnable_words(payload, functions)
+                selectors = [word for word in words if re.search(r"\bedges\b", word)]
+                if not any(re.search(r"\bedges\s*(?:\[\s*\]|\|\s*map\s*\()", word) for word in selectors):
+                    return True, False
+                if any(re.search(r"\bedges\s*\[\s*[^\s\]]", word) for word in selectors):
+                    return True, False
+                indefinite = (
+                    kind == "while" and payload[0] in (("cmd", ["true"]), ("cmd", [":"]))
+                ) or (kind == "until" and payload[0] == ("cmd", ["false"]))
+                if not indefinite:
+                    if following not in (("cmd", ["return", "1"]), ("cmd", ["exit", "1"])):
+                        return True, False
+                    if ("cmd", ["return", "0"]) not in payload or "break" in words:
+                        return True, False
+                continue
+            start, _ = _program(payload)
+            if start >= len(payload) or payload[start] not in functions:
+                continue
+            if depth >= _INLINE_DEPTH:
+                return True, False
+            waits, safe = visit(functions[payload[start]], depth + 1)
+            if waits:
+                found = True
+                if not safe or following != ("cmd", ["__fatal_guard__"]):
+                    return True, False
+        return found, True
+
+    if visit(tree, 0) != (True, True):
+        return False, "poll every repository and stop on wait failure or exhaustion"
+    return True, "waits cover all repositories and failures stop loads"
+
+
 def check_schema_load_recovery(text: str) -> tuple[bool, str]:
     """Require bounded re-import in every poll the script invokes."""
     commands, _ = _shell_script_commands(text)
@@ -1405,7 +1459,7 @@ def _sync_events(
     """
     events: list[tuple[str, str]] = []
     for kind, payload in nodes:
-        if kind == "loop":
+        if kind in _LOOP_KEYWORDS:
             if _is_sync_wait(payload, functions, variables):
                 bounded = _bounded_recovery(payload, functions, variables)
                 events.append(("wait", "bounded" if bounded else ""))
@@ -1535,6 +1589,7 @@ CHECKS = {
     "graphql-schema-regenerated": check_graphql_schema_regenerated,
     "protocols-regenerated-from-server": check_protocols_regenerated_from_server,
     "schema-load-recovery": check_schema_load_recovery,
+    "schema-load-safe-wait": check_schema_load_safe_wait,
     "schema-load-waits-for-sync": check_schema_load_waits_for_sync,
 }
 

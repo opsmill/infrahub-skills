@@ -7,17 +7,17 @@ repository's `sync_status` until it is `in-sync` before each
 `infrahubctl schema load`, and again before the next `infrahubctl object
 load`.
 
-The fixtures under fixtures/common/schema-load-sync/ are compliant,
-compliant variant, violating, and two violating near misses. `pass` is the
-example script of skills/infrahub-common/rules/deployment-partial-sync-recovery.md
-copied verbatim: its wait is a shell function, which the check reaches only
+The fixtures under fixtures/common/schema-load-sync/ isolate polling,
+recovery and failure handling. `pass` uses the original example script: its wait is a shell function, which the check reaches only
 by replacing each call with the function's body. `pass-variant` writes the
 wait as an inline `until` loop before each load. Each violating fixture is a
 compliant one with one shape changed: `fail` drops both waits,
 `fail-nearmiss` keeps the first wait and replaces the second with a comment
 and an `echo` that carry `sync_status` and `in-sync`, and
 `fail-nearmiss-field` polls `operational_status` with `in-sync` only in a
-comment. The original inline wait without recovery is fail-no-recovery.
+comment. The original inline wait without recovery is fail-no-recovery. It also
+selects only the first repository. The three safety fixtures isolate
+ignored failure, loop exhaustion and reading only the first edge.
 """
 
 import ast
@@ -69,6 +69,7 @@ def test_task_grader_runs_the_check():
     assert _task_checks() == [
         "schema-load-waits-for-sync",
         "schema-load-recovery",
+        "schema-load-safe-wait",
         "cli-commands-exist",
     ]
     assert _mod.CHECKS["schema-load-waits-for-sync"] is check
@@ -303,7 +304,7 @@ def test_missing_recovery_fails_task():
     result = _run_fixture("fail-no-recovery")
     assert result["score"] < 0.8
     assert [item["name"] for item in result["checks"] if not item["passed"]] == [
-        "schema-load-recovery"
+        "schema-load-recovery", "schema-load-safe-wait"
     ]
 
 
@@ -397,3 +398,25 @@ def test_equivalent_retry_guards(tmp_path, form):
     output.write_text(script.replace("retries + 1", "other + 1").replace("attempts + 1", "other + 1")
                       .replace("retries+=1", "other+=1"))
     assert _mod.run_checks(_task_checks(), output)["score"] < 0.8
+
+
+@pytest.mark.parametrize("case", ["fail-ignored", "fail-exhausted", "fail-first-only"])
+def test_failed_wait_cannot_reach_loads(case):
+    result = _run_fixture(case)
+    assert result["score"] < 0.8
+    assert [item["name"] for item in result["checks"] if not item["passed"]] == ["schema-load-safe-wait"]
+
+
+def test_rule_example_passes_all_sync_checks():
+    rule = _REPO_ROOT / "skills/infrahub-common/rules/deployment-partial-sync-recovery.md"
+    for name in _task_checks():
+        if name.startswith("schema-load-"):
+            assert _mod.CHECKS[name](rule.read_text())[0], name
+
+
+def test_finite_wait_requires_fatal_exhaustion():
+    script = (_FIXTURES / "fail-exhausted.md").read_text()
+    script = script.replace("  done\n}", "  done\n  return 1\n}")
+    assert _mod.check_schema_load_safe_wait(script)[0]
+    assert not _mod.check_schema_load_safe_wait(script.replace("return 1\n}", "return 0\n}"))[0]
+    assert not _mod.check_schema_load_safe_wait(script.replace("|| exit 1", "|| true"))[0]

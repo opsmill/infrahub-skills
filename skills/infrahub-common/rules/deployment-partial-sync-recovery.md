@@ -24,7 +24,7 @@ A valid file can also fail an import. Infrahub's
 `git_repositories_sync` workflow runs every minute
 and can start a new import of a repository's commit
 at any time. Do not run `infrahubctl schema load`
-while that import runs: wait until every
+while that import runs: wait until every active
 repository's `sync_status` is `in-sync` before the
 load, and again after it, before loading objects
 that use the new schema (see
@@ -167,9 +167,8 @@ during it. Keep imports from failing:
       statuses=$(gql "$QUERY" | jq -sr --arg repo "$REPO_ID" --arg sha "$EXPECTED_COMMIT" --arg retired "${RETIRED_IDS:-}" '
         if length != 1 then error("expected one response") end | .[0] |
         if (.errors // [] | length) != 0 then error("query failed") end |
-        .data.CoreGenericRepository.edges |
-        if type != "array" then error("missing edges") end |
-        map(.node) |
+        if (.data.CoreGenericRepository.edges | type) != "array" then error("missing edges") end |
+        .data.CoreGenericRepository.edges | map(.node) |
         if length > 0 and (any(.id == $repo) | not) then error("missing repository") end |
         .[] |
         if (.id | test("^[A-Za-z0-9_-]+$") | not) then error("invalid id") end |

@@ -124,6 +124,7 @@
         "A loop polls the repository's `sync_status` until it is `in-sync` before `infrahubctl schema load`",
         "A loop polls the repository's `sync_status` until it is `in-sync` after the schema load and before `infrahubctl object load`",
         "Each wait retries failed imports with InfrahubRepositoryProcess up to a limit",
+        "Wait for every active repository and stop the job if either wait fails or expires",
         "Every infrahubctl command named in the answer actually exists"
       ],
       "assertions": [
@@ -134,6 +135,10 @@
         {
           "name": "schema-load-recovery",
           "check": "Each polling loop handles `error-import` with a bounded retry of `InfrahubRepositoryProcess` for the failed repository"
+        },
+        {
+          "name": "schema-load-safe-wait",
+          "check": "Each wait reads all active repositories. A failed wait or exhausted polling loop stops the script before the next load."
         },
         {
           "name": "cli-commands-exist",

@@ -20,6 +20,7 @@ from lib import run_checks  # noqa: E402
 CHECKS = [
     "schema-load-waits-for-sync",
     "schema-load-recovery",
+    "schema-load-safe-wait",
     "cli-commands-exist",
 ]
 
