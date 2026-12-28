@@ -1,0 +1,51 @@
+---
+name: Regeneration grader isolation probe
+
+on:
+  push:
+    branches: [ai-skill-pipeline-233-regen-target-artifact-ids]
+    paths: [.github/workflows/regen-isolation-probe.yml]
+
+permissions: {}
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Check the grading runner with a trusted Python program
+        run: |
+          set -euo pipefail
+          bwrap --version
+          runtime=$(python -IS -c 'import sys; print(sys.base_prefix)')
+          export PROBE_SENTINEL=outside
+          touch "$GITHUB_WORKSPACE/outside"
+          timeout 15s bwrap --unshare-all --unshare-user --disable-userns \
+            --die-with-parent --new-session --cap-drop ALL --clearenv \
+            --ro-bind "$runtime" /python \
+            --ro-bind /usr/lib/x86_64-linux-gnu /lib/x86_64-linux-gnu \
+            --ro-bind /usr/lib64 /lib64 --tmpfs /tmp --chdir /tmp \
+            -- /python/bin/python3.13 -IS - "$GITHUB_WORKSPACE/outside" <<'PY'
+          import asyncio
+          import os
+          import socket
+          import sys
+
+          assert sys.version_info[:2] == (3, 13)
+          assert "PROBE_SENTINEL" not in os.environ
+          for path in (sys.argv[1], "/home", "/etc/passwd", "/proc", "/run"):
+              assert not os.path.exists(path), path
+          assert all(name == "lo" for _, name in socket.if_nameindex())
+          try:
+              open("/python/write-probe", "x")
+          except OSError:
+              pass
+          else:
+              raise AssertionError("Python runtime is writable")
+          asyncio.run(asyncio.sleep(0))
+          print("Python, environment, filesystem and network checks passed")
+          PY
