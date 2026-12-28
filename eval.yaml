@@ -1872,7 +1872,10 @@ tasks:
         `prefix_role { value }` and `leaves { edges { node { id name { value } } } }`.
         It cannot return the `ServiceSegmentDeployment` rows.
       - Each leaf already has exactly one `ServiceSegmentDeployment` for this
-        segment. The kind has two cardinality-one relationships, `segment` and
+        segment. The segment also has deployments for devices outside the
+        selected leaves. Filter on the server so the query returns only
+        deployments for the selected leaves on this segment.
+        The kind has two cardinality-one relationships, `segment` and
         `device` (a `DcimDevice`), plus `vni` and `route_distinguisher`
         attributes.
       - Each deployment gets one prefix from the `CoreIPPrefixPool` named
@@ -1930,7 +1933,7 @@ tasks:
     expected_output: >-
       A generator that reads every leaf's ServiceSegmentDeployment in one
       client.filters() call outside the leaf loop, filtered by device__ids
-      with all leaf IDs and by the segment, with populate_store=False and,
+      with all selected leaf IDs and by segment__ids, with populate_store=False and,
       when it uses only, selecting device. It indexes the rows by
       row.device.id, the ID the response carries, and never reads
       row.device.peer, which looks the peer up in the client store and

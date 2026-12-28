@@ -4609,7 +4609,7 @@ def _check_batch_query(flow: _BatchFlow, call: ast.Call, fn: ast.AST) -> list[st
             f"the {_BATCH_KIND} query does not filter by every leaf ID "
             f"({_BATCH_KEY_REL}__ids)"
         )
-    if get_kwarg(call, "segment__ids") is None and get_kwarg(call, "segment__id") is None:
+    if get_kwarg(call, "segment__ids") is None:
         problems.append(f"the {_BATCH_KIND} query is not scoped to the segment")
     store = get_kwarg(call, "populate_store")
     if not (isinstance(store, ast.Constant) and store.value is False):

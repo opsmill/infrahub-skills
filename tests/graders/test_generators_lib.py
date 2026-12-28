@@ -2085,6 +2085,8 @@ def _swap(old: str, new: str) -> ast.Module:
         ('only=["device"]', 'only=["device"], include=["device"]', "combines only"),
         # Not scoped to the segment.
         ("            segment__ids=[segment_id],\n", "", "not scoped to the segment"),
+        ("segment__ids=[segment_id]", "segment__id=segment_id", "not scoped to the segment"),
+        ("            device__ids=leaf_ids,\n", "", "every leaf ID"),
         # One leaf only.
         ("device__ids=leaf_ids", "device__ids=[leaf_ids[0]]", "every leaf ID"),
         # The include trap: direct ID for the index, peer read on the same rows.
