@@ -2470,8 +2470,7 @@ class _SchemaFlow:
     the same function or comprehension scope, then to the enclosing scope,
     so two loops that reuse `attr` for different schemas stay apart.
 
-    Known gaps: attribute stores (`self.x = ...`), containers filled by
-    `.append()`, and class scopes are not followed. A script that reaches
+    Known gaps: attribute stores (`self.x = ...`) and class scopes are not followed. A script that reaches
     the schema only through one of those scores as not having read it.
     """
 
@@ -2485,6 +2484,7 @@ class _SchemaFlow:
         self.bindings: dict[tuple[int, str], list[tuple[tuple[int, int], str, Any]]] = {}
         self.calls: dict[str, list[tuple[ast.Call, ast.AST]]] = {}
         self._visiting: set[tuple[int, str]] = set()
+        self.active_calls: dict[ast.AST, ast.Call] = {}
         self._collect()
 
     # -- scopes and bindings ------------------------------------------------
@@ -2520,6 +2520,10 @@ class _SchemaFlow:
                         ((0, 0), "param", (node, index, arg.arg))
                     )
             elif isinstance(node, ast.Assign):
+                if isinstance(self.parent.get(node), ast.ExceptHandler) and (
+                    isinstance(node.value, ast.Constant) and node.value.value is None
+                ):
+                    continue
                 scope = self.scope_of(node)
                 for target in node.targets:
                     self._bind(scope, target, self._end(node), "expr", node.value)
@@ -2537,6 +2541,9 @@ class _SchemaFlow:
             elif isinstance(node, ast.withitem) and node.optional_vars is not None:
                 self._bind(self.scope_of(node.context_expr), node.optional_vars,
                            self._end(node.optional_vars), "expr", node.context_expr)
+            elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                  and node.func.attr == "append" and isinstance(node.func.value, ast.Name) and node.args):
+                self._bind(self.scope_of(node), node.func.value, self._end(node), "append", node.args[0])
             elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
                 self.calls.setdefault(node.func.id, []).append((node, self.scope_of(node)))
 
@@ -2546,8 +2553,8 @@ class _SchemaFlow:
             if entries:
                 before = [e for e in entries if e[0] <= pos]
                 if before:
-                    latest = max(e[0] for e in before)
-                    return [(how, src) for p, how, src in before if p == latest]
+                    latest = max((p for p, how, _ in before if how != "append"), default=(0, 0))
+                    return [(how, src) for p, how, src in before if p >= latest]
                 return [(how, src) for _p, how, src in entries]
             if scope is self.tree:
                 return []
@@ -2572,6 +2579,8 @@ class _SchemaFlow:
                 if how == "param":
                     func, index, pname = src
                     for call, _scope in self.calls.get(func.name, []):
+                        if self.active_calls.get(func, call) is not call:
+                            continue
                         arg = None
                         if index < len(call.args):
                             arg = call.args[index]
@@ -2621,10 +2630,15 @@ class _SchemaFlow:
             if isinstance(node.func, ast.Name) and node.func.id in self.funcs:
                 func = self.funcs[node.func.id]
                 out: set[str] = set()
-                for sub in ast.walk(func):
-                    if isinstance(sub, ast.Return) and sub.value is not None \
-                            and self.scope_of(sub) is func:
-                        out |= self.eval(sub.value, what)
+                if func in self.active_calls:
+                    return out
+                self.active_calls[func] = node
+                try:
+                    for sub in ast.walk(func):
+                        if isinstance(sub, ast.Return) and sub.value is not None and self.scope_of(sub) is func:
+                            out |= self.eval(sub.value, what)
+                finally:
+                    del self.active_calls[func]
                 return out
             out = set()
             if isinstance(node.func, ast.Attribute):
@@ -2672,11 +2686,18 @@ class _SchemaFlow:
         """Kinds a call fetches from the instance's schema API, or None."""
         chain = self._attr_chain(call.func)
         args = [*call.args, *(k.value for k in call.keywords)]
-        is_sdk = (len(chain) >= 2 and chain[-2] == "schema"
+        is_sdk = (isinstance(call.func, ast.Attribute) and isinstance(call.func.value, ast.Attribute)
+                  and chain[-2] == "schema"
                   and chain[-1] in _SCHEMA_FETCH_METHODS)
         values: set[str] = set()
+        if not is_sdk:
+            args = call.args[:1] + [kw.value for kw in call.keywords if kw.arg == "url"]
         for arg in args:
             values |= self.eval(arg, "values")
+        for value in tuple(values):
+            match = re.search(r"/api/schema/([A-Z][A-Za-z0-9]+)(?:[/?#]|$)", value)
+            if match:
+                values.add(match[1])
         is_http = any("/api/schema" in v for v in values)
         if not (is_sdk or is_http):
             return None

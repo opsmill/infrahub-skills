@@ -236,3 +236,40 @@ def test_local_copy_warning_passes(warning):
 def test_negated_local_copy_fails():
     ok, msg = _note("# On production now defined once on DcimDevice instead of each node keeping its own copy")
     assert not ok, msg
+
+
+@pytest.mark.parametrize(("fetch", "expected"), [
+    ('requests.get("/api/schema/DcimDevice").json()', False),
+    ('yaml.safe_load(open("output.yml")); schema = schema.get(kind)', False),
+    ('requests.get("/api/schema", headers={"Accept": "application/json"}).json()[kind]', True),
+])
+def test_read_source(fetch, expected):
+    src = LOOP.replace("client.schema.get(kind=kind)", fetch).replace("schema.attributes", 'schema["attributes"]')
+    src = src.replace("attr.name", 'attr["name"]').replace("{body}", 'print(attr["inherited"])')
+    ok, msg = _flag(src)
+    assert ok == expected, msg
+
+
+def test_generic_only_read_via_shared_helper_fails():
+    src = (_FIXTURES / "fail-nearmiss" / "output.py").read_text()
+    src = src.replace("client.schema.get(kind=", "fetch(")
+    src = src.replace("    for kind in", "    def fetch(k):\n        return client.schema.get(kind=k)\n    for kind in")
+    ok, msg = _flag(src)
+    assert not ok, msg
+
+
+def test_schema_lookup_with_exception_handler_passes():
+    src = LOOP.replace(
+        "schema = client.schema.get(kind=kind)",
+        "try:\n        schema = client.schema.get(kind=kind)\n    except SchemaNotFoundError:\n        schema = None",
+    )
+    ok, msg = _flag(src.format(body="print(attr.inherited)"))
+    assert ok, msg
+
+
+def test_appended_schemas_pass():
+    src = LOOP.replace("for kind in", "schemas = []\nfor kind in").replace(
+        "schema = client.schema.get(kind=kind)", "schemas.append(client.schema.get(kind=kind))\nfor schema in schemas:"
+    )
+    ok, msg = _flag(src.format(body="print(attr.inherited)"))
+    assert ok, msg
