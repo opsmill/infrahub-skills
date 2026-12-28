@@ -75,6 +75,15 @@ before you change and save it.
 
 ### What `source` does not do
 
+Use this teardown only for outputs dedicated to one
+design object. Each attribute has one source. A second
+writer can replace it, so deleting by that source can
+remove a shared output another office still uses.
+
+Run teardown before deleting the design object. If the
+referenced node no longer exists, the API returns
+`None` when you read the attribute’s `source`.
+
 `source` is metadata. Infrahub does not enforce it, does
 not make it unique, and deletes nothing because of it.
 It does not replace the tracking group: cleanup still
@@ -132,6 +141,10 @@ class BranchOfficeGenerator(InfrahubGenerator):
             )
             await uplink.save(allow_upsert=True)
 ```
+
+The `only` argument requires infrahub-sdk 1.24.0 or
+later. On earlier versions, omit `only=["name"]` and
+keep the source ID filter.
 
 ```python
 async def teardown_office(client, office_id: str) -> None:
