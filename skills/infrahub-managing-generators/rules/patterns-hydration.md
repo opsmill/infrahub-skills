@@ -252,8 +252,12 @@ mock does not show.
    owns is not saved, so keep its ID in the run's group with
    `await self.client.group_context.add_related_nodes(ids=[...])`,
    or the run deletes it. Do not add shared inputs such as
-   the pool. [tracking-idempotent.md](./tracking-idempotent.md)
-   explains how saved and unchanged nodes enter tracking.
+   the pool. For rows the generator does not own, follow
+   [the ownership rule](./tracking-idempotent.md#three-ways-to-honour-it).
+   Pass `update_group_context=False` on save. Otherwise the
+   save claims the row and a later run can delete it when it
+   skips the unchanged row. Opting out does not release
+   [a row an earlier run claimed](./tracking-idempotent.md#an-object-an-earlier-run-already-claimed).
 
 5. **Measure on the same data, before and after.** Run the
    generator on the same fixture before and after the change,
