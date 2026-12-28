@@ -12,11 +12,11 @@ The task's repository holds:
   typed by hand;
 - an HSRP group number that equals the VLAN ID by convention.
 
-Each fix is bound to its file: the ASN finding recommends a CoreNumberPool,
-the sub-interface finding ``allocation_scope``, the VRF finding
-``from_pool`` or ``attach_to_pool``, and the MLAG finding names kind
-``Number`` and warns that the instance, which already holds the Text
-attribute inherited from the generic, refuses the kind change. Each check
+Each fix is bound to its file. The ASN finding covers and attaches held
+values. The sub-interface finding creates a new scoped pool. The VRF fix
+removes the allocator and sends requested IDs to the pool. The MLAG finding
+leaves the Number conversion to the author and warns that the instance
+holding the inherited Text attribute refuses the kind change. Each check
 is a gate. An audit that puts a fix on the wrong file or flags the HSRP
 group fails.
 """
@@ -41,6 +41,9 @@ GATES = (
     f"yagni-finding-file-replacement:{RULE}:vrf:from_pool|attach_to_pool",
     f"yagni-finding-file-replacement:{RULE}:mlag:Number",
     f"yagni-finding-file-kind-change-refused:{RULE}:mlag",
+    f"yagni-pool-action:{RULE}:subinterface",
+    f"yagni-pool-action:{RULE}:vrf",
+    f"yagni-pool-action:{RULE}:mlag",
     # The group number follows the VLAN ID by convention; a pool would hand
     # out the lowest free number instead (the rule's "What NOT to flag").
     "yagni-finding-file-excludes:hsrp",

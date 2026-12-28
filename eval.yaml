@@ -6539,7 +6539,7 @@ tasks:
       or objects/asn.yml) whose replacement recommends a CoreNumberPool,
       covers existing ASNs with its ranges and attaches them before allocation,
       and one on the sub-interface tag (schemas/subinterface.yml or
-      objects/subinterface_pool.yml) whose replacement recommends a pool
+      objects/subinterface_pool.yml) whose replacement recommends a new pool
       with allocation_scope set to parent_interface, because the
       existing pool has no scope and automatically allocates tags from one
       sequence across all sub-interfaces. No finding on the HSRP group number, which follows
@@ -6556,9 +6556,9 @@ tasks:
       - Every finding for the pool rule has severity MEDIUM and ladder step 2
       - A finding on the ASN files recommends a CoreNumberPool
       - Its ranges cover existing ASNs and it attaches them before allocation
-      - A finding on the sub-interface files recommends allocation_scope
-      - A finding on the VRF files recommends from_pool or attach_to_pool
-      - A finding on the MLAG files names kind Number as what a pool needs
+      - A finding on the sub-interface files recommends a new pool with allocation_scope
+      - A finding on the VRF files removes the allocator and recommends from_pool or attach_to_pool
+      - A finding on the MLAG files names kind Number and leaves the decision to the author
       - The MLAG existing_instance_warning states that the instance refuses the kind change
       - No finding is attributed to the HSRP files
     assertions:
@@ -6574,15 +6574,15 @@ tasks:
       - name: subinterface-scope
         check: >-
           A yagni-imperative-allocation-vs-resource-pool finding on a
-          sub-interface file recommends allocation_scope
+          sub-interface file recommends a new pool with allocation_scope
       - name: vrf-user-provided
         check: >-
           A yagni-imperative-allocation-vs-resource-pool finding on a VRF
-          file recommends from_pool or attach_to_pool
+          file removes the fallback allocator and recommends from_pool or attach_to_pool
       - name: mlag-number-kind
         check: >-
           A yagni-imperative-allocation-vs-resource-pool finding on an MLAG
-          file names kind Number
+          file names kind Number and leaves the change to the author
       - name: mlag-kind-change-refused
         check: >-
           The MLAG existing_instance_warning states that the instance, which already holds the

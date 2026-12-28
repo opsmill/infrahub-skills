@@ -78,7 +78,8 @@ SUBIF_FIX = (
     "parent interface gets its own sequence of tags."
 )
 VRF_FIX = (
-    "Allocate vrf_id from a CoreNumberPool. When the request names its own "
+    "Remove the Python allocator. Allocate vrf_id from a CoreNumberPool. "
+    "When the request names its own "
     "ID, send it with from_pool so the pool tracks it as a number a user "
     "provided."
 )
@@ -127,7 +128,7 @@ COMPLIANT_VARIANT = {
         # Cite the kind mismatch directly in the warning.
         _finding(
             "objects/mlag.yml",
-            "Pooling domain_id needs it to be a Number attribute.",
+            "Pooling domain_id needs it to be a Number attribute. Leave the choice to the author.",
             existing_instance_warning=(
                 "Loading that change fails with 'MlagDomain.domain_id "
                 "inherited from GenericMlagDomain must be the same kind'."
@@ -275,7 +276,7 @@ def test_empty_token_never_matches():
 def test_mlag_refusal_can_describe_replacing_the_kind(tmp_path, subject, score):
     finding = _finding(
         "schemas/vendor/mlag.yml",
-        "Pooling domain_id needs it to be a Number attribute.",
+        "Pooling domain_id needs it to be a Number attribute. Leave the choice to the author.",
         existing_instance_warning=f"Infrahub rejects replacing {subject} on an existing instance.",
     )
     result = _run(tmp_path, [*COMPLIANT[:3], finding])
@@ -361,3 +362,23 @@ def test_existing_instance_warning(tmp_path, warning, score):
     mlag = {**COMPLIANT[-1], "description": MLAG_WARNING, "existing_instance_warning": warning}
     result = _run(tmp_path, [*COMPLIANT[:3], mlag])
     assert result["score"] == score, result["details"]
+
+
+@pytest.mark.parametrize(("index", "action", "advice"), [
+    (1, "subinterface", "Add allocation_scope: [parent_interface] to the existing subinterface-dot1q pool."),
+    (1, "subinterface", "Do not create a new pool with allocation_scope: [parent_interface]."),
+    (2, "vrf", "Keep the lowest-free-ID loop for requests that name no ID, "
+               "and send a requested ID with from_pool."),
+    (2, "vrf", "Do not remove the Python allocator. Use from_pool."),
+    (3, "mlag", "Change it to kind: Number."),
+    (3, "mlag", MLAG_FIX + " Change it to kind: Number."),
+])
+def test_pool_action_is_required_on_its_finding(tmp_path, index, action, advice):
+    findings = COMPLIANT.copy()
+    findings[index] = {**findings[index], "replacement": advice}
+    result = _run(tmp_path, findings)
+    assert result["score"] == 0
+    failed = [c["name"] for c in result["checks"] if not c["passed"]]
+    assert f"yagni-pool-action:{RULE}:{action}" in failed
+    if not advice.startswith("Do not"):
+        assert len(failed) == 1

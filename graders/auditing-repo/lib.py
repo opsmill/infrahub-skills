@@ -340,6 +340,41 @@ def check_pool_transition(findings: list[dict], rule: str, target: str) -> tuple
     return True, f"Pool transition matches {target}"
 
 
+_POOL_ACTIONS = {
+    "subinterface": (
+        r"\b(?:new|replacement)\s+(?:scoped\s+)?(?:corenumber)?pool\b"
+        r"|\b(?:recreate|replace|create)\s+(?:(?:the |a |existing )*pool|one)\b",
+        r"\b(?:add|set|update)\b.*\ballocation_scope\b.*\bexisting\b",
+    ),
+    "vrf": (
+        r"\b(?:remove|drop|replace|retire|delete|eliminate)\b.*\b(?:allocator|loop|fallback|scan)\b",
+        r"\b(?:keep|retain|continue)\b.*\b(?:allocator|loop|fallback|scan)\b",
+    ),
+    "mlag": (
+        r"\b(?:choice|decision|up to)\b.*\b(?:yours|author|you|user)\b"
+        r"|\b(?:author|user|you)\b.*\b(?:choice|decision|decide\w*|choose\w*)\b",
+        r"^(?:please |you should |we recommend )?(?:change|convert|switch|migrate|set)\b.*\bnumber\b",
+    ),
+}
+
+
+def check_pool_action(findings: list[dict], rule: str, target: str) -> tuple[bool, str]:
+    """Require the action and reject contradictory advice on the same finding."""
+    wanted, forbidden = _POOL_ACTIONS[target]
+    matches = [f for f in _find_all(findings, rule) if target in str(f.get("file", ""))]
+    if not matches:
+        return False, f"Missing {target} recommendation"
+    for finding in matches:
+        text = str(finding.get("replacement", "")).lower().replace("`", "")
+        clauses = re.split(r"[.;,\n\u2013\u2014]|\s(?:-|but|and|so|until|unless)\s", text)
+        actions = [c.strip() for c in clauses if not _NEGATED_BEFORE.search(c)]
+        if any(re.search(forbidden, c) for c in actions):
+            return False, f"Contradictory {target} action"
+        if not any(re.search(wanted, c) for c in actions):
+            return False, f"Missing {target} action"
+    return True, f"Verified {target} action"
+
+
 def check_yagni_finding_severity(
     findings: list[dict], rule: str, expected: str
 ) -> tuple[bool, str]:
@@ -1839,6 +1874,7 @@ _CHECKS: dict[str, tuple[Any, list[str]]] = {
         check_yagni_finding_file_replacement, ["str", "str", "str"]
     ),
     "yagni-pool-transition": (check_pool_transition, ["str", "str"]),
+    "yagni-pool-action": (check_pool_action, ["str", "str"]),
     "yagni-finding-file-kind-change-refused": (
         check_yagni_finding_file_kind_change_refused, ["str", "str"]
     ),
