@@ -50,6 +50,12 @@ Before you change the query:
    names.
 2. Find the query variable that parameter fills
    (`$device`) and the root filter that uses it.
+   The filter must identify one target. For a name
+   lookup, verify that the schema makes `name` unique.
+   Use a required scalar (`$device: String!`) with
+   `name__value: $device`. An optional variable,
+   `name__values` or a non-unique name can select
+   every target for regeneration.
 3. For each value the template prints, find the field
    path in the stored query that returns it.
 4. A value that comes from a collection the template

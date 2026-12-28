@@ -1246,3 +1246,18 @@ def test_artifact_template_preserves_interfaces(line, tmp_path):
     result = _scope_run(files, tmp_path)
     assert result["score"] == 0.75
     assert set(_failed(result)) == {"artifact-template-scoped-render"}
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("$switch: String!", "$switch: String"),
+        ("$switch: String!", "$switch: [String!]!"),
+        ("name__value: $switch", "name__values: $switch"),
+        ("name__value: $switch", "name__value: [$switch]"),
+    ],
+)
+def test_scope_requires_unique_scalar(old, new, tmp_path):
+    result = _scope_run(_scope_variant(gql=(old, new)), tmp_path)
+    assert "artifact-query-scope" in _failed(result)
+    assert result["score"] < 0.8

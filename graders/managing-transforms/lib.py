@@ -1980,26 +1980,27 @@ class _GqlParser:
                 self.take("$")
                 var = self.take(kind="name")
                 self.take(":")
-                self.type_ref()
-                default = None
+                declared_type = self.type_ref()
                 if self.peek()[1] == "=":
                     self.take("=")
-                    default = self.value()
+                    self.value()
                 self.directives()
-                variables[var] = default
+                variables[var] = declared_type
             self.take(")")
         self.directives()
         return {"type": op_type, "name": name, "vars": variables, "sel": self.selection_set()}
 
-    def type_ref(self) -> None:
+    def type_ref(self) -> str:
         if self.peek()[1] == "[":
             self.take("[")
-            self.type_ref()
+            name = f"[{self.type_ref()}]"
             self.take("]")
         else:
-            self.take(kind="name")
+            name = self.take(kind="name")
         if self.peek()[1] == "!":
             self.take("!")
+            name += "!"
+        return name
 
     def directives(self) -> None:
         while self.peek()[1] == "@":
@@ -2309,12 +2310,8 @@ def _root_binds_parameter(op: dict, frags: dict) -> bool:
     for field in executor.flatten(op["sel"], None):
         if field["name"] != _SCOPE_ROOT:
             continue
-        for key, value in field["args"].items():
-            if key not in ("name__value", "name__values"):
-                continue
-            vals = value if isinstance(value, list) else [value]
-            if any(v == ("$", _SCOPE_PARAMETER) for v in vals):
-                return True
+        if field["args"].get("name__value") == ("$", _SCOPE_PARAMETER):
+            return True
     return False
 
 
@@ -2328,6 +2325,8 @@ def _scope_response(gql_text: str, switch: str) -> tuple[dict | None, set[str], 
             f"the operation does not declare ${_SCOPE_PARAMETER}, the variable the "
             f"artifact definition's '{_SCOPE_PARAMETER}: name__value' parameter supplies"
         )
+    if op["vars"][_SCOPE_PARAMETER] != "String!":
+        return None, set(), "CampusSwitch.name is unique and requires a scalar $switch: String!"
     if not _root_binds_parameter(op, doc["frags"]):
         return None, set(), (
             f"the {_SCOPE_ROOT} root is not filtered by name__value: ${_SCOPE_PARAMETER}, "
