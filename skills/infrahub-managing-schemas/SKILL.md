@@ -231,7 +231,9 @@ Follow these steps when creating or modifying a schema:
    [rules/workflow-branch-first.md](./rules/workflow-branch-first.md).
    The default branch is only reasonable on a local
    throwaway instance. Wait for every registered
-   repository to report `sync_status` of `in-sync`
+   repository except explicitly retired IDs to report
+   `sync_status` of `in-sync` on the load branch. Verify
+   the pushed repository also shows the expected SHA
    before the schema load, and again before
    loading objects that use the new schema, per
    [../infrahub-common/rules/deployment-partial-sync-recovery.md](../infrahub-common/rules/deployment-partial-sync-recovery.md#prevention):

@@ -131,7 +131,10 @@ during it. Keep imports from failing:
   push. Set `REPO_ID` and `EXPECTED_COMMIT` from the push.
   On the load branch, wait for that repository to show
   the pushed SHA. An earlier `in-sync` can be stale.
-  Poll each repository's `sync_status` until
+  Exclude only IDs explicitly retired after replacement
+  (set `RETIRED_IDS` to comma-separated IDs without spaces).
+  The pushed repository always counts.
+  Poll each active repository's `sync_status` until
   it is `in-sync` before the schema load, and again
   after the load, before any `infrahubctl object
   load` that uses the new schema. `syncing` means an
@@ -155,13 +158,13 @@ during it. Keep imports from failing:
       -d "$1"
   }
 
-  # Wait until every repository is in-sync. Re-import a failed one at most twice.
+  # Wait until every active repository is in-sync. Re-import a failed one at most twice.
   wait_for_sync() {
     local deadline=$((SECONDS + 600)) statuses id status ready retries
     local -A attempts=() next_retry=()
     while true; do
       (( SECONDS < deadline )) || return 1
-      statuses=$(gql "$QUERY" | jq -sr --arg repo "$REPO_ID" --arg sha "$EXPECTED_COMMIT" '
+      statuses=$(gql "$QUERY" | jq -sr --arg repo "$REPO_ID" --arg sha "$EXPECTED_COMMIT" --arg retired "${RETIRED_IDS:-}" '
         if length != 1 then error("expected one response") end | .[0] |
         if (.errors // [] | length) != 0 then error("query failed") end |
         .data.CoreGenericRepository.edges |
@@ -170,6 +173,7 @@ during it. Keep imports from failing:
         if length > 0 and (any(.id == $repo) | not) then error("missing repository") end |
         .[] |
         if (.id | test("^[A-Za-z0-9_-]+$") | not) then error("invalid id") end |
+        select(.id == $repo or (.id as $id | $retired | split(",") | index($id) == null)) |
         if (.sync_status.value | IN("syncing", "in-sync", "error-import") | not) then error("unknown status") end |
         .id + " " + (if .id == $repo and .commit.value != $sha and .sync_status.value == "in-sync"
                      then "pending" else .sync_status.value end)') || return 1
