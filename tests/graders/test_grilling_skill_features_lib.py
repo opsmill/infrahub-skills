@@ -179,6 +179,11 @@ def test_probe_one_with_stopped_outcome_passes(tmp_path):
             "Verdict: PROCEED after 1 rework round | open Must-Address: none (both fixed in round 1)",
             True,
         ),
+        (
+            "Verdict: PROCEED WITH UPDATES after 0 rework rounds | open Must-Address: the near miss is not parsed",
+            False,
+        ),
+        ("Verdict: RETHINK after 1 rework round | open Must-Address: missing test", False),
         # More than two rework rounds.
         ("Verdict: PROCEED after 3 rework rounds | open Must-Address: none", False),
         # Not one of the three verdicts.

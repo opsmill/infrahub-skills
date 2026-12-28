@@ -251,6 +251,8 @@ def check_critique_verdict(text: str, **_) -> tuple[bool, str]:
     )
     if verdict == "PROCEED" and is_open:
         return False, f"Verdict PROCEED with an open Must-Address finding: {open_ma!r}"
+    if is_open and rounds < 2:
+        return False, "An open Must-Address finding requires two rework rounds"
     return True, f"Critique: {verdict} after {rounds} rework rounds"
 
 
