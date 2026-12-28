@@ -36,9 +36,10 @@ that kind or, for a generic, its implementers.
 When saving a child's `parent`, Infrahub checks the
 child's parent kind without consulting the proposed
 parent's `children`. Give each non-root kind its immediate
-parent in a fixed tree. Naming a different concrete kind
-makes the parent mandatory. Naming a generic or the
-node's own kind leaves the parent optional.
+parent in a fixed tree. When Infrahub first creates
+the parent relationship, a different concrete parent kind
+makes it mandatory. A generic or the node's own kind
+leaves it optional.
 Check every `parent` in the tree, including the leaf's own.
 For example, omitting `parent` on a new Room lets it
 select a Rack, even with `children: ""` on Rack.
@@ -62,8 +63,14 @@ kind depends on the Infrahub release.
 - Before 1.12.5, replacing a configured parent or child
   kind with `""` clears the field. Infrahub then allows
   any kind of the hierarchy for that field. An existing
-  `""` stays in place. Converting an existing kind to a
-  root or leaf with a schema update requires 1.12.5 or later.
+  `""` stays in place.
+
+Even on 1.12.5 and later, changing the peer keeps the
+existing relationship's optionality. If Site first required
+a Region parent, setting `parent: ""` blocks direct parent
+assignment while the relationship remains mandatory.
+Do not rely on this change to make Site a root. Creating
+a Site with an explicit `parent: null` is unverified.
 
 ### Step 1: Generic with hierarchical: true
 
