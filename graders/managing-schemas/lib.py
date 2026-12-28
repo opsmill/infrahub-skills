@@ -2444,8 +2444,8 @@ _KIND_LIKE = re.compile(r"[A-Z][A-Za-z0-9]+")
 _SCHEMA_FETCH_METHODS = frozenset({"get", "fetch", "all"})
 
 
-def _hoist_targets(schema: dict) -> tuple[set[str], set[str]]:
-    """Node kinds that inherit the generic, and the attributes moved onto it."""
+def _hoist_targets(schema: dict) -> tuple[set[str], set[str], set[str]]:
+    """Inheriting nodes, moved attributes and all generic attributes."""
     generic_attrs: set[str] = set()
     nodes: set[str] = set()
     for section, entity in _entities(schema):
@@ -2458,7 +2458,7 @@ def _hoist_targets(schema: dict) -> tuple[set[str], set[str]]:
         if section == "nodes" and _HOIST_GENERIC in (entity.get("inherit_from") or []):
             nodes.add(kind)
     moved = (generic_attrs & _HOIST_ATTRS) or (generic_attrs - {"name"})
-    return nodes, moved
+    return nodes, moved, generic_attrs
 
 
 class _SchemaFlow:
@@ -2742,11 +2742,18 @@ def check_hoist_inherited_flag_checked(
         tree = ast.parse(src)
     except SyntaxError as exc:
         return False, f"output.py does not parse: {exc.msg}"
-    nodes, moved = _hoist_targets(schema)
+    nodes, moved, generic_names = _hoist_targets(schema)
     if not nodes:
         return False, f"the schema declares no node that inherits {_HOIST_GENERIC}"
     if not moved:
         return False, f"the schema moves no attribute onto {_HOIST_GENERIC}"
+
+    for section, entity in _entities(schema):
+        if section != "nodes" or _HOIST_GENERIC not in (entity.get("inherit_from") or []):
+            continue
+        for attr in entity.get("attributes") or []:
+            if isinstance(attr, dict) and str(attr.get("name")) in generic_names:
+                return False, f"{entity.get('name')} also declares {_HOIST_GENERIC}.{attr['name']}"
 
     flow = _SchemaFlow(tree)
     if not flow.fetches():
@@ -2816,7 +2823,7 @@ def check_hoist_local_copy_noted(
     runs = _comment_runs(raw_text)
     if not runs:
         return False, "the schema carries no comments for the team loading it"
-    _nodes, moved = _hoist_targets(schema)
+    _nodes, moved, _generic_names = _hoist_targets(schema)
     subjects = {_HOIST_GENERIC, *_HOIST_ATTRS, *moved}
     for run in runs:
         if not any(re.search(rf"\b{re.escape(s)}\b", run) for s in subjects):

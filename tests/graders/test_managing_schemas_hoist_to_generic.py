@@ -1,6 +1,6 @@
 """Tests for the hoist-attributes-to-generic checks in managing-schemas.
 
-The four fixtures under fixtures/managing-schemas/hoist-to-generic run
+The fixtures under fixtures/managing-schemas/hoist-to-generic run
 through the task grader. The unit cases below pin the bindings the
 `inherited` check draws: the read has to be on the node schemas fetched
 from the instance, not on the generic and not in a docstring.
@@ -205,3 +205,19 @@ def test_the_rules_correct_example_passes_the_check():
 def test_the_rules_incorrect_example_fails_the_check():
     ok, msg = _flag(_rule_block("Incorrect"))
     assert not ok and "never reads" in msg
+
+
+def test_same_load_removal_fails():
+    result = _grade("fail-shadow")
+    assert result["score"] < 0.8
+    assert set(_failed(result)) == {"hoist-inherited-flag-checked"}
+
+
+def test_child_redeclaring_generic_attribute_fails():
+    schema = yaml.safe_load((_FIXTURES / "fail-shadow" / "output.yml").read_text())
+    for node in schema["nodes"]:
+        del node["attributes"][0]["state"]
+    ok, msg = _mod.check_hoist_inherited_flag_checked(
+        schema, sources={"py": (_FIXTURES / "pass" / "output.py").read_text()}
+    )
+    assert not ok and "serial_number" in msg
