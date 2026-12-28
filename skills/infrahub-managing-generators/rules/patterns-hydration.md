@@ -223,7 +223,11 @@ mock does not show.
    `exclude` raises `FieldSelectionConflictError`, even when
    either is an empty list. Pass `populate_store=False`, so
    the partial rows do not replace full nodes that other code
-   already loaded into the client store.
+   already loaded into the client store. This flag covers
+   the read only. On infrahub-sdk 1.24.0, `save()` puts the
+   saved node in the store. If the loop saves a row and
+   later code needs the full node there, read that row in
+   full before saving it.
 
 3. **Read the relationship ID, not the peer.** A row returned
    with `include=[...]` or `only=[...]` carries the
