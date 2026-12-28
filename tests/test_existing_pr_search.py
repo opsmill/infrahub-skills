@@ -557,6 +557,9 @@ def _columns(result: subprocess.CompletedProcess[str]) -> dict[int, dict[str, st
             (),
             {
                 201: {"matched": "issue"},
+                204: {"matched": "issue"},
+                301: {"matched": "issue"},
+                305: {"matched": "issue"},
                 203: {
                     "matched": "files",
                     "files": "skills/infrahub-managing-menus/rules/menu-icons.md",
