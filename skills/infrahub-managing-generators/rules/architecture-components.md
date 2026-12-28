@@ -135,19 +135,18 @@ A Generator runs automatically in three cases:
     reads rules there. A rule created on another branch
     can load without error and never fire. Use
     `branch_scope` to select which branches trigger it.
-    An inactive rule
-    (`active: false`) never fires and covers nothing.
-    Ship the rules active, each with its match in the
-    same file.
+    Keep each rule inactive (`active: false`) until
+    its matches are in place. Then set `active: true`.
 
   - If `infrahubctl object load` returns a server error
     for a match that names its rule by human-friendly
     ID, as reported on Infrahub 1.12.6, load the rules
-    first. Then create the matches with the SDK, with
+    with `active: false`. Create the matches with the SDK, with
     `trigger` set to each rule's ID. Before you create a
     match, look for an existing one with the same
     trigger and field and update it instead, so a rerun
-    adds no duplicate. This is a workaround for that
+    adds no duplicate. Verify the matches, then set
+    `active: true` on each rule. This is a workaround for that
     error only. It is not known to happen on every
     installation.
 

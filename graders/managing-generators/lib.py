@@ -3207,9 +3207,19 @@ def check_generator_update_matches(output: dict, **_: Any) -> tuple[bool, str]:
             for ref in triggers if isinstance(triggers, list) else [triggers]:
                 triggered_by_action |= _ref_names(ref)
 
+    # A later file can activate a rule by name after the match import.
+    states: dict[str, tuple[int, Any]] = {}
+    last_match: dict[str, int] = {}
+    for index, (kind, item) in enumerate(items):
+        if kind == _NODE_TRIGGER_KIND and "active" in item and (name := _object_name(item)):
+            states[name] = (index, _scalar(item["active"]))
+        elif kind in _MATCH_KINDS:
+            for trigger in _ref_names(item.get("trigger")):
+                last_match[trigger] = index
+
     rules: list[tuple[str, dict]] = []
     skipped: list[str] = []
-    for kind, item in items:
+    for index, (kind, item) in enumerate(items):
         if kind != _NODE_TRIGGER_KIND:
             continue
         if _scalar(item.get("node_kind")) != _UPDATE_NODE_KIND:
@@ -3220,7 +3230,12 @@ def check_generator_update_matches(output: dict, **_: Any) -> tuple[bool, str]:
         if not _rule_runs_update_generator(item, name, generator_actions, triggered_by_action):
             skipped.append(f"{name or '<unnamed>'} (action is not a {_GENERATOR_ACTION_KIND} for {_UPDATE_GENERATOR})")
             continue
-        if _scalar(item.get("active", True)) is False:
+        active = _scalar(item.get("active", True))
+        if name and name in states:
+            changed, final = states[name]
+            if changed > index and (final is False or changed > last_match.get(name, index)):
+                active = final
+        if active is not True:
             skipped.append(f"{name or '<unnamed>'} (active: false)")
             continue
         rules.append((name or "<unnamed>", item))
@@ -3245,12 +3260,7 @@ def check_generator_update_matches(output: dict, **_: Any) -> tuple[bool, str]:
             linked.setdefault(name, []).append((kind, item))
 
     problems: list[str] = []
-    hook_states = [
-        _scalar(item["active"])
-        for kind, item in items
-        if kind == _NODE_TRIGGER_KIND and _object_name(item) == "fabric-all-updates" and "active" in item
-    ]
-    if not hook_states or hook_states[-1] is not False:
+    if states.get("fabric-all-updates", (-1, None))[1] is not False:
         problems.append("the existing fabric-all-updates hook must be disabled")
     covers: dict[str, list[str]] = {}
     for name, rule in rules:

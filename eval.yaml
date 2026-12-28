@@ -4623,8 +4623,9 @@ tasks:
       default added misses removals. No update rule without a match runs the
       Generator, so the description it writes does not start it again. If
       loading a match by rule name fails, the matches are created after the
-      import with the SDK from the resolved rule IDs, looking up an existing
-      match by trigger and field first so a rerun adds no duplicate.
+      inactive rule import with the SDK from the resolved rule IDs, looking up an existing
+      match by trigger and field first so a rerun adds no duplicate. Activate
+      each rule only after its match is saved.
     expectations:
       - "Each role value has its own update rule with one attribute match that tests the new value"
       - "The interfaces rule uses modification_type updated, or separate added and removed rules"

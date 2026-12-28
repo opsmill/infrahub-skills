@@ -2224,3 +2224,26 @@ def test_generator_definition_run_wait_for_and_incremental_variables():
     assert ok, msg
     assert not _definition_run(src.replace("[rack_id]", "None"))[0]
     assert not _definition_run(src.replace("asyncio.wait_for", "ignore"))[0]
+
+
+@pytest.mark.parametrize("activate_last", [False, True])
+def test_generator_update_matches_staged_activation(tmp_path, activate_last):
+    path = _FIXTURE_ROOT / "generator-update-matches" / "pass.md"
+    body = path.read_text(encoding="utf-8").replace("active: true", "active: false")
+    activation = """objects/activate.yml
+```yaml
+apiVersion: infrahub.app/v1
+kind: Object
+spec:
+  kind: CoreNodeTriggerRule
+  data:
+    - name: device-role-leaf
+      active: true
+    - name: device-role-spine
+      active: true
+    - name: device-interfaces-changed
+      active: true
+```
+"""
+    ok, msg = _update_matches(tmp_path, body + activation if activate_last else activation + body)
+    assert ok is activate_last, msg

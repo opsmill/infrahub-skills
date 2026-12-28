@@ -63,7 +63,7 @@ spec:
 ```
 
 If `infrahubctl object load` fails on the match files, load the action and the
-rules, then create the matches with the SDK by rule ID. Look up an existing
+rules with `active: false`, then create the matches with the SDK by rule ID. Look up an existing
 match by trigger and field first, so a second run does not add a duplicate.
 
 ```python
@@ -84,4 +84,6 @@ async def reconcile_matches(client, branch: str) -> None:
         for key, value in fields.items():
             getattr(match, key).value = value
         await match.save(allow_upsert=True)
+        rule.active.value = True
+        await rule.save()
 ```
