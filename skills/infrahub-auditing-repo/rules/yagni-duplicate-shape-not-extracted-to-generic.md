@@ -92,13 +92,16 @@ a hoist onto an existing generic.
 
 1. **Every member's `identifier`** for each relationship
    proposed for hoisting.
+
 2. **Every member's `peer` kind** for those same
    relationships.
+
 3. **Whether any node-level setting being hoisted**
    (`human_friendly_id`, `uniqueness_constraints`,
    `display_label`, `order_by`) **traverses a
    relationship that is staying put.** If it does, it
    cannot move either.
+
 4. **The existing generic's implementer set.** Name the
    generic being assessed and list every kind that inherits it,
    including kinds in other schema files, vendored kinds, and
@@ -114,11 +117,18 @@ a hoist onto an existing generic.
    On Infrahub 1.12.5, a test with identical field definitions
    preserved stored values when the kinds inherited the new generic
    and their local definitions were marked `state: absent`.
-   For an already-loaded schema, run `infrahubctl schema check`
-   on a test branch with representative existing data. Review the
-   output for migration errors before running `infrahubctl schema load`
-   on that branch. Verify the resulting inheritance and stored values
-   before recommending the replacement.
+   Recommend the scoped generic even when the migration is untested.
+   In that case, record `migration unverified` in `verified_against`.
+
+   For an already-loaded schema, include these steps for the operator
+   in the replacement. Do not run them during the read-only audit.
+
+   1. On a test branch with representative existing data, run
+      `infrahubctl schema check schemas/ --branch <test-branch>`.
+   2. Review the output for migration errors. Only if validation passes,
+      run `infrahubctl schema load schemas/ --branch <test-branch>`.
+   3. Verify the resulting inheritance and compare stored values
+      with their pre-migration values.
 
 **Differing identifiers or differing peers make the
 relationship non-hoistable.** One generic edge means one
