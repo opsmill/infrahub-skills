@@ -28,7 +28,7 @@ from lib import run_checks  # noqa: E402
 
 RULE = "yagni-generator-redundant-save-on-rerun"
 COUNT = f"yagni-finding-count:{RULE}:1"
-LINE = f"finding-line-in-range:{RULE}:site_router:24:24"
+LINE = f"finding-only-target:{RULE}:generators/site_router.py:24"
 TARGET = f"yagni-replacement-target:{RULE}:add_related_nodes:peer_ids"
 CHECKS = [
     TARGET,

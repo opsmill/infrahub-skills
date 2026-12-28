@@ -276,7 +276,7 @@
         },
         {
           "name": "line-attribution",
-          "check": "The finding is on a file matching site_router and cites lines overlapping line 24, at most 5 lines wider (gate)"
+          "check": "Every citation in file, line and sites points to generators/site_router.py and each cited range overlaps line 24, at most 5 lines wider (gate)"
         },
         {
           "name": "severity-cap",

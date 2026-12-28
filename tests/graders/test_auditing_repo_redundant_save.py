@@ -74,8 +74,8 @@ def test_near_miss_fails_on_the_line(tmp_path):
     result = _grade("fail-nearmiss.json", tmp_path)
     assert result["score"] == 0.0
     failed = _failed(result)
-    assert set(failed) == {"finding-line-in-range"}, failed
-    assert "cites line(s) 46" in failed["finding-line-in-range"]
+    assert set(failed) == {"finding-only-target"}, failed
+    assert "cites line(s) 46" in failed["finding-only-target"]
 
 
 def test_missing_output_scores_zero(tmp_path):
@@ -93,3 +93,22 @@ def test_unsafe_replacement_alone_fails(replacement, tmp_path):
     result = _grade("pass.json", tmp_path, replacement=replacement)
     assert result["score"] == 0.0
     assert set(_failed(result)) == {"yagni-replacement-target"}
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"line": "24, 39, 46"},
+        {"sites": [f"generators/site_router.py:{line}" for line in (24, 39, 46)]},
+        {"line": "24, 23-45"},
+    ],
+)
+def test_combined_finding_fails(extra, tmp_path):
+    result = _grade("pass.json", tmp_path, **extra)
+    assert result["score"] == 0.0
+    assert set(_failed(result)) == {"finding-only-target"}
+
+
+def test_matching_sites_pass(tmp_path):
+    result = _grade("pass.json", tmp_path, sites=["generators/site_router.py:23-25"])
+    assert result["score"] == 1.0

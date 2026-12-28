@@ -1153,6 +1153,40 @@ def check_finding_line_in_range(
     )
 
 
+def check_finding_only_target(
+    findings: list[dict], rule: str, path: str, target: int
+) -> tuple[bool, str]:
+    """Require every citation on the finding to point to the same target."""
+    passed, reason = check_finding_line_in_range(findings, rule, path, target, target)
+    if not passed:
+        return False, reason
+    for finding in _find_all(findings, rule):
+        if not check_finding_line_in_range([finding], rule, path, target, target)[0]:
+            continue  # The count gate rejects separate findings on other saves.
+        sites = finding.get("sites", [])
+        if not isinstance(sites, list):
+            return False, f"invalid sites: {sites!r}"
+        locations = [finding.get("file"), *sites]
+        citations = []
+        if "line" in finding:
+            citations.append(str(finding["line"]))
+        for location in locations:
+            file, _, line = str(location).partition(":")
+            if file.removeprefix("./") != path:
+                return False, f"unexpected site: {location!r}"
+            if line:
+                citations.append(line.split(":")[0] if re.fullmatch(r"\d+:\d+", line) else line)
+        for citation in citations:
+            for part in citation.split(","):
+                match = _LINE_NUMBER.fullmatch(part.strip())
+                if not match:
+                    return False, f"invalid citation: {part!r}"
+                start, end = int(match[1]), int(match[2] or match[1])
+                if not min(start, end) <= target <= max(start, end) or abs(end - start) > _RANGE_SLACK:
+                    return False, f"unexpected citation: {part!r}"
+    return True, reason
+
+
 def check_yagni_no_finding_on_file(
     findings: list[dict], substring: str
 ) -> tuple[bool, str]:
@@ -1691,6 +1725,7 @@ _CHECKS: dict[str, tuple[Any, list[str]]] = {
     "yagni-finding-ladder-step": (check_yagni_finding_ladder_step, ["str", "int"]),
     "yagni-finding-file": (check_yagni_finding_file, ["str", "str"]),
     "yagni-finding-file-excludes": (check_yagni_no_finding_on_file, ["str"]),
+    "finding-only-target": (check_finding_only_target, ["str", "str", "int"]),
     "finding-line-in-range": (
         check_finding_line_in_range, ["str", "str", "int", "int"]
     ),
