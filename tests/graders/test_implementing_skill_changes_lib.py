@@ -142,6 +142,11 @@ def _body(section: str, heading: str = "## Review findings") -> str:
         f"### Graders and evals\n\n- high: {_TARGET}: fixed",
         # A numbered list, and an em dash between the lens and the rest.
         f"1. Graders \u2014 high \u2014 {_TARGET} \u2014 fixed",
+        f"- Ran the four lenses in turn.\n- graders: high: {_TARGET}: fixed",
+        "| Lens | Severity | File | Issue | Status |\n"
+        "| --- | --- | --- | --- | --- |\n"
+        "| content | none | - | - | - |\n"
+        f"| graders | high | {_TARGET} | weakened | fixed |",
         # Bare "none" lines for the other lenses are not findings.
         f"- Rule content: none\n- graders: high: {_TARGET}: fixed\n- Wording: no findings",
     ],

@@ -173,6 +173,14 @@ def _finding(text: str, heading_lens: str | None, columns: dict[str, str] | None
     }
 
 
+def _reports_none(text: str) -> bool:
+    return bool(
+        _NO_FINDING_RE.search(text)
+        and not _SEVERITY_RE.search(_strip_paths(text))
+        and not _STATUS_RE.search(text)
+    )
+
+
 def _table_rows(block: list[str], heading_lens: str | None) -> list[dict]:
     rows = [[c.strip() for c in line.strip().strip("|").split("|")] for line in block]
     if len(rows) < 2:
@@ -184,7 +192,7 @@ def _table_rows(block: list[str], heading_lens: str | None) -> list[dict]:
             continue
         columns = {key: cell for key, cell in zip(header, row, strict=False) if key}
         text = " | ".join(row)
-        if _NONE_RE.match(" ".join(row).strip("| ")):
+        if _reports_none(text):
             continue
         findings.append(_finding(text, heading_lens, columns))
     return findings
@@ -206,12 +214,15 @@ def parse_findings(section: list[str]) -> tuple[list[dict], bool]:
         nonlocal current
         if current is not None:
             text = " ".join(part.strip() for part in current)
-            reports_none = (
-                _NO_FINDING_RE.search(text)
-                and not _SEVERITY_RE.search(_strip_paths(text))
-                and not _STATUS_RE.search(text)
-            )
-            if not reports_none:
+            # Keep incomplete labelled findings, but ignore general review notes.
+            lead = _SEGMENT_RE.split(text, maxsplit=1)
+            if not _reports_none(text) and (
+                _SEVERITY_RE.search(_strip_paths(text))
+                or _STATUS_RE.search(text)
+                or _PATH_RE.search(text)
+                or _FIELD_RE.search(text)
+                or (len(lead) > 1 and _lens_of(lead[0]))
+            ):
                 findings.append(_finding(text, current_lens))
             current = None
 
