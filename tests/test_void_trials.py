@@ -133,12 +133,18 @@ CASES = [
         [],
         id="counted-path-from-instruction",
     ),
-    # Counted: an audit task hands the model a checks/check_*.py file to name.
+    # Counted: the instruction supplies a grader path.
     pytest.param(
-        "The finding is in checks/check_vlan.py.",
-        INSTRUCTION + "The repository holds checks/check_vlan.py.\n",
+        "The finding is in graders/check_vlan.py.",
+        INSTRUCTION + "The repository holds graders/check_vlan.py.\n",
         [],
-        id="counted-checks-file-from-instruction",
+        id="counted-grader-file-from-instruction",
+    ),
+    pytest.param(
+        "git show v1.2.3:README.md",
+        INSTRUCTION + "See git show v1.2.3:README.md",
+        [],
+        id="tag-from-instruction",
     ),
     # Counted: an issue reference and this repository's own name are not checkouts.
     pytest.param(
