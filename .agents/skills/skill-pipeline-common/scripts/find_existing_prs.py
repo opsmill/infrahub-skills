@@ -124,10 +124,9 @@ def all_files(pr: dict) -> list[str]:
         "api",
         "--paginate",
         f"repos/{{owner}}/{{repo}}/pulls/{pr['number']}/files",
-        "--jq",
-        ".[].filename",
+        "--slurp",
     )
-    return out.splitlines()
+    return [entry["filename"] for page in json.loads(out) for entry in page]
 
 
 _REPO: list[str] = []

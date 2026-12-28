@@ -66,6 +66,8 @@ if fail_match and re.search(fail_match, call):
     times = os.environ.get("FAKE_GH_FAIL_TIMES")
     if times is None or failed < int(times):
         open(counter, "w").write(str(failed + 1))
+        if "--jq" in args and os.environ["FAKE_GH_FAIL_MSG"] == "gh: HTTP 502":
+            sys.exit("unexpected end of JSON input")
         sys.exit(os.environ["FAKE_GH_FAIL_MSG"])
 prs = json.load(open(os.environ["FAKE_GH_FIXTURES"]))
 
@@ -76,7 +78,11 @@ if args[:2] == ["repo", "view"]:
 if args[:1] == ["api"]:
     number = int(re.search(r"pulls/(\d+)/files", " ".join(args)).group(1))
     pr = next(p for p in prs if p["number"] == number)
-    print("\n".join(f["path"] for f in pr["files"]))
+    files = [{"filename": f["path"]} for f in pr["files"]]
+    if "--slurp" in args:
+        print(json.dumps([files[i:i+100] for i in range(0, len(files), 100)]))
+    else:
+        print("\n".join(f["filename"] for f in files))
     sys.exit(0)
 
 if args[:2] != ["pr", "list"]:
@@ -441,10 +447,15 @@ def test_search_fails_loudly_when_gh_fails(tmp_path: Path) -> None:
 FILES_CALL = r"^api --paginate repos/\{owner\}/\{repo\}/pulls/210/files"
 
 
-def test_search_retries_a_server_error_on_the_files_call(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "message", ["gh: HTTP 502", "gh: Service Unavailable (HTTP 503)"]
+)
+def test_search_retries_a_server_error_on_the_files_call(
+    tmp_path: Path, message: str
+) -> None:
     """A GitHub 5xx that clears on the next call does not stop the search.
 
-    The pull-files call for #210 fails once with HTTP 503, then answers. The
+    The pull-files call for #210 fails once with a server error, then answers. The
     search runs it once more and prints the same match as without the error.
     """
     result = _execute(
@@ -453,7 +464,7 @@ def test_search_retries_a_server_error_on_the_files_call(tmp_path: Path) -> None
         "skills/infrahub-managing-transforms/",
         extra=(_large_pr(210),),
         fail_match=FILES_CALL,
-        fail_msg="HTTP 503: Service Unavailable (https://api.github.com/repos/opsmill/infrahub-skills/pulls/210/files)",
+        fail_msg=message,
         fail_times=1,
     )
     assert result.returncode == 0, f"the search failed:\n{result.stderr}"
