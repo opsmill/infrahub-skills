@@ -187,11 +187,12 @@ node selection:
   call per loop item still needs the batch in
   [Lookups outside the response](#lookups-outside-the-response).
 - **Generator navigates deep relationship chains on the typed
-  node** — if the loop body does
-  `peer.local_interface.peer.device.peer.<attr>`, the partial
-  hydration may not include the deeper rels and navigation
-  triggers extra round trips anyway. `client.get()` with an
-  explicit `include=[…]` may be more readable.
+  node**. In `peer.local_interface.peer.device.peer.<attr>`,
+  each loaded relationship's `.peer` checks the cached peer
+  and the client store. On infrahub-sdk 1.24.0, a missing
+  peer raises `NodeNotFoundError` without sending a request.
+  [Read the peers in bulk](#lookups-outside-the-response)
+  if the loop needs their attributes.
 - **The query payload is intentionally trimmed for size
   reasons** (large fan-out). The `client.get()` round trip per
   peer may be cheaper than including every attribute on every
