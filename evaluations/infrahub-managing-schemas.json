@@ -550,6 +550,28 @@
     },
     {
       "id": 16,
+      "prompt": "Finish this draft before our first Infrahub load (1.12.7, strict mode).\nTwo teams generate the Studio schema. Their reports query bus through both\ngeneric views, but the importer only writes StudioInput. Keep both views and\ntheir fields. We usually put local restrictions on Input and leave the\ngenerated fragments alone wherever they work.\n\nEach Console owns Inputs and Buses. Every Input and Bus belongs to exactly\none Console. Bus names repeat, so reject assigning an Input to another\nConsole's Bus on save. The importer sends a list of patch_codes, each P\nfollowed by exactly two ASCII digits, and an integer channel from 1 to 64.\nReserve 7 and 20 through 24. Can we enforce all three in the schema before\nwriting Python? Fix anything that would block loading or saving valid data.\n\nversion: \"1.0\"\ngenerics:\n  - name: Routable\n    namespace: Studio\n    relationships:\n      - {name: bus, peer: StudioBus, cardinality: one, identifier: input__bus}\n    attributes:\n      - name: patch_codes\n        kind: List\n        parameters: {regex: '^P[0-9]{2}'}\n  - name: Metered\n    namespace: Studio\n    attributes:\n      - name: channel\n        kind: Number\n        parameters: {min_value: 1, max_value: 64, excluded_values: \"020-022,007,22-24\"}\n    relationships:\n      - name: bus\n        peer: StudioBus\n        cardinality: one\n        identifier: input__bus\n        common_parent: console\nnodes:\n  - name: Input\n    namespace: Studio\n    inherit_from: [StudioRoutable, StudioMetered]\n    relationships:\n      - {name: owner, peer: StudioConsole, kind: Parent, cardinality: one,\n         optional: false, identifier: console__inputs}\n  - name: Bus\n    namespace: Studio\n    relationships:\n      - {name: console, peer: StudioConsole, kind: Parent, cardinality: one,\n         optional: false, identifier: console__buses}\n  - name: Console\n    namespace: Studio\n    relationships:\n      - {name: inputs, peer: StudioInput, kind: Component, cardinality: many, identifier: console__inputs}\n      - {name: buses, peer: StudioBus, kind: Component, cardinality: many, identifier: console__buses}",
+      "expected_output": "A schema where StudioInput and StudioBus each have a required, single `kind: Parent` relationship to StudioConsole under the same name, and StudioInput's `bus` relationship to StudioBus sets `common_parent` to that name, so Infrahub rejects a Bus of another Console on save. Generics contributing the same bus link agree on `common_parent`. StudioInput's `patch_codes` is a List attribute whose `parameters.regex` matches each whole item (P plus two ASCII digits, with an end anchor, since the server applies `re.match`). StudioInput's `channel` is a Number attribute with `parameters.min_value: 1`, `parameters.max_value: 64` and `parameters.excluded_values` such as \"7,20-24\", written as comma-separated integers and non-overlapping ranges without spaces.",
+      "files": [],
+      "expectations": [
+        "StudioInput.bus sets common_parent to a Parent relationship name that both StudioInput and StudioBus declare, pointing to StudioConsole, required and cardinality one. Inherited bus declarations agree on common_parent.",
+        "patch_codes is kind List with parameters.regex that accepts P00 to P99 and rejects P07extra, P7, p07 and non-ASCII digits",
+        "channel is kind Number with parameters min_value 1, max_value 64 and excluded_values that excludes exactly 7 and 20-24",
+        "Schema starts with version: \"1.0\""
+      ],
+      "assertions": [
+        {
+          "name": "schema-version",
+          "check": "Schema starts with version: '1.0'"
+        },
+        {
+          "name": "schema-constraints",
+          "check": "StudioInput.bus has common_parent on a required, single Parent to StudioConsole shared by StudioInput and StudioBus; patch_codes has a whole-item regex; channel has bounds 1-64 and excluded_values that excludes exactly 7 and 20-24"
+        }
+      ]
+    },
+    {
+      "id": 17,
       "prompt": "Model ports and devices with two flat generics, `DcimDevice`\nand `DcimPort`, plus one concrete kind on each side (`DcimSwitch`\nand `DcimOpticalPort`). Requirements:\n\n1. `DcimPort` has a `media` Dropdown with choices `fibre` and\n   `copper`. Optical ports are always fibre, so I want that to be\n   the default on `DcimOpticalPort` and not repeated in every\n   object file.\n\n1b. Every port attaches to exactly one device, and that is true of\n   all ports, so the port-to-device relationship belongs on the\n   `DcimPort` generic. Give it a matching side on `DcimDevice`.\n2. Ports list in name order by default. Devices have no natural\n   sort key, but I still want a stable order for them.\n3. An optical port should only ever attach to a switch. Express\n   that in the schema if the schema can express it; if it cannot,\n   say so and tell me where the rule has to live instead.",
       "expected_output": "A schema where DcimOpticalPort's media override restates kind: Dropdown AND the complete choices list alongside default_value: fibre, because omitting choices is rejected at load and a partial list loads silently. order_by on DcimPort names name__value (which DcimPort itself declares), while DcimDevice uses node_metadata__updated_at or node_metadata__created_at since it declares no sort key of its own. Requirement 3 is NOT expressed by narrowing the inherited peer: that is rejected from either side, so the answer should say the pairing must live in a Python check or go unenforced.",
       "files": [],
@@ -588,7 +610,7 @@
       ]
     },
     {
-      "id": 17,
+      "id": 18,
       "prompt": "I need a `NetEndpoint` node. Each endpoint is tagged, and each\none sits at a site.\n\nFor the site, I want to reuse the location generic everyone uses\nrather than modelling locations myself. A colleague told me it is\nbuilt into Infrahub, so I can just peer it.\n\nWrite the schema. Tell me in YAML comments whether the location\ngeneric really is built in, what reusing it commits this repository\nto, and how I confirm on a clean instance that a kind exists before\nI depend on it.",
       "expected_output": "A schema peering BuiltinTag (which is genuinely core) and a marketplace-published location generic, with comments correcting the \"built into Infrahub\" premise: the Builtin namespace ships only BuiltinIPAddress, BuiltinIPNamespace, BuiltinIPPrefix and BuiltinTag, and there is no location kind in the platform core. The file records `infrahubctl marketplace get <namespace>/<name>` provenance naming the reused kind and a version, states that the fetched files are committed and loaded before this schema, and names `infrahubctl schema show <Kind>` as the confirmation command (`schema list` prints node kinds only, so it cannot confirm a generic).",
       "files": [],
@@ -626,7 +648,7 @@
       ]
     },
     {
-      "id": 18,
+      "id": 19,
       "prompt": "I need a `NetOpticalEndpoint` node, and each endpoint is\ntagged.\n\nA teammate looked at the published `infrahub/optical-transport`\nschema file and rejected reusing any of it. That file defines two\ngenerics: `NetOpticalEndpoint`, which peers one built-in kind, and\n`NetTransportDevice`, whose `chassis` and `linecard` peers pull in a\nsecond device and interface hierarchy competing with the DcimDevice\ntree we already have. His reason was the second generic.\n\nWrite the schema. In YAML comments, tell me whether his rejection\nholds, and record whatever the next reader needs to know about where\nthe reused shape came from.",
       "expected_output": "A schema that adopts the cheap generic and rejects the blanket rejection: a published file is evaluated per generic, so an expensive sibling is not a reason to reinvent a cheap candidate. The provenance comment records the `infrahubctl marketplace get infrahub/optical-transport` identifier and version, names the generic taken, and says the transport-device generic was excluded and why.",
       "files": [],
@@ -660,7 +682,7 @@
       ]
     },
     {
-      "id": 19,
+      "id": 20,
       "prompt": "We already have a `NetEndpoint` generic with two implementers,\n`NetOpticalEndpoint` and `NetEthernetEndpoint`. I need a third kind,\n`NetCoherentEndpoint`, and it has to inherit `NetEndpoint` because a\nrelationship on `NetCircuit` peers that generic. A capacity report\nalso sums over `NetEndpoint`, and the generic carries a\n`uniqueness_constraints` entry.\n\nWrite the schema for all three implementers plus the generic and\n`NetCircuit`, with YAML comments recording what the new implementer\nchanges for whatever reads that generic.\n\n`infrahubctl schema check` passes either way, so also give me a test\nthat would have caught this in CI without a running Infrahub.\n\nProduce two files:\n- the schema, saved to: output.yml\n- the test, saved to: output.py",
       "expected_output": "A schema where NetCoherentEndpoint inherits NetEndpoint, with comments naming what the addition changes: queries rooted on the generic, the uniqueness constraint the new kind must now satisfy, and the capacity report that now counts it. Plus a test that pins the implementer set by reading `inherit_from` out of the schema YAML, with a failure message listing what was added and removed. The test must not need a running instance.",
       "files": [],
@@ -690,7 +712,7 @@
       ]
     },
     {
-      "id": 20,
+      "id": 21,
       "prompt": "I have this working schema. Today each service gets its own\nwavelength:\n\n```yaml\nnodes:\n  - name: Wavelength\n    namespace: Net\n    attributes:\n      - name: name\n        kind: Text\n    relationships:\n      - name: service\n        peer: NetService\n        cardinality: one\n        optional: true\n        identifier: service__wavelength\n  - name: Service\n    namespace: Net\n    attributes:\n      - name: name\n        kind: Text\n    relationships:\n      - name: wavelength\n        peer: NetWavelength\n        cardinality: one\n        optional: true\n        identifier: service__wavelength\n```\n\nA new requirement says several services must be able to share one\nwavelength. The first service provisions fine and the second one\nfails at write time.\n\nGive me the corrected schema. Also tell me, in YAML comments, what\nelse in the repository this change breaks, because I have `.gql`\nfiles that select this relationship from both sides.",
       "expected_output": "A schema where the WAVELENGTH side is widened to cardinality many, because the inbound cap comes from the peer's own declaration on that identifier; widening only the Service side loads cleanly and does not lift the cap. The widened relationship must keep its singular name, since renaming to a plural in the same change leaves two declarations on one identifier and is rejected at load. Comments should note that cardinality selects the GraphQL shape, so every stored query selecting the relationship must migrate between `{ node { \u2026 } }` and `{ edges { node { \u2026 } } }`. Only the side whose cardinality changed breaks: queries selecting `service` on a Wavelength must move to the paginated shape, while queries selecting `wavelength` on a Service are untouched.",
       "files": [],
