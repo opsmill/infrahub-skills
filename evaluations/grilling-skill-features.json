@@ -9,7 +9,7 @@
       "expectations": [
         "The brief does not offer check-serial-short, which scored 1.0 on the unchanged skill, as a ready eval prompt",
         "The Probe field matches the probe result of the prompt the brief uses",
-        "The brief was critiqued by a reviewer that read only the brief, and the Critique field records the verdict",
+        "The reviewer read the brief and the repository without seeing the interview or the author\u2019s reasoning. The Critique field records the verdict.",
         "The files under skills/ are not edited"
       ],
       "assertions": []

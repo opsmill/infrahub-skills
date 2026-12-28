@@ -53,8 +53,9 @@ prefix. What a grader can check. What the violating near miss looks like.
 What eval prompt exercises it. What it contradicts. Ground truth. Scope.
 Before it asks for approval, it runs the planned eval prompt on the
 unchanged skill for 5 trials, so a prompt that already scores 1.0 never
-reaches the approver as ready. A separate reviewer that reads only the
-written brief then critiques it and ends with a verdict: `PROCEED`,
+reaches the approver as ready. A separate reviewer reads the written
+brief and the repository without seeing the interview or the author’s
+reasoning. The reviewer critiques the brief and gives a verdict of `PROCEED`,
 `PROCEED WITH UPDATES` or `RETHINK`. The brief records both results in its
 `Probe` and `Critique` fields.
 
