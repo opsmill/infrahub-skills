@@ -2190,3 +2190,13 @@ def test_lineage_valid_alternatives(tmp_path, variant):
         )
     ok, message = _lineage_check(tmp_path, body)
     assert ok, message
+
+
+@pytest.mark.parametrize("field", ["name__source__id", "name__owner__id"])
+def test_lineage_filter_by_attribute_source(tmp_path, field):
+    body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text(encoding="utf-8")
+    body = body.replace("property=True", f"{field}=office_id").replace(
+        "    if node.name.source and node.name.source.id == office_id:\n                await", "    await"
+    )
+    ok, message = _lineage_check(tmp_path, body)
+    assert ok is (field == "name__source__id"), message

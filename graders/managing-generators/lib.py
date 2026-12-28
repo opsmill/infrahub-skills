@@ -4425,8 +4425,8 @@ def check_output_source_lineage(output: dict, **_: Any) -> tuple[bool, str]:
       ``NodeProperty`` takes either). A ``source`` key at the top level of
       ``data`` is a field named ``source``, not an attribute's source, and
       does not count.
-    * ``lookup-reads-source-with-property``: a ``filters()`` or ``all()``
-      call on a client passes ``property=True``, and a comparison reads the
+    * ``lookup-reads-source-with-property``: each kind uses a source ID filter,
+      or a client lookup passes ``property=True``, and a comparison reads the
       ID of an attribute's source: ``<attr>.source.id``, directly, through a
       local bound to ``<attr>.source``, or through a module function that
       returns it.
@@ -4475,12 +4475,19 @@ def check_output_source_lineage(output: dict, **_: Any) -> tuple[bool, str]:
         n for n in ast.walk(tree)
         if isinstance(n, ast.Compare) and _ends_in_source_id(n, tree)
     ]
-    covered = {kind for call in lookups for kind in _output_kinds(call, tree)}
+    filtered = {
+        kind for call in _calls_to(tree, {"filters"})
+        if _is_client_receiver(call.func.value)
+        and any(kw.arg and kw.arg.endswith("__source__id") and _is_source_reference(kw.value, tree)
+                for kw in call.keywords)
+        for kind in _output_kinds(call, tree)
+    }
+    covered = filtered | {kind for call in lookups for kind in _output_kinds(call, tree)}
     for kind in sorted(required - covered):
         failures.append(f"lookup-reads-source-with-property: missing property=True lookup for {kind}")
     if _saves_property_node(tree, lookups):
         failures.append("do not save a node read with property=True")
-    if not compares:
+    if not compares and required - filtered:
         failures.append(
             "lookup-reads-source-with-property: no comparison reads <attr>.source.id"
         )
@@ -4506,7 +4513,7 @@ def check_output_source_lineage(output: dict, **_: Any) -> tuple[bool, str]:
         return False, "; ".join(failures)
     return True, (
         "design kind inherits LineageSource; create() sets an attribute source; "
-        "lookup reads <attr>.source.id with property=True; no description marker"
+        "lookup uses attribute source IDs; no description marker"
     )
 
 

@@ -2079,7 +2079,8 @@ tasks:
       names the office (`{id: <office id>}` or the ID) inside the `data` of
       `client.create()`, so
       the attribute, not the node, records the office. A `teardown_office`
-      that reads the candidate kinds with `property=True` and keeps the
+      that filters each kind by `name__source__id` or reads the candidate
+      kinds with `property=True` and keeps the
       nodes whose `<attribute>.source.id` equals the office ID, then deletes
       them by ID. No marker in `description` or another text attribute, and
       no lookup by `description`.
@@ -2091,7 +2092,7 @@ tasks:
         Sets `source` inside an attribute mapping of the create() data,
         not at the top level of `data`
       - >-
-        Reads the candidates with `property=True` and compares
+        Filters by attribute source ID or reads with `property=True` and compares
         `<attribute>.source.id` with the office ID
       - >-
         Does not save a node read with `property=True` on infrahub-sdk
@@ -2106,11 +2107,10 @@ tasks:
           inherit_from; client.create() for both DcimDevice and DcimInterface
           passes an attribute mapping whose
           `source` names a node (a mapping with `id`, or the ID); a
-          client.filters() or
-          client.all() covers both kinds with property=True, no such node is
-          saved, no comparison reads description.value and a comparison reads
-          `<attr>.source.id`; no create() writes description from an
-          [office ...] marker and no call filters on `description__*`
+          client.filters() source ID filter or a property=True lookup with
+          an attribute source ID comparison covers each kind. No saves on
+          property=True results, description.value comparisons, [office ...]
+          markers in descriptions or description__* filters.
 
   # --- Transforms: union-typed relationship queries --- #
   - name: transform-query-union-fragments

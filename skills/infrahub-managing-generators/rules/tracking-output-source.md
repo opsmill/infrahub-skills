@@ -49,7 +49,11 @@ object.
    belongs to the attribute, not to the node: a
    `"source"` key at the top level of `data` records
    nothing.
-3. **Lookup.** Read the candidate kind with
+3. **Lookup.** Filter each kind on the server with
+   `client.filters(kind=kind, name__source__id=office_id)`
+   when the generator sets the source on `name`. This
+   returns only that office’s outputs. To inspect the
+   metadata locally instead, read the candidate kind with
    `client.filters(...)` or `client.all(...)` and
    `property=True`, then keep the nodes whose
    `<attribute>.source.id` equals the design object's
@@ -133,11 +137,10 @@ class BranchOfficeGenerator(InfrahubGenerator):
 async def teardown_office(client, office_id: str) -> None:
     for kind in ("DcimInterface", "DcimDevice"):
         nodes = await client.filters(
-            kind=kind, only=["name"], property=True, populate_store=False
+            kind=kind, name__source__id=office_id, only=["name"], populate_store=False
         )
         for node in nodes:
-            if node.name.source and node.name.source.id == office_id:
-                await client.delete(kind=kind, id=node.id)
+            await client.delete(kind=kind, id=node.id)
 ```
 
 Verified against the source of Infrahub 1.12.6 and
