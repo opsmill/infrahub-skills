@@ -366,3 +366,34 @@ infrahubctl object load fixtures/lab/
 """
     assert check(_fence(script))[0]
     assert not check(_fence(script.replace("$(repo_status)", "other")))[0]
+
+
+@pytest.mark.parametrize("form", ["arithmetic", "increment", "inverse", "after", "jq"])
+def test_equivalent_retry_guards(tmp_path, form):
+    script = (_FIXTURES / "pass.md").read_text()
+    guard = '[ "$retries" -ge 2 ]'
+    update = "      retries=$((retries + 1))\n"
+    if form == "arithmetic":
+        script = script.replace(guard, "(( retries >= 2 ))")
+    elif form == "increment":
+        script = script.replace(update, "      ((retries+=1))\n")
+    elif form == "inverse":
+        start = script.index("      if " + guard)
+        end = script.index("      done\n", start) + len("      done\n")
+        script = (
+            script[:start] + '      if [ "$retries" -lt 2 ]; then\n'
+            + script[script.index(update):end] + "      else\n        return 1\n      fi\n"
+            + script[end:]
+        ).replace("retries", "attempts")
+    elif form == "after":
+        script = script.replace(update, "").replace("      done\n", "      done\n" + update)
+    else:
+        request = next(line for line in script.splitlines() if "InfrahubRepositoryProcess" in line)
+        script = script.replace(request, r"""        body=$(jq -n --arg id "$id" '{query:"mutation { InfrahubRepositoryProcess(data: {id: \"\($id)\"}) { ok } }"}')
+        gql "$body" >/dev/null""")
+    output = tmp_path / "output.md"
+    output.write_text(script)
+    assert _mod.run_checks(_task_checks(), output)["score"] == 1
+    output.write_text(script.replace("retries + 1", "other + 1").replace("attempts + 1", "other + 1")
+                      .replace("retries+=1", "other+=1"))
+    assert _mod.run_checks(_task_checks(), output)["score"] < 0.8

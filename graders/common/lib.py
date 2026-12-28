@@ -1154,7 +1154,9 @@ def _shell_script_commands(text: str) -> tuple[list[list[str]], list[str]]:
                         continue
                     # shlex groups adjacent punctuation, including the
                     # closing parenthesis and separator in $(date);.
-                    if token.startswith(")") and token[1:] in _SHELL_OPERATORS:
+                    if token == "=" and len(tokens) >= 3 and tokens[-3] == "((" and tokens[-1] in (">", "<"):
+                        tokens[-1] += "="
+                    elif token.startswith(")") and token[1:] in _SHELL_OPERATORS:
                         tokens.extend((")", token[1:]))
                     else:
                         tokens.append(token)
@@ -1216,6 +1218,9 @@ def _parse_shell_tree(commands: list[list[str]]) -> tuple[list, dict[str, list]]
                 # The selector can invoke a status function via $(...).
                 stack[-1][1].append(("cmd", argv[:2]))
                 argv = []
+            elif word == "else":
+                stack[-1][1].append(("cmd", ["__else__"]))
+                argv = argv[1:]
             elif word in _PASS_KEYWORDS:
                 argv = argv[1:]
             else:
@@ -1323,13 +1328,23 @@ def _bounded_recovery(loop: list, functions: dict, variables: dict) -> bool:
         ref = re.fullmatch(r"\$(\w+)|\$\{(\w+)\}", word)
         if ref:
             values = variables.get(ref[1] or ref[2], [])
-            if len(values) == 1 and values[0] != "$":
+            if len(values) == 1 and values[0] != "$" and not values[0].isdecimal():
                 words[i] = values[0]
     code = " ".join(words)
     status = re.search(r"\berror-import\b", code)
     if not status:
         return False
     recovery = code[status.end() :]
+    # A jq-built body counts only when the request actually uses it.
+    for binding in re.finditer(r"\b(\w+)=\$\s+jq\s+[^{}]*?--arg\s+(\w+)\s+\$\w+\s+", recovery):
+        body, key = binding.groups()
+        tail = recovery[binding.end() :]
+        sent = re.search(rf"\b(?:gql|curl)\b[^{{}}]*\$\{{?{body}\b", tail)
+        if sent:
+            query = tail[: sent.start()]
+            interpolation = rf'\\\(\${key}\)'
+            recovery = recovery[: binding.end()] + re.sub(interpolation, f"${key}", query) + tail[sent.start() :]
+            break
     mutation = re.search(
         r"\bmutation\b[^{}]*\{\s*InfrahubRepositoryProcess\s*\(\s*data\s*:\s*"
         r"\{\s*id\s*:\s*[\\\"']*\$\{?\w+",
@@ -1338,14 +1353,25 @@ def _bounded_recovery(loop: list, functions: dict, variables: dict) -> bool:
     if not mutation:
         return False
     before = recovery[: mutation.start()]
-    for guard in re.finditer(r"\$?\b(\w+)\s+(?:-ge|-gt|>=|>)\s+([1-9]\d*)\b", before):
+    after = recovery[mutation.end() :]
+    for guard in re.finditer(r"\$?\b(\w+)\s+(-ge|-gt|>=|>|-lt|-le|<|<=)\s+([1-9]\d*)\b", before):
         counter = re.escape(guard[1])
-        if not re.search(r"\b(?:return|exit)\s+[1-9]\d*\b", before[guard.end() :]):
-            continue
+        failure = r"\b(?:return|exit)\s+[1-9]\d*\b"
+        action = before[guard.end() :]
+        if guard[2] in {"-lt", "-le", "<", "<="}:
+            branch, sep, fallback = after.partition("__else__")
+            if not sep or not re.match(rf"\s*{failure}", fallback):
+                continue
+            action += " " + branch
+        else:
+            stop = re.search(failure, action)
+            if not stop:
+                continue
+            action = action[stop.end() :] + " " + after.split("__else__")[0]
         if re.search(
             rf"\b{counter}\s*(?:\+\+|\+=\s*1\b|=\s*\$\s*\(\(\s*\$?{counter}\s*\+\s*1\b)"
             rf"|\+\+\s*{counter}\b",
-            before,
+            action,
         ):
             return True
     return False
