@@ -14,9 +14,11 @@ preserving the tracking context.
 
 ### Why it matters
 
-Local runs are the only way to iterate on a
-generator without round-tripping through proposed
-changes; the same tracking behavior applies, so a
+A local run lets you iterate on generator code
+without a proposed change. To run a registered
+definition on the server from a script instead, see
+[Run a registered definition from code](#run-a-registered-definition-from-code).
+The same tracking behavior applies to a local run, so a
 half-finished local run still deletes objects the
 previous full run created. Passing the target's key
 attribute on the command line (e.g.,
@@ -59,6 +61,47 @@ infrahubctl generator create_dc \
 # - From event rules (Infrahub 1.3.0 and later).
 # See "Execution Triggers" in architecture-components.md.
 ```
+
+### Run a registered definition from code
+
+A script with an Infrahub client can ask the server
+to run a registered definition for chosen targets.
+No checkout, proposed change or event rule is
+needed. infrahub-sdk 1.25.0 has no client method
+for this. Send the `CoreGeneratorDefinitionRun`
+mutation with `execute_graphql`. Calling the
+Generator class's own `run()` executes the code
+locally instead.
+
+```python
+RUN_DEFINITION = """
+mutation Run($id: String!, $nodes: [String!]) {
+  CoreGeneratorDefinitionRun(
+    data: {id: $id, nodes: $nodes}
+    wait_until_completion: true
+  ) { ok }
+}
+"""
+
+async def run_for_target(client, definition_id: str, target_id: str, branch: str) -> bool:
+    result = await client.execute_graphql(
+        query=RUN_DEFINITION,
+        variables={"id": definition_id, "nodes": [target_id]},
+        branch_name=branch,
+    )
+    return result["CoreGeneratorDefinitionRun"]["ok"]
+```
+
+- `id` is the definition's ID. `nodes` lists the
+  target IDs to run, each a member of the
+  definition's target group.
+- Declare `$nodes` as `[String!]`. The input field
+  takes non-null strings, so a `[String]` variable
+  fails validation.
+- The run uses the branch of the request, so pass
+  `branch_name` on the call.
+- `wait_until_completion: true` (the default) returns
+  when the run ends.
 
 ### Debugging Tips
 
