@@ -102,6 +102,8 @@ class _Entry:
 
 
 def _unquote(value: str) -> str:
+    if span := re.search(r"`([^`]+)`", value):
+        return span.group(1).strip()
     value = value.strip()
     while len(value) >= 2 and value[0] == value[-1] and value[0] in "`'\"":
         value = value[1:-1].strip()

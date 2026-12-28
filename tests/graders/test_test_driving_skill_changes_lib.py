@@ -215,6 +215,14 @@ def test_missing_run_log_fails(tmp_path):
     assert "run.log" in msg
 
 
+@pytest.mark.parametrize("suffix", ["skillgrade-out`", ".json`"])
+def test_notes_after_code_spans_count(tmp_path, suffix):
+    root = _pass_root(tmp_path)
+    _edit(root, suffix, suffix + " (copied from `skillgrade-out/`)")
+    ok, msg = _mod.check_trial_evidence_recorded(root=root, task="menu-icon-names")
+    assert ok, msg
+
+
 def test_command_behind_a_wrapper_counts(tmp_path):
     root = _pass_root(tmp_path)
     _edit(
