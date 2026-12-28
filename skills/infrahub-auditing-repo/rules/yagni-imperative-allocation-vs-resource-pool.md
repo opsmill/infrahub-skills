@@ -153,8 +153,9 @@ by picking the next free value, still emit the finding, and make it say:
 `allocation_scope`, attaching numbers to a pool, and sending a value
 with `from_pool` need Infrahub 1.12 or later (the
 [1.12.0 release notes](https://github.com/opsmill/infrahub/blob/infrahub-v1.12.5/CHANGELOG.md)).
-Read the repository's target version first (a `docker-compose.yml`
-image tag, a pinned `infrahub-sdk`, or a version the user names).
+Use the server version from a deployed image tag or a version the
+user names. An `infrahub-sdk` pin identifies the client only. Treat
+the server version as unknown when that pin is the only evidence.
 Before 1.12, recommend a plain `CoreNumberPool` only for a number that
 is unique across all objects and that no request names itself, and
 leave the other cases as they are. When the version is not known, give
