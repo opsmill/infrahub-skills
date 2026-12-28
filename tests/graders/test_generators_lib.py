@@ -1958,3 +1958,91 @@ def test_event_generator_flags_stay_off_fails_on_no_yaml(tmp_path):
     ok, msg = _mod.CHECKS["event-generator-flags-stay-off"](_mod.load_output(path))
     assert ok is False
     assert "no YAML document" in msg
+
+
+# ---------------------------------------------------------------------------
+# output-source-lineage (generator-output-source-lineage task)
+# ---------------------------------------------------------------------------
+
+_LINEAGE_FIXTURES = (
+    _REPO_ROOT / "tests" / "graders" / "fixtures" / "managing-generators" / "output-source-lineage"
+)
+_LINEAGE_GRADER_PATH = (
+    _REPO_ROOT / "graders" / "managing-generators" / "check_output_source_lineage.py"
+)
+
+
+@pytest.mark.parametrize(
+    ("fixture", "passes", "message"),
+    [
+        ("compliant", True, "design kind inherits LineageSource"),
+        ("compliant_variant", True, "design kind inherits LineageSource"),
+        ("violating", False, "no-description-marker"),
+        ("violating_near_miss", False, "create-sets-attribute-source"),
+    ],
+)
+def test_output_source_lineage_four_fixtures(fixture, passes, message, tmp_path):
+    shutil.copy(_LINEAGE_FIXTURES / f"{fixture}.md.txt", tmp_path / "output.md")
+    result = subprocess.run(
+        [sys.executable, str(_LINEAGE_GRADER_PATH)],
+        capture_output=True,
+        text=True,
+        cwd=str(tmp_path),
+    )
+    assert result.returncode == 0, result.stderr
+    verdict = json.loads(result.stdout)
+    check = next(c for c in verdict["checks"] if c["name"] == "output-source-lineage")
+    assert check["passed"] is passes, check["message"]
+    assert message in check["message"]
+    assert (verdict["score"] == 1.0) is passes, verdict["details"]
+
+
+def test_output_source_lineage_near_miss_fails_only_on_create():
+    """The near miss carries every token; only the source placement is wrong."""
+    output = _mod.load_output(_LINEAGE_FIXTURES / "violating_near_miss.md.txt")
+    ok, msg = _mod.check_output_source_lineage(output)
+    assert ok is False
+    assert msg.startswith("create-sets-attribute-source:")
+    assert "lookup-reads-source-with-property" not in msg
+    assert "design-kind-inherits-lineage-source" not in msg
+    assert "no-description-marker" not in msg
+
+
+def test_output_source_lineage_rejects_inherit_on_output_kind(tmp_path):
+    """LineageSource on the output kind, not on the design kind, does not count."""
+    body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text(encoding="utf-8")
+    body = body.replace(
+        "  - name: BranchOffice\n    namespace: Design\n",
+        "  - name: Device\n    namespace: Dcim\n",
+    )
+    path = tmp_path / "output.md"
+    path.write_text(body, encoding="utf-8")
+    ok, msg = _mod.check_output_source_lineage(_mod.load_output(path))
+    assert ok is False
+    assert msg.startswith("design-kind-inherits-lineage-source:")
+
+
+def test_output_source_lineage_skips_wrong_labelled_fence(tmp_path):
+    """A fence labelled `# WRONG` showing the old marker does not fail the answer."""
+    body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text(encoding="utf-8")
+    body += (
+        "\n```python\n# WRONG: the previous version\n"
+        "async def old(client, marker):\n"
+        "    return await client.filters(kind=\"DcimDevice\", description__value__contains=marker)\n"
+        "```\n"
+    )
+    path = tmp_path / "output.md"
+    path.write_text(body, encoding="utf-8")
+    ok, msg = _mod.check_output_source_lineage(_mod.load_output(path))
+    assert ok is True, msg
+
+
+def test_output_source_lineage_requires_source_dot_id_chain(tmp_path):
+    """A comparison on `<attr>.id` without `.source` does not count."""
+    body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text(encoding="utf-8")
+    body = body.replace("node.name.source.id == office_id", "node.name.id == office_id")
+    path = tmp_path / "output.md"
+    path.write_text(body, encoding="utf-8")
+    ok, msg = _mod.check_output_source_lineage(_mod.load_output(path))
+    assert ok is False
+    assert "no comparison reads <attr>.source.id" in msg

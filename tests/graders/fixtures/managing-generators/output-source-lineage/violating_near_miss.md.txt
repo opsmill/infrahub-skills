@@ -1,0 +1,36 @@
+# Branch office generator
+
+```yaml
+version: "1.0"
+nodes:
+  - name: BranchOffice
+    namespace: Design
+    inherit_from: [LineageSource]
+    attributes:
+      - name: name
+        kind: Text
+```
+
+```python
+from infrahub_sdk.generator import InfrahubGenerator
+
+
+class BranchOfficeGenerator(InfrahubGenerator):
+    async def generate(self, data: dict) -> None:
+        office = data["DesignBranchOffice"]["edges"][0]["node"]
+        office_id = office["id"]
+        office_name = office["name"]["value"]
+        for suffix in ("sw1", "sw2"):
+            switch = await self.client.create(
+                kind="DcimDevice",
+                data={"name": f"{office_name}-{suffix}", "source": {"id": office_id}},
+            )
+            await switch.save(allow_upsert=True)
+
+
+async def teardown_office(client, office_id):
+    nodes = await client.filters(kind="DcimDevice", only=["name"], property=True)
+    for node in nodes:
+        if node.name.source and node.name.source.id == office_id:
+            await client.delete(kind="DcimDevice", id=node.id)
+```

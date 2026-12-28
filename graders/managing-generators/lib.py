@@ -4048,6 +4048,310 @@ def check_create_fields_exist_on_kind(
     return True, f"every create() field exists on its kind ({', '.join(sorted(created))})"
 
 
+# ---------------------------------------------------------------------------
+# output-source-lineage (generator-output-source-lineage task, output.md)
+# ---------------------------------------------------------------------------
+
+# The design kind the task's prompt names: namespace ``Design``, name
+# ``BranchOffice``. The check reads the kind from the prompt, not from the
+# skill, so it holds no copy of the rule's prose.
+_LINEAGE_DESIGN_NAMESPACE = "Design"
+_LINEAGE_DESIGN_NAME = "BranchOffice"
+_LINEAGE_GENERIC = "LineageSource"
+_LOOKUP_METHODS = {"filters", "all"}
+
+
+def _lineage_tree(raw: str) -> ast.Module | None:
+    """Every ``python`` fence of the answer as one module.
+
+    A fence whose first non-blank line labels it as the wrong form (see
+    ``_WRONG_FENCE_LABEL``) is skipped, so a contrast block showing the old
+    description marker does not count as the answer. A fence that does not
+    parse on its own is dropped.
+    """
+    blocks: list[str] = []
+    for match in _PY_FENCE.finditer(raw):
+        block = match.group(1)
+        first = next((ln.strip() for ln in block.splitlines() if ln.strip()), "")
+        if _WRONG_FENCE_LABEL.match(first):
+            continue
+        if _parse_python(block) is not None:
+            blocks.append(block)
+    if not blocks:
+        return None
+    return _parse_python("\n\n".join(blocks))
+
+
+def _design_kind_inherits_lineage_source(docs: list[Any]) -> bool:
+    """A ``nodes`` entry for the design kind lists ``LineageSource``.
+
+    Only ``nodes`` entries count. A node extension (``extensions.nodes``)
+    has no ``inherit_from`` field in Infrahub 1.12.6
+    (``NodeExtensionSchema``: ``kind``, ``attributes``, ``relationships``),
+    so an ``inherit_from`` written there is not a schema change.
+    """
+    for doc in docs:
+        if not isinstance(doc, dict):
+            continue
+        nodes = doc.get("nodes")
+        if not isinstance(nodes, list):
+            continue
+        for node in nodes:
+            if not isinstance(node, dict):
+                continue
+            if node.get("namespace") != _LINEAGE_DESIGN_NAMESPACE:
+                continue
+            if node.get("name") != _LINEAGE_DESIGN_NAME:
+                continue
+            inherit = node.get("inherit_from")
+            if isinstance(inherit, str):
+                inherit = [inherit]
+            if isinstance(inherit, list) and _LINEAGE_GENERIC in inherit:
+                return True
+    return False
+
+
+def _function_defs_by_name(tree: ast.Module) -> dict[str, list[ast.AST]]:
+    """Every function or method definition in the module, by name."""
+    found: dict[str, list[ast.AST]] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, _FUNCS):
+            found.setdefault(node.name, []).append(node)
+    return found
+
+
+def _mappings_of(node: ast.AST | None, tree: ast.Module, depth: int = 0) -> list[ast.Dict]:
+    """The dict literals ``node`` can evaluate to, within this module.
+
+    Follows a local name to every value assigned to it, a call to a function
+    or method defined in the module to its ``return`` values, ``await`` to
+    its operand, and ``dict(key=...)`` to an equivalent dict literal. Gives
+    up (returns nothing) after a few hops, so a cycle cannot loop.
+    """
+    if node is None or depth > 5:
+        return []
+    if isinstance(node, ast.Dict):
+        return [node]
+    if isinstance(node, (ast.Await, ast.NamedExpr)):
+        return _mappings_of(node.value, tree, depth + 1)
+    if isinstance(node, ast.Name):
+        found: list[ast.Dict] = []
+        for sub in ast.walk(tree):
+            if isinstance(sub, ast.Assign):
+                if any(isinstance(t, ast.Name) and t.id == node.id for t in sub.targets):
+                    found += _mappings_of(sub.value, tree, depth + 1)
+            elif isinstance(sub, (ast.AnnAssign, ast.NamedExpr)):
+                target = sub.target
+                if isinstance(target, ast.Name) and target.id == node.id and sub.value is not None:
+                    found += _mappings_of(sub.value, tree, depth + 1)
+        return found
+    if isinstance(node, ast.Call):
+        func = node.func
+        if isinstance(func, ast.Name) and func.id == "dict":
+            synthetic = ast.Dict(
+                keys=[ast.Constant(kw.arg) if kw.arg else None for kw in node.keywords],
+                values=[kw.value for kw in node.keywords],
+            )
+            found = [synthetic]
+            for arg in node.args:
+                found += _mappings_of(arg, tree, depth + 1)
+            return found
+        name = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else None
+        if name is None:
+            return []
+        found = []
+        for fn in _function_defs_by_name(tree).get(name, []):
+            for sub in ast.walk(fn):
+                if isinstance(sub, ast.Return) and sub.value is not None:
+                    found += _mappings_of(sub.value, tree, depth + 1)
+        return found
+    return []
+
+
+def _dict_entries(mapping: ast.Dict, tree: ast.Module, depth: int = 0) -> list[tuple[str | None, ast.AST]]:
+    """``(key, value)`` pairs of a dict literal, with ``**spread`` expanded."""
+    entries: list[tuple[str | None, ast.AST]] = []
+    for key, value in zip(mapping.keys, mapping.values):
+        if key is None:
+            if depth < 5:
+                for inner in _mappings_of(value, tree):
+                    entries += _dict_entries(inner, tree, depth + 1)
+        elif isinstance(key, ast.Constant) and isinstance(key.value, str):
+            entries.append((key.value, value))
+        else:
+            entries.append((None, value))
+    return entries
+
+
+def _create_calls(tree: ast.Module) -> list[ast.Call]:
+    """Every ``<client>.create(...)`` call (``client``, ``self.client``, ...)."""
+    return [
+        c for c in _iter_calls(tree)
+        if isinstance(c.func, ast.Attribute)
+        and c.func.attr == "create"
+        and _is_client_receiver(c.func.value)
+    ]
+
+
+def _create_data_entries(call: ast.Call, tree: ast.Module) -> list[tuple[str | None, ast.AST]]:
+    """The ``(field, value)`` pairs one create() call passes.
+
+    Reads ``data=`` (or the second positional argument) through
+    ``_mappings_of``, plus every keyword that is not a create() parameter,
+    since the SDK takes keyword fields when ``data`` is empty.
+    """
+    entries: list[tuple[str | None, ast.AST]] = []
+    data = get_kwarg(call, "data")
+    if data is None and len(call.args) > 1:
+        data = call.args[1]
+    for mapping in _mappings_of(data, tree):
+        entries += _dict_entries(mapping, tree)
+    for kw in call.keywords:
+        if kw.arg is not None and kw.arg not in _CREATE_PARAMS:
+            entries.append((kw.arg, kw.value))
+    return entries
+
+
+def _carries_attribute_source(value: ast.AST, tree: ast.Module) -> bool:
+    """``value`` is an attribute mapping whose ``source`` is a mapping with ``id``."""
+    for mapping in _mappings_of(value, tree):
+        for key, inner in _dict_entries(mapping, tree):
+            if key != "source":
+                continue
+            for source in _mappings_of(inner, tree):
+                if any(k == "id" for k, _ in _dict_entries(source, tree)):
+                    return True
+    return False
+
+
+def _ends_in_source_id(node: ast.AST) -> bool:
+    """``node`` holds an attribute chain ``<x>.<attr>.source.id``."""
+    for sub in ast.walk(node):
+        if (
+            isinstance(sub, ast.Attribute)
+            and sub.attr == "id"
+            and isinstance(sub.value, ast.Attribute)
+            and sub.value.attr == "source"
+            and isinstance(sub.value.value, ast.Attribute)
+        ):
+            return True
+    return False
+
+
+def _is_formatted_text(node: ast.AST, tree: ast.Module) -> bool:
+    """An f-string with a placeholder, ``.format()``, ``%`` or ``+`` on strings."""
+    if isinstance(node, ast.JoinedStr):
+        return any(isinstance(v, ast.FormattedValue) for v in node.values)
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "format":
+        return True
+    if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Mod)):
+        return True
+    for mapping in _mappings_of(node, tree) if not isinstance(node, ast.Name) else []:
+        for key, inner in _dict_entries(mapping, tree):
+            if key == "value" and _is_formatted_text(inner, tree):
+                return True
+    if isinstance(node, ast.Name):
+        for sub in ast.walk(tree):
+            if isinstance(sub, ast.Assign) and any(
+                isinstance(t, ast.Name) and t.id == node.id for t in sub.targets
+            ):
+                if not isinstance(sub.value, ast.Name) and _is_formatted_text(sub.value, tree):
+                    return True
+    return False
+
+
+def check_output_source_lineage(output: dict, **_: Any) -> tuple[bool, str]:
+    """Generator outputs record the design object in an attribute's ``source``.
+
+    Four assertions, all read from parsed fences, never from prose:
+
+    * ``design-kind-inherits-lineage-source``: a ``nodes`` entry in a
+      ``yaml`` fence for ``Design`` / ``BranchOffice`` lists
+      ``LineageSource`` in ``inherit_from``.
+    * ``create-sets-attribute-source``: a ``client.create()`` call passes a
+      field whose value is a mapping with a ``source`` key, itself a mapping
+      with an ``id`` key. A ``source`` key at the top level of ``data`` is a
+      field named ``source``, not an attribute's source, and does not count.
+    * ``lookup-reads-source-with-property``: a ``filters()`` or ``all()``
+      call on a client passes ``property=True``, and a comparison reads an
+      attribute chain ending in ``<attr>.source.id``.
+    * ``no-description-marker``: no create() writes ``description`` from a
+      formatted string, and no call filters on ``description__*``.
+
+    Python fences labelled as the wrong form are skipped. Known shapes it
+    does not follow: ``property`` passed through ``**kwargs``, a ``data``
+    mapping built in another module, a comparison done through
+    ``getattr``.
+    """
+    raw = output.get("raw", "")
+    failures: list[str] = []
+
+    if not _design_kind_inherits_lineage_source(yaml_documents(raw)):
+        failures.append(
+            "design-kind-inherits-lineage-source: no `nodes` entry for "
+            f"{_LINEAGE_DESIGN_NAMESPACE}{_LINEAGE_DESIGN_NAME} lists "
+            f"{_LINEAGE_GENERIC} in inherit_from"
+        )
+
+    tree = _lineage_tree(raw)
+    if tree is None:
+        failures += [
+            "create-sets-attribute-source: no parseable python fence",
+            "lookup-reads-source-with-property: no parseable python fence",
+        ]
+        return False, "; ".join(failures)
+
+    creates = _create_calls(tree)
+    if not any(
+        _carries_attribute_source(value, tree)
+        for call in creates
+        for _key, value in _create_data_entries(call, tree)
+    ):
+        failures.append(
+            "create-sets-attribute-source: no client.create() passes an attribute "
+            'mapping with "source": {"id": ...}'
+        )
+
+    lookups = [
+        c for c in _calls_to(tree, _LOOKUP_METHODS)
+        if _is_client_receiver(c.func.value)
+        and isinstance(get_kwarg(c, "property"), ast.Constant)
+        and get_kwarg(c, "property").value is True
+    ]
+    compares = [
+        n for n in ast.walk(tree)
+        if isinstance(n, ast.Compare) and _ends_in_source_id(n)
+    ]
+    if not lookups:
+        failures.append(
+            "lookup-reads-source-with-property: no client.filters() or client.all() "
+            "call passes property=True"
+        )
+    if not compares:
+        failures.append(
+            "lookup-reads-source-with-property: no comparison reads <attr>.source.id"
+        )
+
+    markers: list[str] = []
+    for call in creates:
+        for key, value in _create_data_entries(call, tree):
+            if key == "description" and _is_formatted_text(value, tree):
+                markers.append(f"create() writes description from {ast.unparse(value)[:60]}")
+    for call in _iter_calls(tree):
+        for kw in call.keywords:
+            if kw.arg and kw.arg.startswith("description__"):
+                markers.append(f"a call filters on {kw.arg}")
+    if markers:
+        failures.append("no-description-marker: " + "; ".join(markers))
+
+    if failures:
+        return False, "; ".join(failures)
+    return True, (
+        "design kind inherits LineageSource; create() sets an attribute source; "
+        "lookup reads <attr>.source.id with property=True; no description marker"
+    )
+
+
 CHECKS: dict[str, Any] = {
     "traversal-uses-relationship-filter": check_traversal_uses_relationship_filter,
     "traversal-enumerates-and-checks-truncation": check_traversal_enumerates_and_checks_truncation,
@@ -4058,6 +4362,7 @@ CHECKS: dict[str, Any] = {
     "event-site-joins-target-group": check_event_site_joins_target_group,
     "event-generator-flags-stay-off": check_event_generator_flags_stay_off,
     "path-hop-shape": check_path_hop_shape,
+    "output-source-lineage": check_output_source_lineage,
     # AST / relationship family (output.py)
     "relationship-hfid-form-correct": check_relationship_hfid_form_correct,
     "no-bare-string-relationship": check_no_bare_string_relationship,
