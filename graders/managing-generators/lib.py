@@ -4317,8 +4317,6 @@ class _BatchFlow:
             for part in parts:
                 inner |= self.tag(part.value if isinstance(part, ast.Starred) else part, fn)
             return _plural(inner)
-        if isinstance(node, (ast.Compare, ast.UnaryOp, ast.BoolOp)):
-            return {"ROLECMP"} if self._reads_prefix_role(node, fn) else set()
         if isinstance(node, ast.IfExp):
             return self.tag(node.body, fn) | self.tag(node.orelse, fn)
         if isinstance(node, ast.JoinedStr):
@@ -4363,14 +4361,6 @@ class _BatchFlow:
         for helper in self.helpers(call):
             out |= self.returns.get(id(helper), set())
         return out
-
-    def _reads_prefix_role(self, node: ast.AST, fn: ast.AST) -> bool:
-        return any(
-            isinstance(sub, ast.Attribute)
-            and sub.attr == _COMPARED_ATTR
-            and "PREFIX" in self.tag(sub.value, fn)
-            for sub in ast.walk(node)
-        )
 
     def _propagate(self) -> None:
         for _ in range(12):
@@ -4494,15 +4484,17 @@ class _BatchFlow:
         if not isinstance(target, ast.Name):
             return [call]
         lists: set[str] = set()
-        for node in ast.walk(fn):
-            if (
-                isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension))
-                and isinstance(node.target, ast.Name)
-                and node.target.id == target.id
-                and isinstance(node.iter, ast.Name)
-                and "PREFIXES" in self.tag(node.iter, fn)
-            ):
-                lists.add(node.iter.id)
+        for loop in ast.walk(fn):
+            if not isinstance(loop, (ast.For, ast.AsyncFor, *_COMPREHENSIONS)) or call not in ast.walk(loop):
+                continue
+            for node in loop.generators if isinstance(loop, _COMPREHENSIONS) else [loop]:
+                if (
+                    isinstance(node.target, ast.Name)
+                    and node.target.id == target.id
+                    and isinstance(node.iter, ast.Name)
+                    and "PREFIXES" in self.tag(node.iter, fn)
+                ):
+                    lists.add(node.iter.id)
         if not lists:
             return [call]
         appends = [
@@ -4599,6 +4591,115 @@ def _single_item_literal(node: ast.AST) -> bool:
         and len(node.elts) == 1
         and not isinstance(node.elts[0], ast.Starred)
     )
+
+
+def _binding(expr: ast.AST, before: list[ast.stmt]) -> ast.AST:
+    if isinstance(expr, ast.Name):
+        for stmt in reversed(before):
+            if isinstance(stmt, ast.Assign) and any(
+                isinstance(t, ast.Name) and t.id == expr.id for t in stmt.targets
+            ):
+                return stmt.value
+    return expr
+
+
+def _role_test(
+    flow: _BatchFlow, fn: ast.AST, expr: ast.AST, before: list[ast.stmt],
+) -> tuple[ast.AST, ast.AST, bool] | None:
+    """Return the prefix, compared value and whether true means changed."""
+    test = _binding(expr, before)
+    if not isinstance(test, ast.Compare) or len(test.ops) != 1 or not isinstance(test.ops[0], (ast.Eq, ast.NotEq)):
+        return None
+    left, right = test.left, test.comparators[0]
+    for current, wanted in ((left, right), (right, left)):
+        value = _binding(current, before)
+        if (
+            isinstance(value, ast.Attribute) and value.attr == "value"
+            and isinstance(value.value, ast.Attribute) and value.value.attr == _COMPARED_ATTR
+            and "PREFIX" in flow.tag(value.value.value, fn)
+        ):
+            return value.value.value, wanted, isinstance(test.ops[0], ast.NotEq)
+    return None
+
+
+def _writes_role(stmt: ast.stmt, prefix: ast.AST) -> bool:
+    return isinstance(stmt, ast.Assign) and any(
+        isinstance(t, ast.Attribute) and t.attr == "value"
+        and isinstance(t.value, ast.Attribute) and t.value.attr == _COMPARED_ATTR
+        and ast.dump(t.value.value) == ast.dump(prefix)
+        for t in stmt.targets
+    )
+
+
+def _partition(
+    flow: _BatchFlow, fn: ast.AST, expr: ast.AST, before: list[ast.stmt],
+) -> tuple[str, str, bool] | None:
+    comp = _binding(expr, before)
+    if not isinstance(comp, (ast.ListComp, ast.SetComp)) or len(comp.generators) != 1:
+        return None
+    gen = comp.generators[0]
+    if len(gen.ifs) != 1 or not isinstance(gen.target, ast.Name):
+        return None
+    test = _role_test(flow, fn, gen.ifs[0], [])
+    if not test or not isinstance(test[0], ast.Name) or test[0].id != gen.target.id:
+        return None
+    item = comp.elt
+    if isinstance(item, ast.Attribute) and item.attr == "id" and not test[2]:
+        item = item.value
+    if not isinstance(item, ast.Name) or item.id != gen.target.id:
+        return None
+    return ast.dump(gen.iter), ast.dump(test[1]), test[2]
+
+
+def _role_paths(flow: _BatchFlow, fn: ast.AST, save: ast.AST) -> list[ast.AST] | None:
+    """Match the changed path to its save and return statements run for unchanged prefixes."""
+    for block in flow.statement_lists(fn):
+        for idx, stmt in enumerate(block):
+            before, after = block[:idx], block[idx + 1:]
+            if isinstance(stmt, ast.For) and isinstance(stmt.target, ast.Name) and _contains(stmt.body, save):
+                part = _partition(flow, fn, stmt.iter, before)
+                if not part or not part[2]:
+                    continue
+                source, wanted, _ = part
+                prefix = ast.Name(id=stmt.target.id, ctx=ast.Load())
+                changed = stmt.body
+                unchanged = [
+                    call for call in flow.calls()
+                    if flow.owner[id(call)] is fn and isinstance(call.func, ast.Attribute)
+                    and call.func.attr == "add_related_nodes"
+                    and any(
+                        _partition(flow, fn, expr, block) == (source, wanted, False)
+                        for expr in ast.walk(call) if isinstance(expr, (ast.Name, ast.ListComp, ast.SetComp))
+                    )
+                ]
+            elif isinstance(stmt, ast.If):
+                test = _role_test(flow, fn, stmt.test, before)
+                if not test:
+                    continue
+                prefix, value, different = test
+                wanted = ast.dump(value)
+                if any(_writes_role(s, prefix) for s in before):
+                    continue
+                if different:
+                    changed, unchanged = stmt.body, stmt.orelse
+                else:
+                    changed, unchanged = stmt.orelse, stmt.body
+                    if _ends_branch(stmt.body):
+                        changed = changed + after
+                if not _contains(changed, save):
+                    continue
+                # IDs collected unconditionally also include unchanged outputs.
+                common = before if _ends_branch(unchanged) else before + after
+                unchanged = unchanged + [s for s in common if isinstance(s, ast.Expr)]
+            else:
+                continue
+            writes = [
+                s for s in changed
+                if (s.lineno, s.col_offset) < (save.lineno, save.col_offset) and _writes_role(s, prefix)
+            ]
+            if writes and ast.dump(writes[-1].value) == wanted:
+                return unchanged
+    return None
 
 
 def _check_batch_query(flow: _BatchFlow, call: ast.Call, fn: ast.AST) -> list[str]:
@@ -4741,26 +4842,11 @@ def check_batch_lookups_use_returned_nodes(
     sites = [site for call, _ in saves for site in flow.save_sites(call)]
     for save in sites:
         fn = flow.owner[id(save)]
-        unchanged: list[ast.stmt] | None = None
-        for block in flow.statement_lists(fn):
-            for idx, stmt in enumerate(block):
-                if not isinstance(stmt, ast.If):
-                    continue
-                test = flow.tag(stmt.test, fn)
-                if "ROLECMP" not in test and not flow._reads_prefix_role(stmt.test, fn):
-                    continue
-                if _contains(stmt.body, save):
-                    unchanged = stmt.orelse
-                elif _contains(stmt.orelse, save):
-                    unchanged = stmt.body
-                elif _ends_branch(stmt.body) and _contains(block[idx + 1:], save):
-                    unchanged = stmt.body
-                if unchanged is not None:
-                    break
-            if unchanged is not None:
-                break
+        unchanged = _role_paths(flow, fn, save)
         if unchanged is None:
-            problems.append("saves the prefix without first comparing its role")
+            problems.append(
+                "saves the prefix without first comparing its role and assigning the desired value only on change"
+            )
             continue
         tracks = False
         for stmt in unchanged:

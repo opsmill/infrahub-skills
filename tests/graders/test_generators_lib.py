@@ -2406,3 +2406,50 @@ def test_batch_lookups_method_task(identifier, expected):
             prefix = await""" + body
     ok, msg = check_batch_lookups(_parse(src.replace("identifier=deployment.id", f"identifier={identifier}")))
     assert ok is expected, msg
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "expected"),
+    [
+        ("if prefix.role.value !=", "current_role = prefix.role.value\n            if current_role !=", True),
+        ("prefix.role.value = desired_role", "pass", False),
+        (
+            "prefix.role.value = desired_role\n                await prefix.save(allow_upsert=True)",
+            "await prefix.save(allow_upsert=True)\n                prefix.role.value = desired_role",
+            False,
+        ),
+        ("prefix.role.value !=", "prefix.role.value ==", False),
+        ("if prefix.role.value !=", "prefix.role.value = desired_role\n            if prefix.role.value !=", False),
+        ("prefix.role.value = desired_role", "other.role.value = desired_role", False),
+        ("prefix.role.value = desired_role", "prefix.role.value = 'wrong'", False),
+    ],
+)
+def test_batch_lookups_role_order(old, new, expected):
+    ok, msg = check_batch_lookups(_swap(old, new))
+    assert ok is expected, msg
+
+
+@pytest.mark.parametrize(("changed", "same", "expected"), [("!=", "==", True), ("==", "!=", False), ("!=", "!=", False)])
+def test_batch_lookups_partitioned_prefixes(changed, same, expected):
+    src = _compliant_src().replace("for leaf_id in", "prefixes = []\n        for leaf_id in")
+    src = src.split("            if prefix.role.value")[0] + f"""
+            prefixes.append(prefix)
+        changed = [p for p in prefixes if p.role.value {changed} desired_role]
+        unchanged = [p for p in prefixes if p.role.value {same} desired_role]
+        for p in changed:
+            p.role.value = desired_role
+            await p.save(allow_upsert=True)
+        await self.client.group_context.add_related_nodes(ids=[p.id for p in unchanged])
+"""
+    ok, msg = check_batch_lookups(_parse(src))
+    assert ok is expected, msg
+
+
+@pytest.mark.parametrize(("indent", "expected"), [(12, True), (16, False)])
+def test_batch_lookups_collects_all_ids(indent, expected):
+    src = _compliant_src().replace("for leaf_id in", "ids = []\n        for leaf_id in")
+    src = src.split("            else:")[0] + " " * indent + """ids.append(prefix.id)
+        await self.client.group_context.add_related_nodes(ids=ids)
+"""
+    ok, msg = check_batch_lookups(_parse(src))
+    assert ok is expected, msg
