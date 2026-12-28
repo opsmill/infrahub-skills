@@ -1214,6 +1214,18 @@ def _recommends_profile_flag_off(finding: dict) -> bool:
     return False
 
 
+def check_yagni_profile_target(
+    findings: list[dict], rule: str, kind: str
+) -> tuple[bool, str]:
+    """Require the complete kind name in a proposed fix for this rule."""
+    for finding in _find_all(findings, rule):
+        for field in ("replacement", "recommendation", "fix"):
+            value = finding.get(field)
+            if isinstance(value, str) and kind in re.findall(r"\w+", value):
+                return True, f"{rule} fix names {kind}"
+    return False, f"{rule} fix does not name {kind}"
+
+
 def check_yagni_recommends_profile_flag_off(
     findings: list[dict], rule: str
 ) -> tuple[bool, str]:
@@ -1763,6 +1775,7 @@ _CHECKS: dict[str, tuple[Any, list[str]]] = {
     "yagni-finding-present": (check_yagni_finding_present, ["str"]),
     "yagni-finding-absent": (check_yagni_finding_absent, ["str"]),
     "yagni-replacement-mentions": (check_yagni_replacement_mentions, ["str", "str"]),
+    "yagni-profile-target": (check_yagni_profile_target, ["str", "str"]),
     "yagni-replacement-target": (
         check_yagni_replacement_target, ["str", "str", "str"]
     ),

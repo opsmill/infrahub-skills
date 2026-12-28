@@ -279,8 +279,19 @@ def test_task_accepts_fixtures(tmp_path, payload):
         FAIL,
         FAIL_NEARMISS_PER_NODE,
         FAIL_NEARMISS_NEGATED,
+        [PASS[0], PASS[0]],
+        [{**PASS[0], "replacement": "Do not " + PASS[0]["replacement"]}],
         [{**PASS[0], "severity": "LOW"}],
     ],
 )
 def test_task_rejects_fixtures(tmp_path, payload):
     assert _task_result(tmp_path, payload)["score"] < 0.8
+
+
+@pytest.mark.parametrize("kind", ["DcimEndpoint", "DcimDevice", "DcimRack", "DcimSite"])
+def test_task_requires_each_kind_in_fix(tmp_path, kind):
+    replacement = PASS[0]["replacement"].replace(kind, "" if kind == "DcimEndpoint" else kind + "Extra")
+    payload = [{**PASS[0], "replacement": replacement, "description": kind}]
+    result = _task_result(tmp_path, payload)
+    assert result["score"] < 0.8
+    assert _failed(result) == [f"yagni-profile-target:{RULE}:{kind}"]

@@ -23,6 +23,10 @@ from lib import run_checks  # noqa: E402
 
 RULE = "yagni-unused-generate-flag"
 CHECKS = (
+    *(
+        f"yagni-profile-target:{RULE}:{kind}"
+        for kind in ("DcimEndpoint", "DcimDevice", "DcimRack", "DcimSite")
+    ),
     f"yagni-finding-grouped-per-file:{RULE}",
     f"yagni-recommends-profile-flag-off:{RULE}",
     f"yagni-finding-severity:{RULE}:MEDIUM",
