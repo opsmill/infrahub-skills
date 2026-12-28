@@ -21,7 +21,9 @@ import pytest
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 _LIB_PATH = _REPO_ROOT / "graders" / "auditing-repo" / "lib.py"
-_spec = importlib.util.spec_from_file_location("auditing_repo_flag_default_lib", _LIB_PATH)
+_spec = importlib.util.spec_from_file_location(
+    "auditing_repo_flag_default_lib", _LIB_PATH
+)
 _mod = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_mod)
 
@@ -59,7 +61,7 @@ PASS = [
     }
 ]
 
-# One repository-wide finding with no file, wrapped in the report shape, with
+# One schema finding, wrapped in the report shape, with
 # the Python spelling of the flag in another field, and a negation that
 # belongs to a different verb than the assignment.
 PASS_VARIANT = {
@@ -69,9 +71,10 @@ PASS_VARIANT = {
             "rule": RULE,
             "severity": "MEDIUM",
             "ladder_step": "3",
+            "file": "schemas/dcim.yml",
             "recommendation": (
                 "Nodes that do not use Profiles should set generate_profile=False "
-                "in the schema."
+                "on DcimEndpoint, DcimDevice, DcimRack and DcimSite. Check the instance first."
             ),
         }
     ],
@@ -183,7 +186,9 @@ def test_accepts_flag_off_with_negation_in_another_clause(tmp_path, replacement)
 
 
 def test_accepts_prose_flag_off(tmp_path):
-    payload = [{**PASS[0], "replacement": "Set `generate_profile` to `false` on DcimDevice."}]
+    payload = [
+        {**PASS[0], "replacement": "Set `generate_profile` to `false` on DcimDevice."}
+    ]
     assert _failed(_result(tmp_path, payload)) == []
 
 
@@ -192,7 +197,10 @@ def test_rejects_negated_prose_flag_off(tmp_path):
     assert _failed(_result(tmp_path, payload)) == [FLAG_OFF]
 
 
-@pytest.mark.parametrize("key", ["other_generate_profile", "other-generate_profile", "other.generate_profile"])
+@pytest.mark.parametrize(
+    "key",
+    ["other_generate_profile", "other-generate_profile", "other.generate_profile"],
+)
 def test_rejects_other_keys(tmp_path, key):
     payload = [{**PASS[0], "replacement": f"Set `{key}: false` on DcimDevice."}]
     assert _failed(_result(tmp_path, payload)) == [FLAG_OFF]
@@ -207,17 +215,27 @@ def test_checks_recommendation_in_each_finding(tmp_path):
 
 def test_rejects_two_repository_wide_findings(tmp_path):
     payload = [
-        {"rule": RULE, "severity": "MEDIUM", "replacement": "Set generate_profile: false."},
-        {"rule": RULE, "severity": "MEDIUM", "replacement": "Set generate_profile: false."},
+        {
+            "rule": RULE,
+            "severity": "MEDIUM",
+            "replacement": "Set generate_profile: false.",
+        },
+        {
+            "rule": RULE,
+            "severity": "MEDIUM",
+            "replacement": "Set generate_profile: false.",
+        },
     ]
     result = _result(tmp_path, payload)
     assert _failed(result) == [GROUPED]
 
 
-def _task_result(tmp_path: Path, payload: list[dict]) -> dict:
+def _task_result(tmp_path: Path, payload: list[dict] | dict) -> dict:
     (tmp_path / "output.json").write_text(json.dumps(payload), encoding="utf-8")
     task = _LIB_PATH.with_name("check_yagni_unused_generate_flag_default.py")
-    result = subprocess.run([sys.executable, str(task)], cwd=tmp_path, check=True, capture_output=True)
+    result = subprocess.run(
+        [sys.executable, str(task)], cwd=tmp_path, check=True, capture_output=True
+    )
     return json.loads(result.stdout)
 
 
@@ -229,7 +247,10 @@ def test_task_accepts_expected_file_and_step(tmp_path):
 @pytest.mark.parametrize(
     ("changes", "check"),
     [
-        ({"file": "other/schemas/dcim.yml"}, f"yagni-findings-only-on-file:{RULE}:schemas/dcim.yml"),
+        (
+            {"file": "other/schemas/dcim.yml"},
+            f"yagni-findings-only-on-file:{RULE}:schemas/dcim.yml",
+        ),
         ({"file": ""}, f"yagni-findings-only-on-file:{RULE}:schemas/dcim.yml"),
         ({"ladder_step": 2}, f"yagni-finding-ladder-step:{RULE}:3"),
         ({"ladder_step": None}, f"yagni-finding-ladder-step:{RULE}:3"),
@@ -245,3 +266,21 @@ def test_task_rejects_extra_finding_on_wrong_file(tmp_path):
     result = _task_result(tmp_path, [PASS[0], {**PASS[0], "file": "schemas/other.yml"}])
     assert result["score"] < 0.8
     assert _failed(result) == [f"yagni-findings-only-on-file:{RULE}:schemas/dcim.yml"]
+
+
+@pytest.mark.parametrize("payload", [PASS, PASS_VARIANT])
+def test_task_accepts_fixtures(tmp_path, payload):
+    assert _task_result(tmp_path, payload)["score"] == 1.0
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        FAIL,
+        FAIL_NEARMISS_PER_NODE,
+        FAIL_NEARMISS_NEGATED,
+        [{**PASS[0], "severity": "LOW"}],
+    ],
+)
+def test_task_rejects_fixtures(tmp_path, payload):
+    assert _task_result(tmp_path, payload)["score"] < 0.8
