@@ -193,7 +193,10 @@ def check_yagni_replacement_target(
 
 # Clause edges and the negations read inside one clause, for
 # ``check_yagni_finding_file_replacement``.
-_CLAUSE_BREAK = re.compile(r"[.;:,()\n]|\s(?:but|and|while|whereas)\s")
+_CLAUSE_BREAK = re.compile(
+    r"[.;:,()\n\u2013\u2014]|\s(?:-|but|and|while|whereas|so|until|unless)\s",
+    re.IGNORECASE,
+)
 _NEGATED_BEFORE = re.compile(
     r"\b(?:no|not|never|without|avoid|don't|do not|instead of|rather than|"
     r"cannot|can't|can not)\b",

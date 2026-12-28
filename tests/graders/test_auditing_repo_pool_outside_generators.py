@@ -288,3 +288,16 @@ def test_message_names_the_file_without_a_finding():
     )
     assert not ok
     assert "no finding on a file matching 'subinterface'" in msg
+
+
+@pytest.mark.parametrize("boundary", ["\u2014", "so", "until", "unless"])
+@pytest.mark.parametrize(("directive", "score"), [("use", 1.0), ("do not use", 0.0)])
+def test_scope_negation_stays_in_its_clause(tmp_path, boundary, directive, score):
+    replacement = (
+        f"A pool's scope cannot change {boundary} {directive} a new pool "
+        "with allocation_scope: [parent_interface]."
+    )
+    findings = [*COMPLIANT]
+    findings[1] = _finding("objects/subinterface_pool.yml", replacement)
+    result = _run(tmp_path, findings)
+    assert result["score"] == score, result["details"]
