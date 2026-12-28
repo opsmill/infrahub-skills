@@ -34,7 +34,8 @@ where the data lives.
 
 After the load, read each node schema back from the
 instance and look at `inherited` on each moved attribute.
-`infrahubctl` has no schema read-back command. Use the SDK,
+The attribute table in `infrahubctl schema show <Kind>`
+omits `inherited`. Use the SDK,
 `client.schema.get(kind=...)`, or `GET /api/schema/<kind>`.
 
 **Incorrect: checks that cannot tell the outcomes apart:**
