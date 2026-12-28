@@ -133,11 +133,11 @@ both the `.gql` and the Python need to change together.
   limit). Say what bounds it in the report and raise no finding.
   A small sample in the repository proves no bound.
 - Queries that already return only keys and IDs for the
-  candidates and load the winner's details afterwards: that is
-  the fixed shape.
+  candidates and load the winner's details afterwards qualify
+  for this exemption only if edits to those details need not
+  rerun the generator or another trigger covers them.
 - Computations that need every candidate's details (a sum, a
-  conflict check across all candidates, a merge of rules from
-  several matches).
+  conflict check across all candidates, a merge of rules from every candidate).
 
 ## Common Issues
 
