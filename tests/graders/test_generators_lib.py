@@ -2134,3 +2134,24 @@ def test_output_source_lineage_subscript_source_at_top_level_fails(tmp_path):
     ok, msg = _lineage_check(tmp_path, body)
     assert ok is False
     assert msg.startswith("create-sets-attribute-source:")
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "reason"),
+    [
+        ("property=True", "property=False", "property=True"),
+        ("kind=kind, only", "kind=kind, description__value=office_id, only", "filters on description__"),
+        ('data={"name":', 'data={"description": f"[office {office_name}]", "name":', "writes description"),
+        ("nodes:", "extensions:\n  nodes:", "design-kind-inherits-lineage-source"),
+    ],
+)
+def test_lineage_independent_failures(tmp_path, old, new, reason):
+    body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text(encoding="utf-8")
+    if old == "nodes:":
+        start, rest = body.split("\nnodes:\n")
+        nodes, end = rest.split("```", 1)
+        body = start + "\n" + new + "\n" + "".join("  " + line for line in nodes.splitlines(True)) + "```" + end
+    else:
+        body = body.replace(old, new, 1)
+    ok, message = _lineage_check(tmp_path, body)
+    assert not ok and reason in message, message
