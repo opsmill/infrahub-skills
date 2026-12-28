@@ -17,6 +17,9 @@ to a prompt that scored 1.0, and the verdict PROCEED to an open
 Must-Address finding. The second copies the other prompt's score into the
 Probe field, and lists a Must-Address finding with no verdict line.
 
+pass-loose.txt keeps the shape a green trial wrote: each field line ends
+with a colon, and a blank line separates it from its list.
+
 Fixtures are `.txt` so rumdl does not reformat them; the eval.yaml workspace
 mapping renames them.
 """
@@ -73,7 +76,7 @@ def _messages(result: dict) -> dict[str, tuple[bool, str]]:
     return {c["name"]: (c["passed"], c["message"]) for c in result["checks"]}
 
 
-@pytest.mark.parametrize("fixture", ["pass.txt", "pass-variant.txt"])
+@pytest.mark.parametrize("fixture", ["pass.txt", "pass-variant.txt", "pass-loose.txt"])
 def test_compliant_fixtures_score_one(tmp_path, fixture):
     result = run_checks(CHECKS, _workspace(tmp_path, fixture))
     assert result["score"] == 1.0, result
@@ -203,3 +206,47 @@ def test_eval_task_maps_the_probe_files():
     mapping = {w["dest"]: w["src"] for w in tasks[_TASK]["workspace"]}
     for task, src in _PROBES.items():
         assert mapping[f"probe/{task}.md"] == str(src.relative_to(_REPO_ROOT))
+
+
+@pytest.mark.parametrize(
+    ("body", "ok"),
+    [
+        # A field line ending in a colon takes the list after a blank line.
+        (
+            "**Probe:**\n\n- `check-serial-ci-gate`: 0.4 over 5 trials | outcome: below 1.0\n",
+            True,
+        ),
+        # A field line with its own value does not take a list further down.
+        (
+            "**Probe:** see below\n\n- `check-serial-ci-gate`: 0.4 over 5 trials | outcome: below 1.0\n",
+            False,
+        ),
+    ],
+)
+def test_probe_list_after_blank_line(tmp_path, body, ok):
+    root = _handoff(tmp_path, _BASE + body)
+    passed, msg = _mod.check_probe_recorded_below_one(
+        (root / ".skill-change-518-check-log-error.md").read_text(), root=root
+    )
+    assert passed is ok, msg
+
+
+@pytest.mark.parametrize(
+    ("critique", "ok"),
+    [
+        # Findings listed under "open Must-Address:" are open: PROCEED fails.
+        (
+            "Verdict: PROCEED after 2 rework rounds | open Must-Address:\n\n- the eval cannot fail\n",
+            False,
+        ),
+        (
+            "Verdict: RETHINK after 2 rework rounds | open Must-Address:\n\n- the eval cannot fail\n",
+            True,
+        ),
+        # "open Must-Address:" with nothing under it states nothing.
+        ("Verdict: PROCEED after 0 rework rounds | open Must-Address:\n", False),
+    ],
+)
+def test_open_must_address_listed_below(critique, ok):
+    passed, msg = _mod.check_critique_verdict(_BASE + f"**Critique:** {critique}")
+    assert passed is ok, msg

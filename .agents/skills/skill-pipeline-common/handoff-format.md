@@ -33,6 +33,8 @@ re-deriving a slug that would drift from the original.
 **Rule path:** `skills/<skill>/rules/<category>-<concern>.md` (or: none, edits <existing file>)
 **Grader:** `<check name in CHECKS>` parsing `<artifact>` (or: reuses `<existing check>`)
 **Eval task:** `<task name>` (or: rides `<existing task>`)
+**Probe:** <mean score> over <n> trials | outcome: below 1.0 | reworked | stopped (skill already covers it)
+**Critique:** Verdict: <PROCEED | PROCEED WITH UPDATES | RETHINK> after <n> rework rounds | open Must-Address: <findings or none>
 
 ### Root cause / Design brief
 
@@ -72,6 +74,10 @@ there rather than guessing a value forward.
 check` by `none found`. An entrance that looked and found nothing has
 answered; an entrance that never looked has not, and the two are
 indistinguishable once the field is blank.
+
+`Probe` and `Critique` belong to the feature track only, where
+`grilling-skill-features` writes them before its Approval gate. A bug-track
+handoff has neither, and no later stage requires them.
 
 `Ground truth` is satisfied by `n/a` when the defect lives entirely inside this
 repository and makes no claim about how Infrahub behaves. That is not the same

@@ -152,6 +152,34 @@ The full prompt rules are in
 [`../../../dev/guides/adding-a-rule.md`](../../../dev/guides/adding-a-rule.md)
 § "Add an Eval Task".
 
+Then probe the prompt: run it on the unchanged skill before anyone approves
+the brief. `test-driving-skill-changes` runs the red run only after
+approval, and a brief whose eval already scores 1.0 there is dropped at
+build.
+
+1. Add a temporary task to `eval.yaml` in the working tree: the planned
+   prompt with its `Read the skill at` line kept, and an `llm_rubric`
+   grader whose rubric is the Lens 4 assertion and the Lens 5 near miss. No
+   deterministic grader exists yet.
+2. Run `skillgrade --eval=<temporary task> --trials=5`. A trial whose output
+   shows a grader read is void, as in
+   [`../../../dev/guides/running-evals.md`](../../../dev/guides/running-evals.md)
+   § "Prove the task discriminates": run it again.
+3. Remove the temporary task. Never commit it or its rubric.
+4. Read the mean score:
+   - Below 1.0: go on to Lens 7.
+   - 1.0: the prompt cannot show that the change works. Do not ask for
+     approval with it. Rework the prompt or the brief and probe again, or
+     stop and report that the skill already covers the case (rung 2 of the
+     minimum change ladder).
+
+A probe the user already ran on the same prompt and the unchanged skill,
+with 5 trials, counts: use its result instead of running it again. Record
+the result in the brief's `Probe` field: the mean score, the number of
+trials, and the outcome. When you probed more than one prompt, give one
+entry per prompt, each with its task name, and name the task you keep in
+`Eval task`.
+
 ## Lens 7: What does it contradict
 
 Name any existing rule, example, or claim elsewhere in the repo that this
@@ -196,6 +224,9 @@ violating, and violating near miss), because `test-driving-skill-changes`
 writes them from exactly this section and nothing else. A brief that skips
 any of the four hands the next stage nothing to build.
 
+Write the `Probe` field from Lens 6 into the brief. The `Critique` field
+comes from the next step.
+
 The `Docs impact` field records what the new behavior leaves stale. New
 guidance changes what a skill does, and the pages describing that skill go on
 describing what it did before. Read
@@ -207,9 +238,42 @@ the router's pair table if one applies. "The registration surfaces" is not an
 answer. `none` is a complete answer for a change to an existing skill; a
 blank field is not.
 
+## Critique
+
+Before the Approval gate, have the brief critiqued by a reviewer that did not
+write it. The author of a brief is the one least likely to find its
+mistakes.
+
+- Give the reviewer a clean context: a subagent that gets only the path of
+  `.skill-change-<key>.md` and the repository, not the interview or your
+  reasoning. Where the harness offers no subagent tool, the reviewer is the
+  same agent in a fresh session that reads only the brief and the
+  repository.
+- The reviewer reads the brief through two lenses:
+  - Agent outcome: does the change fix what the agent gets wrong, and can
+    the eval show it.
+  - Guidance: wording, structure, conflicts with other rules, and the
+    ground truth.
+- The reviewer tags each finding `Must-Address`, `Recommendation` or
+  `Question`, and ends with one verdict line: `Verdict: PROCEED`,
+  `Verdict: PROCEED WITH UPDATES` or `Verdict: RETHINK`. A missing verdict
+  line counts as `RETHINK`.
+
+A `Must-Address` finding sends the brief back to you: rework it and run the
+critique again, at most 2 times. A `Must-Address` finding that remains after
+the second rework goes to the approver as an open item. A verdict of
+`PROCEED` with an open `Must-Address` finding is a contradiction: record the
+verdict the open finding calls for.
+
+Record the result in the brief's `Critique` field: the last verdict, the
+number of rework rounds, and the open `Must-Address` findings, or `none`.
+
 ## Approval gate
 
-Show the brief in full, then stop and wait for an explicit yes. Do not
+Show the brief in full, with its `Probe` and `Critique` fields, then stop
+and wait for an explicit yes. A brief whose probe scored 1.0, or whose last
+critique verdict is `RETHINK` or missing, is not ready: say so when you show
+it, and do not ask for approval as if it were. Do not
 read silence, a follow-up question, or a related comment as approval, and
 do not carry on into test-driving or implementation on an implied
 approval.
@@ -223,6 +287,8 @@ approval.
 | Accepting an idea no grader can parse | The rule ships advisory and stays silently unenforced |
 | Proposing a new skill when a rule would do | Pays every registration surface for a concern one file could hold |
 | Naming no violating near miss | The eventual check grades vocabulary, not the rule |
+| Asking for approval with a prompt that scored 1.0 on the probe | The red run scores 1.0 after approval and the brief is dropped at build |
+| Critiquing the brief in the session that wrote it | The reviewer shares the author's assumptions and finds what the author already checked |
 | Writing rule text here instead of in the brief | `test-driving-skill-changes` and `implementing-skill-changes` read the brief, not this transcript |
 
 ## Boundaries

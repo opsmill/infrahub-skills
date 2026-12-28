@@ -79,7 +79,11 @@ def _fields(text: str) -> dict[str, str]:
     """The header fields of the handoff file, keyed by lowercase name.
 
     A field's value is the rest of its line, then one line per list item
-    directly under it, so a field written as a sub-list keeps its details.
+    under it, so a field written as a sub-list keeps its details. Blank lines
+    before and between the items count only when the field line ends with a
+    colon (``**Probe:**`` alone, or ``open Must-Address:``): the list is then
+    the rest of the value. Otherwise the items must follow the field line
+    directly, so a list further down the brief is not read into a field.
     """
     out: dict[str, str] = {}
     lines = text.splitlines()
@@ -91,10 +95,21 @@ def _fields(text: str) -> dict[str, str]:
             continue
         key = m.group("key").strip().lower()
         parts = [m.group("value").strip()]
+        loose = not parts[0] or _strip(parts[0]).endswith(":")
         j = i + 1
-        while j < len(lines) and _LIST_ITEM_RE.match(lines[j]):
-            parts.append(re.sub(r"^\s*[-*]\s+", "", lines[j]).strip())
-            j += 1
+        while j < len(lines):
+            if _LIST_ITEM_RE.match(lines[j]):
+                parts.append(re.sub(r"^\s*[-*]\s+", "", lines[j]).strip())
+                j += 1
+                continue
+            if loose and not lines[j].strip():
+                k = j
+                while k < len(lines) and not lines[k].strip():
+                    k += 1
+                if k < len(lines) and _LIST_ITEM_RE.match(lines[k]):
+                    j = k
+                    continue
+            break
         out.setdefault(key, "\n".join(p for p in parts if p))
         i = j
     return out
@@ -220,12 +235,16 @@ def check_critique_verdict(text: str, **_) -> tuple[bool, str]:
             f"The Critique field records {rounds} rework rounds; at most 2 are allowed",
         )
     open_ma = None
-    for line in critique.splitlines():
+    lines = critique.splitlines()
+    for n, line in enumerate(lines):
         for clause in line.split("|"):
             m = _OPEN_MA_RE.search(clause.strip())
             if m:
                 open_ma = m.group("value").strip().rstrip(".")
-    if open_ma is None:
+                # "open Must-Address:" with the findings listed below it.
+                if not open_ma and n + 1 < len(lines):
+                    open_ma = "; ".join(x.strip() for x in lines[n + 1 :] if x.strip())
+    if not open_ma:
         return False, "The Critique field does not state the open Must-Address findings"
     is_open = open_ma.lower() not in _NONE_VALUES
     if verdict == "PROCEED" and is_open:
