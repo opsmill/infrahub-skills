@@ -174,6 +174,11 @@ def test_probe_one_with_stopped_outcome_passes(tmp_path):
             "Verdict: PROCEED WITH UPDATES after 2 rework rounds | open Must-Address: the eval cannot fail",
             True,
         ),
+        ("\n- Verdict: PROCEED\n- Rework rounds: 1\n- Open Must-Address: none", True),
+        (
+            "Verdict: PROCEED after 1 rework round | open Must-Address: none (both fixed in round 1)",
+            True,
+        ),
         # More than two rework rounds.
         ("Verdict: PROCEED after 3 rework rounds | open Must-Address: none", False),
         # Not one of the three verdicts.

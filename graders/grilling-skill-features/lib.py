@@ -57,7 +57,7 @@ VERDICTS = ("PROCEED WITH UPDATES", "PROCEED", "RETHINK")
 # A verdict token: the words after "Verdict:", up to a separator.
 _VERDICT_RE = re.compile(
     r"\bverdict\s*:\s*(?P<verdict>[A-Za-z][A-Za-z ]*?)\s*(?=$|[|,;(]|\bafter\b)",
-    re.IGNORECASE,
+    re.IGNORECASE | re.MULTILINE,
 )
 _REWORK_RE = re.compile(
     r"(?:\b(?P<a>\d+)\s+rework\s+rounds?\b|\brework\s+rounds?\s*:\s*(?P<b>\d+)\b)",
@@ -246,7 +246,9 @@ def check_critique_verdict(text: str, **_) -> tuple[bool, str]:
                     open_ma = "; ".join(x.strip() for x in lines[n + 1 :] if x.strip())
     if not open_ma:
         return False, "The Critique field does not state the open Must-Address findings"
-    is_open = open_ma.lower() not in _NONE_VALUES
+    is_open = open_ma.lower() not in _NONE_VALUES and not re.fullmatch(
+        r"none\s*\([^()]+\)", open_ma, re.IGNORECASE
+    )
     if verdict == "PROCEED" and is_open:
         return False, f"Verdict PROCEED with an open Must-Address finding: {open_ma!r}"
     return True, f"Critique: {verdict} after {rounds} rework rounds"
