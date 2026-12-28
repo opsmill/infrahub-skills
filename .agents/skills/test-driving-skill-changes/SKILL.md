@@ -145,11 +145,11 @@ Read `Defect class` from the handoff file: `guidance` follows
    repository as it stands scoring below 1.0. Require a score below 1.0 here.
    A score of 1.0 means the model already produces the wanted behavior
    without the rule, so the rule may be redundant: escalate, do not record it
-   as a pass. Before reading the score, check the trial's output for a
-   grader read, using the tell in `dev/guides/running-evals.md` § "Prove the
-   task discriminates": a trial that read the grader is void at any score, so
-   re-run it instead of recording it, up to the re-run limit that section
-   sets. The discrimination proof, the same task run with the skill
+   as a pass. Before using the score, check whether the agent failed to run
+   (for example, a login or rate-limit error) or read the grader. Record
+   either trial as `void: <reason>` at any score and re-run it within the
+   limit in `dev/guides/running-evals.md` § "Prove the task discriminates".
+   The discrimination proof, the same task run with the skill
    unread, belongs to `implementing-skill-changes`: while the rule is absent
    the task scores below 1.0 whether the skill is read or not, so running it
    here proves nothing.
@@ -174,9 +174,9 @@ Read `Defect class` from the handoff file: `guidance` follows
    [`../skill-pipeline-common/handoff-format.md`](../skill-pipeline-common/handoff-format.md)
    gives: the run kind, the exact command, the path of the kept results
    JSON, the score, and the grader output copied from the results JSON in a
-   fenced block. Mark a trial that showed a grader read, a timeout or a
-   grader fault `void: <reason>`. Record the full entry even when someone
-   asks for the score alone: the score cannot explain a failure once the
+   fenced block. Mark the trial `void: <reason>` if the agent failed to run,
+   read the grader, timed out or hit a grader fault. Record the full entry
+   even when someone asks for the score alone: the score cannot explain a failure once the
    trial directory is gone.
 
 8. Add the four fixtures as accept and reject parameter cases in

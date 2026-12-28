@@ -184,8 +184,10 @@ Record the green run and the discrimination run in the handoff's
 § "Eval evidence" gives: the run kind, the exact command, the path of the
 kept results JSON, the score, and the grader output copied from that file.
 `<n>` counts the runs of that kind, so a re-run keeps the earlier results.
-Mark a trial that showed a grader read, a timeout or a grader fault
-`void: <reason>`. For the `grader` and `script` classes, record the passing
+Mark a run `void: <reason>` if the agent failed to run (such as a login or
+rate-limit error), read the grader, timed out or hit a grader fault.
+Exclude it from the proof regardless of score.
+For the `grader` and `script` classes, record the passing
 pytest command and its result line as the `green` entry.
 
 Escalate to `--trials=3` only when a single run is ambiguous, and say why in

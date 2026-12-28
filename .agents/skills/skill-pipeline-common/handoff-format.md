@@ -66,7 +66,7 @@ re-deriving a slug that would drift from the original.
 - command: `<the exact command, for example skillgrade --eval=<task> --trials=1 --output=.skill-change-<key>-evidence/red-1>`
 - results: `.skill-change-<key>-evidence/red-1/<repository directory name>/results/<task>_<timestamp>.json`
 - score: <the trial's reward>
-- void: <reason, only for a trial that showed a grader read, a timeout or a grader fault>
+- void: <reason, if the agent failed to run, read the grader, timed out or hit a grader fault>
 - grader output, copied from `grader_results[].details` of the results JSON:
 
   ```text
