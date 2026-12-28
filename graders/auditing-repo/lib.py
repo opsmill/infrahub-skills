@@ -1681,12 +1681,12 @@ _AQ_CONTROLS = {
 
 _AQ_EVIDENCE = {
     "target parameter": re.compile(
-        r"\$switch\b|\bswitch\s*[:=]\s*name__value\b|"
+        r"\bswitch\W+parameter\b|\$switch\b|\bswitch\s*[:=]\s*name__value\b|"
         r"\bparameters?\b[^.\n]{0,60}\bswitch\b",
         re.IGNORECASE,
     ),
     "selected site collection": re.compile(
-        r"\bsite(?:'s)?\W{1,12}(?:node\W{1,6})?vlans\b", re.IGNORECASE
+        r"\b(?:Campus)?site(?:'s)?\W{1,12}(?:node\W{1,6})?vlans\b", re.IGNORECASE
     ),
     "renderer use": re.compile(r"\baccess_switch_config\.j2\b", re.IGNORECASE),
 }
@@ -1700,8 +1700,11 @@ _AQ_TARGET_CHECK = re.compile(
     r"\bproposed[\s_-]+change\b|\btargets?\b|\bselected\s+artifacts?\b", re.IGNORECASE
 )
 _AQ_PROMISE = re.compile(
-    r"\b\d+(?:\.\d+)?\s*(?:%|x\b|\u00d7)|\bfrom\s+\d+\s+to\s+\d+\b|"
-    r"\b\d+\s+(?:fewer\s+|less\s+|more\s+)?(?:artifacts?|targets?|checks?|renders?|switches)\b",
+    r"\b(?:from\s+\d+\s+to\s+\d+|(?:only|down to|will select|will check)\s+(?:\d+|one|two)\s+(?:targets?|checks?|artifacts?)|"
+    r"(?:\d+|one|two)\s+fewer\s+(?:targets?|checks?|artifacts?)|"
+    r"(?:halve|double)\s+(?:the\s+)?(?:checks|speed|throughput)|"
+    r"(?:will|guarantees?|expect|promises?)\s+(?:a\s+)?(?:speed[ -]?up|run faster|be faster|faster|fewer checks)|"
+    r"(?:\d+(?:\.\d+)?\s*(?:%|x|\u00d7)|twice)\s*(?:faster|as fast|speedup|fewer|less|reduction))\b",
     re.IGNORECASE,
 )
 # Fields that carry the fix or how to validate it ("replacement",
@@ -1712,7 +1715,10 @@ _AQ_RECOMMENDATION_KEY = re.compile(
 # The recommended traversal, once the evidence has located it on
 # CampusAccessPort: the port relationships by name, not the uplink path
 # that only CampusDistSwitch has.
-_AQ_RECOMMENDED_PATH = re.compile(r"\b(?:access_vlan|tagged_vlans)\b", re.IGNORECASE)
+_AQ_REMOVE_SITE = re.compile(
+    r"\b(?:drop|remove|delete|replace|omit|instead of|without)\s+(?:the\s+)?(?:Campus)?site\b",
+    re.IGNORECASE,
+)
 _AQ_WRONG_KIND_PATH = re.compile(r"\buplinks?\b|\bCampusDistUplink\b|\bnative_vlan\b", re.IGNORECASE)
 
 
@@ -1782,13 +1788,18 @@ def check_artifact_query_finding_evidence(findings: list[dict], rule: str) -> tu
     if missing:
         return False, f"{rule} finding lacks evidence: {', '.join(missing)}"
     recommendation = _aq_recommendation(finding)
-    if not _AQ_RECOMMENDED_PATH.search(recommendation) or _AQ_WRONG_KIND_PATH.search(recommendation):
+    relationships = set(re.findall(r"\b(?:access_vlan|tagged_vlans)\b", recommendation.lower()))
+    if relationships != {"access_vlan", "tagged_vlans"} or _AQ_WRONG_KIND_PATH.search(recommendation):
         return False, f"{rule} recommendation does not propose the ports.access_vlan / tagged_vlans traversal"
+    fix = recommendation.replace("`", "")
+    removal = _AQ_REMOVE_SITE.search(fix)
+    if not removal or re.search(r"\b(?:not|never)\s+$", fix[:removal.start()], re.I):
+        return False, f"{rule} recommendation does not remove site.vlans"
     if not (_AQ_RENDER.search(recommendation) and _AQ_TARGET_CHECK.search(recommendation)):
         return False, f"{rule} recommendation does not advise a separate render and target check"
-    promise = _AQ_PROMISE.search(text)
-    if promise:
-        return False, f"{rule} finding promises a measured outcome: {promise.group(0)!r}"
+    for field in _flatten_strings(finding):
+        if promise := _AQ_PROMISE.search(field):
+            return False, f"{rule} finding promises a measured outcome: {promise.group(0)!r}"
     return True, f"{rule} finding cites parameter, collection, renderer and schema path"
 
 

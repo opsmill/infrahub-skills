@@ -207,3 +207,30 @@ def test_recommendation_names_port_relationships_and_validation_field(tmp_path):
         "Open a separate Proposed Change with one VLAN rename and check which targets it selects.",
     ]
     assert _run([f], tmp_path)["score"] == 1.0
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "expected"),
+    [
+        (" and ports.tagged_vlans", "", 0.75),
+        ("ports.access_vlan and ", "", 0.75),
+        ("drop site.vlans", "keep site.vlans", 0.75),
+        ("drop site.vlans", "do not drop site.vlans", 0.75),
+        ("Validate", "This will select two targets. Validate", 0.75),
+        ("Validate", "This will halve the checks. Validate", 0.75),
+        ("Validate", "This will speed up regeneration. Validate", 0.75),
+        ("Validate", "Render for 2 switches. Validate", 1.0),
+        ("Validate", "Of the 3 artifacts, only this one filters. Validate", 1.0),
+        ("maps parameters switch: name__value, so the query runs once per switch with $switch",
+         "uses the `switch` parameter", 1.0),
+        ("site { node { vlans { ... } } }", "CampusSite.vlans", 1.0),
+        (".infrahub.yml artifact definition", "Artifact definition", 1.0),
+    ],
+)
+def test_artifact_evidence_fields(old, new, expected, tmp_path):
+    finding = _finding()
+    assert old in json.dumps(finding)
+    changed = _replace_everywhere(finding, old, new)
+    if new == "CampusSite.vlans":
+        changed["replacement"] = changed["replacement"].replace("site.vlans", new)
+    assert _run([changed], tmp_path)["score"] == expected
