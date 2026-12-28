@@ -131,6 +131,9 @@ def _body(section: str, heading: str = "## Review findings") -> str:
     "section",
     [
         f"- graders: high: {_TARGET}: fixed",
+        f"- `graders`: high: {_TARGET}: fixed",
+        f"- graders: `high`: {_TARGET}: fixed",
+        f"- graders: high: {_TARGET} instead of parsing the YAML file: fixed",
         # Labelled fields, in any order.
         f"- Status: fixed; Severity: high; Lens: graders and evals; File: {_TARGET}",
         # Sub-bullets carry the fields.

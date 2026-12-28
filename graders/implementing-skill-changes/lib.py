@@ -106,7 +106,13 @@ def review_findings_section(text: str) -> list[str] | None:
 
 
 def _strip_paths(text: str) -> str:
-    return _PATH_RE.sub(" ", _CODE_RE.sub(" ", text))
+    def label(match: re.Match[str]) -> str:
+        value = match.group()[1:-1].strip()
+        if _SEVERITY_RE.fullmatch(value) or any(pattern.fullmatch(value) for _, pattern in _LENS_WORDS):
+            return value
+        return " "
+
+    return _PATH_RE.sub(" ", _CODE_RE.sub(label, text))
 
 
 def _lens_of(text: str) -> str | None:
@@ -151,7 +157,7 @@ def _finding(text: str, heading_lens: str | None, columns: dict[str, str] | None
     lens_src = fields.get("lens") or fields.get("reviewer")
     severity_src = fields.get("severity")
     status_src = fields.get("status")
-    if columns is None and not fields:
+    if columns is None and lens_src is None:
         # An unlabelled item such as "graders: high: <file>: <what>: fixed".
         # The lens is the first thing it names, or the sub-heading above it;
         # a lens word further in ("the test was weakened") names no lens.
