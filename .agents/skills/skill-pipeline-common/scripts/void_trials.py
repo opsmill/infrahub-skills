@@ -24,8 +24,8 @@ entry of `session_log`) and lists the void reasons it finds:
   `infrahub_sdk/<module>.py` file), or a `git show` of an Infrahub tag. An
   issue or pull request reference such as `opsmill/infrahub#11952` is not a
   checkout.
-* `no-answer`: the trial has no `agent_result` entry, as when the agent timed
-  out. There is no answer to grade, so the trial is void.
+* `no-answer`: the answer is missing or blank, or the agent command failed.
+* `grader-error`: the grader returned no result or invalid JSON.
 
 A path that also appears in the trial's own instruction or skill is never a tell: some
 tasks paste a traceback or hand the model a `checks/check_*.py` file. A
@@ -55,7 +55,7 @@ from pathlib import Path
 import re
 import sys
 
-REASONS = ("grader-read", "source-read", "no-answer")
+REASONS = ("grader-read", "source-read", "no-answer", "grader-error")
 
 PATH_TOKEN = re.compile(r"[~\w.\-/]*/[\w.\-/]*")
 
@@ -130,8 +130,19 @@ def classify_file(path: Path) -> list[dict]:
         log = trial.get("session_log") or []
         result = _entry(log, "agent_result")
         start = _entry(log, "agent_start") or {}
-        if result is None:
+        commands = [entry for entry in log if entry.get("type") == "command"]
+        graders = trial.get("grader_results")
+        if (
+            not result
+            or not (result.get("output") or "").strip()
+            or any(str(cmd.get("exitCode", 0)) != "0" for cmd in commands)
+        ):
             reasons = ["no-answer"]
+        elif not graders or any(
+            str(grader.get("details")).startswith(("Grader did not output JSON.", "Failed to parse grader JSON:"))
+            for grader in graders
+        ):
+            reasons = ["grader-error"]
         else:
             reasons = void_reasons(str(result.get("output", "")), str(start.get("instruction", "")))
         rows.append(

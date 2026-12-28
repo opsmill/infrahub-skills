@@ -300,8 +300,8 @@ uv run python .agents/skills/skill-pipeline-common/scripts/void_trials.py <outpu
 
 It prints one line per trial, `counted` or
 `void (<reason>)`, and a count per reason. It reads the
-model's final answer, because skillgrade records
-nothing else, and applies these tells:
+agent command status, final answer and grader results.
+It applies these checks:
 
 - **Grader read.** The answer names the grader's own
   files: a path under `graders/` or the `tests/test*.sh`
@@ -317,8 +317,8 @@ nothing else, and applies these tells:
   neither is an SDK import in generated code. With the
   source hidden this should not happen; when it does,
   find the copy the `find` missed and hide it too.
-- **No answer.** The trial has no final answer, as when
-  the agent timed out.
+- **No answer.** The agent command failed or the answer is missing or blank.
+- **Grader error.** The grader returned no result or invalid JSON.
 
 A path in the task prompt or the named skill is not a
 tell: several audit tasks give it a `checks/check_*.py`

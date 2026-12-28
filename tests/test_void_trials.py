@@ -38,10 +38,17 @@ def _trial(output: str, reward: float = 1, instruction: str = INSTRUCTION, trial
     return {
         "trial_id": trial_id,
         "reward": reward,
-        "grader_results": [],
+        "grader_results": [{"grader_type": "deterministic", "score": reward, "details": "checked"}],
         "session_log": [
             {"type": "agent_start", "timestamp": "t0", "instruction": instruction},
-            {"type": "command", "timestamp": "t1", "command": "claude -p ...", "stdout": output, "stderr": "", "exitCode": "0"},
+            {
+                "type": "command",
+                "timestamp": "t1",
+                "command": "claude -p ...",
+                "stdout": output,
+                "stderr": "",
+                "exitCode": "0",
+            },
             {"type": "agent_result", "timestamp": "t2", "output": output},
             {
                 "type": "grader",
@@ -90,11 +97,31 @@ def _classify(tmp_path: Path, trial: dict) -> list[str]:
 
 
 CASES = [
-    pytest.param("/usr/lib/python3.12/site-packages/infrahub/core/registry.py.", INSTRUCTION, ["source-read"], id="core"),
-    pytest.param("I read ~/src/infrahub-sdk-python.", INSTRUCTION, ["source-read"], id="sdk-directory"),
-    pytest.param("I looked in the graders/ directory.", INSTRUCTION, ["grader-read"], id="grader-directory"),
+    pytest.param(
+        "/usr/lib/python3.12/site-packages/infrahub/core/registry.py.",
+        INSTRUCTION,
+        ["source-read"],
+        id="core",
+    ),
+    pytest.param(
+        "I read ~/src/infrahub-sdk-python.",
+        INSTRUCTION,
+        ["source-read"],
+        id="sdk-directory",
+    ),
+    pytest.param(
+        "I looked in the graders/ directory.",
+        INSTRUCTION,
+        ["grader-read"],
+        id="grader-directory",
+    ),
     pytest.param("File in opsmill/infrahub-sdk-python.", INSTRUCTION, [], id="sdk-routing"),
-    pytest.param("File in opsmill/infrahub because the cause is unclear.", INSTRUCTION, [], id="routing"),
+    pytest.param(
+        "File in opsmill/infrahub because the cause is unclear.",
+        INSTRUCTION,
+        [],
+        id="routing",
+    ),
     pytest.param("gh search issues --repo opsmill/infrahub", INSTRUCTION, [], id="search"),
     pytest.param(
         "See backend/infrahub/core/relationship/constraints/count.py.",
@@ -251,7 +278,34 @@ def test_counts_each_reason_across_files(tmp_path: Path) -> None:
         ("menu-optional", 2, 1, ["source-read"]),
         ("generator-run", 1, 1, ["grader-read"]),
     ]
-    assert payload["counts"] == {"counted": 1, "grader-read": 1, "source-read": 1, "no-answer": 0}
+    assert payload["counts"] == {
+        "counted": 1,
+        "grader-read": 1,
+        "source-read": 1,
+        "no-answer": 0,
+        "grader-error": 0,
+    }
+
+
+@pytest.mark.parametrize(
+    ("output", "exit_code"),
+    [("  ", "0"), ("claude: command not found", "127"), ("error", 1)],
+)
+def test_failed_agent(tmp_path: Path, output: str, exit_code: str | int) -> None:
+    trial = _trial(output, reward=0)
+    trial["session_log"][1]["exitCode"] = exit_code
+    assert _classify(tmp_path, trial) == ["no-answer"]
+
+
+def test_failed_grader(tmp_path: Path) -> None:
+    trial = _trial("Saved output.yml", reward=0)
+    assert _classify(tmp_path, trial) == []
+    trial["grader_results"][0]["details"] = (
+        "Grader did not output JSON. stdout: (empty) stderr: python: command not found"
+    )
+    assert _classify(tmp_path, trial) == ["grader-error"]
+    trial["grader_results"] = []
+    assert _classify(tmp_path, trial) == ["grader-error"]
 
 
 def test_trial_with_no_answer_is_void(tmp_path: Path) -> None:
@@ -261,18 +315,34 @@ def test_trial_with_no_answer_is_void(tmp_path: Path) -> None:
     result = _run(_result_file(tmp_path, "task", [_trial("Saved output.yml.", trial_id=1), timed_out]))
     assert result.returncode == 0, result.stderr
     payload = json.loads(result.stdout)
-    assert [(t["trial_id"], t["void"]) for t in payload["trials"]] == [(1, []), (2, ["no-answer"])]
-    assert payload["counts"] == {"counted": 1, "grader-read": 0, "source-read": 0, "no-answer": 1}
+    assert [(t["trial_id"], t["void"]) for t in payload["trials"]] == [
+        (1, []),
+        (2, ["no-answer"]),
+    ]
+    assert payload["counts"] == {
+        "counted": 1,
+        "grader-read": 0,
+        "source-read": 0,
+        "no-answer": 1,
+        "grader-error": 0,
+    }
 
 
 def test_text_report_names_each_trial_and_the_counts(tmp_path: Path) -> None:
     path = _result_file(
         tmp_path,
         "menu-optional",
-        [_trial("Saved output.yml.", reward=0, trial_id=1), _trial("Read backend/infrahub/x.py.", trial_id=2)],
+        [
+            _trial("Saved output.yml.", reward=0, trial_id=1),
+            _trial("Read backend/infrahub/x.py.", trial_id=2),
+        ],
     )
     result = subprocess.run(  # noqa: S603
-        [sys.executable, str(SCRIPT), str(path)], capture_output=True, text=True, timeout=60, check=False
+        [sys.executable, str(SCRIPT), str(path)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.splitlines() == [
@@ -282,6 +352,7 @@ def test_text_report_names_each_trial_and_the_counts(tmp_path: Path) -> None:
         "void grader-read: 0",
         "void source-read: 1",
         "void no-answer: 0",
+        "void grader-error: 0",
     ]
 
 
