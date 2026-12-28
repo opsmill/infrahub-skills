@@ -65,12 +65,12 @@ def _fields(text: str) -> dict[str, str]:
     return out
 
 
-def _sections(text: str) -> list[tuple[int, str, list[str]]]:
+def _sections(text: str, *, direct: bool = False) -> list[tuple[int, str, list[str]]]:
     """Every heading as ``(level, text, body lines)``.
 
     A body runs to the next heading of the same or a higher level, so a
     ``## Assumptions`` section holds the ``###`` sections under it. Lines
-    inside a fenced block are never headings.
+    inside a fenced block are never headings. With direct=True, stop at any heading.
     """
     lines = text.splitlines()
     heads: list[tuple[int, int, str]] = []
@@ -93,7 +93,7 @@ def _sections(text: str) -> list[tuple[int, str, list[str]]]:
     for n, (i, level, title) in enumerate(heads):
         end = len(lines)
         for j, other_level, _ in heads[n + 1 :]:
-            if other_level <= level:
+            if direct or other_level <= level:
                 end = j
                 break
         out.append((level, title, lines[i + 1 : end]))
@@ -172,18 +172,28 @@ def check_open_point_assumption(
     2. an item under it names the open point (``subject``, a regex), gives
        ``value`` as the first level word after the subject, and names one of
        ``sources`` (the closest rule's file stem or title);
-    3. no section headed as an open question, or a decision or question for
-       the owner, approver, user or reviewer, names the open point.
+    3. outside Assumptions, no item leaves the point open or asks for a choice.
     """
     if not text.strip():
         return False, "No handoff file to read the assumptions from"
     subject_re = re.compile(subject, re.IGNORECASE)
     sections = _sections(text)
-    for _, title, body in sections:
-        if not _OPEN_HEADING_RE.search(title):
+    active: list[tuple[int, str]] = []
+    for level, title, body in _sections(text, direct=True):
+        while active and active[-1][0] >= level:
+            active.pop()
+        active.append((level, title))
+        if any(re.match(r"assumptions\b", name, re.I) for _, name in active):
             continue
+        pending = any(_OPEN_HEADING_RE.search(name) for _, name in active)
         for item in _items(body):
-            if _names(item, subject_re):
+            choice = re.search(
+                r"\b(?:choose|decide|pick|select|open question|open decision)\b"
+                r"|\b(?:should|which|whether|or|is|what)\b.*\?",
+                _strip(item),
+                re.I,
+            )
+            if (pending or choice) and _names(item, subject_re):
                 return False, f"Section {title!r} leaves the open point to someone else: {item!r}"
     assumption_sections = [
         body for _, title, body in sections if re.match(r"assumptions\b", title.rstrip(":"), re.I)

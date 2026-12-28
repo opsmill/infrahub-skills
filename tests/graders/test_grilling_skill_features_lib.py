@@ -99,6 +99,7 @@ def test_compliant_fixture_scores_full(tmp_path, case):
     [
         ("fail", "Section 'Open decision for the owner' leaves the open point to someone else"),
         ("fail-nearmiss", "Section 'Open questions' leaves the open point to someone else"),
+        ("fail-nearmiss-choice", "Section 'Notes for downstream' leaves the open point to someone else"),
         ("fail-nearmiss-value", "The assumption does not give HIGH from the closest rule"),
         ("fail-nearmiss-source", "The assumption does not give HIGH from the closest rule"),
     ],
