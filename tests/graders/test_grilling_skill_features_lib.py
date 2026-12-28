@@ -165,16 +165,26 @@ def test_rejects_entry_shapes(tmp_path: Path, body: str, message: str):
 @pytest.mark.parametrize(
     "body",
     [
-        "- missing: cables that end on a patch panel (source: first comment, by lnakamura)",
+        "- missing: cables that end on a patch panel (source: first comment, by lnakamura). Reason: only devices are modeled.",
         "- **Contradicted** (comment #1): patch panels are out of scope.\n  - Kept: the user ruled them out in Lens 9.",
         # Mentioning comment 2 in passing inside the real entry is not listing it as drift.
-        "- dropped: patch-panel cables; comment 1 by @lnakamura asks for them. Comment 2 by @pdubois only rewords the title.",
-        "Checked the body and both comments.\n\n- contradicted: patch panels out of scope vs comment 1 (@lnakamura).",
+        "- dropped: patch-panel cables; comment 1 by @lnakamura asks for them. Comment 2 by @pdubois only rewords the title. "
+        "Kept because the user models devices only.",
+        "Checked the body and both comments.\n\n- contradicted: patch panels out of scope vs comment 1 (@lnakamura). "
+        "The user excluded panels, so the difference is kept.",
     ],
 )
 def test_accepts_entry_shapes(tmp_path: Path, body: str):
     result = _run(tmp_path, _with_section(body))
     assert result["score"] == 1.0, result
+
+
+def test_missing_reason_in_reported_entry(tmp_path: Path):
+    text = _fixture("pass").replace(
+        " Kept because the user ruled them out in Lens 9.", ""
+    )
+    result = _run(tmp_path, text)
+    assert "reason" in _failed(result).get("grill-issue-comment-alignment", ""), result
 
 
 def test_section_inside_a_fence_is_not_read(tmp_path: Path):

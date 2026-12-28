@@ -263,6 +263,24 @@ def cited_comments(entry: str, authors: dict[int, str]) -> set[int]:
     return {n for n in authors if _ordinal_re(n).search(plain)}
 
 
+def _has_reason(entry: str) -> bool:
+    """Read a reason label or the cause clause of a decision in this entry."""
+    plain = _strip(entry)
+    cause = re.search(
+        r"\b(?:reason\s*:|kept\s*:|because)\s*([^.!?;|]+)", plain, re.IGNORECASE
+    )
+    if cause:
+        return bool(re.search(r"\w", cause[1]))
+    # The table variant puts the cause before the decision.
+    return bool(
+        re.search(
+            r"(?:^|[.!?;|])\s*\w+\s+[^.!?;|]+,\s+so\b[^.!?;|]*\bkept\b",
+            plain,
+            re.IGNORECASE,
+        )
+    )
+
+
 def check_issue_comment_alignment(
     text: str,
     topic: str,
@@ -278,7 +296,8 @@ def check_issue_comment_alignment(
     - every entry's kind is one of the five drift kinds;
     - one entry of kind ``missing``, ``dropped`` or ``contradicted`` names the
       topic (``topic`` is a regex) and cites the comment that asks for it, by
-      its position ("comment 1", "first comment") or its author's handle;
+      its position ("comment 1", "first comment") or its author's handle,
+      and explains why the difference was kept;
     - no entry cites the comment that only rewords the issue, unless the
       entry also cites the comment with the drift.
 
@@ -328,6 +347,9 @@ def check_issue_comment_alignment(
             "No alignment entry of kind missing, dropped or contradicted names the topic and cites the comment "
             f"by {comment_author} that asks for it"
         )
+    for _, entry in reported:
+        if not _has_reason(entry):
+            return False, f"Kept difference has no reason: {entry!r}"
     k, t = reported[0]
     return True, f"Drift reported: {k}: {t!r}"
 
