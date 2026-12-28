@@ -1194,15 +1194,13 @@ _FLAG_OFF_NEGATION = re.compile(
     re.IGNORECASE,
 )
 _FLAG_OFF_ASIDE = re.compile(r"(\b(?:not|never|(?:do|should|must)n['’]t)\b),[^,]+,", re.IGNORECASE)
-_FLAG_OFF_CLAUSE_BOUNDARY = re.compile(r",\s*|\b(?:but|however|so|should|must)\s+", re.IGNORECASE)
+_FLAG_OFF_CLAUSE_BOUNDARY = re.compile(r"[,:\n]\s*|\b(?:but|however|so|should|must)\s+", re.IGNORECASE)
 
-_FINDING_TEXT_FIELDS = (
-    "replacement", "recommendation", "fix", "description", "message", "detail",
-)
+_PROFILE_FIX_FIELDS = ("replacement", "recommendation", "fix")
 
 
 def _recommends_profile_flag_off(finding: dict) -> bool:
-    text = "\n\n".join(str(finding.get(field, "")) for field in _FINDING_TEXT_FIELDS)
+    text = "\n\n".join(str(finding.get(field, "")) for field in _PROFILE_FIX_FIELDS)
     for sentence in re.split(r"(?<=[.;])\s+|\n\s*\n", text):
         for hit in _PROFILE_FLAG_OFF.finditer(sentence):
             # Keep "do not, under any circumstances, set" in one clause.
@@ -1219,7 +1217,7 @@ def check_yagni_profile_target(
 ) -> tuple[bool, str]:
     """Require the complete kind name in a proposed fix for this rule."""
     for finding in _find_all(findings, rule):
-        for field in ("replacement", "recommendation", "fix"):
+        for field in _PROFILE_FIX_FIELDS:
             value = finding.get(field)
             if isinstance(value, str) and kind in re.findall(r"\w+", value):
                 return True, f"{rule} fix names {kind}"
@@ -1233,7 +1231,7 @@ def check_yagni_recommends_profile_flag_off(
 
     A node that leaves ``generate_profile`` out still generates a Profile
     kind, because the flag defaults to true. The fix is to set it to false,
-    not to remove a key that is not there. This reads the finding's own text
+    not to remove a key that is not there. This reads the finding's proposed fix
     fields and accepts an assignment when its clause does not rule it out.
     """
     matches = _find_all(findings, rule)

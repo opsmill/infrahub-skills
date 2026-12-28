@@ -323,3 +323,26 @@ def test_explicit_flags_task(tmp_path, replacement, expected):
         "check_yagni_unused_generate_flag.py",
     )
     assert result["score"] == expected
+
+
+@pytest.mark.parametrize("separator", [": ", "\n"])
+def test_task_accepts_fix_after_negated_context(tmp_path, separator):
+    fix = (
+        "The repo does not use these Profile kinds" + separator + PASS[0]["replacement"]
+    )
+    assert _task_result(tmp_path, [{**PASS[0], "replacement": fix}])["score"] == 1.0
+
+
+@pytest.mark.parametrize("field", ["description", "message", "detail"])
+def test_task_ignores_flag_outside_fix(tmp_path, field):
+    fix = "Remove generate_profile: true from DcimEndpoint, DcimDevice, DcimRack and DcimSite."
+    payload = [
+        {
+            **PASS[0],
+            field: "Only DcimCable sets generate_profile: false",
+            "replacement": fix,
+        }
+    ]
+    result = _task_result(tmp_path, payload)
+    assert result["score"] < 0.8
+    assert _failed(result) == [FLAG_OFF]
