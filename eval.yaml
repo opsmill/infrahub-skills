@@ -2109,8 +2109,8 @@ tasks:
           client.filters() or
           client.all() covers both kinds with property=True, no such node is
           saved, no comparison reads description.value and a comparison reads
-          `<attr>.source.id`; no create() writes description from a
-          formatted string and no call filters on `description__*`
+          `<attr>.source.id`; no create() writes description from an
+          [office ...] marker and no call filters on `description__*`
 
   # --- Transforms: union-typed relationship queries --- #
   - name: transform-query-union-fragments

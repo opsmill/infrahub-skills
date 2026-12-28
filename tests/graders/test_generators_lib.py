@@ -2169,3 +2169,24 @@ def test_lineage_teardown_and_output_kinds(tmp_path, old, new, reason):
     body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text(encoding="utf-8")
     ok, message = _lineage_check(tmp_path, body.replace(old, new, 1))
     assert not ok and reason in message, message
+
+
+@pytest.mark.parametrize("variant", ["description", "helper", "local_id"])
+def test_lineage_valid_alternatives(tmp_path, variant):
+    body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text(encoding="utf-8")
+    if variant == "description":
+        body = body.replace('data={"name":', 'data={"description": f"Access switch {suffix}", "name":')
+    elif variant == "helper":
+        body = body.replace("self.client.create(", "self._create(").replace(
+            "    async def generate",
+            "    async def _create(self, kind, data):\n"
+            "        return await self.client.create(kind=kind, data=data)\n\n"
+            "    async def generate",
+        )
+    elif variant == "local_id":
+        body = body.replace(
+            "if node.name.source and node.name.source.id == office_id:",
+            "source_id = node.name.source.id if node.name.source else None\n            if source_id == office_id:",
+        )
+    ok, message = _lineage_check(tmp_path, body)
+    assert ok, message

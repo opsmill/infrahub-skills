@@ -206,7 +206,7 @@
       "assertions": [
         {
           "name": "output-source-lineage",
-          "check": "A `nodes` entry for DesignBranchOffice lists LineageSource in inherit_from; client.create() for both DcimDevice and DcimInterface passes an attribute mapping whose `source` names a node (a mapping with `id`, or the ID); a client.filters() or client.all() covers both kinds with property=True, no such node is saved, no comparison reads description.value and a comparison reads `<attr>.source.id`; no create() writes description from a formatted string and no call filters on `description__*`"
+          "check": "A `nodes` entry for DesignBranchOffice lists LineageSource in inherit_from; client.create() for both DcimDevice and DcimInterface passes an attribute mapping whose `source` names a node (a mapping with `id`, or the ID); a client.filters() or client.all() covers both kinds with property=True, no such node is saved, no comparison reads description.value and a comparison reads `<attr>.source.id`; no create() writes description from an [office ...] marker and no call filters on `description__*`"
         }
       ]
     },

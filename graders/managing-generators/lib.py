@@ -47,6 +47,7 @@ Usage (in a per-task grader script)::
 from __future__ import annotations
 
 import ast
+import copy
 import re
 from pathlib import Path
 from typing import Any, Iterator
@@ -4221,6 +4222,31 @@ def _create_calls(tree: ast.Module) -> list[ast.Call]:
     ]
 
 
+def _bound_creates(tree: ast.Module) -> Iterator[ast.Call]:
+    """Substitute each local wrapper call's arguments into its create call."""
+    for create in _create_calls(tree):
+        yield create
+        for fn in ast.walk(tree):
+            if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) or create not in ast.walk(fn):
+                continue
+            params = [arg.arg for arg in fn.args.posonlyargs + fn.args.args if arg.arg != "self"]
+            for call in _iter_calls(tree):
+                func = call.func
+                name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
+                if name != fn.name:
+                    continue
+                bindings = dict(zip(params, call.args, strict=False))
+                bindings.update({kw.arg: kw.value for kw in call.keywords if kw.arg})
+                bound = copy.deepcopy(create)
+                for index, value in enumerate(bound.args):
+                    if isinstance(value, ast.Name):
+                        bound.args[index] = bindings.get(value.id, value)
+                for kw in bound.keywords:
+                    if isinstance(kw.value, ast.Name):
+                        kw.value = bindings.get(kw.value.id, kw.value)
+                yield bound
+
+
 def _create_data_entries(call: ast.Call, tree: ast.Module) -> list[tuple[str | None, ast.AST]]:
     """The ``(field, value)`` pairs one create() call passes.
 
@@ -4312,6 +4338,14 @@ def _ends_in_source_id(node: ast.AST, tree: ast.Module, readers: frozenset[str] 
     aliases = _source_aliases(tree)
     if readers is None:
         readers = frozenset(_source_id_readers(tree))
+    if isinstance(node, ast.Compare):
+        names = {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
+        for assignment in ast.walk(tree):
+            if (isinstance(assignment, ast.Assign) and assignment.lineno < node.lineno
+                    and any(isinstance(t, ast.Name) and t.id in names for t in assignment.targets)
+                    and not isinstance(assignment.value, ast.Compare)
+                    and _ends_in_source_id(assignment.value, tree, readers)):
+                return True
     for sub in ast.walk(node):
         if isinstance(sub, ast.Attribute) and sub.attr == "id":
             if _is_attribute_source(sub.value):
@@ -4358,24 +4392,21 @@ def _saves_property_node(tree: ast.Module, lookups: list[ast.Call]) -> bool:
     return False
 
 
-def _is_formatted_text(node: ast.AST, tree: ast.Module) -> bool:
-    """An f-string with a placeholder, ``.format()``, ``%`` or ``+`` on strings."""
-    if isinstance(node, ast.JoinedStr):
-        return any(isinstance(v, ast.FormattedValue) for v in node.values)
-    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "format":
-        return True
-    if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Mod)):
+def _has_office_marker(node: ast.AST, tree: ast.Module) -> bool:
+    """Match the old [office ...] tag, allowing ordinary formatted descriptions."""
+    if any(isinstance(n, ast.Constant) and isinstance(n.value, str) and "[office" in n.value.lower()
+           for n in ast.walk(node)):
         return True
     for mapping in _mappings_of(node, tree) if not isinstance(node, ast.Name) else []:
         for key, inner in _dict_entries(mapping, tree):
-            if key == "value" and _is_formatted_text(inner, tree):
+            if key == "value" and _has_office_marker(inner, tree):
                 return True
     if isinstance(node, ast.Name):
         for sub in ast.walk(tree):
             if isinstance(sub, ast.Assign) and any(
                 isinstance(t, ast.Name) and t.id == node.id for t in sub.targets
             ):
-                if not isinstance(sub.value, ast.Name) and _is_formatted_text(sub.value, tree):
+                if not isinstance(sub.value, ast.Name) and _has_office_marker(sub.value, tree):
                     return True
     return False
 
@@ -4399,8 +4430,8 @@ def check_output_source_lineage(output: dict, **_: Any) -> tuple[bool, str]:
       ID of an attribute's source: ``<attr>.source.id``, directly, through a
       local bound to ``<attr>.source``, or through a module function that
       returns it.
-    * ``no-description-marker``: no create() writes ``description`` from a
-      formatted string, and no call filters on ``description__*``.
+    * ``no-description-marker``: no create() writes ``description`` from an
+      office marker, and no call filters on ``description__*``.
 
     Python fences labelled as the wrong form are skipped. Known shapes it
     does not follow: ``property`` passed through ``**kwargs``, a ``data``
@@ -4425,7 +4456,7 @@ def check_output_source_lineage(output: dict, **_: Any) -> tuple[bool, str]:
         ]
         return False, "; ".join(failures)
 
-    creates = _create_calls(tree)
+    creates = list(_bound_creates(tree))
     required = {"DcimDevice", "DcimInterface"}
     sourced = set()
     for call in creates:
@@ -4462,7 +4493,7 @@ def check_output_source_lineage(output: dict, **_: Any) -> tuple[bool, str]:
             markers.append("comparison on description.value")
     for call in creates:
         for key, value in _create_data_entries(call, tree):
-            if key == "description" and _is_formatted_text(value, tree):
+            if key == "description" and _has_office_marker(value, tree):
                 markers.append(f"create() writes description from {ast.unparse(value)[:60]}")
     for call in _iter_calls(tree):
         for kw in call.keywords:
