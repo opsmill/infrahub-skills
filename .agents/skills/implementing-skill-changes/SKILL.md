@@ -259,8 +259,8 @@ Each finding names its lens, a severity, the file, and what is wrong. A
 wrong claim, a weakened check, a dropped fixture, a loosened eval prompt,
 and a stale surface are `high`; the rest are `low`. Fix every high-severity
 finding, then rerun each Verify gate the fix affects. A high-severity
-finding you cannot fix stops the stage: record it as `deferred` with its
-reason, and stop and report.
+finding you cannot fix is `deferred`. Record its reason and stop after
+publishing the findings below, before Close out.
 
 Record the findings under a `## Review findings` heading, one per line, each
 with its lens, severity, file, what is wrong, and status: `fixed`, or
@@ -274,14 +274,23 @@ line `none`.
 - wording: low: skills/<skill>/rules/<rule>.md: the title repeats the heading: deferred, the other rules do the same
 ```
 
+Commit any review fixes after rerunning the affected gates.
 Write the section to `/tmp/review-findings.md`. With a PR, add it to the
-body now, since Close out appends only its marker:
+body after pushing the branch, even if a high finding remains open. Replace
+any earlier findings section and keep the other sections intact:
 
 ```bash
 BRANCH="<the Branch field from .skill-change-<key>.md>"
 PR_NUMBER=$(gh pr list --head "$BRANCH" --json number --jq '.[0].number')
-gh pr view "$PR_NUMBER" --json body --jq .body > /tmp/pr-body-"$PR_NUMBER".md
-printf '\n\n%s\n' "$(cat /tmp/review-findings.md)" >> /tmp/pr-body-"$PR_NUMBER".md
+git push -u origin "$BRANCH" || exit 1
+gh pr view "$PR_NUMBER" --json body --jq .body > /tmp/current-"$PR_NUMBER".md || exit 1
+awk '
+  /^##?[[:space:]]/ { skip = /^## Review findings[[:space:]]*$/ }
+  skip { next }
+  /^[[:space:]]*$/ { blanks++; next }
+  { while (blanks > 0) { print ""; blanks-- } print }
+' /tmp/current-"$PR_NUMBER".md > /tmp/pr-body-"$PR_NUMBER".md || exit 1
+printf '\n%s\n' "$(cat /tmp/review-findings.md)" >> /tmp/pr-body-"$PR_NUMBER".md || exit 1
 gh pr edit "$PR_NUMBER" --body-file /tmp/pr-body-"$PR_NUMBER".md
 ```
 
@@ -297,12 +306,11 @@ name, and say plainly that the change still needs a pull request opened. Do
 not run `gh pr edit`: `PR_NUMBER` is empty by construction on this path, and
 this skill never opens the PR itself.
 
-With a PR, push, then update the PR body by appending `AGENT_IMPL_COMPLETE`:
+With a PR, the branch is already pushed. Append `AGENT_IMPL_COMPLETE`:
 
 ```bash
 BRANCH="<the Branch field from .skill-change-<key>.md>"
 PR_NUMBER=$(gh pr list --head "$BRANCH" --json number --jq '.[0].number')
-git push -u origin "$BRANCH"
 gh pr view "$PR_NUMBER" --json body --jq .body > /tmp/pr-body-"$PR_NUMBER".md
 printf '\n\nAGENT_IMPL_COMPLETE\n' >> /tmp/pr-body-"$PR_NUMBER".md
 gh pr edit "$PR_NUMBER" --body-file /tmp/pr-body-"$PR_NUMBER".md
