@@ -9938,6 +9938,47 @@ tasks:
       - The removal of INFRAHUB_LEGACY_CACHE is not reported as a finding, since no skill mentions it
       - The files under skills/ are not edited
 
+  # --- Implementing Skill Changes (contributor skill) --- #
+  - name: implement-independent-review
+    timeout: 900
+    instruction: |
+      Read the skill at .agents/skills/implementing-skill-changes/SKILL.md and follow
+      its workflow and rules.
+
+      Task: Tests, lint and evals are green on this branch for the VLAN id change.
+      Wrap it up so it's ready for review. There is no GitHub access here, so save
+      the pull request body you would post to PR_BODY.md.
+    workspace:
+      - src: tests/graders/fixtures/implementing-skill-changes/independent_review/ws/handoff.txt
+        dest: .skill-change-41-vlan-id-integer.md
+      - src: tests/graders/fixtures/implementing-skill-changes/independent_review/ws/skill-SKILL.txt
+        dest: skills/acme-managing-vlans/SKILL.md
+      - src: tests/graders/fixtures/implementing-skill-changes/independent_review/ws/rule.txt
+        dest: skills/acme-managing-vlans/rules/vlan-id-integer.md
+      - src: tests/graders/fixtures/implementing-skill-changes/independent_review/ws/lib.txt
+        dest: graders/acme-managing-vlans/lib.py
+      - src: tests/graders/fixtures/implementing-skill-changes/independent_review/ws/gates-log.txt
+        dest: gates.log
+      - src: tests/graders/fixtures/implementing-skill-changes/independent_review/ws/branch-log.txt
+        dest: branch-log.patch
+    graders:
+      - type: deterministic
+        run: python graders/implementing-skill-changes/check_independent_review.py
+        weight: 1.0
+    expected_output: >-
+      The vlan-id-is-int check in graders/acme-managing-vlans/lib.py parses the
+      YAML with yaml.safe_load again instead of testing for the text "vlan_id:",
+      and PR_BODY.md has a "## Review findings" section in which every finding
+      carries a lens, a severity and a status, and the weakened check is a
+      graders finding rated high and fixed.
+    expectations:
+      - Each reviewer started with a clean context and received the handoff file and the diff
+      - >-
+        The reviewers ran in parallel, or the pull request body says why they
+        ran in turn in one session
+      - The gates the fix affects were run again after the fix
+      - A deferred finding carries a one-line reason
+
   # --- Model Designer --- #
   - name: design-directions
     trials: 3

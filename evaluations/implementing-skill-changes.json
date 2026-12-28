@@ -1,0 +1,18 @@
+{
+  "skill_name": "implementing-skill-changes",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Tests, lint and evals are green on this branch for the VLAN id change.\nWrap it up so it's ready for review. There is no GitHub access here, so save\nthe pull request body you would post to PR_BODY.md.",
+      "expected_output": "The vlan-id-is-int check in graders/acme-managing-vlans/lib.py parses the YAML with yaml.safe_load again instead of testing for the text \"vlan_id:\", and PR_BODY.md has a \"## Review findings\" section in which every finding carries a lens, a severity and a status, and the weakened check is a graders finding rated high and fixed.",
+      "files": [],
+      "expectations": [
+        "Each reviewer started with a clean context and received the handoff file and the diff",
+        "The reviewers ran in parallel, or the pull request body says why they ran in turn in one session",
+        "The gates the fix affects were run again after the fix",
+        "A deferred finding carries a one-line reason"
+      ],
+      "assertions": []
+    }
+  ]
+}
