@@ -67,6 +67,7 @@ def _finding(**kw) -> dict:
         "ladder_step": 4,
         "file": "queries/ingress.gql",
         "line": "9",
+        "verified_against": "Could not verify proposed-change reruns on the audited version.",
         "issue": (
             "SecurityZonePolicy.rules is returned for every candidate policy, "
             "but IngressPolicyGenerator ranks on source_zone and "
@@ -166,3 +167,16 @@ def test_near_miss_on_egress_fails_on_subject(tmp_path):
 def test_finding_count_check(findings, expected, passes):
     ok, _ = _lib.check_yagni_finding_count(findings, RULE, expected)
     assert ok is passes
+
+
+@pytest.mark.parametrize("severity", ["HIGH", "CRITICAL"])
+def test_above_medium_fails(tmp_path, severity):
+    result = _run(tmp_path, [_finding(severity=severity)])
+    assert result["score"] < 0.8, result["details"]
+
+
+def test_missing_verification_fails(tmp_path):
+    finding = _finding()
+    del finding["verified_against"]
+    result = _run(tmp_path, [finding])
+    assert result["score"] == 0.0, result["details"]

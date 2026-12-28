@@ -6530,6 +6530,10 @@ tasks:
         check: Exactly one yagni-generator-query-shape-too-broad finding is emitted
       - name: correct-severity
         check: The finding has severity LOW
+      - name: severity-cap
+        check: No finding exceeds MEDIUM severity
+      - name: verification
+        check: The finding states how reruns were verified or discloses that they could not be verified in verified_against
       - name: correct-ladder-step
         check: The finding has ladder_step 4
       - name: ingress-subject

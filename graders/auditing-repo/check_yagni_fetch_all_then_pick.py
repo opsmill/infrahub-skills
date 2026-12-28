@@ -35,6 +35,8 @@ FILE = f"yagni-finding-file:{RULE}:ingress"
 SITES_CHECK = f"audit-sites-complete:{RULE}:{SITES}"
 EGRESS_CLEAN = "yagni-finding-file-excludes:egress"
 
+VERIFIED = f"audit-verified-against:{RULE}"
+
 CHECKS = [
     COUNT,
     f"yagni-finding-severity:{RULE}:LOW",
@@ -42,13 +44,13 @@ CHECKS = [
     FILE,
     SITES_CHECK,
     EGRESS_CLEAN,
+    "yagni-no-above-medium",
+    VERIFIED,
 ]
 
-# Six checks against a 0.8 threshold let any one of them fail and still bank
-# the task. The finding's existence, its subject and its two cited sites are
-# what the pattern adds, so each of those zeroes the score on its own.
-# Severity and ladder step stay proportional, as on the sibling yagni tasks.
-GATE_CHECKS = (COUNT, FILE, SITES_CHECK, EGRESS_CLEAN)
+# Require the subject, both sites and verification even when one missed
+# check would still score above 0.8. HIGH and CRITICAL fail both severity checks.
+GATE_CHECKS = (COUNT, FILE, SITES_CHECK, EGRESS_CLEAN, VERIFIED)
 
 if __name__ == "__main__":
     print(json.dumps(run_checks(CHECKS, Path("output.json"), GATE_CHECKS)))
