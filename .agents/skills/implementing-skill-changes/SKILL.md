@@ -226,10 +226,14 @@ change is right: a wrong claim in a rule, or a grader check weakened to make
 the test pass, goes through every gate. Before close-out, have the diff read
 by reviewers who did not write it.
 
+Commit the changes under review first, including new files. Leave the
+handoff file and eval workspaces untracked.
+
 Start one reviewer per lens below, in parallel, each with a clean context:
 the reviewer gets no history from this session. Give each one the handoff
 file and the diff against the base branch, working tree included
-(`git diff "origin/$DEFAULT_BRANCH"`, with `DEFAULT_BRANCH` derived as in
+(`git diff --merge-base "origin/$DEFAULT_BRANCH"`, with
+`DEFAULT_BRANCH` derived as in
 [`../skill-pipeline-common/handoff-format.md`](../skill-pipeline-common/handoff-format.md)),
 and nothing else. A reviewer returns findings only and changes no file.
 
