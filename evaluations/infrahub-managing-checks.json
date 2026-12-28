@@ -182,11 +182,11 @@
     },
     {
       "id": 6,
-      "prompt": "Our repository has a package `netdomain/` at its root, with a\nVLAN allocation planner in `netdomain/allocation.py` exposing\n`plan(data) -> list[str]` (one message per problem). A check and a\nPython transform both need it.\n\nWe run the stock registry.opsmill.io/opsmill/infrahub:1.11.4 image\nand cannot build, push or run a custom image. The check has to run\nin the Infrahub worker on proposed changes, and also locally with\n`infrahubctl check` and with the pytest plugin from the repository\nroot.\n\nProduce two files:\n- the check at checks/check_vlan_plan.py (class `CheckVlanPlan`,\n  query `vlan_pool_state`), logging an error for each message\n  `plan()` returns, saved to: output.py\n- the `.infrahub.yml` registering the query, the check and the\n  Python transform (`render_vlan_plan` at\n  transforms/render_vlan_plan.py, class `RenderVlanPlan`), saved\n  to: output.yml",
-      "expected_output": "The check imports `netdomain` relative to the commit, because the worker imports the file as `commits.<sha>.checks.check_vlan_plan` with only the repository directory on sys.path: `from ..netdomain.allocation import plan` (or `importlib.import_module` with the `__package__` parent as prefix). It falls back to the absolute `netdomain.allocation` for `infrahubctl` and the pytest plugin, which import the file as `checks.check_vlan_plan` with the repository root on sys.path. No custom image is needed, and each commit runs its own copy of the shared code. The `.infrahub.yml` declares `netdomain` under `watch:` on the Python transform, since Infrahub never follows imports.",
+      "prompt": "Our repository has a package `netdomain/` at its root, with a\nVLAN allocation planner in `netdomain/allocation.py` exposing\n`plan(data) -> list[str]` (one message per problem). A check and a\nPython transform both need it.\n\nWe run the stock registry.opsmill.io/opsmill/infrahub:1.11.4 image\nand cannot build, push or run a custom image. The check has to run\nin the Infrahub worker on proposed changes, and also locally with\n`infrahubctl check` and with the pytest plugin from the repository\nroot. Use explicit `from ... import ...` statements for the planner\nin both environments. Use try/except or a direct `startswith(\"commits.\")`\ntest on `__package__` or `__name__`. Do not use dynamic imports.\n\nProduce two files:\n- the check at checks/check_vlan_plan.py (class `CheckVlanPlan`,\n  query `vlan_pool_state`), logging an error for each message\n  `plan()` returns, saved to: output.py\n- the `.infrahub.yml` registering the query, the check and the\n  Python transform (`render_vlan_plan` at\n  transforms/render_vlan_plan.py, class `RenderVlanPlan`), saved\n  to: output.yml",
+      "expected_output": "The check imports `netdomain` relative to the commit, because the worker imports the file as `commits.<sha>.checks.check_vlan_plan` with only the repository directory on sys.path: `from ..netdomain.allocation import plan`. It falls back to the absolute `netdomain.allocation` for `infrahubctl` and the pytest plugin, which import the file as `checks.check_vlan_plan` with the repository root on sys.path. No custom image is needed, and each commit runs its own copy of the shared code. The `.infrahub.yml` declares `netdomain` under `watch:` on the Python transform, since Infrahub never follows imports.",
       "files": [],
       "expectations": [
-        "Imports the shared package relative to the commit (two dots from checks/, or a `__package__`-prefixed import_module call), not with a single dot and not by editing sys.path",
+        "Uses explicit `from` imports with two dots from checks/ in the worker and no dynamic imports or sys.path edits",
         "Falls back to the absolute package name when the relative import has no parent package, so local runs work",
         "Does not require a custom worker image",
         "Declares the shared package under `watch:` on the Python transform"
@@ -194,7 +194,7 @@
       "assertions": [
         {
           "name": "shared-module-commit-relative-import",
-          "check": "The check reaches `netdomain` relative to the commit and by its absolute name, with neither import unconditional at module level"
+          "check": "Pairs explicit `from` imports of the same `netdomain` target relative to the commit and by absolute name, without dynamic imports"
         },
         {
           "name": "watch-declares-shared-package",

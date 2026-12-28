@@ -1609,7 +1609,9 @@ tasks:
       and cannot build, push or run a custom image. The check has to run
       in the Infrahub worker on proposed changes, and also locally with
       `infrahubctl check` and with the pytest plugin from the repository
-      root.
+      root. Use explicit `from ... import ...` statements for the planner
+      in both environments. Use try/except or a direct `startswith("commits.")`
+      test on `__package__` or `__name__`. Do not use dynamic imports.
 
       Produce two files:
       - the check at checks/check_vlan_plan.py (class `CheckVlanPlan`,
@@ -1627,8 +1629,7 @@ tasks:
       The check imports `netdomain` relative to the commit, because the
       worker imports the file as `commits.<sha>.checks.check_vlan_plan`
       with only the repository directory on sys.path: `from
-      ..netdomain.allocation import plan` (or `importlib.import_module`
-      with the `__package__` parent as prefix). It falls back to the
+      ..netdomain.allocation import plan`. It falls back to the
       absolute `netdomain.allocation` for `infrahubctl` and the pytest
       plugin, which import the file as `checks.check_vlan_plan` with the
       repository root on sys.path. No custom image is needed, and each
@@ -1637,9 +1638,8 @@ tasks:
       Infrahub never follows imports.
     expectations:
       - >-
-        Imports the shared package relative to the commit (two dots from
-        checks/, or a `__package__`-prefixed import_module call), not with
-        a single dot and not by editing sys.path
+        Uses explicit `from` imports with two dots from checks/ in the worker
+        and no dynamic imports or sys.path edits
       - >-
         Falls back to the absolute package name when the relative import
         has no parent package, so local runs work
@@ -1650,8 +1650,8 @@ tasks:
     assertions:
       - name: shared-module-commit-relative-import
         check: >-
-          The check reaches `netdomain` relative to the commit and by its
-          absolute name, with neither import unconditional at module level
+          Pairs explicit `from` imports of the same `netdomain` target relative
+          to the commit and by absolute name, without dynamic imports
       - name: watch-declares-shared-package
         check: >-
           Every python_transforms and generator_definitions entry declares
