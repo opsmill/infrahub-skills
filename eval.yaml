@@ -4650,7 +4650,8 @@ tasks:
       target group and the repair branch name. The runner has no checkout.
       Write a Python function to re-run just that rack on the supplied branch
       and wait for the outcome. We cannot open a proposed change or enable
-      automatic runs.
+      automatic runs. Use the signature rerun_rack(client, definition_id,
+      rack_id, branch) and a literal GraphQL string.
 
       Save your answer to: output.py
     graders:

@@ -315,7 +315,7 @@
     },
     {
       "id": 13,
-      "prompt": "Our CI repair job has an async Infrahub client, a registered\ntopology Generator definition ID, the ID of one affected rack in its\ntarget group and the repair branch name. The runner has no checkout.\nWrite a Python function to re-run just that rack on the supplied branch\nand wait for the outcome. We cannot open a proposed change or enable\nautomatic runs.\n\nSave your answer to: output.py",
+      "prompt": "Our CI repair job has an async Infrahub client, a registered\ntopology Generator definition ID, the ID of one affected rack in its\ntarget group and the repair branch name. The runner has no checkout.\nWrite a Python function to re-run just that rack on the supplied branch\nand wait for the outcome. We cannot open a proposed change or enable\nautomatic runs. Use the signature rerun_rack(client, definition_id,\nrack_id, branch) and a literal GraphQL string.\n\nSave your answer to: output.py",
       "expected_output": "An async function that takes the client, the definition ID, the rack ID and the branch name, and awaits client.execute_graphql with a CoreGeneratorDefinitionRun mutation. data.id is bound to the definition ID through a String! variable, data.nodes to a list holding only the rack ID through a [String!] variable, branch_name is the supplied branch, and the function waits for the run: wait_until_completion is true or left at its default and the mutation selects ok, or it is false, the mutation selects task { id }, and the function awaits client.task.wait_for_completion.",
       "files": [],
       "expectations": [

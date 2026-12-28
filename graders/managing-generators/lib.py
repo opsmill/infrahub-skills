@@ -3523,7 +3523,7 @@ def _param_names(fn: ast.AST | None) -> list[str]:
     return [p.arg for p in a.posonlyargs + a.args + a.kwonlyargs]
 
 
-def _assignments(scope: ast.AST | None) -> dict[str, ast.AST]:
+def _assignments(scope: ast.AST | None, before: int | None = None) -> dict[str, ast.AST]:
     """Name -> value of single-target assignments directly in ``scope``'s body.
 
     Nested function bodies are not walked. A name assigned more than once
@@ -3537,8 +3537,18 @@ def _assignments(scope: ast.AST | None) -> dict[str, ast.AST]:
         for child in ast.iter_child_nodes(node):
             if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
                 continue
-            if isinstance(child, ast.Assign) and len(child.targets) == 1 and isinstance(child.targets[0], ast.Name):
-                out[child.targets[0].id] = child.value
+            if before is not None and getattr(child, "lineno", 0) >= before:
+                continue
+            if isinstance(child, ast.Assign) and len(child.targets) == 1:
+                target = child.targets[0]
+                if isinstance(target, ast.Name):
+                    out[target.id] = child.value
+                elif isinstance(target, ast.Subscript) and isinstance(target.value, ast.Name):
+                    mapping = out.get(target.value.id)
+                    if isinstance(mapping, ast.Dict):
+                        out[target.value.id] = ast.Dict(
+                            keys=[*mapping.keys, target.slice], values=[*mapping.values, child.value]
+                        )
             elif isinstance(child, ast.AnnAssign) and isinstance(child.target, ast.Name) and child.value is not None:
                 out[child.target.id] = child.value
             visit(child)
@@ -3550,9 +3560,9 @@ def _assignments(scope: ast.AST | None) -> dict[str, ast.AST]:
 class _Resolver:
     """Resolve an expression at a call site to a constant, a parameter, or a container."""
 
-    def __init__(self, tree: ast.Module, fn: ast.AST | None) -> None:
+    def __init__(self, tree: ast.Module, fn: ast.AST | None, before: int) -> None:
         self.params = _param_names(fn)
-        self.local = _assignments(fn)
+        self.local = _assignments(fn, before)
         self.module = _assignments(tree)
 
     def resolve(self, node: ast.AST | None, depth: int = 0) -> Any:
@@ -3602,6 +3612,8 @@ def _param_role(value: Any) -> str | None:
     """Which supplied input a resolved value is: definition, rack or branch."""
     if not (isinstance(value, tuple) and len(value) == 2 and value[0] == "param"):
         return None
+    if value[1].endswith("_branch"):
+        return "branch"
     roles = [role for role, pat in _ROLE_PATTERNS.items() if pat.search(value[1])]
     return roles[0] if len(roles) == 1 else None
 
@@ -3775,14 +3787,24 @@ def check_generator_definition_run(tree: ast.Module | None, raw_text: str = "", 
     if tree is None:
         return False, "output.py is missing or does not parse as Python"
 
-    awaited = [
-        node.value
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Await)
-        and isinstance(node.value, ast.Call)
-        and isinstance(node.value.func, ast.Attribute)
-        and node.value.func.attr == "execute_graphql"
-    ]
+    awaited = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Await) or not isinstance(node.value, ast.Call):
+            continue
+        call = node.value
+        candidates = [call]
+        if isinstance(call.func, ast.Attribute) and isinstance(call.func.value, ast.Name):
+            if call.func.value.id == "asyncio":
+                if call.func.attr == "wait_for":
+                    candidates = [_call_arg(call, "fut", 0)]
+                elif call.func.attr == "gather":
+                    candidates = call.args
+        awaited.extend(
+            candidate for candidate in candidates
+            if isinstance(candidate, ast.Call)
+            and isinstance(candidate.func, ast.Attribute)
+            and candidate.func.attr == "execute_graphql"
+        )
     if not awaited:
         return False, "no awaited execute_graphql call found"
 
@@ -3790,7 +3812,7 @@ def check_generator_definition_run(tree: ast.Module | None, raw_text: str = "", 
     run_calls = 0
     unreadable = 0
     for call in awaited:
-        resolver = _Resolver(tree, _enclosing_function(tree, call))
+        resolver = _Resolver(tree, _enclosing_function(tree, call), call.lineno)
         query = resolver.resolve(_call_arg(call, "query", 0))
         if not isinstance(query, str):
             unreadable += 1

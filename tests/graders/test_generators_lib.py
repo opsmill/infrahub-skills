@@ -2207,3 +2207,19 @@ def test_generator_update_matches_rejects_nested_list(tmp_path):
     ok, msg = _update_matches(tmp_path, body)
     assert not ok
     assert "rule device-role-spine runs generate_fabric on every" in msg
+
+
+def test_generator_definition_run_wait_for_and_incremental_variables():
+    src = _pass_run_with("result = await client.execute_graphql(", """variables = {}
+    variables["id"] = definition_id
+    variables["nodes"] = [rack_id]
+    result = await asyncio.wait_for(client.execute_graphql(""")
+    src = src.replace('variables={"id": definition_id, "nodes": [rack_id]}', 'variables=variables')
+    src = src.replace("    )\n    return", "    ), timeout=900)\n    return")
+    src = "import asyncio\n" + src.replace("branch: str", "target_branch: str").replace(
+        "branch_name=branch", "branch_name=target_branch"
+    )
+    ok, msg = _definition_run(src)
+    assert ok, msg
+    assert not _definition_run(src.replace("[rack_id]", "None"))[0]
+    assert not _definition_run(src.replace("asyncio.wait_for", "ignore"))[0]
