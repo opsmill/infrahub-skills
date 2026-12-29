@@ -596,6 +596,13 @@ The default verdict is `clear (unverified)`.
   derivations that persist no allocation, or a number that
   follows a convention (a group number equal to the VLAN
   ID). The schema half of the rule is listed in 9.1.
+- `yagni-generator-redundant-save-on-rerun` (step 4, LOW) —
+  an unconditional `save()` of an output the Generator
+  fetched and whose values an unchanged rerun does not
+  change. Flag only with the lookup, the unchanged values,
+  and `add_related_nodes` in the repository's SDK all
+  shown. Never flag a save with no lookup or a pool
+  reservation.
 
 ### 9.5 Cross-artifact Python rules (checks, transforms, generators)
 
