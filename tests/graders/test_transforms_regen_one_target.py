@@ -881,6 +881,7 @@ def test_ready_filter_polling(tmp_path):
 
 @pytest.mark.parametrize("scenario", ["selection", "polling"])
 def test_unsupported_filter_stops_grading(scenario):
+    _require_sandbox()
     source = PASS.replace("artifact = await client.get(", "artifact = await client.filters(").replace(
         "definition__ids=[def_id]", "unknown__value=def_id"
     )
