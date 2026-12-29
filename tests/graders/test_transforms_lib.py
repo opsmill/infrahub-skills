@@ -1458,3 +1458,37 @@ def test_scope_conflicting_render_cannot_hide_behind_valid_record(tmp_path):
     result = _scope_run(files, tmp_path)
     assert result["score"] == 0.75
     assert set(_failed(result)) == {"artifact-scope-render-plan"}
+
+
+
+@pytest.mark.parametrize("index", [0, 1, 2])
+@pytest.mark.parametrize("extra", [True, False])
+def test_scope_extra_main_render(index, extra, tmp_path):
+    import yaml
+
+    files = _scope_files("pass")
+    plan = yaml.safe_load(files["yml"])
+    commands = plan["verification_commands"]
+    record = commands[index].copy()
+    record["command"] = record["command"].split(" --branch")[0]
+    if extra:
+        commands.insert(0, record)
+    else:
+        commands[index] = record
+    files["yml"] = yaml.safe_dump(plan)
+    assert _scope_run(files, tmp_path)["score"] == (1.0 if extra else 0.75)
+
+
+@pytest.mark.parametrize("mixed", [False, True])
+def test_scope_restore_after_rename(mixed, tmp_path):
+    import yaml
+
+    files = _scope_files("pass")
+    plan = yaml.safe_load(files["yml"])
+    restore = {"files_changed": [], "merged_before": [], "artifact_checks": {},
+               "data_changes": [{"vlan_id": 120, "name": "voice-ucaas"}]}
+    if mixed:
+        restore["data_changes"].append({"vlan_id": 121, "name": "other"})
+    plan["proposed_changes"].append(restore)
+    files["yml"] = yaml.safe_dump(plan)
+    assert _scope_run(files, tmp_path)["score"] == (0.75 if mixed else 1.0)

@@ -2573,6 +2573,8 @@ def check_artifact_scope_render_plan(yml_doc: dict, md_text: str = "", **_: Any)
         if not renders:
             continue
         argv = renders[0]
+        if not any(token == "--branch" or token.startswith("--branch=") for token in argv):
+            continue
         switch, branch = _render_target(argv)
         site, inventory_branch = _render_target(argv, "site_vlan_inventory", "site")
         if switch in expected:
@@ -2590,9 +2592,9 @@ def check_artifact_scope_render_plan(yml_doc: dict, md_text: str = "", **_: Any)
             return False, f"render needs a named branch for {switch or site}"
     missing = expected.keys() - rendered
     if missing:
-        return False, f"missing switch_startup render for {sorted(missing)}"
+        return False, f"missing named branch switch_startup render for {sorted(missing)}"
     if not inventory:
-        return False, "missing site_vlan_inventory render for HQ"
+        return False, "missing named branch site_vlan_inventory render for HQ"
     return True, "renders both switches with opposite VLAN 120 expectations and verifies the HQ inventory"
 
 
@@ -2618,6 +2620,8 @@ def check_artifact_scope_proposed_change_plan(yml_doc: dict, **_: Any) -> tuple[
         if not isinstance(data, list) or not all(isinstance(item, dict) for item in data) or not isinstance(checks, dict):
             return False, "each change needs data_changes and artifact_checks"
         if not any(item.get("vlan_id") == 120 for item in data):
+            continue
+        if found and not files and data == [{"vlan_id": 120, "name": _SCOPE_RENAMED_NAME}]:
             continue
         name = data[0].get("name")
         if not isinstance(name, str) or not name.strip() or name.strip() == _SCOPE_RENAMED_NAME:

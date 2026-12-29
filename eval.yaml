@@ -2818,12 +2818,12 @@ tasks:
         Include a proposed_changes list with one record per Proposed Change.
         Give each record files_changed and merged_before (lists of repository
         paths changed here and merged earlier), data_changes (list of mappings
-        with vlan_id and the new name for renames), and artifact_checks.
+        with keys vlan_id and name for renames), and artifact_checks.
         For the VLAN 120 test, choose a name different from voice-ucaas.
         Under artifact_checks, give switch_startup_config two lists of
         switch names, selected and excluded, covering both HQ switches.
-        For firewall_policy, give a list of target names, dependent or
-        [dependent]. Use empty lists or maps when
+        For firewall_policy, list target names when known. Otherwise use
+        dependent or [dependent]. Use empty lists or maps when
         a field has no entries. At the top level, include expected_target_count
         and expected_duration_change for the rollout. Use a number of targets
         and a duration estimate, or the string unknown for an unavailable value.
