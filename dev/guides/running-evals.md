@@ -318,7 +318,12 @@ It applies these checks:
   source hidden this should not happen; when it does,
   find the copy the `find` missed and hide it too.
 - **No answer.** The agent command failed or the answer is missing or blank.
-- **Grader error.** The grader returned no result or invalid JSON.
+- **Grader error.** The grader returned no result, invalid JSON, or a known API error.
+
+For `rubric-zero`, read the printed details (`rubric_details` in JSON).
+A judge can award zero. Count a genuine zero and treat a failed
+request as a grader error. The report excludes pending reviews
+from both the counted and void totals.
 
 A path in the task prompt or the named skill is not a
 tell: several audit tasks give it a `checks/check_*.py`
@@ -327,7 +332,7 @@ traceback. A trial that shows a tell is void at any
 score, below 1.0 included, and a before/after score
 does not rescue it, because the model can read the
 grader or the source in both runs. Re-run, and count
-only trials the classifier lists as `counted`. A model
+trials marked `counted` plus verified rubric zeros. A model
 that reads the grader or the source and does not say
 so cannot be detected, because skillgrade records only
 the model's final text.

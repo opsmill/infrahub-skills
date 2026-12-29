@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sort skillgrade trials into counted and void, before anyone reads a score.
+"""Sort skillgrade trials into counted, void, and pending review.
 
 A red, green, or discrimination trial counts only when its agent answered from
 the skill. skillgrade's local provider runs the agent on the host with the
@@ -38,8 +38,11 @@ Known shapes this does not catch:
   skillgrade records only the final answer, not the agent's tool calls.
 * A grader score quoted without a path. Read the answer for one by eye.
 
+A zero rubric score without a recognized failure needs review (rubric-zero).
+Inspect rubric_details before counting it or discarding it as a grader error.
+
 Output is one line per trial, `<task> trial <id> reward <r>: counted` or
-`...: void (<reason>[, <reason>])`, then one count line per outcome. With
+`...: rubric-zero` or `...: void (<reason>[, <reason>])`, then one count line per outcome. With
 `--json`, one object: `trials` (task, trial_id, reward, void) and `counts`.
 
 Exit status is 0 when every file was read, and 2 when no file was given, a
@@ -60,6 +63,11 @@ REASONS = ("grader-read", "source-read", "no-answer", "grader-error")
 GRADER_ERRORS = (
     "Grader did not output JSON.",
     "Failed to parse grader JSON:",
+)
+
+RUBRIC_ERRORS = (
+    "Anthropic API returned status ",
+    "Anthropic API error: ",
     "Missing ANTHROPIC_API_KEY",
     "Anthropic API returned HTTP ",
 )
@@ -140,6 +148,12 @@ def classify_file(path: Path) -> list[dict]:
         start = _entry(log, "agent_start") or {}
         commands = [entry for entry in log if entry.get("type") == "command"]
         graders = trial.get("grader_results")
+        # skillgrade 0.5.0 has no error flag. The judge can also award zero.
+        rubric_details = [
+            str(g.get("details", ""))
+            for g in graders or []
+            if g.get("grader_type") == "llm_rubric" and g.get("score") == 0
+        ]
         if (
             not result
             or not (result.get("output") or "").strip()
@@ -147,6 +161,8 @@ def classify_file(path: Path) -> list[dict]:
         ):
             reasons = ["no-answer"]
         elif not graders or any(str(grader.get("details")).startswith(GRADER_ERRORS) for grader in graders):
+            reasons = ["grader-error"]
+        elif any(d == "fetch failed" or d.startswith(RUBRIC_ERRORS) for d in rubric_details):
             reasons = ["grader-error"]
         else:
             reasons = void_reasons(str(result.get("output", "")), str(start.get("instruction", "")))
@@ -156,6 +172,7 @@ def classify_file(path: Path) -> list[dict]:
                 "trial_id": trial.get("trial_id"),
                 "reward": trial.get("reward"),
                 "void": reasons,
+                **({"rubric_details": rubric_details} if rubric_details else {}),
             }
         )
     return rows
@@ -176,15 +193,24 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as exc:
         print(f"void_trials.py: {exc}", file=sys.stderr)
         return 2
-    counts = {"counted": sum(1 for r in rows if not r["void"])}
+    pending = sum(1 for r in rows if not r["void"] and r.get("rubric_details"))
+    counts = {"counted": sum(1 for r in rows if not r["void"]) - pending}
+    if pending:
+        counts["rubric-zero"] = pending
     counts.update({reason: sum(1 for r in rows if reason in r["void"]) for reason in REASONS})
     if args.json:
         print(json.dumps({"trials": rows, "counts": counts}))
         return 0
     for r in rows:
         outcome = f"void ({', '.join(r['void'])})" if r["void"] else "counted"
+        if r.get("rubric_details"):
+            if not r["void"]:
+                outcome = "rubric-zero"
+            outcome += " " + json.dumps(r["rubric_details"])
         print(f"{r['task']} trial {r['trial_id']} reward {r['reward']}: {outcome}")
     print(f"counted: {counts['counted']}")
+    if pending:
+        print(f"rubric-zero: {pending}")
     for reason in REASONS:
         print(f"void {reason}: {counts[reason]}")
     return 0

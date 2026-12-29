@@ -309,11 +309,30 @@ def test_failed_agent(tmp_path: Path, output: str, exit_code: str | int) -> None
     assert _classify(tmp_path, trial) == ["no-answer"]
 
 
-@pytest.mark.parametrize("details", ["Missing ANTHROPIC_API_KEY", "Anthropic API returned HTTP 503"])
+@pytest.mark.parametrize(
+    "details",
+    ["Missing ANTHROPIC_API_KEY", "Anthropic API returned HTTP 503", "Anthropic API returned status 401", "fetch failed"],
+)
 def test_failed_rubric(tmp_path: Path, details: str) -> None:
     trial = _trial("Valid answer", reward=0.7)
     trial["grader_results"].append({"grader_type": "llm_rubric", "score": 0, "details": details})
     assert _classify(tmp_path, trial) == ["grader-error"]
+
+
+def test_rubric_zero_requires_review(tmp_path: Path) -> None:
+    trial = _trial("Valid answer", reward=0.7)
+    trial["grader_results"].append({"grader_type": "llm_rubric", "score": 0, "details": "Missing evidence"})
+    path = _result_file(tmp_path, "task", [trial])
+    payload = json.loads(_run(path).stdout)
+    assert payload["counts"]["counted"] == 0
+    assert payload["counts"]["rubric-zero"] == 1
+    assert payload["trials"][0]["void"] == []
+    assert payload["trials"][0]["rubric_details"] == ["Missing evidence"]
+    report = subprocess.run(  # noqa: S603
+        [sys.executable, str(SCRIPT), str(path)], capture_output=True, text=True, timeout=60, check=True
+    )
+    assert 'rubric-zero ["Missing evidence"]' in report.stdout
+    assert "rubric-zero: 1" in report.stdout
 
 
 def test_failed_grader(tmp_path: Path) -> None:
