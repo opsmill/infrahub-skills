@@ -2267,3 +2267,15 @@ def test_generator_update_matches_staged_activation(tmp_path, activate_last):
 def test_generator_update_matches_rejects_unsafe_activation(tmp_path, old, new):
     ok, msg = _update_matches(tmp_path, _pass_fixture_with(old, new))
     assert not ok, msg
+
+
+@pytest.mark.parametrize("field", ["node_kind", "mutation_action", "action", "all"])
+def test_activation_requires_complete_rows(tmp_path, field):
+    body = (_FIXTURE_ROOT / "generator-update-matches" / "pass-variant.md").read_text(encoding="utf-8")
+    initial, activation = body.split("load objects/activate.yml")
+    fields = ("node_kind", "mutation_action", "action") if field == "all" else (field,)
+    short = "".join(line for line in activation.splitlines(keepends=True)
+                    if not line.startswith(tuple(f"      {key}:" for key in fields)))
+    ok, message = _update_matches(tmp_path, initial + "load objects/activate.yml" + short)
+    assert not ok
+    assert f"device-role-leaf requires {fields[0]}" in message

@@ -3351,10 +3351,10 @@ def check_generator_update_matches(output: dict, **_: Any) -> tuple[bool, str]:
 
     problems = [f"rule {name} activated before saving its match" for name in sorted(premature)]
     for kind, item in items:
-        if kind == _NODE_TRIGGER_KIND and _object_name(item) == "fabric-all-updates":
+        if kind == _NODE_TRIGGER_KIND:
             for field in ("node_kind", "mutation_action", "action"):
                 if not item.get(field):
-                    problems.append(f"fabric-all-updates requires {field}")
+                    problems.append(f"{_object_name(item) or '<unnamed>'} requires {field}")
     if states.get("fabric-all-updates", (-1, None))[1] is not False:
         problems.append("the existing fabric-all-updates hook must be disabled")
     covers: dict[str, list[str]] = {}
