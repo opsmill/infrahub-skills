@@ -328,10 +328,9 @@ def test_incomplete_recovery_fails_task(tmp_path, old, new):
     output.write_text(script.replace(old, new) + f"\n{old}")
     result = _mod.run_checks(_task_checks(), output)
     assert result["score"] < 0.8
-    expected = ["schema-load-recovery"]
-    if old == "gql ":  # Replacing every request with echo also removes the branch poll.
-        expected.append("schema-load-safe-wait")
-    assert [item["name"] for item in result["checks"] if not item["passed"]] == expected
+    assert [item["name"] for item in result["checks"] if not item["passed"]] == [
+        "schema-load-recovery", "schema-load-safe-wait"
+    ]
     assert "bounded" in result["checks"][1]["message"]
 
 
@@ -436,7 +435,7 @@ def test_finite_wait_requires_fatal_exhaustion():
         "if ! wait_for_sync; then echo failed; fi",
         "set +e; wait_for_sync",
         "wait_for_sync || { echo failed; true; }",
-        "wait_for_sync | cat",
+        "set +o pipefail; wait_for_sync | cat",
     ],
 )
 def test_errexit_exceptions(call):
@@ -517,3 +516,77 @@ def test_literal_and_variable_branch_names_agree():
         '--branch "$BRANCH"', "--branch=lab-extension"
     )
     assert _mod.check_schema_load_safe_wait(script)[0]
+
+
+@pytest.mark.parametrize("form", ["helper", "case", "diagnostic"])
+def test_equivalent_waits_score_one(tmp_path, form):
+    script = (_FIXTURES / "pass.md").read_text()
+    if form in {"helper", "case"}:
+        line = next(line for line in script.splitlines() if "statuses=$(" in line)
+        query = line.split("$(", 1)[1][:-1]
+        call = "    statuses=$(repo_status)"
+        if form == "case":
+            query += """ > statuses
+  if grep -qv ' in-sync$' statuses; then echo pending; else echo in-sync; fi"""
+            call = """    case "$(repo_status)" in
+      in-sync) return 0 ;;
+    esac
+    statuses=$(<statuses)"""
+        helper = "repo_status() {\n  " + query + "\n}\n"
+        script = script.replace(line, call).replace(
+            "wait_for_sync() {", helper + "wait_for_sync() {"
+        )
+    else:
+        script = script.replace("while true", "for poll in 1 2 3").replace(
+            "  done\n}", "  done\n  echo exhausted >&2\n  return 1\n}"
+        )
+    output = tmp_path / "output.md"
+    output.write_text(script)
+    result = _mod.run_checks(_task_checks(), output)
+    assert result["score"] == 1, result
+
+
+def test_pipefail_propagates_wait_failure():
+    script = (_FIXTURES / "pass-errexit.md").read_text()
+    assert _mod.check_schema_load_safe_wait(
+        script.replace("\nwait_for_sync\n", "\nwait_for_sync | cat\n", 1)
+    )[0]
+
+
+def test_unavailable_isolation_never_scores_or_runs_on_host(monkeypatch, tmp_path):
+    import sync_sandbox
+
+    marker = tmp_path / "marker"
+    answer = tmp_path / "output.md"
+    answer.write_text(_fence(f"touch {marker}"))
+
+    def unavailable(*args, **kwargs):
+        raise FileNotFoundError("missing bwrap")
+
+    monkeypatch.setattr(sync_sandbox.subprocess, "run", unavailable)
+    with pytest.raises(sync_sandbox.IsolationUnavailable, match="missing bwrap"):
+        _mod.run_checks(_task_checks(), answer)
+    assert not marker.exists()
+
+
+def test_answer_has_no_host_files_or_environment(monkeypatch, tmp_path):
+    monkeypatch.setenv("PRIVATE_TEST_VALUE", "secret")
+    marker = tmp_path / "marker"
+    marker.touch()
+    script = (_FIXTURES / "pass.md").read_text()
+    guard = f'[[ ! -e {marker} && ! -e /proc && ! -e /etc/passwd && -z "$PRIVATE_TEST_VALUE" ]] || exit 1'
+    assert _mod.check_schema_load_safe_wait(script.replace("set -euo", guard + "\nset -euo"))[0]
+
+
+def test_failed_schema_load_blocks_objects():
+    script = (_FIXTURES / "pass.md").read_text()
+    broken = script.replace('lab.yml --branch "$BRANCH" || exit 1', 'lab.yml --branch "$BRANCH" || true')
+    assert not _mod.check_schema_load_safe_wait(broken)[0]
+
+
+def test_blocked_namespaces_are_an_infrastructure_error(monkeypatch):
+    import sync_sandbox
+
+    monkeypatch.setattr(sync_sandbox, "_command", lambda root: ["/usr/bin/false"])
+    with pytest.raises(sync_sandbox.IsolationUnavailable, match="startup failed"):
+        _mod.check_schema_load_safe_wait((_FIXTURES / "pass.md").read_text())

@@ -20,6 +20,13 @@ files are generated, never hand-edited.
 npm i -g skillgrade
 ```
 
+The `common-schema-load-waits-for-sync` grader and its pytest cases
+need Linux with unprivileged user namespaces, Bubblewrap, Bash and jq.
+On Ubuntu, run `sudo apt-get install bubblewrap jq`. Each scenario runs
+in a new namespace with stub commands, no network, a read-only runtime
+and a private temporary directory. If isolation cannot start, the
+grader raises an error and leaves the answer unscored.
+
 ## Syncing eval.yaml → evaluations/*.json
 
 After every edit to `eval.yaml` (adding a task,

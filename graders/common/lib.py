@@ -20,6 +20,8 @@ import re
 import shlex
 from pathlib import Path
 
+from sync_sandbox import IsolationUnavailable, grade_waits
+
 
 def load_output(path: Path) -> str:
     """Read the model's output file as text."""
@@ -799,7 +801,7 @@ def _shell_lines(region: str, prompts: bool = False) -> tuple[list[str], list[st
     return lines, unterminated
 
 
-def _split_commands(tokens: list[str], *, keep_lists: bool = False) -> list[list[str]]:
+def _split_commands(tokens: list[str]) -> list[list[str]]:
     """Cut a token list into commands, dropping redirections and their targets."""
     commands: list[list[str]] = [[]]
     skip = False
@@ -808,8 +810,6 @@ def _split_commands(tokens: list[str], *, keep_lists: bool = False) -> list[list
             skip = False
             continue
         if token in _SHELL_OPERATORS:
-            if keep_lists and token in {"||", "&&", "|", "|&", "&"}:
-                commands.append([token])
             commands.append([])
         elif token in _REDIRECTIONS:
             skip = True
@@ -1104,56 +1104,7 @@ _DECLARE_WORDS = {"local", "export", "readonly", "declare", "typeset"}
 _INLINE_DEPTH = 6
 
 
-def _guarded_commands(commands: list[list[str]]) -> list[list[str]]:
-    """Mark waits whose failure exits the script before any subsequent load.
-
-    Keep list operators until we know whether Bash suppresses errexit.
-    Recognize simple failure handlers containing diagnostics and a fatal exit.
-    """
-    result = []
-    errexit = False
-    depth = 0
-
-    def fatal(index: int, opener: str) -> bool:
-        while index < len(commands):
-            argv = commands[index]
-            if opener:
-                if argv[:1] != [opener]:
-                    return False
-                argv = argv[1:]
-                opener = ""
-            if argv and argv[0] not in {"echo", "printf"}:
-                return len(argv) == 2 and argv[0] == "exit" and bool(re.fullmatch(r"[1-9]\d?", argv[1]))
-            index += 1
-        return False
-
-    for index, argv in enumerate(commands):
-        if argv[0] in _SHELL_OPERATORS:
-            continue
-        result.append(argv)
-        prev = commands[index - 1][0] if index else ""
-        following = commands[index + 1][0] if index + 1 < len(commands) else ""
-        if argv[0] == "set":
-            for flag in argv[1:]:
-                if re.fullmatch(r"[-+][a-zA-Z]*e[a-zA-Z]*", flag):
-                    errexit = flag.startswith("-") and depth == 0 and prev not in _SHELL_OPERATORS
-        if argv[:2] == ["if", "!"] and fatal(index + 1, "then"):
-            result.append(["__fatal_guard__"])
-        elif argv[0] not in _PASS_KEYWORDS and prev not in _SHELL_OPERATORS:
-            if following == "||" and index + 2 < len(commands):
-                opener = "{" if commands[index + 2][0] == "{" else ""
-                if fatal(index + 2, opener):
-                    result.append(["__fatal_guard__"])
-            elif errexit and not depth and following not in _SHELL_OPERATORS:
-                result.append(["__fatal_guard__"])
-        if argv[0] in {"if", "case", _FUNC_MARK, *_LOOP_KEYWORDS}:
-            depth += 1
-        elif argv[0] in {"fi", "esac", "}", "done"}:
-            depth = max(0, depth - 1)
-    return result
-
-
-def _shell_script_commands(text: str, *, guards: bool = False) -> tuple[list[list[str]], list[str]]:
+def _shell_script_commands(text: str) -> tuple[list[list[str]], list[str]]:
     """Every command of every shell fence, in answer order, and the lines it cannot read.
 
     One fence after another is read as one script, so a function defined
@@ -1216,10 +1167,10 @@ def _shell_script_commands(text: str, *, guards: bool = False) -> tuple[list[lis
                 pending = line
                 continue
             pending = ""
-            commands.extend(_split_commands(tokens, keep_lists=guards))
+            commands.extend(_split_commands(tokens))
         if pending and "infrahubctl" in pending and "load" in pending:
             unreadable.append(f"{pending.splitlines()[0].strip()} (quote never closes)")
-    return (_guarded_commands(commands) if guards else commands), unreadable
+    return commands, unreadable
 
 
 def _parse_shell_tree(commands: list[list[str]]) -> tuple[list, dict[str, list]]:
@@ -1434,152 +1385,16 @@ def _bounded_recovery(loop: list, functions: dict, variables: dict) -> bool:
     return False
 
 
-def _shell_value(value: str, variables: dict[str, list[str]]) -> str:
-    """Resolve unambiguous shell variables, including an externally supplied branch."""
-    ref = re.fullmatch(r"\$(\w+)|\$\{(\w+)\}", value)
-    if ref:
-        name = ref[1] or ref[2]
-        values = variables.get(name, [f"${name}"])
-        return values[0] if len(values) == 1 else ""
-    return value
-
-
-def _checks_push(args: list[str]) -> bool:
-    """Bind the jq arguments to the ID and SHA used by the stale-status test."""
-    bindings = {}
-    for i, arg in enumerate(args[:-2]):
-        if arg == "--arg":
-            ref = re.fullmatch(r"\$(\w+)|\$\{(\w+)\}", args[i + 2])
-            if ref:
-                bindings[ref[1] or ref[2]] = re.escape("$" + args[i + 1])
-    if not {"REPO_ID", "EXPECTED_COMMIT"} <= bindings.keys():
-        return False
-    repo, sha = bindings["REPO_ID"], bindings["EXPECTED_COMMIT"]
-    comparison = re.compile(
-        r'\bif\s+((?:(?!\bthen\b).)+?)\s+then\s+"([\w-]+)"\s+else\s+\.sync_status\.value\s+end',
-        re.S,
-    )
-    for condition, stale in comparison.findall(args[-1]):
-        terms = {term.strip() for term in re.split(r"\band\b", condition)}
-        if (
-            any(re.fullmatch(rf"\.id\s*==\s*{repo}", term) for term in terms)
-            and any(
-                re.fullmatch(rf"\.commit\.value\s*!=\s*{sha}", term) for term in terms
-            )
-            and stale != "in-sync"
-        ):
-            return True
-    return False
-
-
-def _poll_branch(loop: list, functions: dict, variables: dict) -> str:
-    """Read the GraphQL URL of the request feeding the jq status filter."""
-    branch = ""
-    for index, (kind, argv) in enumerate(loop):
-        if (
-            kind != "cmd"
-            or argv[0] != "jq"
-            or not index
-            or not any(".edges" in arg for arg in argv)
-        ):
-            continue
-        if not _checks_push(argv):
-            return ""
-        request = _runnable_words([loop[index - 1]], functions)
-        if "curl" not in request:
-            return ""
-        words = [_shell_value(word, variables) for word in request]
-        fragment = r"\.\.\.\s+on\s+CoreRepository\s*\{\s*commit\s*\{\s*value\s*\}"
-        if not any(re.search(fragment, word) for word in words):
-            return ""
-        paths = [word.partition("/graphql/")[2] for word in words if "/graphql" in word]
-        if len(paths) != 1:
-            return ""
-        current = _shell_value(paths[0], variables)
-        if not current or (branch and current != branch):
-            return ""
-        branch = current
-    return branch
-
-
 def check_schema_load_safe_wait(text: str) -> tuple[bool, str]:
-    """Require fatal waits, branch agreement and a pushed SHA check in each poll.
-
-    For a finite loop, support success by early return with an unconditional
-    failure immediately after exhaustion. A break alone cannot prove success.
-    """
-    commands, _ = _shell_script_commands(text, guards=True)
-    tree, functions = _parse_shell_tree(commands)
-    variables = _assignments(commands)
-
-    branches: set[str] = set()
-
-    def visit(nodes: list, depth: int) -> tuple[bool, bool]:
-        found = False
-        for index, (kind, payload) in enumerate(nodes):
-            following = nodes[index + 1] if index + 1 < len(nodes) else None
-            if kind in _LOOP_KEYWORDS:
-                if not _is_sync_wait(payload, functions, variables):
-                    continue
-                found = True
-                words = _runnable_words(payload, functions)
-                branches.add(_poll_branch(payload, functions, variables))
-                selectors = [word for word in words if re.search(r"\bedges\b", word)]
-                if not any(
-                    re.search(r"\bedges\s*(?:\[\s*\]|\|\s*map\s*\()", word)
-                    for word in selectors
-                ):
-                    return True, False
-                if any(
-                    re.search(r"\bedges\s*\[\s*[^\s\]]", word) for word in selectors
-                ):
-                    return True, False
-                indefinite = (
-                    kind == "while"
-                    and payload[0] in (("cmd", ["true"]), ("cmd", [":"]))
-                ) or (kind == "until" and payload[0] == ("cmd", ["false"]))
-                if not indefinite:
-                    if following not in (
-                        ("cmd", ["return", "1"]),
-                        ("cmd", ["exit", "1"]),
-                    ):
-                        return True, False
-                    if ("cmd", ["return", "0"]) not in payload or "break" in words:
-                        return True, False
-                continue
-            start, names = _program(payload)
-            if names[start : start + 3] in (
-                ["infrahubctl", "schema", "load"],
-                ["infrahubctl", "object", "load"],
-            ):
-                args = payload[start + 3 :]
-                targets = [
-                    arg.split("=", 1)[1] for arg in args if arg.startswith("--branch=")
-                ]
-                targets.extend(
-                    args[i + 1]
-                    for i, arg in enumerate(args[:-1])
-                    if arg in {"--branch", "-b"}
-                )
-                branches.add(
-                    _shell_value(targets[0], variables) if len(targets) == 1 else ""
-                )
-            if start >= len(payload) or payload[start] not in functions:
-                continue
-            if depth >= _INLINE_DEPTH:
-                return True, False
-            waits, safe = visit(functions[payload[start]], depth + 1)
-            if waits:
-                found = True
-                if not safe or following != ("cmd", ["__fatal_guard__"]):
-                    return True, False
-        return found, True
-
-    if visit(tree, 0) != (True, True):
-        return False, "poll every repository and stop on wait failure or exhaustion"
-    if branches != {"lab-extension"}:
-        return False, "poll lab-extension and check the pushed repository ID and commit in each wait"
-    return True, "both waits check the push on the load branch and failures stop loads"
+    """Run shell fences in answer order with isolated repository and load stubs."""
+    blocks = []
+    for _, region, fence in sorted(_code_regions_with_offsets(text), key=lambda r: r[0]):
+        if fence not in _SHELL_FENCES:
+            continue
+        if fence in {"console", "shell-session", "shellsession"}:
+            region = re.sub(r"(?m)^[ \t]*[$%>][ \t]+", "", region)
+        blocks.append(region)
+    return grade_waits("\n".join(blocks))
 
 
 def check_schema_load_recovery(text: str) -> tuple[bool, str]:
@@ -1761,6 +1576,8 @@ def run_checks(check_names: list[str], output_path: Path) -> dict:
     for name in check_names:
         try:
             ok, msg = _dispatch(name, text)
+        except IsolationUnavailable:
+            raise
         except Exception as exc:  # pragma: no cover — defensive
             ok, msg = False, f"Error running check: {exc}"
         if ok:

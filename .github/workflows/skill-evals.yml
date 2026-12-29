@@ -163,6 +163,10 @@ jobs:
         with:
           node-version: "20"
 
+      - name: Install schema sync grader dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap jq
       - name: Install dependencies
         run: |
           pip install pyyaml
