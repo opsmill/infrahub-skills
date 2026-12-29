@@ -17,6 +17,9 @@ spec:
   kind: CoreNodeTriggerRule
   data:
     - name: fabric-all-updates
+      node_kind: DcimDevice
+      mutation_action: updated
+      action: run-generate-fabric
       active: false
     - name: device-interfaces-changed
       node_kind: DcimDevice

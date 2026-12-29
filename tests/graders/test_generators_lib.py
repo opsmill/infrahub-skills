@@ -2013,6 +2013,18 @@ def _update_matches(tmp_path: Path, body: str) -> tuple[bool, str]:
     return _mod.check_generator_update_matches(_mod.load_output(path))
 
 
+@pytest.mark.parametrize("fixture", ["pass", "pass-variant"])
+@pytest.mark.parametrize("field", ["node_kind", "mutation_action", "action"])
+def test_existing_hook_requires_complete_row(tmp_path, fixture, field):
+    body = (_FIXTURE_ROOT / "generator-update-matches" / f"{fixture}.md").read_text(encoding="utf-8")
+    before, row = body.split("    - name: fabric-all-updates\n", 1)
+    hook, rest = row.split("    - name:", 1)
+    incomplete = "".join(line for line in hook.splitlines(keepends=True) if not line.startswith(f"      {field}:"))
+    ok, message = _update_matches(tmp_path, f"{before}    - name: fabric-all-updates\n{incomplete}    - name:{rest}")
+    assert not ok
+    assert field in message
+
+
 def _pass_fixture_with(old: str, new: str) -> str:
     body = (_FIXTURE_ROOT / "generator-update-matches" / "pass.md").read_text(encoding="utf-8")
     assert old in body
@@ -2197,7 +2209,7 @@ def test_generator_update_matches_names_inactive_rules(tmp_path):
     body = pass_md.read_text(encoding="utf-8").replace("active: true", "active: false")
     ok, msg = _update_matches(tmp_path, body)
     assert ok is False
-    assert "rules not counted: device-role-leaf (active: false)" in msg
+    assert "rules not counted: fabric-all-updates (active: false), device-role-leaf (active: false)" in msg
 
 def test_generator_update_matches_rejects_nested_list(tmp_path):
     variant = _FIXTURE_ROOT / "generator-update-matches" / "pass-variant.md"

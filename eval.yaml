@@ -4600,7 +4600,8 @@ tasks:
       switches. We need it on the default branch when role becomes leaf or
       spine, or when an interface joins or leaves interfaces. The Generator
       writes a description back. The CoreNodeTriggerRule fabric-all-updates
-      keeps running it again. Retain that rule for rollback. Show
+      keeps running it again. Its node_kind is DcimDevice, mutation_action
+      is updated, and action is run-generate-fabric. Retain that rule for rollback. Show
       the event configuration for the existing definition and how to deploy
       it safely if loading a match by rule name fails.
 
@@ -4612,7 +4613,7 @@ tasks:
         run: python graders/managing-generators/check_generator_update_matches.py
         weight: 1.0
     expected_output: >-
-      The existing fabric-all-updates rule has active: false.
+      The existing fabric-all-updates rule has active: false and retains its node_kind, mutation_action and action.
       A CoreGeneratorAction for generate_fabric and active CoreNodeTriggerRule
       objects on DcimDevice with mutation_action updated on the default
       branch, each pointing at that action. One rule carries a single
