@@ -128,7 +128,10 @@ during it. Keep imports from failing:
   repository import runs. `git_repositories_sync`
   runs every minute and can start a new import of
   the same commit at any time, for example after a
-  push. Set `REPO_ID` and `EXPECTED_COMMIT` from the push.
+  push. Push to the Git branch that the Infrahub load
+  branch (`$BRANCH`) follows. A push to `main` alone leaves
+  an existing isolated branch on its previous commit.
+  Set `REPO_ID` and `EXPECTED_COMMIT` from the matching push.
   On the load branch, wait for that repository to show
   the pushed SHA. An earlier `in-sync` can be stale.
   Exclude only IDs explicitly retired after replacement
@@ -149,7 +152,7 @@ during it. Keep imports from failing:
   # Use an existing dedicated branch.
   BRANCH=lab-extension
   : "${REPO_ID:?set the pushed repository ID}" "${EXPECTED_COMMIT:?set the full pushed SHA}"
-  QUERY='{"query": "{ CoreGenericRepository { edges { node { id commit { value } sync_status { value } } } } }"}'
+  QUERY='{"query": "{ CoreGenericRepository { edges { node { id ... on CoreRepository { commit { value } } ... on CoreReadOnlyRepository { commit { value } } sync_status { value } } } } }"}'
 
   gql() {
     curl --max-time 20 -sf -X POST "$INFRAHUB_ADDRESS/graphql/$BRANCH" \

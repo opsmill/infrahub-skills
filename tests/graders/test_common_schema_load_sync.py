@@ -21,6 +21,8 @@ fallthrough, loop exhaustion and reading only the first edge.
 """
 
 import ast
+import json
+import re
 import importlib.util
 import sys
 from pathlib import Path
@@ -444,3 +446,11 @@ def test_named_limit_and_early_update():
 def test_nonfatal_handler_does_not_guard_a_load(handler):
     script = (_FIXTURES / "pass-guards.md").read_text()
     assert not _mod.check_schema_load_safe_wait(script.replace("wait_for_sync || { echo failed >&2; exit 1; }", handler))[0]
+
+
+def test_rule_reads_commit_on_concrete_repository_types():
+    rule = _REPO_ROOT / "skills/infrahub-common/rules/deployment-partial-sync-recovery.md"
+    query = json.loads(rule.read_text().split("QUERY='", 1)[1].split("'", 1)[0])["query"]
+    fragments = re.compile(r"\.\.\. on (\w+) \{ commit \{ value \} \}")
+    assert set(fragments.findall(query)) == {"CoreRepository", "CoreReadOnlyRepository"}
+    assert "commit" not in fragments.sub("", query)

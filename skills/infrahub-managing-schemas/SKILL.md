@@ -232,7 +232,9 @@ Follow these steps when creating or modifying a schema:
    The default branch is only reasonable on a local
    throwaway instance. Wait for every registered
    repository except explicitly retired IDs to report
-   `sync_status` of `in-sync` on the load branch. Verify
+   `sync_status` of `in-sync` on the load branch. Push
+   `EXPECTED_COMMIT` to the Git branch that the Infrahub
+   load branch follows. Verify
    the pushed repository also shows the expected SHA
    before the schema load, and again before
    loading objects that use the new schema, per
