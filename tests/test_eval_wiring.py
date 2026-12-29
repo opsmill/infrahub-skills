@@ -40,6 +40,7 @@ CONTRIBUTOR_SKILL_TASKS = frozenset(
         "grill-open-point-assumption",
         "grill-release-harvest-evidence",
         "implement-independent-review",
+        "test-driving-record-red-run",
     }
 )
 

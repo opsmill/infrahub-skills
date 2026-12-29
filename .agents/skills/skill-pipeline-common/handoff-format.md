@@ -64,14 +64,53 @@ its value and that rule; or: none>
 ### Notes for downstream
 
 <edge cases, risks, registration surfaces if a new skill>
+
+### Eval evidence
+
+- run: red | green | discrimination
+- command: `<the exact command, for example skillgrade --eval=<task> --trials=1 --output=.skill-change-<key>-evidence/red-1>`
+- results: `.skill-change-<key>-evidence/red-1/<repository directory name>/results/<task>_<timestamp>.json`
+- score: <the trial's reward>
+- void: <reason, if the agent failed to run, read the grader, timed out or hit a grader fault>
+- grader output, copied from `grader_results[].details` of the results JSON:
+
+  ```text
+  <the grader's details line, then one ✓ or ✗ line per check>
+  ```
 ````
+
+## Eval evidence
+
+The entrance stages leave `### Eval evidence` out: no test exists yet.
+`test-driving-skill-changes` adds one entry per red run, and
+`implementing-skill-changes` one per green run and discrimination run. Each
+`skillgrade` run passes `--output=.skill-change-<key>-evidence/<kind>-<n>`,
+where `<n>` counts the runs of that kind, so a re-run after a void trial
+does not overwrite the first. skillgrade deletes the trial directory, answer
+file included, after grading, and writes its results JSON under `$TMPDIR`
+unless `--output` says otherwise. The kept results JSON holds the
+instruction, the agent's final text, and each check's pass or fail line,
+which is what explains a score after the trial is gone. The evidence
+directory is never committed.
+
+Require a red entry before handoff and both red and green before close-out.
+Void entries never count. Use the row for the defect class.
+
+| Class | Red | Green |
+| --- | --- | --- |
+| `guidance` | Score below 1.0 with the skill read and the rule absent | Score of 1.0 with the skill read and the rule present |
+| `grader` or `script` | A failing pytest command and its failure message | The same pytest command and its passing result line |
+
+For pytest runs, omit the results path, score and grader output.
 
 ## Required fields
 
 A stage may not proceed past a handoff file missing any of: `Key`, `Branch`,
 `Defect class`, `Minimum change rung`, `Docs impact`, `Duplicate check`,
 `Sweep terms`, or a non-empty `Test plan`. Find one missing, name it, and stop
-there rather than guessing a value forward.
+there rather than guessing a value forward. `Eval evidence` is not one of
+them: only the two later stages need it, at the points
+[§ Eval evidence](#eval-evidence) names.
 
 `Docs impact` and `Sweep terms` are both satisfied by `none`, and `Duplicate
 check` by `none found`. An entrance that looked and found nothing has

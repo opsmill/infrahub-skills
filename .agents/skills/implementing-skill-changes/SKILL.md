@@ -138,7 +138,7 @@ from.
 Run every gate, each with its command:
 
 ```bash
-skillgrade --eval=<task> --trials=1     # guidance class only, must score 1.0
+skillgrade --eval=<task> --trials=1 --output=.skill-change-<key>-evidence/green-<n>   # guidance class only, must score 1.0
 uv run invoke test
 uv run invoke lint
 if ! uv run python scripts/sync-evals.py; then
@@ -164,7 +164,7 @@ model. The green run above scored 1.0 with the skill read. Delete the task's
 `instruction:` is a block scalar, so a `#` leaves the pointer in the prompt.
 
 ```bash
-skillgrade --eval=<task> --trials=1     # skill unread, expect below 1.0
+skillgrade --eval=<task> --trials=1 --output=.skill-change-<key>-evidence/discrimination-<n>   # skill unread, expect below 1.0
 # then restore the line
 ```
 
@@ -177,6 +177,19 @@ is rather than hardening a prompt that was never the problem. This proof only ca
 signal now that the rule exists, which is why
 `test-driving-skill-changes` leaves it to this stage: with the rule absent the
 task scores below 1.0 either way.
+
+Record the green run and the discrimination run in the handoff's
+`### Eval evidence` section, next to the red run that
+`test-driving-skill-changes` recorded, one entry per run in the shape
+[`../skill-pipeline-common/handoff-format.md`](../skill-pipeline-common/handoff-format.md)
+§ "Eval evidence" gives: the run kind, the exact command, the path of the
+kept results JSON, the score, and the grader output copied from that file.
+`<n>` counts the runs of that kind, so a re-run keeps the earlier results.
+Mark a run `void: <reason>` if the agent failed to run (such as a login or
+rate-limit error), read the grader, timed out or hit a grader fault.
+Exclude it from the proof regardless of score.
+For the `grader` and `script` classes, record the passing
+pytest command and its result line as the `green` entry.
 
 Escalate to `--trials=3` only when a single run is ambiguous, and say why in
 the report. Never report an interrupted or timed-out `skillgrade` run as a
@@ -298,8 +311,11 @@ In local mode, put the section in your report instead.
 
 ## Close out
 
-Close out only once Verify, Sweep, and Scope check have all passed, and
-Independent review has left no high-severity finding open.
+Close out only after Verify, Sweep and Scope check pass, Independent
+review has left no high-severity finding open, and the handoff
+meets the red and green [evidence requirements](../skill-pipeline-common/handoff-format.md#eval-evidence)
+for its defect class. Never commit the `.skill-change-<key>-evidence/`
+directory.
 
 In local mode there is no PR body to update, so push the branch, report its
 name, and say plainly that the change still needs a pull request opened. Do
@@ -321,7 +337,8 @@ body that is already there. Reading it back first is what keeps the stage's
 own `AGENT_EVAL_COMPLETE` gate — and the description — from being
 overwritten.
 
-Report what ran and what it printed for every gate in Verify. Then offer a
+Report what ran and what it printed for every gate in Verify, and point to
+the `### Eval evidence` entries for the skillgrade runs. Then offer a
 full `skillgrade --smoke` run as an opt-in the user can decline; never run it
 automatically.
 
@@ -334,6 +351,8 @@ Stop and report rather than guessing forward, when:
 - the PR body already contains `AGENT_IMPL_COMPLETE`
 - local mode, and the failing test already passes before any fix is applied
 - the fix the diagnosis calls for needs an artifact the recorded rung forbids
+- the handoff lacks the red or green entry specified by the
+  [evidence requirements](../skill-pipeline-common/handoff-format.md#eval-evidence) for its class
 - the targeted eval will not reach 1.0 after reasonable rewording
 - the discrimination run scores 1.0 with the skill unread and none of the
   readings in `dev/guides/running-evals.md` accounts for it
