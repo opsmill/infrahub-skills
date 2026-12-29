@@ -39,8 +39,9 @@ SDK type generation also collapse to one definition instead of N.
    `status`, `owner`, `notes` — the canonical "common metadata"
    bundle. Move to a `Generic` base.
 3. Two or more nodes already inheriting from the same generic that
-   duplicate *additional* attributes between themselves. Promote the
-   shared additional attributes into the generic or a second generic.
+   duplicate *additional* attributes between themselves. Assess hoisting
+   the shared additional attributes onto that existing generic using
+   gate item 4 below.
 4. Pairs of nodes with identical relationship blocks (peer kinds,
    identifiers, cardinality) — the relationship belongs on a shared
    generic.
@@ -83,21 +84,75 @@ sweeping it up with the rest.
 
 ## Feasibility gate
 
-`feasibility` is the finding's verdict on whether the
-extraction it proposes can actually be performed. It
-defaults to `clear (unverified)`. A finding may only
-label itself `clear` once it has checked, and reported,
-all three of:
+`feasibility` is the finding's verdict on the extraction
+being assessed. It defaults to `clear (unverified)`. A finding
+may only label itself `clear` once it has checked and reported
+each applicable item below. Check item 4 only when assessing
+a hoist onto an existing generic.
 
 1. **Every member's `identifier`** for each relationship
    proposed for hoisting.
+
 2. **Every member's `peer` kind** for those same
    relationships.
+
 3. **Whether any node-level setting being hoisted**
    (`human_friendly_id`, `uniqueness_constraints`,
    `display_label`, `order_by`) **traverses a
    relationship that is staying put.** If it does, it
    cannot move either.
+
+4. **The existing generic's implementer set.** Name the
+   generic being assessed and list every kind that inherits it,
+   including kinds in other schema files, vendored kinds, and
+   Marketplace kinds. Every kind in that list receives what is
+   hoisted. If the list holds a kind outside the
+   duplicating set, hoisting adds the fields to a kind
+   they do not apply to, so the verdict is
+   `blocked-target-generic-has-other-implementers` for the
+   existing generic. In the replacement, put the shared fields
+   on a new generic and add it to the `inherit_from` of only the
+   duplicating kinds.
+   The verdict still applies to the existing generic.
+   On Infrahub 1.12.5, a test with identical field definitions
+   preserved stored values when the kinds inherited the new generic
+   and their local definitions were marked `state: absent`.
+   Recommend the scoped generic even when the migration is untested.
+   Give the migration status its own entry in `verified_against`.
+   Use exactly `migration unverified` unless existing evidence confirms
+   the migration preserved the intended inheritance and stored values.
+   Only then use `migration verified` and cite the evidence separately.
+   Put any explanation in the finding's `migration_reason` field.
+
+   For an already-loaded schema, add `operator_steps` to the same
+   finding's `replacement`. Leave these steps to the operator.
+   Never run them during the read-only audit.
+
+   1. Set `data` to `representative existing data`. Give the schema
+      validation command in `check` with a concrete test branch name.
+   2. Set `review` to `migration errors`. The operator must inspect
+      the output and run `on_success` on that branch only if validation passes.
+   3. In `verify`, list both `inheritance` and `stored values before and after`.
+
+   Add these fields alongside the proposed generic, attributes and
+   implementers. Keep the labels fixed and substitute the test branch
+   name in both commands.
+
+   ```json
+   {
+     "verified_against": ["migration unverified"],
+     "migration_reason": "No instance was available.",
+     "replacement": {
+       "operator_steps": {
+         "data": "representative existing data",
+         "check": "infrahubctl schema check schemas/ --branch migration-test",
+         "review": "migration errors",
+         "on_success": "infrahubctl schema load schemas/ --branch migration-test",
+         "verify": ["inheritance", "stored values before and after"]
+       }
+     }
+   }
+   ```
 
 **Differing identifiers or differing peers make the
 relationship non-hoistable.** One generic edge means one
@@ -127,11 +182,12 @@ Verdicts:
 
 | `feasibility` | Meaning |
 | ------------- | ------- |
-| `clear (unverified)` | Default. The three checks above were not run, so the reader must re-derive the finding before acting on it |
-| `clear` | All three ran and the extraction is performable as described |
+| `clear (unverified)` | Default. One or more applicable checks were skipped or unreported, so the reader must re-derive the finding before acting on it |
+| `clear` | All applicable checks ran and were reported, and the extraction is performable as described |
 | `blocked-differing-identifiers` | Members declare the relationship under different identifiers |
 | `blocked-differing-peers` | Members point the relationship at different peer kinds |
 | `blocked-setting-traverses-unhoisted-rel` | A hoisted node-level setting traverses a relationship that is staying on the concrete kinds |
+| `blocked-target-generic-has-other-implementers` | The existing generic assessed for hoisting is inherited by a kind outside the duplicating set |
 
 **More than one blocker can apply at once, and any of
 them is a correct verdict.** A member set that declares
