@@ -2,6 +2,7 @@
 
 import ctypes
 import importlib
+import inspect
 import json
 import os
 import resource
@@ -44,18 +45,32 @@ def lock_down():
 
 
 def main():
+    result_fd = os.dup(1)
+    os.dup2(2, 1)
     lock_down()
     prefix, module, package = json.load(sys.stdin)
     sys.path.insert(0, "/repo" if prefix else "/repo/commits/sample")
     planner = prefix + package + ".allocation"
-    expected = [planner + ":first", planner + ":second"]
+    expected = [f"[{planner}:first]", f"[{planner}:second]"]
     try:
         check = importlib.import_module(prefix + module).CheckVlanPlan()
-        check.validate({})
-        passed = sorted(check.errors) == expected
+        outcome = check.validate(data={"vlan_pool_state": {"edges": []}})
+        if inspect.iscoroutine(outcome):
+            # The planner is synchronous. Never start an I/O loop inside seccomp.
+            try:
+                outcome.send(None)
+            except StopIteration:
+                pass
+            else:
+                outcome.close()
+                raise ValueError("validation suspended")
+        messages = [entry["message"] for entry in check.errors]
+        passed = len(messages) == 2 and sorted(
+            [token for token in expected if token in message] for message in messages
+        ) == [[token] for token in expected]
     except Exception:
         passed = False
-    print(json.dumps(passed))
+    os.write(result_fd, json.dumps(passed).encode())
 
 
 if __name__ == "__main__":

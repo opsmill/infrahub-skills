@@ -520,3 +520,26 @@ class CheckVlanPlan(InfrahubCheck):
     path.write_text(source)
     result = _mod.run_checks(_task_checks(), _FIXTURES / "output.yml", py_path=path)
     assert result["score"] == (1.0 if variant in {"local", "sdk"} else 0.75), result
+
+@pytest.mark.parametrize(
+    ("before", "after", "score"),
+    [
+        ("for problem", "self.log_info(message='checking')\n        for problem", 1.0),
+        ("def validate", "async def validate", 1.0),
+        ("for problem", "print('checking')\n        for problem", 1.0),
+        ("for problem", "if not data: return\n        for problem", 1.0),
+        ("message=problem", "message=f'VLAN plan: {problem}'", 1.0),
+        ("import InfrahubCheck", "import InfrahubCheck\nfrom infrahub_sdk import InfrahubClient", 1.0),
+        ("self, data:", "self, *, data:", 1.0),
+        ("self.log_error", "self.log_info", 0.75),
+        ("for problem", "print('true', flush=True)\n        raise SystemExit(0)\n        for problem", 0.75),
+        ("message=problem", "message=plan(data)[0]", 0.75),
+    ],
+)
+def test_validate_sdk_compatibility(commit_sandbox, tmp_path, before, after, score):
+    source = (_FIXTURES / "pass.py").read_text()
+    assert before in source
+    path = tmp_path / "output.py"
+    path.write_text(source.replace(before, after))
+    result = _mod.run_checks(_task_checks(), _FIXTURES / "output.yml", py_path=path)
+    assert result["score"] == score, result

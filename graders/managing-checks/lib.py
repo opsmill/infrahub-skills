@@ -588,12 +588,12 @@ def _load_commit(root: Path, payload: list[str]) -> bool | None:
     command.extend(["--remount-ro", "/", "--", "/python", "-ISB", "/runner.py"])
 
     try:
-        with tempfile.TemporaryFile() as result:
+        with tempfile.TemporaryFile() as result, tempfile.TemporaryFile() as output:
             process = subprocess.run(
                 command, input=json.dumps(payload).encode(), env={}, cwd="/", timeout=5,
-                stdout=result, stderr=subprocess.DEVNULL,
+                stdout=result, stderr=output,
             )
-            if process.returncode:
+            if process.returncode or output.tell() >= 1024:
                 return None
             result.seek(0)
             matches = json.loads(result.read(1025))
@@ -613,18 +613,29 @@ def _verify_commit_imports(
         shared = checkout / package
         shared.mkdir(parents=True)
         (shared / "allocation.py").write_text(
-            'def plan(data): return [__name__ + ":first", __name__ + ":second"]\n'
+            'def plan(data): return [f"[{__name__}:first]", f"[{__name__}:second]"]\n'
         )
         (shared / "__init__.py").write_text("from .allocation import plan\n")
         sdk = """class InfrahubCheck:
     def __init__(self):
-        self.errors = []
+        self.logs = []
+        self.params = {}
+        self.passed = False
+        self.name = type(self).__name__
 
-    def log_error(self, message, **kwargs):
-        self.errors.append(message)
+    @property
+    def errors(self):
+        return [entry for entry in self.logs if entry["level"] == "ERROR"]
+
+    def log_error(self, message, object_id=None, object_type=None):
+        self.logs.append({"level": "ERROR", "message": message})
+
+    def log_info(self, message, object_id=None, object_type=None):
+        self.logs.append({"level": "INFO", "message": message})
 """
         for path in (root, checkout):
             (path / "infrahub_sdk").mkdir()
+            (path / "infrahub_sdk/__init__.py").write_text("class InfrahubClient: pass\n")
             (path / "infrahub_sdk/checks.py").write_text(sdk)
             (path / "infrahub_sdk/exceptions.py").write_text(
                 "class GraphQLError(Exception): pass\n"
