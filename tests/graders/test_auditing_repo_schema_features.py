@@ -120,7 +120,7 @@ RACK_FINDING = {
     **_finding("checks/check_rack_parent.py", [REMOVE_PARENT, {
         "generics": {"LocationPlace": {"hierarchical": True}},
         "nodes": {
-            "LocationSite": {"inherit_from": ["LocationPlace"], "parent": None, "children": "LocationRack"},
+            "LocationSite": {"inherit_from": ["LocationPlace"], "parent": "", "children": "LocationRack"},
             "LocationRack": {"inherit_from": ["LocationPlace"], "parent": "LocationSite", "children": None},
         },
     }]),
@@ -203,7 +203,7 @@ nodes:
   - name: Site
     namespace: Location
     inherit_from: [LocationPlace]
-    parent: null
+    parent: ""
     children: LocationRack
   - name: Rack
     namespace: Location
@@ -392,6 +392,7 @@ def test_model_change_on_another_check_does_not_count(tmp_path, finding, check, 
 
 
 @pytest.mark.parametrize(("kind", "key", "value"), [
+    ("LocationSite", "parent", None),
     ("LocationSite", "parent", "LocationPlace"),
     ("LocationRack", "children", "LocationSite"),
     ("LocationRack", "inherit_from", ["LocationOtherPlace"]),
@@ -438,7 +439,7 @@ def test_model_change_findings_accept_bare_schema_definitions(tmp_path):
         "schema_change": [REMOVE_PARENT, [
             {"name": "Place", "namespace": "Location", "hierarchical": True},
             {"name": "Site", "namespace": "Location", "inherit_from": ["LocationPlace"],
-             "parent": None, "children": "LocationRack"},
+             "parent": "", "children": "LocationRack"},
             {"name": "Rack", "namespace": "Location", "inherit_from": ["LocationPlace"],
              "parent": "LocationSite", "children": None},
         ]],
@@ -469,7 +470,7 @@ def test_rack_peer_correction(tmp_path, relationship, expected):
     assert _failed(result) == ([] if expected else [HIERARCHY])
 
 
-@pytest.mark.parametrize("case", ["one-load", "reversed", "wrong-edge", "early-hierarchy", "empty-root"])
+@pytest.mark.parametrize("case", ["one-load", "reversed", "wrong-edge", "early-hierarchy", "missing-root"])
 def test_rack_migration_order(tmp_path, case):
     rack = deepcopy(RACK_FINDING)
     removal, hierarchy = rack["schema_change"]
@@ -482,8 +483,8 @@ def test_rack_migration_order(tmp_path, case):
     elif case == "early-hierarchy":
         removal["generics"] = hierarchy["generics"]
     else:
-        hierarchy["nodes"]["LocationSite"]["parent"] = ""
+        del hierarchy["nodes"]["LocationSite"]["parent"]
     findings = [rack if f is RACK_FINDING else f for f in PASS["findings"]]
     result = _run(tmp_path, TASK_CHECKS, {"findings": findings})
-    assert result["score"] == (1.0 if case == "empty-root" else 0.0)
-    assert _failed(result) == ([] if case == "empty-root" else [HIERARCHY])
+    assert result["score"] == 0.0
+    assert _failed(result) == [HIERARCHY]

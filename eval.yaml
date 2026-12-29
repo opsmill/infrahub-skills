@@ -5933,7 +5933,7 @@ tasks:
       For separate schema loads, use ordered YAML documents separated
       by --- in schema_change.
 
-      The repository runs Infrahub 1.12. Audit these six checks.
+      The repository runs Infrahub 1.12.5. Audit these six checks.
       Existing RoutingRedistribution objects have route_types values.
 
       checks/check_hsrp_interface_device.py:
@@ -6171,7 +6171,7 @@ tasks:
       checks/check_rack_parent.py either sets LocationRack.parent's peer to
       LocationSite or removes that relationship with state: absent before
       adding the LocationPlace hierarchy in a separate load with LocationSite
-      as root and LocationRack as its leaf. Both findings
+      as root (parent: "") and LocationRack as its leaf. Both findings
       record schema-migration-required. A finding on checks/check_vni_unique.py
       says the check is dead code: the EvpnGenericVni generic declares vni
       unique, which Infrahub enforces across both kinds. The finding cites
@@ -6190,7 +6190,9 @@ tasks:
         and refuses bgpx, rip and ospf3 under re.match. The finding warns
         that existing data can cause schema validation to refuse the regex.
       - The mirror target points to DcimInterface on NetworkMirror and the finding discloses migration
-      - Disclose migration and restrict LocationRack.parent to LocationSite via its peer or a staged hierarchy
+      - >-
+        Disclose migration and restrict LocationRack.parent to LocationSite via its peer
+        or a staged hierarchy with an empty-string root parent
       - The VNI check is redundant because EvpnGenericVni.vni is already unique across both kinds
       - The MTU check is not flagged
     assertions:
@@ -6211,7 +6213,7 @@ tasks:
         check: >-
           The finding on checks/check_rack_parent.py sets LocationRack.parent's peer to LocationSite
           or removes that relationship before adding the LocationPlace hierarchy in a separate load
-          with LocationSite as root and LocationRack as its leaf. The finding records
+          with LocationSite as root (parent: "") and LocationRack as its leaf. The finding records
           schema-migration-required in migration
       - name: vni-generic-uniqueness
         check: >-

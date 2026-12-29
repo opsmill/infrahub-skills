@@ -108,7 +108,13 @@ guess which one is authoritative.
     remove it with `state: absent` in a separate load before adding the
     hierarchy. Show each load as a separate YAML document in
     `schema_change`. If narrowing the peer suffices, use check 10.
-    Roots declare `parent: null` or `parent: ""`. For other levels, Infrahub makes
+    Set `parent: ""` on the root. With `parent: null`, Infrahub defaults
+    to the hierarchy generic and allows a parent. The empty string works
+    for new kinds throughout 1.12. Updating an existing kind requires
+    Infrahub 1.12.5 or later. On 1.12.0 through 1.12.4, narrow the
+    concrete relationship's `peer` instead if that enforces the check.
+    Existing links to other kinds can block the update.
+    For other levels, Infrahub makes
     `parent` refuse other kinds and makes it mandatory unless it
     names the node's own kind or a generic. Two limits:
     - `children` restricts nothing, so only `parent` replaces the

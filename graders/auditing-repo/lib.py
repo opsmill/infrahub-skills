@@ -1516,8 +1516,7 @@ def check_yagni_hierarchy(
         root_def = nodes.get(root, {})
         leaf_def = nodes.get(leaf, {})
         if (
-            "parent" in root_def
-            and root_def["parent"] in (None, "")
+            root_def.get("parent") == ""
             and root_def.get("children") == leaf
             and leaf_def.get("parent") == root
             and leaf_def.get("children") in (None, "")
