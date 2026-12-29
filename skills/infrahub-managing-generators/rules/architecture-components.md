@@ -93,7 +93,7 @@ A Generator runs automatically in three cases:
           node_kind: DcimDevice
           mutation_action: updated
           branch_scope: default_branch  # the default
-          active: true                  # the default
+          active: false
           action: run-generate-fabric
           matches:
             kind: CoreNodeTriggerAttributeMatch
@@ -102,6 +102,7 @@ A Generator runs automatically in three cases:
                 value: leaf
                 # value_match: value (default) tests the new value
         - name: fabric-interfaces
+          active: false
           node_kind: DcimDevice
           mutation_action: updated
           action: run-generate-fabric
@@ -112,7 +113,29 @@ A Generator runs automatically in three cases:
                 modification_type: updated  # default is added
     ```
 
-    Add a `fabric-role-spine` rule the same way.
+    Check that each rule has its intended match on the default
+    branch. Then load this separate file to activate both rules.
+    Repeat the two steps for `fabric-role-spine` with `value: spine`.
+
+    ```yaml
+    ---
+    apiVersion: infrahub.app/v1
+    kind: Object
+    spec:
+      kind: CoreNodeTriggerRule
+      data:
+        - name: fabric-role-leaf
+          node_kind: DcimDevice
+          mutation_action: updated
+          action: run-generate-fabric
+          active: true
+        - name: fabric-interfaces
+          node_kind: DcimDevice
+          mutation_action: updated
+          action: run-generate-fabric
+          active: true
+    ```
+
     `CoreNodeTriggerAttributeMatch` takes
     `attribute_name` and a `value_match` mode. The default
     mode reads `value` (new). To match a role leaving
