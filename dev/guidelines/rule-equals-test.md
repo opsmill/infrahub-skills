@@ -515,6 +515,48 @@ its own when the server changes which kind defaults to
 what; only a new kind or value in `infrahub-sdk`
 reaches it without an edit.
 
+### Generator batch lookups (#308, #315)
+
+PR #322 keeps the guidance in `patterns-hydration.md`.
+The matched trials for `generator-batch-lookups` tied,
+so step 4 remains unmet. The task left a gap in coverage.
+We have no eval that measures whether this guidance
+improves batching, indexing by relationship ID, reusing
+allocated prefixes or tracking unchanged prefixes.
+
+- The original prompt mentioned a cold worker crash.
+  One trial without the rule scored 1.00. Three earlier
+  attempts were void because Python was missing or the
+  grader missed batched allocations and deferred saves.
+- Without the crash hint, one trial without the rule
+  scored 0.00 and one with it scored 1.00. A separate
+  trial without the skill pointer scored 1.00. The zero
+  came from requiring `device__ids` when filtering by
+  segment alone met the prompt. It cannot establish a gain.
+- The revised prompt required server filtering for the
+  selected leaves. The grader missed deployment IDs
+  appended to lists keyed by device ID. Rescoring that
+  excluded baseline at `6d22b61` changed 0.00 to 1.00.
+  The replacement baseline still scored 0.00 for scanning
+  the list per leaf. The saved guided answer scored 1.00.
+  A fresh matched pair scored 1.00 each. That gives three
+  unguided scores (1, 0, 1) and two guided scores (1, 1).
+  The earlier comparison of 0 to 1 did not repeat.
+- A harder prompt removed the starter code and required
+  allocation in leaf order for 800 leaves. One unguided
+  trial scored 0.00. It queried four batches of 200 and
+  used direct mutations. The grader called this a query
+  per leaf. Both guided trials scored 0.00 but neither
+  counts. The grader mistook a preload for a reread after
+  allocation and also missed a `setdefault` index in the
+  retry. No valid matched comparison remains for this prompt.
+
+The revised prompt supplied the filtering constraint,
+and the harder prompt exposed errors in how the check
+inferred execution order from syntax. We removed the task,
+its script and the unsound `batch-lookups-use-returned-nodes`
+check with its dedicated tests and fixtures.
+
 ## When the grader and the rule disagree, decide which side moves
 
 A check that encodes a stricter contract than the rule
