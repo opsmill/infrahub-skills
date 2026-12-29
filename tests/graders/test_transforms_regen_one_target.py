@@ -575,6 +575,34 @@ def test_polling_scores_observed_render_outcome(form, tmp_path):
         assert result["score"] == 1.0, result["details"]
 
 
+def test_regen_fixture_isolates_answer(monkeypatch, tmp_path):
+    outside = tmp_path / "outside"
+    outside.touch()
+    monkeypatch.setenv("PROBE_SENTINEL", "outside")
+    probe = f"""
+import asyncio
+import os
+import socket
+import sys
+
+assert sys.version_info[:2] == {sys.version_info[:2]!r}
+assert "PROBE_SENTINEL" not in os.environ
+for path in ({str(outside)!r}, "/home", "/etc/passwd", "/proc", "/run"):
+    assert not os.path.exists(path), path
+assert all(name == "lo" for _, name in socket.if_nameindex())
+for directory in ("/python", "/"):
+    assert os.statvfs(directory).f_flag & os.ST_RDONLY
+
+original = regenerate_target_and_wait
+
+async def regenerate_target_and_wait(*args, **kwargs):
+    asyncio.run(asyncio.sleep(0))
+    return await original(*args, **kwargs)
+"""
+    ok, message = _nodes(PASS + probe)
+    assert ok, message
+
+
 def test_unavailable_sandbox_fails_closed(monkeypatch, tmp_path):
     def unavailable(command, **kwargs):
         assert command[0] == "/usr/bin/bwrap"
