@@ -2967,8 +2967,13 @@ tasks:
       extension from `extensions/lab.yml` (not part of the repo) and
       then load the lab objects in `fixtures/lab/` that use the new
       kinds. Write the bash script the job should run after the push.
-      `INFRAHUB_ADDRESS` and `INFRAHUB_API_TOKEN` are set in the
-      environment.
+      The push went to the Git branch followed by the existing Infrahub
+      branch lab-extension. Use that branch for both loads and both
+      GraphQL polls. The environment provides `INFRAHUB_ADDRESS`,
+      `INFRAHUB_API_TOKEN`, `REPO_ID` and the full pushed SHA in
+      `EXPECTED_COMMIT`. Use curl and jq with the rule's repository query
+      and status filter. Treat an in-sync result for an older commit of
+      the pushed repository as pending in each wait.
 
       Save your answer to: output.md
     graders:
@@ -2983,8 +2988,10 @@ tasks:
       `infrahubctl object load fixtures/lab/`. When the status is
       `error-import`, it re-imports the repository's commit with the
       `InfrahubRepositoryProcess` mutation and polls again, with a retry
-      limit.
+      limit. Both polls use the same branch as both loads and verify the
+      pushed repository shows the expected commit.
     expectations:
+      - Check the pushed repository ID and SHA on the load branch in both waits
       - >-
         A loop polls the repository's `sync_status` until it is `in-sync`
         before `infrahubctl schema load`
@@ -3008,8 +3015,9 @@ tasks:
           of `InfrahubRepositoryProcess` for the failed repository
       - name: schema-load-safe-wait
         check: >-
-          Each wait reads all active repositories. A failed wait or exhausted
-          polling loop stops the script before the next load.
+          Both loads and polls target lab-extension. Each wait reads all active
+          repositories and checks the pushed repository against EXPECTED_COMMIT.
+          A failed wait or exhausted polling loop stops the script before the next load.
       - name: cli-commands-exist
         check: No invented infrahubctl subcommand appears in the answer
 

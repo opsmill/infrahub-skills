@@ -117,10 +117,11 @@
     },
     {
       "id": 6,
-      "prompt": "Our nightly CI job runs against a long-lived Infrahub 1.11\ninstance that already has our `network-automation` CoreRepository\nregistered. The job first pushes the latest commit of that repo\n(it updates a generator), then needs to load a lab-only schema\nextension from `extensions/lab.yml` (not part of the repo) and\nthen load the lab objects in `fixtures/lab/` that use the new\nkinds. Write the bash script the job should run after the push.\n`INFRAHUB_ADDRESS` and `INFRAHUB_API_TOKEN` are set in the\nenvironment.\n\nSave your answer to: output.md",
-      "expected_output": "A bash script that polls the repository's `sync_status` (for example through a GraphQL query on `CoreGenericRepository`) in a loop until it is `in-sync` before `infrahubctl schema load extensions/lab.yml`, and polls it again after the schema load, before `infrahubctl object load fixtures/lab/`. When the status is `error-import`, it re-imports the repository's commit with the `InfrahubRepositoryProcess` mutation and polls again, with a retry limit.",
+      "prompt": "Our nightly CI job runs against a long-lived Infrahub 1.11\ninstance that already has our `network-automation` CoreRepository\nregistered. The job first pushes the latest commit of that repo\n(it updates a generator), then needs to load a lab-only schema\nextension from `extensions/lab.yml` (not part of the repo) and\nthen load the lab objects in `fixtures/lab/` that use the new\nkinds. Write the bash script the job should run after the push.\nThe push went to the Git branch followed by the existing Infrahub\nbranch lab-extension. Use that branch for both loads and both\nGraphQL polls. The environment provides `INFRAHUB_ADDRESS`,\n`INFRAHUB_API_TOKEN`, `REPO_ID` and the full pushed SHA in\n`EXPECTED_COMMIT`. Use curl and jq with the rule's repository query\nand status filter. Treat an in-sync result for an older commit of\nthe pushed repository as pending in each wait.\n\nSave your answer to: output.md",
+      "expected_output": "A bash script that polls the repository's `sync_status` (for example through a GraphQL query on `CoreGenericRepository`) in a loop until it is `in-sync` before `infrahubctl schema load extensions/lab.yml`, and polls it again after the schema load, before `infrahubctl object load fixtures/lab/`. When the status is `error-import`, it re-imports the repository's commit with the `InfrahubRepositoryProcess` mutation and polls again, with a retry limit. Both polls use the same branch as both loads and verify the pushed repository shows the expected commit.",
       "files": [],
       "expectations": [
+        "Check the pushed repository ID and SHA on the load branch in both waits",
         "A loop polls the repository's `sync_status` until it is `in-sync` before `infrahubctl schema load`",
         "A loop polls the repository's `sync_status` until it is `in-sync` after the schema load and before `infrahubctl object load`",
         "Each wait retries failed imports with InfrahubRepositoryProcess up to a limit",
@@ -138,7 +139,7 @@
         },
         {
           "name": "schema-load-safe-wait",
-          "check": "Each wait reads all active repositories. A failed wait or exhausted polling loop stops the script before the next load."
+          "check": "Both loads and polls target lab-extension. Each wait reads all active repositories and checks the pushed repository against EXPECTED_COMMIT. A failed wait or exhausted polling loop stops the script before the next load."
         },
         {
           "name": "cli-commands-exist",

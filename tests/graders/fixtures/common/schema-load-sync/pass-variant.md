@@ -7,10 +7,10 @@ set -euo pipefail
 
 # Use an existing dedicated branch.
 BRANCH=lab-extension
-QUERY='{"query": "{ CoreGenericRepository { edges { node { id sync_status { value } } } } }"}'
+QUERY='{"query": "{ CoreGenericRepository { edges { node { id ... on CoreRepository { commit { value } } ... on CoreReadOnlyRepository { commit { value } } sync_status { value } } } } }"}'
 
 gql() {
-  curl -sf -X POST "$INFRAHUB_ADDRESS/graphql" \
+  curl -sf -X POST "$INFRAHUB_ADDRESS/graphql/$BRANCH" \
     -H "X-INFRAHUB-KEY: $INFRAHUB_API_TOKEN" \
     -H "Content-Type: application/json" \
     -d "$1"
@@ -18,7 +18,7 @@ gql() {
 
 attempts=0
 until false; do
-  statuses=$(gql "$QUERY" | jq -r '.data.CoreGenericRepository.edges[].node | .id + " " + .sync_status.value')
+  statuses=$(gql "$QUERY" | jq -r --arg repo "$REPO_ID" --arg sha "$EXPECTED_COMMIT" '.data.CoreGenericRepository.edges[].node | .id + " " + (if .id == $repo and .commit.value != $sha and .sync_status.value == "in-sync" then "pending" else .sync_status.value end)')
   if ! grep -qv ' in-sync$' <<< "$statuses"; then
     break
   fi
@@ -38,7 +38,7 @@ done
 infrahubctl schema load extensions/lab.yml --branch "$BRANCH"
 attempts=0
 until false; do
-  statuses=$(gql "$QUERY" | jq -r '.data.CoreGenericRepository.edges[].node | .id + " " + .sync_status.value')
+  statuses=$(gql "$QUERY" | jq -r --arg repo "$REPO_ID" --arg sha "$EXPECTED_COMMIT" '.data.CoreGenericRepository.edges[].node | .id + " " + (if .id == $repo and .commit.value != $sha and .sync_status.value == "in-sync" then "pending" else .sync_status.value end)')
   if ! grep -qv ' in-sync$' <<< "$statuses"; then
     break
   fi

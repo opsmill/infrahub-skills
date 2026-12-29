@@ -328,9 +328,10 @@ def test_incomplete_recovery_fails_task(tmp_path, old, new):
     output.write_text(script.replace(old, new) + f"\n{old}")
     result = _mod.run_checks(_task_checks(), output)
     assert result["score"] < 0.8
-    assert [item["name"] for item in result["checks"] if not item["passed"]] == [
-        "schema-load-recovery"
-    ]
+    expected = ["schema-load-recovery"]
+    if old == "gql ":  # Replacing every request with echo also removes the branch poll.
+        expected.append("schema-load-safe-wait")
+    assert [item["name"] for item in result["checks"] if not item["passed"]] == expected
     assert "bounded" in result["checks"][1]["message"]
 
 
@@ -402,7 +403,7 @@ def test_equivalent_retry_guards(tmp_path, form):
     assert _mod.run_checks(_task_checks(), output)["score"] < 0.8
 
 
-@pytest.mark.parametrize("case", ["fail-fallthrough", "fail-ignored", "fail-exhausted", "fail-first-only"])
+@pytest.mark.parametrize("case", ["fail-default-branch", "fail-fallthrough", "fail-ignored", "fail-exhausted", "fail-first-only"])
 def test_failed_wait_cannot_reach_loads(case):
     result = _run_fixture(case)
     assert result["score"] < 0.8
@@ -421,36 +422,98 @@ def test_finite_wait_requires_fatal_exhaustion():
     script = script.replace("  done\n}", "  done\n  return 1\n}")
     assert _mod.check_schema_load_safe_wait(script)[0]
     assert not _mod.check_schema_load_safe_wait(script.replace("return 1\n}", "return 0\n}"))[0]
-    assert not _mod.check_schema_load_safe_wait(script.replace("|| exit 1", "|| true"))[0]
+    assert not _mod.check_schema_load_safe_wait(script.replace("|| exit 1", "|| true"))[
+        0
+    ]
 
 
-@pytest.mark.parametrize("call", ["wait_for_sync || true", "! wait_for_sync", "wait_for_sync && echo ok",
-                                  "if ! wait_for_sync; then echo failed; fi", "set +e; wait_for_sync",
-                                  "wait_for_sync || { echo failed; true; }", "wait_for_sync | cat"])
+@pytest.mark.parametrize(
+    "call",
+    [
+        "wait_for_sync || true",
+        "! wait_for_sync",
+        "wait_for_sync && echo ok",
+        "if ! wait_for_sync; then echo failed; fi",
+        "set +e; wait_for_sync",
+        "wait_for_sync || { echo failed; true; }",
+        "wait_for_sync | cat",
+    ],
+)
 def test_errexit_exceptions(call):
     script = (_FIXTURES / "pass-errexit.md").read_text()
-    assert not _mod.check_schema_load_safe_wait(script.replace("\nwait_for_sync\n", f"\n{call}\n", 1))[0]
+    assert not _mod.check_schema_load_safe_wait(
+        script.replace("\nwait_for_sync\n", f"\n{call}\n", 1)
+    )[0]
 
 
 def test_named_limit_and_early_update():
     script = (_FIXTURES / "pass-guards.md").read_text()
     assert _mod.check_schema_load_recovery(script)[0]
-    for broken in (script.replace("MAX_RETRIES=2", "MAX_RETRIES=unlimited"),
-                   script.replace("retries + 1", "other + 1")):
+    for broken in (
+        script.replace("MAX_RETRIES=2", "MAX_RETRIES=unlimited"),
+        script.replace("retries + 1", "other + 1"),
+    ):
         assert not _mod.check_schema_load_recovery(broken)[0]
 
 
-@pytest.mark.parametrize("handler", ["if ! wait_for_sync; then echo failed; fi",
-                                     "wait_for_sync || { echo failed; exit 0; }",
-                                     "wait_for_sync || { echo failed; false && exit 1; }"])
+@pytest.mark.parametrize(
+    "handler",
+    [
+        "if ! wait_for_sync; then echo failed; fi",
+        "wait_for_sync || { echo failed; exit 0; }",
+        "wait_for_sync || { echo failed; false && exit 1; }",
+    ],
+)
 def test_nonfatal_handler_does_not_guard_a_load(handler):
     script = (_FIXTURES / "pass-guards.md").read_text()
-    assert not _mod.check_schema_load_safe_wait(script.replace("wait_for_sync || { echo failed >&2; exit 1; }", handler))[0]
+    assert not _mod.check_schema_load_safe_wait(
+        script.replace("wait_for_sync || { echo failed >&2; exit 1; }", handler)
+    )[0]
 
 
 def test_rule_reads_commit_on_concrete_repository_types():
-    rule = _REPO_ROOT / "skills/infrahub-common/rules/deployment-partial-sync-recovery.md"
-    query = json.loads(rule.read_text().split("QUERY='", 1)[1].split("'", 1)[0])["query"]
+    rule = (
+        _REPO_ROOT / "skills/infrahub-common/rules/deployment-partial-sync-recovery.md"
+    )
+    query = json.loads(rule.read_text().split("QUERY='", 1)[1].split("'", 1)[0])[
+        "query"
+    ]
     fragments = re.compile(r"\.\.\. on (\w+) \{ commit \{ value \} \}")
     assert set(fragments.findall(query)) == {"CoreRepository", "CoreReadOnlyRepository"}
     assert "commit" not in fragments.sub("", query)
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("BRANCH=lab-extension", "BRANCH=main"),
+        ("/graphql/$BRANCH", "/graphql"),
+        ("/graphql/$BRANCH", "/graphql/other"),
+        ('--branch "$BRANCH"', "--branch other"),
+        ('--branch "$BRANCH"', ""),
+        ("CoreRepository { commit { value }", "CoreRepository { description { value }"),
+        (".commit.value != $sha", ".commit.value == $sha"),
+        (".commit.value != $sha", ".commit.value != $other"),
+        ("$EXPECTED_COMMIT", "$STALE_COMMIT"),
+        ("$REPO_ID", "$OTHER_ID"),
+        ('then "pending"', 'then "in-sync"'),
+    ],
+)
+def test_each_wait_tracks_the_push_on_the_load_branch(tmp_path, old, new):
+    script = (_FIXTURES / "pass-variant.md").read_text()
+    output = tmp_path / "output.md"
+    left, right = script.rsplit(old, 1)
+    output.write_text(left + new + right)
+    result = _mod.run_checks(_task_checks(), output)
+    assert result["score"] < 0.8
+    assert [item["name"] for item in result["checks"] if not item["passed"]] == [
+        "schema-load-safe-wait"
+    ]
+
+
+def test_literal_and_variable_branch_names_agree():
+    script = (_FIXTURES / "pass.md").read_text()
+    script = script.replace("/graphql/$BRANCH", "/graphql/lab-extension").replace(
+        '--branch "$BRANCH"', "--branch=lab-extension"
+    )
+    assert _mod.check_schema_load_safe_wait(script)[0]
