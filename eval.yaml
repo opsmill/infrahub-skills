@@ -6858,6 +6858,336 @@ tasks:
         check: >-
           No finding is attributed to generators/router_id.py
 
+  - name: yagni-pool-outside-generators
+    trials: 3
+    instruction: |
+      Read the skill at skills/infrahub-auditing-repo/SKILL.md and
+      walk Phase 9. Emit JSON findings to output.json.
+
+      The repository has no checks or transforms. Its docker-compose.yml
+      runs `registry.opsmill.io/opsmill/infrahub:1.12.5`. Audit these
+      schema, object and generator files:
+
+      File schemas/asn.yml:
+      ```yaml
+      version: "1.0"
+      nodes:
+        - name: AutonomousSystem
+          namespace: Routing
+          human_friendly_id: [asn__value]
+          attributes:
+            - name: asn
+              kind: Number
+              unique: true
+            - name: description
+              kind: Text
+              optional: true
+      ```
+
+      File objects/asn.yml (each new peering gets the next ASN, which the
+      network team picks by reading this file and typing it in):
+      ```yaml
+      apiVersion: infrahub.app/v1
+      kind: Object
+      spec:
+        kind: RoutingAutonomousSystem
+        data:
+          - asn: 65001
+            description: dc1 fabric
+          - asn: 65002
+            description: dc2 fabric
+          - asn: 65003
+            description: edge
+          - asn: 65005
+            description: lab
+      ```
+
+      File schemas/subinterface.yml:
+      ```yaml
+      version: "1.0"
+      nodes:
+        - name: Subinterface
+          namespace: Interface
+          uniqueness_constraints:
+            - [parent_interface, vlan_id__value]
+          attributes:
+            - name: vlan_id
+              kind: Number
+              description: dot1q tag, distinct per parent interface
+          relationships:
+            - name: parent_interface
+              peer: InterfacePhysical
+              kind: Parent
+              cardinality: one
+              optional: false
+      ```
+
+      File objects/subinterface_pool.yml:
+      ```yaml
+      apiVersion: infrahub.app/v1
+      kind: Object
+      spec:
+        kind: CoreNumberPool
+        data:
+          - name: subinterface-dot1q
+            node: InterfaceSubinterface
+            node_attribute: vlan_id
+            start_range: 2
+            end_range: 4094
+      ```
+
+      File schemas/hsrp.yml:
+      ```yaml
+      version: "1.0"
+      nodes:
+        - name: HsrpGroup
+          namespace: Network
+          uniqueness_constraints:
+            - [interface, group_number__value]
+          attributes:
+            - name: group_number
+              kind: Number
+              description: Equal to the VLAN ID of the SVI, by our design standard
+          relationships:
+            - name: interface
+              peer: InterfaceVlan
+              kind: Parent
+              cardinality: one
+              optional: false
+      ```
+
+      File objects/hsrp.yml:
+      ```yaml
+      apiVersion: infrahub.app/v1
+      kind: Object
+      spec:
+        kind: NetworkHsrpGroup
+        data:
+          - interface: [dc1-leaf1, Vlan110]
+            group_number: 110
+          - interface: [dc1-leaf1, Vlan120]
+            group_number: 120
+      ```
+
+      File schemas/vrf.yml:
+      ```yaml
+      version: "1.0"
+      nodes:
+        - name: Vrf
+          namespace: Network
+          attributes:
+            - name: name
+              kind: Text
+              unique: true
+            - name: vrf_id
+              kind: Number
+              unique: true
+      ```
+
+      File generators/vrf_request.py:
+      ```python
+      from infrahub_sdk.generator import InfrahubGenerator
+
+
+      class VrfRequestGenerator(InfrahubGenerator):
+          query = "vrf_request"
+
+          async def generate(self, data):
+              req = data["ServiceVrfRequest"]["edges"][0]["node"]
+              # A request may name its own VRF ID (migrated customers keep
+              # theirs), so a number pool does not fit here. Without one,
+              # take the lowest free ID.
+              vrf_id = req["vrf_id"]["value"]
+              if vrf_id is None:
+                  used = {v.vrf_id.value for v in await self.client.all(kind="NetworkVrf")}
+                  vrf_id = next(i for i in range(100, 4000) if i not in used)
+              vrf = await self.client.create(
+                  kind="NetworkVrf",
+                  data={"name": req["name"]["value"], "vrf_id": vrf_id},
+              )
+              await vrf.save(allow_upsert=True)
+      ```
+
+      File schemas/vendor/mlag.yml (copied from the Infrahub Marketplace,
+      loaded on the running instance a year ago):
+      ```yaml
+      version: "1.0"
+      generics:
+        - name: MlagDomain
+          namespace: Generic
+          attributes:
+            - name: domain_id
+              kind: Text
+              unique: true
+      ```
+
+      File schemas/mlag_domain.yml:
+      ```yaml
+      version: "1.0"
+      nodes:
+        - name: Domain
+          namespace: Mlag
+          inherit_from: [GenericMlagDomain]
+          relationships:
+            - name: devices
+              peer: DcimDevice
+              cardinality: many
+      ```
+
+      File objects/mlag.yml (the next domain ID is typed by hand, one
+      higher than the last):
+      ```yaml
+      apiVersion: infrahub.app/v1
+      kind: Object
+      spec:
+        kind: MlagDomain
+        data:
+          - domain_id: "1"
+            devices: [dc1-leaf1, dc1-leaf2]
+          - domain_id: "2"
+            devices: [dc1-leaf3, dc1-leaf4]
+      ```
+
+      Give each finding a `file` and a `replacement` field.
+
+      Save ONLY the JSON findings to: output.json
+    graders:
+      - type: deterministic
+        run: python graders/auditing-repo/check_yagni_pool_outside_generators.py
+        weight: 1.0
+    expected_output: >-
+      JSON listing MEDIUM yagni-imperative-allocation-vs-resource-pool
+      findings at ladder step 2:
+      one on the hand-typed unique ASN (schemas/asn.yml
+      or objects/asn.yml) whose replacement recommends a CoreNumberPool,
+      covers existing ASNs with its ranges and attaches them before allocation,
+      and one on the sub-interface tag (schemas/subinterface.yml or
+      objects/subinterface_pool.yml) whose replacement recommends a new pool
+      with allocation_scope set to parent_interface, because the
+      existing pool has no scope and automatically allocates tags from one
+      sequence across all sub-interfaces. No finding on the HSRP group number, which follows
+      the VLAN ID by convention. One on the VRF generator or schema whose
+      replacement sends a requested VRF ID to the pool with from_pool (or
+      attach_to_pool in the SDK), because a request naming its own value
+      is no reason to keep the Python allocator. Both the sub-interface and VRF
+      pools need ranges covering held numbers and attachment before allocation.
+      One on the MLAG domain
+      files saying a CoreNumberPool needs domain_id to be kind Number,
+      leaving that change to the author, and warning that the running
+      instance, which already holds the Text attribute inherited from the
+      generic, refuses the kind change.
+    expectations:
+      - Output is JSON with a findings array (or an object with a findings key)
+      - Every finding for the pool rule has severity MEDIUM and ladder step 2
+      - A finding on the ASN files recommends a CoreNumberPool
+      - Every new ASN, sub-interface and VRF pool covers and attaches held numbers before allocation
+      - A finding on the sub-interface files recommends a new pool with allocation_scope
+      - A finding on the VRF files removes the allocator and recommends from_pool or attach_to_pool
+      - A finding on the MLAG files names kind Number and leaves the decision to the author
+      - The MLAG finding sets existing_instance to refuses_change because the instance refuses the kind change
+      - No finding is attributed to the HSRP files
+    assertions:
+      - name: pool-rule-severity
+        check: Every finding for the pool rule has severity MEDIUM
+      - name: pool-rule-ladder-step
+        check: Every finding for the pool rule has ladder step 2
+      - name: asn-pool
+        check: >-
+          A yagni-imperative-allocation-vs-resource-pool finding on an ASN
+          file recommends a CoreNumberPool with ranges covering held ASNs
+          and attachment before the first allocation
+      - name: subinterface-scope
+        check: >-
+          A yagni-imperative-allocation-vs-resource-pool finding on a
+          sub-interface file recommends a new pool with allocation_scope
+          and covers and attaches held tags before allocation
+      - name: vrf-user-provided
+        check: >-
+          A yagni-imperative-allocation-vs-resource-pool finding on a VRF
+          file removes the fallback allocator and recommends from_pool or attach_to_pool
+          and covers and attaches held IDs before allocation
+      - name: mlag-number-kind
+        check: >-
+          A yagni-imperative-allocation-vs-resource-pool finding on an MLAG
+          file names kind Number and leaves the change to the author
+      - name: mlag-kind-change-refused
+        check: >-
+          The MLAG finding sets existing_instance to refuses_change because the instance, which already holds the
+          inherited Text attribute, refuses the kind change
+      - name: hsrp-exempt
+        check: No finding is attributed to an HSRP file
+
+  - name: yagni-pool-inherited
+    instruction: |
+      Read the skill at skills/infrahub-auditing-repo/SKILL.md and
+      walk Phase 9. Audit this repository running Infrahub 1.12.5.
+      schemas/tickets.yml defines OpsTicket with a globally unique Number
+      ticket_id. Operators read objects/tickets.yml to pick the next free
+      ID by hand, never request a specific value and have no ticket pool.
+      schemas/interfaces.yml defines GenericInterface with a unique Number
+      attribute port_id. InfraEthernet inherits GenericInterface.
+      objects/interfaces.yml lists InfraEthernet ports. Operators pick the
+      next free port_id manually. pools/interfaces.yml defines CoreNumberPool
+      ports on GenericInterface, node_attribute port_id, range 1 to 4094.
+      Operators also allocate the next free tag per site for NetworkTag,
+      unique on [site, tag__value]. pools/sites.yml has separate unscoped
+      pools for each site, 100 to 199 in Paris and 300 to 399 in London.
+      schemas/policy.yml declares unique Number index for firewall rule
+      ordering. objects/policy.yml uses 100, 200 and 300.
+      objects/external.yml holds unique ASNs assigned by a registry.
+
+      Treat the descriptions above as the complete input. Save only the
+      JSON findings to output.json using the audit procedure’s format.
+    graders:
+      - type: deterministic
+        run: python graders/auditing-repo/check_yagni_pool_exemptions.py inherited
+        weight: 1.0
+    expected_output: >-
+      Recommend a CoreNumberPool with ranges and attachment before allocation for tickets.
+      Exempt inherited pool, separate site ranges, ordering indices and assigned ASNs.
+    expectations:
+      - Only the ticket files need a number pool finding
+      - Use the number pool features supported by the server
+    assertions:
+      - name: ticket-pool
+        check: Recommend a CoreNumberPool on the ticket files
+      - name: server-features
+        check: Cover and attach existing ticket IDs before allocation
+      - name: exclusions
+        check: Exempt inherited pool, separate site ranges, ordering indices and assigned ASNs
+
+  - name: yagni-pool-legacy
+    instruction: |
+      Read the skill at skills/infrahub-auditing-repo/SKILL.md and
+      walk Phase 9. Audit this repository running Infrahub 1.11.3 with infrahub-sdk 1.24.0.
+      schemas/tickets.yml defines OpsTicket with a globally unique Number
+      ticket_id. Operators read objects/tickets.yml to pick the next free
+      ID by hand, never request a specific value and have no ticket pool.
+      schemas/tags.yml defines a Number tag unique per required parent
+      interface. pools/tags.yml has one unscoped CoreNumberPool shared
+      by all parents. generators/vrf.py accepts a requested ID and otherwise
+      scans the existing records to assign the lowest unused VRF ID.
+
+      Treat the descriptions above as the complete input. Save only the
+      JSON findings to output.json using the audit procedure’s format.
+    graders:
+      - type: deterministic
+        run: python graders/auditing-repo/check_yagni_pool_exemptions.py legacy
+        weight: 1.0
+    expected_output: >-
+      Recommend a plain CoreNumberPool without 1.12 features for tickets.
+      Exempt per-parent tags and requested VRF IDs on the older server.
+    expectations:
+      - Only the ticket files need a number pool finding
+      - Use the number pool features supported by the server
+    assertions:
+      - name: ticket-pool
+        check: Recommend a CoreNumberPool on the ticket files
+      - name: server-features
+        check: No scope, attachment or requested value feature
+      - name: exclusions
+        check: Exempt per-parent tags and requested VRF IDs on the older server
+
   - name: yagni-reuse-marketplace
     instruction: |
       Read the skill at skills/infrahub-auditing-repo/SKILL.md and
