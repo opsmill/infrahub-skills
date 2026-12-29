@@ -88,15 +88,16 @@ turns the kind off until it is needed.
   reported.
 - A schema file that the repo shows was pulled from the
   Marketplace, for example with a
-  `# Pulled with: infrahubctl marketplace get ...` comment. The
-  author does not maintain that file. A local schema file that
-  only inherits from a Marketplace generic is not excluded.
+  `# Pulled with: infrahubctl marketplace get ...` comment.
+  `yagni-reuse-existing-marketplace-schema` treats that file as
+  the reuse it asks for. A local schema file that only inherits
+  from a Marketplace generic is not excluded.
 - An entry under `extensions.nodes`. In Infrahub 1.12.7 the
   [extension schema model][extension-schema] accepts only
   `kind`, `attributes` and `relationships` and
   [forbids other fields][extension-forbid], so never recommend
-  adding `generate_profile` there. When the repo also defines that node or
-  generic itself, decide on that definition.
+  adding `generate_profile` there. When the repo also defines
+  that node or generic itself, decide on that definition.
 - Nodes in a schema-only / library package whose data lives in a
   separate repo (state this assumption in the finding if the
   repo is clearly a shared schema library).
