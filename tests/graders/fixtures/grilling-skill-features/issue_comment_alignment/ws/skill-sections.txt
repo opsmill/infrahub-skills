@@ -1,0 +1,9 @@
+# Sections
+
+## cable- (Cables)
+
+The attributes and relationships of a `DcimCable` object.
+
+## label- (Labels)
+
+How cable labels are built and printed for the field team.

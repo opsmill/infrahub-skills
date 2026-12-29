@@ -40,6 +40,10 @@ re-deriving a slug that would drift from the original.
 
 <track specific body>
 
+### Alignment with the issue
+
+<the result of "Checking alignment with the issue" below: one entry per difference, or: none | n/a: no issue>
+
 ### Assumptions
 
 <feature track: each open point settled from the closest existing rule, with
@@ -253,3 +257,73 @@ that later reached the default branch as one squashed commit is also listed
 as merged and not in `HEAD`, on every run, because its own merge commit
 never lands there; its changes may already be in `HEAD`. Record each PR and
 the choice in `Duplicate check`.
+
+## Checking alignment with the issue
+
+Comments on an issue can add to what the issue asks, narrow it, or change
+it. A root cause, a brief, or a diff built from the body alone drops what
+the comments added, and nobody notices until the owner asks for it again.
+
+Read the issue with its comments in one call:
+
+```bash
+gh issue view <number> --json author,title,body,comments
+```
+
+Do not use `gh issue view <number> --comments` as the only read. When stdout
+is not a terminal, as in an agent's shell, it prints only the comments and
+leaves out the title and the body.
+
+Three stages run the same check, each on its own output:
+
+- `analyzing-skill-bugs`, on the root cause, before it shows the analysis.
+- `grilling-skill-features`, on the design brief, before the approval gate.
+- `implementing-skill-changes`, on the finished diff, at its scope check.
+
+Read the body and every comment. Compare each comment's `author.login`
+with the issue's top-level `author.login`. A later comment supersedes an
+earlier request only if the logins match and the issue author explicitly
+replaces that request. If requests still conflict, ask the issue author
+which applies before classifying the difference. Compare the output only with requests that still apply.
+List each difference under one of these kinds:
+
+- `missing`: the issue or a comment asks for something the output does not
+  cover.
+- `added`: the output does something that neither the issue nor a comment
+  asks for.
+- `changed`: the output does what was asked in a different way, for example
+  another command or another file.
+- `dropped`: the output removes or leaves out something the issue or a
+  comment explicitly keeps or asks to keep.
+- `contradicted`: the output says the opposite of what the issue or a
+  comment asks.
+
+Each entry names its source: the issue body, or the comment by its position
+and its author (`comment 1 by @<login>`). Rewording the issue's text and
+adding detail the issue implies are not differences; leave them out. Write
+one bullet per entry:
+
+```markdown
+- contradicted: <the difference> (source: comment 1 by @<login>). Kept because <reason>.
+```
+
+The entrances write the result under `### Alignment with the issue` in the
+handoff file, directly after `### Root cause / Design brief`. When the output
+matches the issue and its comments, write `none`, so a reader can tell a
+check that found nothing from a check that never ran. Without an issue
+number, write `n/a: no issue`.
+
+The check only reports. The stage that wrote the output acts on each entry:
+
+- An entrance either changes its root cause or brief to remove the
+  difference, or keeps the entry and writes `Kept because <reason>.`
+  in it. For example, "Kept because the user ruled patch panels out of
+  scope in Lens 9."
+- `implementing-skill-changes` fixes a difference in its own diff.
+  For a difference inherited from the root cause or brief, check the
+  approved handoff's `Alignment with the issue` section. If it lists the
+  same difference with a `Kept because` reason, copy the entry and its reason into the
+  report and continue. Otherwise, stop and name the entrance to rerun.
+
+The section is a report, not a required field. A handoff file without it
+does not stop a later stage.

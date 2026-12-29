@@ -1,0 +1,18 @@
+# Cable endpoints
+
+Every `DcimCable` connects two interfaces. Set `endpoint_a` and `endpoint_b`
+to the interfaces, each by its device and interface name, and set `label` to
+`<rack>-<device a>-<device b>`.
+
+## Example
+
+```yaml
+apiVersion: infrahub.app/v1
+kind: Object
+spec:
+  kind: DcimCable
+  data:
+    - label: r12-leaf01-leaf02
+      endpoint_a: ["leaf01", "Ethernet49"]
+      endpoint_b: ["leaf02", "Ethernet49"]
+```
