@@ -164,10 +164,7 @@ async def regenerate_target_and_wait(client, def_id, target_id, branch):
 
 
 def _require_sandbox():
-    try:
-        _mod._regen_command()
-    except _mod.SandboxUnavailable as exc:
-        pytest.skip(str(exc))
+    _mod._sandbox.require_in_tests(_mod._regen_command)
 
 
 def _grade(src: str, tmp_path: Path) -> dict:

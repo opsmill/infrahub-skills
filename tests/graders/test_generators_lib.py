@@ -3,7 +3,6 @@
 import ast
 import importlib.util
 import json
-import os
 import shutil
 import subprocess
 import sys
@@ -1975,12 +1974,7 @@ _LINEAGE_GRADER_PATH = (
 
 @pytest.fixture(scope="module")
 def teardown_runner():
-    try:
-        _mod._require_teardown_runner()
-    except SystemExit as exc:
-        if "CI" in os.environ:
-            pytest.fail(str(exc))
-        pytest.skip(str(exc))
+    _mod._sandbox.require_in_tests(_mod._require_teardown_runner)
 
 
 @pytest.mark.parametrize(
@@ -2335,17 +2329,18 @@ def test_lineage_no_fallback_without_bubblewrap(monkeypatch):
 
     monkeypatch.setattr(subprocess, "run", missing)
     _mod._require_teardown_runner.cache_clear()
-    with pytest.raises(SystemExit, match="/usr/bin/bwrap"):
+    with pytest.raises(_mod.SandboxUnavailable, match="/usr/bin/bwrap"):
         _mod.check_output_source_lineage({})
 
 
 def test_lineage_reports_missing_sandbox_library(monkeypatch):
     def missing(command, **kwargs):
-        return subprocess.CompletedProcess(command, 1, stderr=b"bwrap: missing libseccomp.so.2")
+        kwargs["stderr"].write(b"bwrap: missing libseccomp.so.2")
+        return subprocess.CompletedProcess(command, 1)
 
     monkeypatch.setattr(subprocess, "run", missing)
     _mod._require_teardown_runner.cache_clear()
-    with pytest.raises(SystemExit, match="missing libseccomp"):
+    with pytest.raises(_mod.SandboxUnavailable, match="missing libseccomp"):
         _mod.check_output_source_lineage({})
 
 

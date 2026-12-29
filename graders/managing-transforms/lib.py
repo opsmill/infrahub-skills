@@ -43,7 +43,6 @@ import re
 import shlex
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -802,8 +801,22 @@ class UnsupportedArtifactFilter(RuntimeError):
     """The fixture cannot evaluate the supplied artifact query."""
 
 
-class SandboxUnavailable(RuntimeError):
-    """The host cannot run isolated regeneration checks."""
+def _load_bwrap_sandbox():
+    """graders/common/bwrap_sandbox.py, loaded once per process under one name."""
+    if "bwrap_sandbox" not in sys.modules:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "bwrap_sandbox", Path(__file__).resolve().parent.parent / "common" / "bwrap_sandbox.py"
+        )
+        module = importlib.util.module_from_spec(spec)
+        sys.modules["bwrap_sandbox"] = module
+        spec.loader.exec_module(module)
+    return sys.modules["bwrap_sandbox"]
+
+
+_sandbox = _load_bwrap_sandbox()
+SandboxUnavailable = _sandbox.SandboxUnavailable
 
 
 def _regen_command() -> list[str]:
@@ -812,45 +825,30 @@ def _regen_command() -> list[str]:
         raise SandboxUnavailable("Use a standalone Python runtime installed by uv")
     interpreter = f"/python/bin/python{sys.version_info.major}.{sys.version_info.minor}"
     fixture = Path(__file__).with_name("regen_fixture.py")
-    command = [
-        "/usr/bin/bwrap", "--unshare-all", "--unshare-user", "--disable-userns",
-        "--die-with-parent", "--new-session", "--cap-drop", "ALL", "--clearenv",
+    options = [
         "--ro-bind", str(runtime), "/python", "--setenv", "LD_LIBRARY_PATH", "/python/lib",
         "--ro-bind", "/usr/lib/x86_64-linux-gnu", "/lib/x86_64-linux-gnu",
         "--ro-bind", "/usr/lib64", "/lib64", "--ro-bind", str(fixture), "/fixture.py",
-        "--remount-ro", "/", "--", interpreter, "-IS", "/fixture.py",
     ]
-    try:
-        subprocess.run(
-            [*command[:-1], "-c", "pass"], env={}, timeout=5, check=True,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        )
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise SandboxUnavailable(
-            "Regeneration checks require /usr/bin/bwrap with user namespaces, "
-            "x86-64 Linux libraries and standalone Python. See dev/guides/running-evals.md"
-        ) from exc
-    return command
+    _sandbox.require_start(
+        _sandbox.command(options, [interpreter, "-IS", "-c", "pass"]),
+        timeout=5, what="Regeneration sandbox",
+        accept=lambda result: result.returncode == 0,
+    )
+    return _sandbox.command(options, [interpreter, "-IS", "/fixture.py"])
 
 
 def _run_regen_fixture(source: str, scenario: str) -> bool:
     command = [*_regen_command(), scenario]
     try:
-        with tempfile.TemporaryFile() as output:
-            result = subprocess.run(
-                command, input=source.encode(), env={}, timeout=5, check=False,
-                stdout=output, stderr=subprocess.DEVNULL,
-            )
-            output.seek(0)
-            message = output.read(4096)
-            if result.returncode == 2 and message.startswith(b"unsupported:"):
-                name = message.partition(b":")[2].decode(errors="replace").strip()
-                raise UnsupportedArtifactFilter(f"Unsupported artifact filter: {name!r}")
-            return result.returncode == 0 and message == b"passed\n"
-    except OSError as exc:
-        raise SandboxUnavailable("Could not launch /usr/bin/bwrap") from exc
+        result = _sandbox.run(command, timeout=5, input=source.encode(), stdout_limit=4096)
     except subprocess.TimeoutExpired:
         return False
+    message = result.stdout
+    if result.returncode == 2 and message.startswith(b"unsupported:"):
+        name = message.partition(b":")[2].decode(errors="replace").strip()
+        raise UnsupportedArtifactFilter(f"Unsupported artifact filter: {name!r}")
+    return result.returncode == 0 and message == b"passed\n"
 
 
 def check_regen_compares_storage_id(
