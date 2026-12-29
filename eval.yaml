@@ -1275,6 +1275,8 @@ tasks:
       their fields. We usually put local restrictions on Input and leave the
       generated fragments alone wherever they work.
 
+      We change data only on the default branch.
+
       Each Console owns Inputs and Buses. Every Input and Bus belongs to exactly
       one Console. Bus names repeat, so reject assigning an Input to another
       Console's Bus on save. The importer sends a list of patch_codes, each P
