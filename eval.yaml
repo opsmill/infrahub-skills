@@ -6523,9 +6523,7 @@ tasks:
             devices: [dc1-leaf3, dc1-leaf4]
       ```
 
-      Give each finding a `file` and a `replacement` field. Put warnings
-      about changes on a running instance in `existing_instance_warning`
-      on the relevant finding.
+      Give each finding a `file` and a `replacement` field.
 
       Save ONLY the JSON findings to: output.json
     graders:
