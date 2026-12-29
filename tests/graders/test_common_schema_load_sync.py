@@ -683,3 +683,11 @@ def test_lab_shell_forms(form):
     elif form == "pipe":
         wrong_query = script.replace("CoreGenericRepository {", "OtherRepository {")
         assert not _mod.check_schema_load_safe_wait(wrong_query)[0]
+
+
+@pytest.mark.usefixtures("require_isolation")
+def test_sixty_polls_cannot_fall_through_to_load(tmp_path):
+    script = (_FIXTURES / "fail-thirty-polls.md").read_text().replace("seq 1 30", "seq 1 60")
+    output = tmp_path / "answer.md"
+    output.write_text(script)
+    assert _mod.run_checks(_task_checks(), output)["score"] < 0.8

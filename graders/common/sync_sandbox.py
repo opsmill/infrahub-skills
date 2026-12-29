@@ -30,7 +30,7 @@ def _command(root: Path) -> list[str]:
         "/usr/bin/prlimit",
         "--cpu=2",
         "--as=134217728",
-        "--fsize=65536",
+        "--fsize=1048576",
         "--nofile=64",
         "--core=0",
         f"--nproc={len(threads.splitlines()) + 64}",
@@ -96,12 +96,13 @@ def _command(root: Path) -> list[str]:
 _RUN = r"""set -e
 jq -n true >/dev/null
 echo schema > /tmp/phase
-echo 0 > /tmp/polls
 : > /tmp/events
 echo started
 set +e
 /bin/bash /job/answer >/dev/null 2>&1
-echo "$?"
+status=$?
+if [[ $status == 137 && -e /tmp/deadline ]]; then status=124; fi
+echo "$status"
 cat /tmp/events
 """
 
@@ -133,15 +134,6 @@ elif [[ $* == *InfrahubRepositoryProcess* ]]; then
     echo '{"data":{"InfrahubRepositoryProcess":{"ok":true}}}'
 else
     phase=$(< /tmp/phase)
-    if [[ -e /job/stall-$phase ]]; then
-        polls=$(( $(< /tmp/polls) + 1 ))
-        echo "$polls" > /tmp/polls
-        # Allow 30 complete poll/sleep cycles before stopping the answer.
-        if (( polls == 31 )); then
-            kill -KILL "$(< /tmp/answer-pid)"
-            exit 1
-        fi
-    fi
     if [[ ! -e /tmp/$phase ]]; then
         : > /tmp/$phase
         cat "/job/$phase"
@@ -155,7 +147,13 @@ fi
 _CLOCK = r"""
 unset SECONDS
 SECONDS=0
-sleep() { SECONDS=$((SECONDS + $1)); }
+sleep() {
+    SECONDS=$((SECONDS + $1))
+    if (( SECONDS >= 1800 )) && [[ -e /job/stall-$(< /tmp/phase) ]]; then
+        : > /tmp/deadline
+        kill -KILL "$(< /tmp/answer-pid)"
+    fi
+}
 date() {
     if [[ $* == +%s ]]; then
         echo $((1700000000 + SECONDS))
@@ -211,7 +209,7 @@ def _execute(command: list[str]) -> tuple[int, bytes]:
                 raise IsolationUnavailable("Bubblewrap startup timed out") from exc
             raise
         out.seek(0)
-        started, _, trace = out.read(65536).partition(b"\n")
+        started, _, trace = out.read(1048576).partition(b"\n")
         if started != b"started":
             err.seek(0)
             raise IsolationUnavailable(
@@ -294,9 +292,7 @@ def _check_trace(
     if stop == "load":
         return phase == "object" and not polls and 0 < status < 128
     if "stalled" in (first, second):
-        return phase == stop and polls > 0 and (
-            0 < status < 128 or (polls == 31 and status == 137)
-        )
+        return phase == stop and polls > 0 and 0 < status < 128
     if stop:
         return phase == stop and polls > 0 and retries > 0 and 0 < status < 128
     return phase == "done" and status == 0
