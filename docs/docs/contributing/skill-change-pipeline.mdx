@@ -52,10 +52,11 @@ this and when. New rule or new skill. Which skill and which category
 prefix. What a grader can check. What the violating near miss looks like.
 What eval prompt exercises it. What it contradicts. Ground truth. Scope.
 For guidance, it probes the prompt on the unchanged skill for five valid
-trials. A prompt scoring 1.0 cannot go forward. Script changes document
-pytest cases instead. A verified rule that no prompt can test needs
-trial evidence and a reason in the brief. Both exceptions still need
-critique. A separate reviewer reads the written
+trials. A prompt scoring 1.0 cannot become a scored task. If every
+prompt scores 1.0 for a verified claim, the brief records the prompts
+and rubric scores. The test stage decides whether the rule qualifies
+for an exception. Script changes document pytest cases instead.
+Both paths still require critique. A separate reviewer reads the written
 brief and the repository without seeing the interview or the author’s
 reasoning. The reviewer critiques the brief and gives a verdict of `PROCEED`,
 `PROCEED WITH UPDATES` or `RETHINK`. Any remaining `Must-Address` after two rounds
@@ -103,9 +104,15 @@ before any fix exists. It routes on defect class:
 
 | Defect class | Test surface |
 | --- | --- |
-| Guidance (the skill's prose) | An `eval.yaml` task plus a check function in `graders/<name>/lib.py` |
+| Scored guidance | An `eval.yaml` task plus a check function in `graders/<name>/lib.py` |
+| Verified guidance that no prompt can score | Keep the check and four pytest fixtures. Remove the temporary task and its grader. |
 | Grader | A pytest under `tests/graders/` |
 | Bundled script | A pytest under `tests/scripts/` |
+
+For a provisional exception, first verify the four fixtures. Then run
+each unchanged prompt against the current check for each claim before
+adding the rule. Every prompt must score 1.0 in five valid trials per
+claim. Any lower score sends the brief back for scored guidance.
 
 A guidance test runs against **four fixtures**, and the fourth is the one
 that matters:
