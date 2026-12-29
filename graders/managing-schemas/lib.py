@@ -2605,6 +2605,15 @@ def _common_parent_problems(
         return [f"{path} needs a nonempty common_parent relationship name"]
 
     problems = []
+    identifier = link.get("identifier")
+    if identifier:
+        _, reverse_links = _resolved_members(schema, nodes[peer])
+        for reverse_name, reverse in reverse_links.items():
+            if reverse.get("peer") != source or reverse.get("identifier") != identifier:
+                continue
+            if reverse.get("common_parent") != name:
+                problems.append(f"{peer}.{reverse_name} needs common_parent {name!r} to match {path}")
+
     expected = {"kind": "Parent", "peer": owner, "cardinality": "one", "optional": False}
     for kind in (source, peer):
         rel, error = _sc_member(schema, nodes[kind], "relationships", name)

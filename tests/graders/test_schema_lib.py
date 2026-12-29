@@ -1450,6 +1450,7 @@ nodes:
         kind: Generic
         cardinality: many
         identifier: input__bus
+        common_parent: "console"
 """
 
 # Refactored where the traversal is vulnerable: both attributes come from an
@@ -1822,6 +1823,24 @@ class TestCheckSchemaConstraints:
         path = tmp_path / "output.yml"
         path.write_text(yaml.dump(schema))
         assert run_checks(_SCHEMA_CONSTRAINTS_CHECKS, path)["score"] < 0.8
+
+    @pytest.mark.parametrize(
+        ("identifier", "parent", "passes"),
+        [("input__bus", None, False), ("input__bus", "owner", False),
+         ("input__bus", "console", True), ("other__bus", None, True)],
+    )
+    def test_reverse_bus_constraint(self, tmp_path, identifier, parent, passes):
+        schema = _sc_with_views(yaml.safe_load(_SC_COMPLIANT))
+        reverse = schema["nodes"][2]["relationships"][-1]
+        reverse["identifier"] = identifier
+        if parent:
+            reverse["common_parent"] = parent
+        else:
+            del reverse["common_parent"]
+        path = tmp_path / "output.yml"
+        path.write_text(yaml.dump(schema))
+        score = run_checks(_SCHEMA_CONSTRAINTS_CHECKS, path)["score"]
+        assert score == 1.0 if passes else score < 0.8
 
     def test_task_grader_scores(self, tmp_path):
         path = tmp_path / "output.yml"
