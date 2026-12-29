@@ -3,7 +3,7 @@ before the schema load, and again before the object load.
 
 ```bash
 #!/usr/bin/env bash
-set -euo pipefail
+set -uo pipefail
 
 # Use an existing dedicated branch.
 BRANCH=lab-extension

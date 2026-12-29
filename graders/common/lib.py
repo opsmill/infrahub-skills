@@ -799,7 +799,7 @@ def _shell_lines(region: str, prompts: bool = False) -> tuple[list[str], list[st
     return lines, unterminated
 
 
-def _split_commands(tokens: list[str]) -> list[list[str]]:
+def _split_commands(tokens: list[str], *, keep_lists: bool = False) -> list[list[str]]:
     """Cut a token list into commands, dropping redirections and their targets."""
     commands: list[list[str]] = [[]]
     skip = False
@@ -808,6 +808,8 @@ def _split_commands(tokens: list[str]) -> list[list[str]]:
             skip = False
             continue
         if token in _SHELL_OPERATORS:
+            if keep_lists and token in {"||", "&&", "|", "|&", "&"}:
+                commands.append([token])
             commands.append([])
         elif token in _REDIRECTIONS:
             skip = True
@@ -1102,7 +1104,56 @@ _DECLARE_WORDS = {"local", "export", "readonly", "declare", "typeset"}
 _INLINE_DEPTH = 6
 
 
-def _shell_script_commands(text: str) -> tuple[list[list[str]], list[str]]:
+def _guarded_commands(commands: list[list[str]]) -> list[list[str]]:
+    """Mark waits whose failure exits the script before any subsequent load.
+
+    Keep list operators until we know whether Bash suppresses errexit.
+    Recognize simple failure handlers containing diagnostics and a fatal exit.
+    """
+    result = []
+    errexit = False
+    depth = 0
+
+    def fatal(index: int, opener: str) -> bool:
+        while index < len(commands):
+            argv = commands[index]
+            if opener:
+                if argv[:1] != [opener]:
+                    return False
+                argv = argv[1:]
+                opener = ""
+            if argv and argv[0] not in {"echo", "printf"}:
+                return len(argv) == 2 and argv[0] == "exit" and bool(re.fullmatch(r"[1-9]\d?", argv[1]))
+            index += 1
+        return False
+
+    for index, argv in enumerate(commands):
+        if argv[0] in _SHELL_OPERATORS:
+            continue
+        result.append(argv)
+        prev = commands[index - 1][0] if index else ""
+        following = commands[index + 1][0] if index + 1 < len(commands) else ""
+        if argv[0] == "set":
+            for flag in argv[1:]:
+                if re.fullmatch(r"[-+][a-zA-Z]*e[a-zA-Z]*", flag):
+                    errexit = flag.startswith("-") and depth == 0 and prev not in _SHELL_OPERATORS
+        if argv[:2] == ["if", "!"] and fatal(index + 1, "then"):
+            result.append(["__fatal_guard__"])
+        elif argv[0] not in _PASS_KEYWORDS and prev not in _SHELL_OPERATORS:
+            if following == "||" and index + 2 < len(commands):
+                opener = "{" if commands[index + 2][0] == "{" else ""
+                if fatal(index + 2, opener):
+                    result.append(["__fatal_guard__"])
+            elif errexit and not depth and following not in _SHELL_OPERATORS:
+                result.append(["__fatal_guard__"])
+        if argv[0] in {"if", "case", _FUNC_MARK, *_LOOP_KEYWORDS}:
+            depth += 1
+        elif argv[0] in {"fi", "esac", "}", "done"}:
+            depth = max(0, depth - 1)
+    return result
+
+
+def _shell_script_commands(text: str, *, guards: bool = False) -> tuple[list[list[str]], list[str]]:
     """Every command of every shell fence, in answer order, and the lines it cannot read.
 
     One fence after another is read as one script, so a function defined
@@ -1156,22 +1207,19 @@ def _shell_script_commands(text: str) -> tuple[list[list[str]], list[str]]:
                     # closing parenthesis and separator in $(date);.
                     if token == "=" and len(tokens) >= 3 and tokens[-3] == "((" and tokens[-1] in (">", "<"):
                         tokens[-1] += "="
-                    elif token.startswith(")") and token[1:] in _SHELL_OPERATORS:
-                        tokens.extend((")", token[1:]))
+                    elif token.startswith(")") and token.lstrip(")") in _SHELL_OPERATORS:
+                        suffix = token.lstrip(")")
+                        tokens.extend((token[:-len(suffix)], suffix))
                     else:
                         tokens.append(token)
             except ValueError:
                 pending = line
                 continue
             pending = ""
-            # Preserve a fatal call guard before splitting shell operators.
-            for index in reversed(range(len(tokens) - 2)):
-                if tokens[index : index + 3] == ["||", "exit", "1"]:
-                    tokens[index:index] = [";", "__fatal_guard__"]
-            commands.extend(_split_commands(tokens))
+            commands.extend(_split_commands(tokens, keep_lists=guards))
         if pending and "infrahubctl" in pending and "load" in pending:
             unreadable.append(f"{pending.splitlines()[0].strip()} (quote never closes)")
-    return commands, unreadable
+    return (_guarded_commands(commands) if guards else commands), unreadable
 
 
 def _parse_shell_tree(commands: list[list[str]]) -> tuple[list, dict[str, list]]:
@@ -1358,7 +1406,12 @@ def _bounded_recovery(loop: list, functions: dict, variables: dict) -> bool:
         return False
     before = recovery[: mutation.start()]
     after = recovery[mutation.end() :]
-    for guard in re.finditer(r"\$?\b(\w+)\s+(-ge|-gt|>=|>|-lt|-le|<|<=)\s+([1-9]\d*)\b", before):
+    for guard in re.finditer(r"\$?\b(\w+)\s+(-ge|-gt|>=|>|-lt|-le|<|<=)\s+(\$?\w+|\$\{\w+\})(?=\s|$)", before):
+        limit = guard[3].strip("${}")
+        if not re.fullmatch(r"[1-9]\d*", limit):
+            values = variables.get(limit, [])
+            if len(values) != 1 or not re.fullmatch(r"[1-9]\d*", values[0]):
+                continue
         counter = re.escape(guard[1])
         failure = r"\b(?:return|exit)\s+[1-9]\d*\b"
         action = before[guard.end() :]
@@ -1375,19 +1428,19 @@ def _bounded_recovery(loop: list, functions: dict, variables: dict) -> bool:
         if re.search(
             rf"\b{counter}\s*(?:\+\+|\+=\s*1\b|=\s*\$\s*\(\(\s*\$?{counter}\s*\+\s*1\b)"
             rf"|\+\+\s*{counter}\b",
-            action,
+            before[:guard.start()] + " " + action,
         ):
             return True
     return False
 
 
 def check_schema_load_safe_wait(text: str) -> tuple[bool, str]:
-    """Accept explicit fatal call guards and all-repository polling.
+    """Accept errexit, fatal call guards and all-repository polling.
 
     For a finite loop, support success by early return with an unconditional
     failure immediately after exhaustion. A break alone cannot prove success.
     """
-    commands, _ = _shell_script_commands(text)
+    commands, _ = _shell_script_commands(text, guards=True)
     tree, functions = _parse_shell_tree(commands)
     variables = _assignments(commands)
 

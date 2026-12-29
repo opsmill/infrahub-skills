@@ -16,8 +16,8 @@ compliant one with one shape changed: `fail` drops both waits,
 and an `echo` that carry `sync_status` and `in-sync`, and
 `fail-nearmiss-field` polls `operational_status` with `in-sync` only in a
 comment. The original inline wait without recovery is fail-no-recovery. It also
-selects only the first repository. The three safety fixtures isolate
-ignored failure, loop exhaustion and reading only the first edge.
+selects only the first repository. The safety fixtures cover errexit, explicit failure handlers,
+fallthrough, loop exhaustion and reading only the first edge.
 """
 
 import ast
@@ -78,7 +78,7 @@ def test_task_grader_runs_the_check():
 # --- The fixtures -----------------------------------------------------------
 
 
-@pytest.mark.parametrize("case", ["pass", "pass-variant"])
+@pytest.mark.parametrize("case", ["pass", "pass-variant", "pass-errexit", "pass-guards"])
 def test_compliant_fixtures_score_one(case):
     result = _run_fixture(case)
     assert result["score"] == 1.0, result
@@ -400,7 +400,7 @@ def test_equivalent_retry_guards(tmp_path, form):
     assert _mod.run_checks(_task_checks(), output)["score"] < 0.8
 
 
-@pytest.mark.parametrize("case", ["fail-ignored", "fail-exhausted", "fail-first-only"])
+@pytest.mark.parametrize("case", ["fail-fallthrough", "fail-ignored", "fail-exhausted", "fail-first-only"])
 def test_failed_wait_cannot_reach_loads(case):
     result = _run_fixture(case)
     assert result["score"] < 0.8
@@ -420,3 +420,27 @@ def test_finite_wait_requires_fatal_exhaustion():
     assert _mod.check_schema_load_safe_wait(script)[0]
     assert not _mod.check_schema_load_safe_wait(script.replace("return 1\n}", "return 0\n}"))[0]
     assert not _mod.check_schema_load_safe_wait(script.replace("|| exit 1", "|| true"))[0]
+
+
+@pytest.mark.parametrize("call", ["wait_for_sync || true", "! wait_for_sync", "wait_for_sync && echo ok",
+                                  "if ! wait_for_sync; then echo failed; fi", "set +e; wait_for_sync",
+                                  "wait_for_sync || { echo failed; true; }", "wait_for_sync | cat"])
+def test_errexit_exceptions(call):
+    script = (_FIXTURES / "pass-errexit.md").read_text()
+    assert not _mod.check_schema_load_safe_wait(script.replace("\nwait_for_sync\n", f"\n{call}\n", 1))[0]
+
+
+def test_named_limit_and_early_update():
+    script = (_FIXTURES / "pass-guards.md").read_text()
+    assert _mod.check_schema_load_recovery(script)[0]
+    for broken in (script.replace("MAX_RETRIES=2", "MAX_RETRIES=unlimited"),
+                   script.replace("retries + 1", "other + 1")):
+        assert not _mod.check_schema_load_recovery(broken)[0]
+
+
+@pytest.mark.parametrize("handler", ["if ! wait_for_sync; then echo failed; fi",
+                                     "wait_for_sync || { echo failed; exit 0; }",
+                                     "wait_for_sync || { echo failed; false && exit 1; }"])
+def test_nonfatal_handler_does_not_guard_a_load(handler):
+    script = (_FIXTURES / "pass-guards.md").read_text()
+    assert not _mod.check_schema_load_safe_wait(script.replace("wait_for_sync || { echo failed >&2; exit 1; }", handler))[0]
