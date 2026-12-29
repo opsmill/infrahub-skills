@@ -20,6 +20,7 @@ trial, and the empty trial returned before the path was read.
 """
 
 import json
+import os
 import shlex
 import shutil
 import subprocess
@@ -85,6 +86,8 @@ def test_grader_runs_in_sandbox(sandbox: Path, task: str, run: str) -> None:
         and result.returncode == 1
         and result.stderr.startswith("Shared import sandbox probe failed.")
     ):
+        if "CI" in os.environ:
+            pytest.fail(result.stderr.strip())
         pytest.skip(result.stderr.strip())
     assert result.returncode == 0, (
         f"{task}: `{run}` exited {result.returncode}\n"

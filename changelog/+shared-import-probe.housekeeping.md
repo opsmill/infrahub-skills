@@ -1,1 +1,1 @@
-Stop grading without a score when the shared import sandbox cannot run a known working check.
+Fail shared import tests in CI when the sandbox probe fails.

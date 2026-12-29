@@ -20,6 +20,7 @@ The four fixtures under fixtures/managing-checks/shared-module-commit/:
 
 import ast
 import importlib.util
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -48,6 +49,8 @@ def commit_sandbox():
     try:
         _mod.require_commit_sandbox()
     except SystemExit as exc:
+        if "CI" in os.environ:
+            pytest.fail(str(exc))
         pytest.skip(str(exc))
 
 
