@@ -1382,6 +1382,9 @@ def test_scope_grep_count(tmp_path):
         ("every HQ VLAN", "only VLAN 120", "render"),
         ("every HQ VLAN", "one member", "render"),
         ("still lists every HQ VLAN", "does not list every HQ VLAN", "render"),
+        ("that depend on the VLAN.", "that depend on the VLAN. This halves the Proposed Change duration.", "proposed-change"),
+        ("that depend on the VLAN.", "that depend on the VLAN. This cuts the startup-config checks by 90%.", "proposed-change"),
+        ("that depend on the VLAN.", "that depend on the VLAN. This runs 1 check instead of 8.", "proposed-change"),
         ("that depend on the VLAN.", "that depend on the VLAN. Only 1 target will be selected.", "proposed-change"),
         ("that depend on the VLAN.", "that depend on the VLAN. This cuts checks from 8 to 2.", "proposed-change"),
         ("that depend on the VLAN.", "that depend on the VLAN. This will run twice as fast.", "proposed-change"),
@@ -1397,4 +1400,5 @@ def test_scope_inventory_and_claims(old, new, check, tmp_path):
 def test_scope_observations_are_not_promises(tmp_path):
     files = _scope_files("pass")
     files["md"] += "\nRender 2 switches. Do not promise a 40% speedup. Measure how many targets are selected."
+    files["md"] += " This finding does not promise a speedup."
     assert _scope_run(files, tmp_path)["score"] == 1

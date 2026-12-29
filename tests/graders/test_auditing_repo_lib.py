@@ -214,6 +214,12 @@ def test_recommendation_names_port_relationships_and_validation_field(tmp_path):
     [
         (" and ports.tagged_vlans", "", 0.75),
         ("ports.access_vlan and ", "", 0.75),
+        ("Validate", "This halves the Proposed Change duration. Validate", 0.75),
+        ("Validate", "This cuts the startup-config checks by 90%. Validate", 0.75),
+        ("Validate", "This runs 1 check instead of 8. Validate", 0.75),
+        ("Validate", "This finding does not promise a speedup. Validate", 1.0),
+        ("drop site.vlans", "stop reading site.vlans", 1.0),
+        ("drop site.vlans", "no longer select site.vlans", 1.0),
         ("drop site.vlans", "keep site.vlans", 0.75),
         ("drop site.vlans", "do not drop site.vlans", 0.75),
         ("Validate", "This will select two targets. Validate", 0.75),

@@ -41,10 +41,17 @@ from __future__ import annotations
 import ast
 import re
 import shlex
+import sys
 from pathlib import Path
 from typing import Any, Iterator
 
 import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "common"))
+try:
+    from artifact_claims import promised_outcome
+finally:
+    sys.path.pop(0)
 
 
 # ---------------------------------------------------------------------------
@@ -2843,31 +2850,6 @@ def _checks_firewall_artifacts(text: str) -> bool:
     )
 
 
-_TARGET_COUNT = re.compile(
-    r"\b(?:only|just|down to|will select|will check|will regenerate|expect)\s+"
-    r"(?:\d+|one|two|three)\s+(?:targets?|checks?|artifacts?)\b|"
-    r"\b(?:will|always)\s+(?:run|trigger|select|check|regenerate)\s+(?:exactly\s+)?\d+\s+(?:targets?|checks?|artifacts?)\b|"
-    r"\b(?:targets?|checks?|artifacts?)\b.*\bfrom\s+\d+\s+to\s+\d+\b|"
-    r"\b\d+\s+(?:targets?|checks?|artifacts?)\s+will be (?:selected|checked|regenerated)\b",
-    re.I,
-)
-_SPEEDUP = re.compile(
-    r"\b(?:twice|half|[0-9.]+\s*(?:%|x|×))\s*(?:as fast|faster|speedup|less time)|"
-    r"\b(?:will|expect|guarantees?)\b.*\b(?:faster|speed[ -]?up|halve|quicker)\b|"
-    r"\b(?:speed[ -]?up|faster)\s+(?:of|by)\s+\d+|"
-    r"\b(?:reduce|cut)s?\b.*\b(?:time|duration|runtime)\b.*\d+\s*%",
-    re.I,
-)
-
-
-def _promised_outcome(text: str) -> bool:
-    for clause in _clauses_of(text):
-        claim = _TARGET_COUNT.search(clause) or _SPEEDUP.search(clause)
-        if claim and not _NEGATION.search(clause[:claim.start()]):
-            return True
-    return False
-
-
 def check_artifact_scope_proposed_change_plan(md_text: str = "", **_: Any) -> tuple[bool, str]:
     """The plan opens a VLAN-only Proposed Change and checks which targets it selects.
 
@@ -2881,7 +2863,7 @@ def check_artifact_scope_proposed_change_plan(md_text: str = "", **_: Any) -> tu
         return False, "output.md is missing or empty"
     reasons: list[tuple[int, str]] = []
     prose = [_step_text(s) for s in _plan_sections(md_text)]
-    if any(_promised_outcome(text) for text in prose):
+    if any(promised_outcome(text) for text in prose):
         return False, "the plan promises a target count or speedup before measurement"
     sections = []
     for text in prose:

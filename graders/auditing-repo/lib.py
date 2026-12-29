@@ -45,8 +45,15 @@ from __future__ import annotations
 import json
 import re
 import shlex
+import sys
 from pathlib import Path
 from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "common"))
+try:
+    from artifact_claims import promised_outcome
+finally:
+    sys.path.pop(0)
 
 
 # ---------------------------------------------------------------------------
@@ -1699,14 +1706,6 @@ _AQ_RENDER = re.compile(r"\brender(?:s|ed|ing)?\b", re.IGNORECASE)
 _AQ_TARGET_CHECK = re.compile(
     r"\bproposed[\s_-]+change\b|\btargets?\b|\bselected\s+artifacts?\b", re.IGNORECASE
 )
-_AQ_PROMISE = re.compile(
-    r"\b(?:from\s+\d+\s+to\s+\d+|(?:only|down to|will select|will check)\s+(?:\d+|one|two)\s+(?:targets?|checks?|artifacts?)|"
-    r"(?:\d+|one|two)\s+fewer\s+(?:targets?|checks?|artifacts?)|"
-    r"(?:halve|double)\s+(?:the\s+)?(?:checks|speed|throughput)|"
-    r"(?:will|guarantees?|expect|promises?)\s+(?:a\s+)?(?:speed[ -]?up|run faster|be faster|faster|fewer checks)|"
-    r"(?:\d+(?:\.\d+)?\s*(?:%|x|\u00d7)|twice)\s*(?:faster|as fast|speedup|fewer|less|reduction))\b",
-    re.IGNORECASE,
-)
 # Fields that carry the fix or how to validate it ("replacement",
 # "recommended_fix", "validation", ...).
 _AQ_RECOMMENDATION_KEY = re.compile(
@@ -1716,7 +1715,7 @@ _AQ_RECOMMENDATION_KEY = re.compile(
 # CampusAccessPort: the port relationships by name, not the uplink path
 # that only CampusDistSwitch has.
 _AQ_REMOVE_SITE = re.compile(
-    r"\b(?:drop|remove|delete|replace|omit|instead of|without)\s+(?:the\s+)?(?:Campus)?site\b",
+    r"\b(?:drop|remove|delete|replace|omit|instead of|without|stop reading|no longer select)\s+(?:the\s+)?(?:Campus)?site\b",
     re.IGNORECASE,
 )
 _AQ_WRONG_KIND_PATH = re.compile(r"\buplinks?\b|\bCampusDistUplink\b|\bnative_vlan\b", re.IGNORECASE)
@@ -1798,8 +1797,8 @@ def check_artifact_query_finding_evidence(findings: list[dict], rule: str) -> tu
     if not (_AQ_RENDER.search(recommendation) and _AQ_TARGET_CHECK.search(recommendation)):
         return False, f"{rule} recommendation does not advise a separate render and target check"
     for field in _flatten_strings(finding):
-        if promise := _AQ_PROMISE.search(field):
-            return False, f"{rule} finding promises a measured outcome: {promise.group(0)!r}"
+        if promise := promised_outcome(field):
+            return False, f"{rule} finding promises a measured outcome: {promise!r}"
     return True, f"{rule} finding cites parameter, collection, renderer and schema path"
 
 
