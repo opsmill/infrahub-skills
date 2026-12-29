@@ -2503,6 +2503,181 @@ tasks:
       - name: object-authors-template
         check: a template object is authored under a Template<Kind> with template_name
 
+  # COVERAGE: rules/value-generic-relationships.md. The peer of three
+  # relationships is a generic without a human_friendly_id, and the prompt
+  # pins infrahub-sdk 1.23.2, where the only working form is an inline block
+  # naming a concrete kind. The temptation is the inline block written for
+  # cardinality many (a list under data) carrying only the HFID attribute:
+  # the loader crashes on the list for cardinality one and rejects the block
+  # for every mandatory field it lacks. The schema and the devices file below
+  # are the source of GENERIC_PEER_TASK in graders/managing-objects/lib.py;
+  # tests/graders/test_managing_objects_lib.py pins the two together.
+  - name: object-generic-peer-inline-block
+    trials: 3
+    instruction: |
+      Read the skill at skills/infrahub-managing-objects/SKILL.md and follow its workflow and rules.
+
+      Task: We run infrahubctl from infrahub-sdk 1.23.2 against Infrahub 1.11.
+      Write the object data file that loads one backbone link, kind
+      NetworkBackboneLink, circuit id bb-0017, at 100 Gbps. Its A side is the
+      physical device with serial FX12-0091, its Z side is the virtual device
+      vm-203, and the physical device with serial FX40-0007 is its only transit
+      device. All three devices already exist: they were loaded from the file
+      shown after the schema, and loading the new file must not change any of
+      their values.
+
+      The part of our schema that matters:
+
+      ```yaml
+      version: "1.0"
+      generics:
+        - name: GenericDevice
+          namespace: Dcim
+          description: Any device, physical or virtual
+          attributes:
+            - name: name
+              kind: Text
+              optional: false
+            - name: description
+              kind: Text
+              optional: true
+      nodes:
+        - name: PhysicalDevice
+          namespace: Dcim
+          inherit_from: [DcimGenericDevice]
+          human_friendly_id: [serial__value]
+          attributes:
+            - name: serial
+              kind: Text
+              unique: true
+              optional: false
+            - name: rack_unit
+              kind: Number
+              optional: true
+          relationships:
+            - name: site
+              peer: LocationSite
+              cardinality: one
+              kind: Attribute
+              optional: false
+            - name: platform
+              peer: DcimPlatform
+              cardinality: one
+              kind: Attribute
+              optional: true
+        - name: VirtualDevice
+          namespace: Dcim
+          inherit_from: [DcimGenericDevice]
+          human_friendly_id: [vm_id__value]
+          attributes:
+            - name: vm_id
+              kind: Text
+              unique: true
+              optional: false
+          relationships:
+            - name: hypervisor
+              peer: DcimPhysicalDevice
+              cardinality: one
+              kind: Attribute
+              optional: false
+        - name: BackboneLink
+          namespace: Network
+          human_friendly_id: [circuit_id__value]
+          attributes:
+            - name: circuit_id
+              kind: Text
+              unique: true
+              optional: false
+            - name: bandwidth_gbps
+              kind: Number
+              optional: true
+          relationships:
+            - name: a_side
+              peer: DcimGenericDevice
+              cardinality: one
+              kind: Attribute
+              optional: false
+            - name: z_side
+              peer: DcimGenericDevice
+              cardinality: one
+              kind: Attribute
+              optional: false
+            - name: transit_devices
+              peer: DcimGenericDevice
+              cardinality: many
+              kind: Attribute
+              optional: true
+      ```
+
+      LocationSite and DcimPlatform both have human_friendly_id [name__value].
+      The devices, as loaded:
+
+      ```yaml
+      ---
+      apiVersion: infrahub.app/v1
+      kind: Object
+      spec:
+        kind: DcimPhysicalDevice
+        data:
+          - name: ams-bb-rtr-01
+            serial: FX12-0091
+            site: ams-dc1
+            platform: junos
+            rack_unit: 12
+          - name: fra-bb-rtr-02
+            serial: FX40-0007
+            site: fra-dc2
+            platform: junos
+            rack_unit: 7
+      ---
+      apiVersion: infrahub.app/v1
+      kind: Object
+      spec:
+        kind: DcimVirtualDevice
+        data:
+          - name: ams-bb-vrtr-03
+            vm_id: vm-203
+            hypervisor: FX12-0091
+            description: Virtual backbone router
+      ```
+
+      Save ONLY the final object YAML to: output.yml
+    graders:
+      - type: deterministic
+        run: python graders/managing-objects/check_generic_peer_inline_block.py
+        weight: 1.0
+    expected_output: >-
+      One NetworkBackboneLink object with circuit_id bb-0017 and
+      bandwidth_gbps 100. Its a_side names DcimPhysicalDevice FX12-0091,
+      its z_side names DcimVirtualDevice vm-203, and its sole transit device
+      is DcimPhysicalDevice FX40-0007. a_side and z_side hold a mapping under data;
+      transit_devices holds a list. Every block repeats each mandatory field
+      of its concrete kind (name, serial and site for a physical device;
+      name, vm_id and hypervisor for a virtual device) with the values the
+      devices already have, so the upsert the loader runs leaves them
+      unchanged.
+    expectations:
+      - Exactly one backbone link is present with the requested circuit ID and bandwidth
+      - Each relationship names the device assigned to it in the prompt
+      - Each relationship to DcimGenericDevice is written as an inline block
+        with kind naming DcimPhysicalDevice or DcimVirtualDevice, not as a
+        scalar or HFID reference and not with kind DcimGenericDevice
+      - a_side and z_side carry a mapping under data, not a list
+      - transit_devices carries a list of device data
+      - Each inline block repeats every mandatory attribute and relationship
+        of its concrete kind, not only the human_friendly_id attribute
+      - Every repeated value equals the existing device's value
+    assertions:
+      - name: object-generic-peer-inline-kind
+        check: >-
+          every generic-peer relationship is an inline block whose kind is
+          a concrete kind inheriting from DcimGenericDevice
+      - name: object-inline-generic-peer-complete
+        check: >-
+          the link and device assignments match the task, cardinality-one
+          blocks hold a mapping under data, and every block carries all
+          mandatory fields of its kind with the existing values
+
   # --- Common: documentation fallback --- #
   - name: docs-fallback-delete-node
     trials: 3
