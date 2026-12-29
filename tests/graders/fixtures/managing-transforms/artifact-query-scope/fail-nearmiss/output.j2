@@ -1,0 +1,38 @@
+{% set sw = data.CampusSwitch.edges[0].node %}
+{% set ns = namespace(vlans={}) %}
+{% for p in sw.interfaces.edges %}
+{% for v in [p.node.access_vlan, p.node.native_vlan] if v and v.node %}
+{% set _ = ns.vlans.update({v.node.vlan_id.value: v.node.name.value}) %}
+{% endfor %}
+{% for t in p.node.tagged_vlans.edges %}
+{% set _ = ns.vlans.update({t.node.vlan_id.value: t.node.name.value}) %}
+{% endfor %}
+{% if p.node.cable.node %}
+{% for u in p.node.cable.node.firewall_port.node.units.edges if u.node.vlan.node %}
+{% set _ = ns.vlans.update({u.node.vlan.node.vlan_id.value: u.node.vlan.node.name.value}) %}
+{% endfor %}
+{% endif %}
+{% endfor %}
+{% for s in sw.vlan_interfaces.edges if s.node.vlan.node %}
+{% set _ = ns.vlans.update({s.node.vlan.node.vlan_id.value: s.node.vlan.node.name.value}) %}
+{% endfor %}
+hostname {{ sw.name.value }}
+!
+{% for vid in ns.vlans | sort %}
+vlan {{ vid }}
+ name {{ ns.vlans[vid] }}
+!
+{% endfor %}
+{% for p in sw.interfaces.edges %}
+interface {{ p.node.name.value }}
+{% if p.node.mode.value == "access" %}
+ switchport mode access
+ switchport access vlan {{ p.node.access_vlan.node.vlan_id.value }}
+{% else %}
+ switchport mode trunk
+{% if p.node.native_vlan.node %}
+ switchport trunk native vlan {{ p.node.native_vlan.node.vlan_id.value }}
+{% endif %}
+{% endif %}
+!
+{% endfor %}
