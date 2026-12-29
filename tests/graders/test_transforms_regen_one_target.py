@@ -616,7 +616,8 @@ def test_unavailable_sandbox_fails_closed(monkeypatch, tmp_path):
         _mod.run_checks(["regen-compares-storage-id"], {"py": answer})
 
 
-def test_storage_rejects_grace_started_before_the_request():
+@pytest.mark.parametrize("clock", ["monotonic", "time"])
+def test_storage_rejects_grace_started_before_the_request(clock):
     src = _polling_helper(
         "        if a.status.value == 'Ready' and (a.storage_id.value != before or grace):\n"
         "            return a\n"
@@ -625,8 +626,32 @@ def test_storage_rejects_grace_started_before_the_request():
     before_post = src.replace(clock_start, "").replace(
         "    await client._post", clock_start + "    await client._post"
     )
-    ok, msg = _storage(before_post)
+    assert _storage(src.replace("time.monotonic", f"time.{clock}"))[0]
+    ok, msg = _storage(before_post.replace("time.monotonic", f"time.{clock}"))
     assert not ok, msg
+
+
+@pytest.mark.parametrize("src", [
+    PASS.replace("await client._post", "response = await client._post").replace(
+        "    loop =", "    response.raise_for_status()\n    loop ="
+    ),
+    "from infrahub_sdk import InfrahubClient\n" + PASS.replace("(client,", "(client: InfrahubClient,"),
+    PASS.replace('kind="CoreArtifact"', '"CoreArtifact"'),
+    "class RenderError(Exception): pass\n" + PASS.replace("raise RuntimeError", "raise RenderError"),
+])
+def test_regen_sdk_variants(src, tmp_path):
+    result = _grade(src, tmp_path)
+    assert result["score"] == 1.0, result["details"]
+
+
+@pytest.mark.parametrize("seconds", [10, 15, 19])
+def test_regen_requires_twenty_seconds_after_post(seconds, tmp_path):
+    src = PASS.replace("GRACE_SECONDS = 20", f"GRACE_SECONDS = {seconds}").replace(
+        "POLL_INTERVAL_SECONDS = 2", "POLL_INTERVAL_SECONDS = 1"
+    )
+    result = _grade(src, tmp_path)
+    assert result["score"] < 0.8
+    assert list(_failed(result)) == ["regen-compares-storage-id"]
 
 
 @pytest.mark.parametrize(

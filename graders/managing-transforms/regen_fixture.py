@@ -5,7 +5,11 @@ import contextlib
 import resource
 import sys
 import time
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
+
+
+def response():
+    return SimpleNamespace(status_code=200, raise_for_status=lambda: None)
 
 
 class Client:
@@ -41,8 +45,9 @@ class Client:
         # A cached SDK object can change in place. Snapshot its values before posting.
         self.original.storage_id.value = "updated"
         self.original.checksum.value = "digest-updated"
+        return response()
 
-    async def get(self, **kwargs):
+    async def get(self, kind, **kwargs):
         if self.posted is None:
             return self.original
         self.reads += 1
@@ -54,8 +59,8 @@ class Client:
             self.current.status.value = "Error"
         return self.current
 
-    async def filters(self, **kwargs):
-        return [await self.get(**kwargs)]
+    async def filters(self, kind, **kwargs):
+        return [await self.get(kind, **kwargs)]
 
 
 def run(helper, client, target="device", branch="main"):
@@ -111,6 +116,7 @@ class DeviceClient(Client):
         if "/api/artifact/generate/definition" in url:
             body = payload or kwargs.get("json") or kwargs.get("data") or kwargs.get("body") or {}
             await self.generate(body.get("nodes"))
+        return response()
 
 
 class PollStarted(Exception):
@@ -135,7 +141,9 @@ def polling(helper):
             client = Client(outcome, delay)
             try:
                 result = run(helper, client)
-            except (TimeoutError, RuntimeError):
+            except Exception as exc:
+                if client.current.status.value != "Error" and not isinstance(exc, (TimeoutError, RuntimeError)):
+                    return False
                 if outcome == "changed" or client.posted is None:
                     return False
                 if outcome == "unchanged" and client.seconds - client.posted < 20:
@@ -164,7 +172,10 @@ if __name__ == "__main__":
     ):
         resource.setrlimit(limit, (value, value))
     # Install before imports so aliases also see the simulated clock.
-    time.monotonic = lambda: active_client.clock()
+    sdk = ModuleType("infrahub_sdk")
+    sdk.InfrahubClient = Client
+    sys.modules[sdk.__name__] = sdk
+    time.time = time.monotonic = lambda: active_client.clock()
     asyncio.sleep = lambda seconds: active_client.sleep(seconds)
     asyncio.get_running_loop = asyncio.get_event_loop = lambda: SimpleNamespace(time=time.monotonic)
     namespace = {}

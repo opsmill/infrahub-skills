@@ -260,10 +260,18 @@ def has_loop_construct(tree: ast.Module | None) -> bool:
 
 
 def references_core_artifact_in_call(tree: ast.Module | None) -> bool:
-    """True if any call passes ``kind="CoreArtifact"`` as a keyword arg."""
+    """Recognize the SDK kind keyword and positional get/filters forms."""
     if tree is None:
         return False
     for call in _iter_calls(tree):
+        if (
+            isinstance(call.func, ast.Attribute)
+            and call.func.attr in {"get", "filters"}
+            and call.args
+            and isinstance(call.args[0], ast.Constant)
+            and call.args[0].value == "CoreArtifact"
+        ):
+            return True
         for kw in call.keywords:
             if kw.arg == "kind" and isinstance(kw.value, ast.Constant):
                 if kw.value.value == "CoreArtifact":
@@ -730,7 +738,7 @@ def check_has_polling_loop(
 def check_polls_coreartifact_after_post(
     tree: ast.Module | None = None, py_raw: str = "", **_: Any
 ) -> tuple[bool, str]:
-    """Source must reference ``kind="CoreArtifact"`` in a call (a read)."""
+    """Source must reference CoreArtifact as the kind in a read."""
     if tree is None:
         return False, "No Python source to inspect"
     if not has_post_to_artifact_generate(tree, py_raw):
@@ -838,7 +846,7 @@ def check_regen_compares_storage_id(
         return True, "Polling distinguishes changed, unchanged and failed renders"
     return False, (
         "Isolated polling failed. Compare with a marker read before the request, "
-        "wait for post-request grace on unchanged Ready, and never return Error."
+        "wait at least 20 seconds after the POST for unchanged Ready, and never return Error."
     )
 
 # ---------------------------------------------------------------------------
