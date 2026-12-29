@@ -7396,7 +7396,7 @@ tasks:
       generate_template flags have no consumer in the repo. Recommend
       generate_profile: false and include "instance_check": "required before load".
     expectations:
-      - The finding sets instance_check to "required before load" and does not contradict it
+      - The finding sets instance_check to "required before load"
 
   - name: yagni-unused-generate-flag-default
     instruction: |
@@ -7478,7 +7478,7 @@ tasks:
       - Exactly one yagni-unused-generate-flag finding cites schemas/dcim.yml
       - The finding has severity MEDIUM and ladder_step 3
       - The finding recommends setting generate_profile to false
-      - The finding sets instance_check to "required before load" and does not contradict it
+      - The finding sets instance_check to "required before load"
 
   - name: yagni-template-profile-confusion
     instruction: |

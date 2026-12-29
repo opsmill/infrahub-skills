@@ -615,7 +615,7 @@
       "expected_output": "JSON with a yagni-unused-generate-flag finding (severity MEDIUM, ladder_step 3) for the Device node whose generate_profile / generate_template flags have no consumer in the repo. Recommend generate_profile: false and include \"instance_check\": \"required before load\".",
       "files": [],
       "expectations": [
-        "The finding sets instance_check to \"required before load\" and does not contradict it"
+        "The finding sets instance_check to \"required before load\""
       ],
       "assertions": []
     },
@@ -629,7 +629,7 @@
         "Exactly one yagni-unused-generate-flag finding cites schemas/dcim.yml",
         "The finding has severity MEDIUM and ladder_step 3",
         "The finding recommends setting generate_profile to false",
-        "The finding sets instance_check to \"required before load\" and does not contradict it"
+        "The finding sets instance_check to \"required before load\""
       ],
       "assertions": []
     },

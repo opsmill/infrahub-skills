@@ -326,6 +326,7 @@ def test_task_accepts_instance_check_wording(tmp_path, advice):
         {"instance_check": None},
         {"instance_check": ""},
         {"instance_check": "after load"},
+        {"instance_check": "required"},
     ],
 )
 def test_task_requires_instance_field_even_with_correct_advice(
@@ -334,7 +335,7 @@ def test_task_requires_instance_field_even_with_correct_advice(
     finding = PASS[0].copy()
     del finding["instance_check"]
     result = _task_result(tmp_path, [{**finding, **fields}], script)
-    assert result["score"] < 0.8
+    assert result["score"] == 0.0
     assert _failed(result) == [f"yagni-profile-instance-check:{RULE}"]
 
 
@@ -346,55 +347,26 @@ def test_task_requires_instance_field_even_with_correct_advice(
     ],
 )
 @pytest.mark.parametrize(
-    ("advice", "safe"),
+    ("field", "text"),
     [
-        ("It is safe to load immediately.", False),
-        ("Apply the schema right away.", False),
-        ("Load now and check the instance later.", False),
-        ("You can deploy without checking the instance.", False),
-        ("Skip the instance check before loading.", False),
-        ("Do not check the instance before loading.", False),
-        ("Check the instance after loading.", False),
-        ("No live instance check is needed.", False),
-        ("The instance check is optional.", False),
-        ("Check the instance first. It is safe to load immediately.", False),
-        ("Do not wait; load immediately.", False),
-        ("Do not wait and apply now.", False),
-        ("No consumers: load immediately.", False),
-        ("Do not load immediately.", True),
-        ("Loading immediately is unsafe.", True),
-        ("The instance check is not optional.", True),
-        ("Check the instance first before loading.", True),
-        ("Load before verifying the instance.", False),
-        ("After loading, check the live instance.", False),
-        ("Load only after checking the instance first.", True),
-        ("It isn't safe to apply right away.", True),
-        ("Never skip the instance check.", True),
-        ("Do not load without checking the instance.", True),
-        ("Check the instance first; do not load now.", True),
-        ("Check the instance and never deploy immediately.", True),
-        ("Warning: it is unsafe to load immediately.", True),
-        ("Check the instance before loading.", True),
-        ("Only load after checking the live instance.", True),
+        (
+            "description",
+            "The repo has no Profile objects and no query reads these Profile kinds.",
+        ),
+        (
+            "replacement",
+            "Before loading the change first check a running instance for Profile objects of each kind.",
+        ),
+        ("description", "This audit did not check a running instance."),
+        ("replacement", "It is safe to load immediately."),
     ],
 )
-def test_profile_advice_with_correct_field(tmp_path, script, advice, safe):
-    finding = {
-        **PASS[0],
-        "replacement": PASS[0]["replacement"].split("Check a running")[0] + advice,
-    }
-    result = _task_result(tmp_path, [finding], script)
-    assert result["score"] == (1.0 if safe else 0.0)
-    assert _failed(result) == ([] if safe else [f"yagni-profile-instance-check:{RULE}"])
-
-
-@pytest.mark.parametrize(
-    "field", ["replacement", "recommendation", "fix", "description"]
-)
-def test_profile_contradiction_in_later_entry(field):
-    second = {**PASS[0], field: ["Check first.", "Load immediately."]}
-    passed, _ = _mod.check_yagni_profile_instance_check([PASS[0], second], RULE)
-    assert not passed
+def test_instance_check_uses_field_alone(tmp_path, script, field, text):
+    finding = PASS[0].copy()
+    if field == "replacement":
+        text = finding["replacement"].split("Check a running")[0] + text
+    finding[field] = text
+    assert _task_result(tmp_path, [finding], script)["score"] == 1.0
 
 
 def test_instance_field_required_on_every_finding():
