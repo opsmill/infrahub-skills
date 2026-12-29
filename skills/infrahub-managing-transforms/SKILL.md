@@ -80,6 +80,7 @@ someone is waiting for the output.
 | ------------------- | ------------------------------------- | --- |
 | Will feed an `artifact_definitions` entry | The target node must `inherit_from: CoreArtifactTarget` so the artifact pipeline can attach to it | [../infrahub-managing-schemas/rules/extension-artifact-target.md](../infrahub-managing-schemas/rules/extension-artifact-target.md) |
 | Reads attributes from a node | Define those attributes with their full `__value` access path in GraphQL — silent empty strings come from accessing the node, not the value | [../infrahub-managing-schemas/rules/attribute-defaults-and-types.md](../infrahub-managing-schemas/rules/attribute-defaults-and-types.md) |
+| Reads artifact inputs through `self.client` | Select those inputs in the stored query where possible. Changes to data read only through the client do not trigger a re-render | [Artifact regeneration](./rules/artifacts-regeneration-triggers.md) |
 | Picks a template per device by platform/role | The schema must expose that platform/role as a real attribute or relationship — string-matching on `display_label` is brittle | [../infrahub-managing-schemas/rules/display-human-friendly-id.md](../infrahub-managing-schemas/rules/display-human-friendly-id.md) |
 | Is referenced from `artifact_definitions.transformation` | The transform's registered `name` must match the `transformation:` field exactly — mismatch produces "transformation not found" at render time | [rules/artifacts-definitions.md](./rules/artifacts-definitions.md) |
 | Uses Jinja2 (not Python) | Register under `jinja2_transforms` with a top-level `query:` field — `python_transforms` binds query on the class, the two keys are not interchangeable | [rules/api-reference.md](./rules/api-reference.md) |
@@ -155,6 +156,8 @@ Follow these steps when creating a transform:
 3. **Implement the transform** — For Python, inherit
    from `InfrahubTransform` and implement `transform()`.
    Read [rules/python-transform.md](./rules/python-transform.md).
+   Before adding or keeping a read outside the stored query,
+   check [what triggers artifact regeneration](./rules/artifacts-regeneration-triggers.md).
    For Jinja2, create a `.j2` template. Read
    [rules/jinja2-template.md](./rules/jinja2-template.md).
    For hybrid, read

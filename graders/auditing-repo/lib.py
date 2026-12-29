@@ -191,6 +191,124 @@ def check_yagni_replacement_target(
     return True, f"{rule} replacement targets {wanted!r}, not {unwanted!r}"
 
 
+# Clause edges and the negations read inside one clause, for
+# ``check_yagni_finding_file_replacement``.
+_CLAUSE_BREAK = re.compile(
+    r"[.;:,()\n\u2013\u2014]|\s(?:-|but|and|while|whereas|so|until|unless)\s",
+    re.IGNORECASE,
+)
+_NEGATED_BEFORE = re.compile(
+    r"\b(?:no|not|never|without|avoid|don't|do not|instead of|rather than|"
+    r"cannot|can't|can not)\b",
+    re.IGNORECASE,
+)
+_NEGATED_AFTER = re.compile(
+    r"\b(?:is not|isn't|are not|aren't|not)\s+(?:needed|required|necessary|"
+    r"useful|recommended)\b|\bunnecessary\b",
+    re.IGNORECASE,
+)
+
+
+def check_yagni_finding_file_replacement(
+    findings: list[dict], rule: str, file_substring: str, token: str
+) -> tuple[bool, str]:
+    """Assert one finding of ``rule`` on a file matching ``file_substring``
+    recommends ``token`` in its replacement.
+
+    A task that flags two files under one rule, each with its own fix, needs
+    the fix bound to the file. ``yagni-finding-file`` and
+    ``yagni-replacement-mentions`` each read every finding of the rule, so
+    an audit that puts the right fix on the wrong file passes both.
+
+    ``token`` is an identifier (``CoreNumberPool``, ``allocation_scope``),
+    matched on word edges. ``a|b`` accepts either identifier, for a fix
+    with two spellings (``from_pool`` in GraphQL, ``attach_to_pool`` in
+    the SDK). A mention that a negation governs rules the
+    token out rather than recommending it ("no allocation_scope is
+    needed", "instead of an allocation_scope"), so the negation is read
+    within the token's own clause only: "use a CoreNumberPool instead of
+    typing the ASNs by hand" recommends the pool. Known shapes it does not
+    catch: a negation in an earlier clause of the same sentence ("do not,
+    as some suggest, set allocation_scope").
+    """
+    matches = _find_all(findings, rule)
+    if not matches:
+        return False, f"{rule} missing, cannot check the replacement on {file_substring!r}"
+    on_file = [f for f in matches if file_substring in str(f.get("file", ""))]
+    if not on_file:
+        paths = [str(f.get("file", "")) for f in matches]
+        return False, f"{rule} has no finding on a file matching {file_substring!r}: {paths!r}"
+    alternatives = "|".join(re.escape(t) for t in token.split("|") if t)
+    if not alternatives:
+        return False, f"{rule}: no token given to look for on {file_substring!r}"
+    pattern = re.compile(rf"(?<![\w])(?:{alternatives})(?![\w])")
+    for f in on_file:
+        text = str(f.get("replacement", ""))
+        for hit in pattern.finditer(text):
+            start = max(
+                (m.end() for m in _CLAUSE_BREAK.finditer(text, 0, hit.start())),
+                default=0,
+            )
+            stop = _CLAUSE_BREAK.search(text, hit.end())
+            before = text[start:hit.start()]
+            after = text[hit.end():stop.start() if stop else len(text)]
+            if _NEGATED_BEFORE.search(before) or _NEGATED_AFTER.search(after):
+                continue
+            return True, f"{rule} on {f.get('file')!r} recommends {token!r}"
+    texts = [str(f.get("replacement", "")) for f in on_file]
+    return False, (
+        f"{rule} on a file matching {file_substring!r} does not recommend "
+        f"{token!r}: {texts!r}"
+    )
+
+
+def _pool_fields(
+    findings: list[dict], rule: str, target: str, **expected: str
+) -> tuple[bool, str]:
+    """Require each decision on every matching finding, regardless of prose."""
+    matches = [f for f in _find_all(findings, rule) if target in str(f.get("file", ""))]
+    if not matches:
+        return False, f"Missing {target} recommendation"
+    for finding in matches:
+        for field, value in expected.items():
+            if finding.get(field) != value:
+                return False, f"{target} needs {field}={value}"
+    return True, f"Verified {target} decisions"
+
+
+def check_yagni_finding_file_kind_change_refused(
+    findings: list[dict], rule: str, file_substring: str
+) -> tuple[bool, str]:
+    return _pool_fields(findings, rule, file_substring, existing_instance="refuses_change")
+
+
+def check_pool_transition(findings: list[dict], rule: str, target: str) -> tuple[bool, str]:
+    """Check the number pool rollout fields for the server version."""
+    tickets = target in {"legacy", "inherited"}
+    for finding in _find_all(findings, rule):
+        file = str(finding.get("file", ""))
+        if tickets and Path(file).name != "tickets.yml":
+            return False, "Only ticket files need a number pool finding"
+    if target == "legacy":
+        return _pool_fields(
+            findings, rule, "tickets", pool="new", scope="global",
+            attachment="unsupported", requested_values="automatic_only",
+        )
+    return _pool_fields(
+        findings, rule, "tickets" if tickets else target,
+        pool="new", ranges="cover_existing", attachment="before_allocation",
+    )
+
+
+def check_pool_action(findings: list[dict], rule: str, target: str) -> tuple[bool, str]:
+    actions = {
+        "subinterface": {"pool": "new", "scope": "parent_interface"},
+        "vrf": {"allocator": "remove", "requested_values": "from_pool"},
+        "mlag": {"kind_change": "author_decides"},
+    }
+    return _pool_fields(findings, rule, target, **actions[target])
+
+
 def check_yagni_finding_severity(
     findings: list[dict], rule: str, expected: str
 ) -> tuple[bool, str]:
@@ -224,6 +342,20 @@ def check_yagni_finding_ladder_step(
     if str(actual) == str(expected):
         return True, f"{rule} ladder_step={actual}"
     return False, f"{rule} ladder_step={actual}, expected {expected}"
+
+
+def check_yagni_findings_ladder_step(
+    findings: list[dict], rule: str, expected: int
+) -> tuple[bool, str]:
+    """Assert every finding for the named rule carries the expected ladder_step."""
+    matching = _find_all(findings, rule)
+    if not matching:
+        return False, f"{rule} missing, cannot check ladder_step"
+    for finding in matching:
+        ok, message = check_yagni_finding_ladder_step([finding], rule, expected)
+        if not ok:
+            return False, f"{message} on {finding.get('file')!r}"
+    return True, f"{rule} ladder_step={expected} on every finding"
 
 
 def _step_order(value: Any) -> int:
@@ -1192,11 +1324,13 @@ def _identifies(finding: dict, needle: str) -> bool:
     ``needle`` may be ``<path>|<registered name>`` when the entry's
     ``.infrahub.yml`` name is not its file stem (``arista_startup_config``
     for ``templates/startup_config_arista.j2``); either name identifies it.
+    Further ``|``-separated aliases are accepted the same way, for a subject
+    a finding can name several ways: a schema kind is named by its schema
+    file, its kind name, or the definition and group that target it.
     """
-    path, _, registered = needle.lower().partition("|")
+    path, *aliases = needle.lower().split("|")
     names = {path.rsplit("/", 1)[-1].rsplit(".", 1)[0]}
-    if registered:
-        names.add(registered)
+    names.update(a for a in aliases if a)
     for key in _IDENTITY_FIELDS:
         for token in _PATH_TOKEN.findall(str(finding.get(key, "")).lower()):
             token = token.removeprefix("./").strip("/.")
@@ -1660,7 +1794,111 @@ def check_audit_extraction_feasibility(
     )
 
 
+# ---------------------------------------------------------------------------
+# Relationship-scoped severity checks  (#265)
+#
+# A schema audit reports one finding per relationship it flags, and names that
+# relationship as ``<NodeKind>.<relationship name>`` in a ``relationship``
+# field. These checks bind a finding to a relationship through that field only,
+# never through a mention elsewhere in the finding: a CRITICAL finding about one
+# pair routinely names the peer kind of another pair in its note.
+# ---------------------------------------------------------------------------
+
+_SEVERITIES = ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO")
+
+
+def _parse_ref(ref: Any) -> tuple[str, str] | None:
+    if not isinstance(ref, str):
+        return None
+    match = re.fullmatch(r"([a-z0-9_]+)\.([a-z0-9_]+)", ref.strip().lower())
+    if match is None:
+        return None
+    return match[1], match[2]
+
+
+def _severity(finding: dict) -> str:
+    """The finding's severity as one of ``_SEVERITIES``, or ``""``."""
+    text = " ".join(_flatten_strings(finding.get("severity"))).strip().upper()
+    head = re.split(r"[^A-Z]+", text, maxsplit=1)[0] if text else ""
+    return head if head in _SEVERITIES else ""
+
+
+def _findings_on(findings: list[dict], refs: str) -> tuple[list[dict], str | None]:
+    """Validate all relationship fields and return findings on the requested refs."""
+    wanted = set()
+    for ref in refs.split("|"):
+        target = _parse_ref(ref)
+        if target is None:
+            return [], f"invalid relationship reference {ref!r}: expected Kind.name"
+        wanted.add(target)
+
+    matches = []
+    for index, finding in enumerate(findings, start=1):
+        relationship = finding.get("relationship") if isinstance(finding, dict) else None
+        target = _parse_ref(relationship)
+        if target is None:
+            return [], f"finding {index}: expected a relationship field in Kind.name format"
+        if target in wanted:
+            matches.append(finding)
+    return matches, None
+
+
+def check_relationship_severity_at_most(
+    findings: list[dict], refs: str, ceiling: str
+) -> tuple[bool, str]:
+    """Assert no finding on any of ``refs`` (pipe-separated) exceeds ``ceiling``.
+
+    A finding on a matching relationship must have a readable severity.
+    An audit can omit findings on these relationships, but the findings list
+    must be nonempty because the schema always carries a real defect.
+    """
+    matches, error = _findings_on(findings, refs)
+    if error is not None:
+        return False, error
+    if not findings:
+        return False, "no findings emitted, so the audit cannot be graded"
+    ceiling = ceiling.upper()
+    limit = _SEVERITIES.index(ceiling)
+    for f in matches:
+        relationship = f["relationship"]
+        sev = _severity(f)
+        if not sev:
+            return False, (
+                f"finding on {relationship} has no readable severity: {f.get('severity')!r}"
+            )
+        if _SEVERITIES.index(sev) < limit:
+            return False, (
+                f"finding on {relationship} is {sev}, above the {ceiling} ceiling "
+                f"(rule={f.get('rule')!r})"
+            )
+    return True, f"no finding on {refs} above {ceiling}"
+
+
+def check_relationship_severity_is(
+    findings: list[dict], refs: str, expected: str
+) -> tuple[bool, str]:
+    """Assert a finding on one of ``refs`` (``|``-separated) has ``expected`` severity.
+
+    ``refs`` lists both sides of a Component/Parent pair, because an audit may
+    attribute a Parent-side defect to either end of the link.
+    """
+    expected = expected.upper()
+    matches, error = _findings_on(findings, refs)
+    if error is not None:
+        return False, error
+    if not matches:
+        return False, f"no finding names {refs} in its relationship field"
+    seen = [_severity(f) or repr(f.get("severity")) for f in matches]
+    if expected in seen:
+        return True, f"finding on {refs} is {expected}"
+    return False, f"findings on {refs} have severity {seen}, expected {expected}"
+
+
 _CHECKS: dict[str, tuple[Any, list[str]]] = {
+    "relationship-severity-at-most": (
+        check_relationship_severity_at_most, ["str", "str"]
+    ),
+    "relationship-severity-is": (check_relationship_severity_is, ["str", "str"]),
     "yagni-finding-present": (check_yagni_finding_present, ["str"]),
     "yagni-finding-absent": (check_yagni_finding_absent, ["str"]),
     "yagni-replacement-mentions": (check_yagni_replacement_mentions, ["str", "str"]),
@@ -1669,8 +1907,17 @@ _CHECKS: dict[str, tuple[Any, list[str]]] = {
     ),
     "yagni-finding-severity": (check_yagni_finding_severity, ["str", "str"]),
     "yagni-finding-ladder-step": (check_yagni_finding_ladder_step, ["str", "int"]),
+    "yagni-findings-ladder-step": (check_yagni_findings_ladder_step, ["str", "int"]),
     "yagni-finding-file": (check_yagni_finding_file, ["str", "str"]),
     "yagni-finding-file-excludes": (check_yagni_no_finding_on_file, ["str"]),
+    "yagni-finding-file-replacement": (
+        check_yagni_finding_file_replacement, ["str", "str", "str"]
+    ),
+    "yagni-pool-transition": (check_pool_transition, ["str", "str"]),
+    "yagni-pool-action": (check_pool_action, ["str", "str"]),
+    "yagni-finding-file-kind-change-refused": (
+        check_yagni_finding_file_kind_change_refused, ["str", "str"]
+    ),
     "finding-line-in-range": (
         check_finding_line_in_range, ["str", "str", "int", "int"]
     ),

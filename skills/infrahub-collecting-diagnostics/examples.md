@@ -104,9 +104,16 @@ a `*.previous.log` for the restarted pod.
 ```text
 $ infrahub-collect version
 command not found: infrahub-collect
-$ curl https://infrahub.opsmill.io/ops/Linux/x86_64/infrahub-collect -o infrahub-collect
-$ chmod +x infrahub-collect
-$ sudo mv infrahub-collect /usr/local/bin/
+```
+
+> `infrahub-collect` is not installed. Install it
+> for your platform from
+> [the install page](https://docs.infrahub.app/backup/collect/install),
+> then tell me and I will check it again.
+
+The user installs it and says so:
+
+```text
 $ infrahub-collect version
 infrahub-collect version 0.3.1
 ```

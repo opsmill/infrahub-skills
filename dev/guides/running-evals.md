@@ -27,6 +27,12 @@ in a new namespace with stub commands, no network, a read-only runtime
 and a private temporary directory. If isolation cannot start, the
 grader raises an error and leaves the answer unscored.
 
+The shared module commit grader and its tests run each check twice
+in Bubblewrap. Use an x86-64 Ubuntu runner with user namespaces,
+system Python 3, `bubblewrap` and `libseccomp2`. A failed sandbox probe stops
+grading without a score and skips tests that need isolation. After
+the probe succeeds, a terminated candidate fails the import check.
+
 ## Syncing eval.yaml → evaluations/*.json
 
 After every edit to `eval.yaml` (adding a task,
@@ -86,6 +92,16 @@ skillgrade preview
 # Open results in the browser
 skillgrade preview browser
 ```
+
+skillgrade writes one results JSON per run under
+`$TMPDIR/skillgrade/` unless `--output=DIR` names another
+directory. The skill-change pipeline passes
+`--output=.skill-change-<key>-evidence/<kind>-<n>` so
+each red, green and discrimination run keeps its results
+next to the handoff file, as
+`.agents/skills/skill-pipeline-common/handoff-format.md`
+§ "Eval evidence" describes. The trial directory, with
+the answer file, is deleted after grading either way.
 
 ## eval.yaml Format
 
