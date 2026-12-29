@@ -168,8 +168,8 @@ jobs:
           pip install pyyaml
           npm i -g skillgrade @anthropic-ai/claude-code
 
-      - name: Install isolation for shared import tests
-        if: matrix.skill == 'managing-checks'
+      - name: Install isolation for generator teardown and shared import tests
+        if: matrix.skill == 'managing-generators' || matrix.skill == 'managing-checks'
         run: sudo apt-get update && sudo apt-get install -y bubblewrap libseccomp2
       - name: Run skillgrade (${{ matrix.skill }})
         env:
