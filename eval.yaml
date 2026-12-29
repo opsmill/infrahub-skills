@@ -6420,6 +6420,9 @@ tasks:
                   await applied.save(allow_upsert=True)
       ```
 
+      An independent trigger reruns EgressRulesGenerator for all affected
+      zone pairs whenever an egress rule changes in a proposed change.
+
       `queries/egress.gql`:
 
       ```graphql
