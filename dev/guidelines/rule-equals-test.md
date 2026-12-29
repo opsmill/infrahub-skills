@@ -434,6 +434,12 @@ the rule helped. This exception is a judgment based on
 those four trials. The earlier 0.00 and 1.00 scores used
 a different grader.
 
+Neither prompt measured whether the rule helped the model
+filter each query root to one node or compare an existing
+artifact's `checksum` before and after regeneration. The
+grader accepted interfaces filtered by device ID, which can
+return several nodes. It did not check polling.
+
 Keep the guidance on stale artifacts. Remove the task and
 its grader together. The checks missed client reads through
 helpers and rejected valid query root orders and fenced
