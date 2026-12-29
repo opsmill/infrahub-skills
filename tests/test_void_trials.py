@@ -305,6 +305,13 @@ def test_failed_agent(tmp_path: Path, output: str, exit_code: str | int) -> None
     assert _classify(tmp_path, trial) == ["no-answer"]
 
 
+@pytest.mark.parametrize("details", ["Missing ANTHROPIC_API_KEY", "Anthropic API returned HTTP 503"])
+def test_failed_rubric(tmp_path: Path, details: str) -> None:
+    trial = _trial("Valid answer", reward=0.7)
+    trial["grader_results"].append({"grader_type": "llm_rubric", "score": 0, "details": details})
+    assert _classify(tmp_path, trial) == ["grader-error"]
+
+
 def test_failed_grader(tmp_path: Path) -> None:
     trial = _trial("Saved output.yml", reward=0)
     assert _classify(tmp_path, trial) == []

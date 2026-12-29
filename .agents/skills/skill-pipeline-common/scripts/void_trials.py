@@ -25,7 +25,7 @@ entry of `session_log`) and lists the void reasons it finds:
   issue or pull request reference such as `opsmill/infrahub#11952` is not a
   checkout.
 * `no-answer`: the answer is missing or blank, or the agent command failed.
-* `grader-error`: the grader returned no result or invalid JSON.
+* `grader-error`: the grader returned no result, invalid JSON, or a rubric API error.
 
 Ignore paths supplied by the instruction and source paths in the skill. Some
 tasks paste a traceback or hand the model a `checks/check_*.py` file. A
@@ -56,6 +56,13 @@ import re
 import sys
 
 REASONS = ("grader-read", "source-read", "no-answer", "grader-error")
+
+GRADER_ERRORS = (
+    "Grader did not output JSON.",
+    "Failed to parse grader JSON:",
+    "Missing ANTHROPIC_API_KEY",
+    "Anthropic API returned HTTP ",
+)
 
 PATH_TOKEN = re.compile(r"[~\w.\-/]*/[\w.\-/]*")
 
@@ -139,10 +146,7 @@ def classify_file(path: Path) -> list[dict]:
             or any(str(cmd.get("exitCode", 0)) != "0" for cmd in commands)
         ):
             reasons = ["no-answer"]
-        elif not graders or any(
-            str(grader.get("details")).startswith(("Grader did not output JSON.", "Failed to parse grader JSON:"))
-            for grader in graders
-        ):
+        elif not graders or any(str(grader.get("details")).startswith(GRADER_ERRORS) for grader in graders):
             reasons = ["grader-error"]
         else:
             reasons = void_reasons(str(result.get("output", "")), str(start.get("instruction", "")))
