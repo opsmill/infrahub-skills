@@ -548,49 +548,88 @@ reaches it without an edit.
 
 ## Open coverage gap for generator batch lookups (#308, #315)
 
-PR #322 keeps the guidance in `patterns-hydration.md` and
-retires the unreliable `generator-batch-lookups` task and
-its grader. Step 4 remains unmet. The evidence does not
-justify a carve-out. [Issue #352](https://github.com/opsmill/infrahub-skills/issues/352)
-tracks independent checks and fresh matched trials.
+PR #322 removed the first `generator-batch-lookups` task and its
+grader, because the grader read the answer's code and misread
+correct forms: chunked reads, a preload, an index built with
+`setdefault`. Its scores are not reused here. Step 4 remains unmet
+for every claim of `patterns-hydration.md` § "Lookups outside the
+response", and no carve-out is taken.
 
-- **Cold worker crash hint.** One unguided trial scored
-  1.00. No guided trial was recorded. Three attempts were
-  void because Python was missing or the grader missed
-  batched allocations and deferred saves.
-- **Crash hint removed.** Exclude the unguided 0.00 because
-  the grader required `device__ids` even though filtering by
-  segment satisfied the prompt. One guided trial scored
-  1.00. A separate 1.00 omitted the skill pointer and
-  cannot serve as its matched baseline.
-- **Server filtering required.** Two unguided trials scored
-  0.00 and 1.00. Two guided trials scored 1.00 each.
-  The replacement baseline scanned the list per leaf.
-  The fresh pair tied at 1.00. Exclude the earlier baseline
-  that the grader misread when deployment IDs were appended
-  to device buckets. Rescoring it from 0.00 to 1.00 at
-  `6d22b61` did not create a new trial.
-- **800 leaves in allocation order, no starter code.**
-  Zero valid trials on either side. All three scored 0.00
-  in error. The grader treated four batches of 200 as
-  per-leaf queries in the unguided answer. It mistook a
-  preload for a reread in the first guided answer and
-  missed a `setdefault` index in the second.
+The task `generator-batch-lookups` now runs the answer's generator
+in Bubblewrap against a stub client (`batch_lookup_runner.py`) and
+scores each claim as its own assertion. Its prompt gives no starter
+code and does not mention filters or batches. Nine valid trials,
+graded at the commit that added the check:
 
-Each score combined these checks.
+- the skill pointer kept: 3 trials;
+- the skill pointer deleted: 3 trials, after one void trial that
+  timed out at 300 s;
+- the skill pointer kept and the section removed from the rule,
+  with the sentences that link to it: 3 trials.
 
-- Batch deployment reads and index rows by `row.device.id`.
-- Pass `populate_store=False`. When using `only`, include
-  every deployment field the code reads.
-- Read the shared pool once outside the loop.
-- Use the deployment ID as the allocation identifier.
-- Reuse the returned prefix without reading it again.
-- Compare roles before saving and track unchanged prefix IDs.
+Every claim scored 1.00 in all nine trials:
 
-The filtering requirement hinted at batching, and the grader
-miscounted chunked reads. The per-leaf scan shows indexing
-can fail, but the grader also missed valid indexes. The
-effect of the guidance on each check remains unmeasured.
+| Claim (assertion) | Pointer kept | Pointer deleted | Section removed |
+| ----------------- | ------------ | --------------- | --------------- |
+| `batch-lookups-batched-reads` | 3/3 | 3/3 | 3/3 |
+| `batch-lookups-index-by-id` | 3/3 | 3/3 | 3/3 |
+| `batch-lookups-pool-once` | 3/3 | 3/3 | 3/3 |
+| `batch-lookups-populate-store` | 3/3 | 3/3 | 3/3 |
+| `batch-lookups-only-fields` | 3/3 | 3/3 | 3/3 |
+| `batch-lookups-identifier` | 3/3 | 3/3 | 3/3 |
+| `batch-lookups-reuse-prefix` | 3/3 | 3/3 | 3/3 |
+| `batch-lookups-save-on-change` | 3/3 | 3/3 | 3/3 |
+| `batch-lookups-track-unchanged` | 3/3 | 3/3 | 3/3 |
+
+The pointer comparison does not measure the guidance. In each of
+the three counted trials without the pointer, the model loaded the
+skill and read `patterns-hydration.md`. The comparison with the
+section removed is the before/after on the same prompt and grader,
+and it is equal for every claim. What is known for each claim:
+
+- **batched-reads, index-by-id, pool-once.** With the section
+  removed, every answer read the deployments in one request,
+  indexed them once by `row.device.id`, and read the pool once.
+  The prompt states up to 800 leaves and that the deployments are
+  not in the query response. Whether that alone leads the model to
+  one read is not known.
+- **populate-store.** The prompt says the worker loads full
+  `DcimDevice` nodes into the store and later code reads them. That
+  sentence, and the `populate_store=False` example that stays in
+  `tracking-output-source.md`, may supply the answer. A prompt
+  without the sentence was not run.
+- **only-fields.** The claim applies only to a read that passes
+  `only`, and no answer read a field outside it. Here the section
+  changed the answer, but not the score: all six answers that read
+  the section passed `only=["device"]`, and none of the three
+  answers without it passed `only`. The check scores `only` only
+  when a read passes it. The rule asks for `only` on infrahub-sdk
+  1.24.0 or later, and the prompt names 1.25.0, so a check that
+  requires it would score this difference. No such check exists
+  yet.
+- **identifier.** The prompt names the deployment ID as the
+  allocation identifier.
+- **reuse-prefix.** No answer read the prefix again. Why is not
+  known.
+- **save-on-change, track-unchanged.** `tracking-idempotent.md`
+  teaches the comparison before a save and `add_related_nodes` for
+  an unchanged output, and it stays in the skill when this section
+  is removed.
+
+None of these is a reason that no prompt can score the claim, so
+every claim stays in this open gap. The task stays in `eval.yaml`:
+it fails a later edit that breaks a claim the skill's other rules
+also teach. The checks and their fixtures are in
+`tests/graders/test_generators_batch_lookups.py`.
+
+The grader needs a user namespace for Bubblewrap. In the trials
+above, skillgrade ran inside another Bubblewrap sandbox that hides
+the Infrahub and SDK source, where a second namespace cannot be
+created, so skillgrade recorded a grader error for every trial.
+Each trial's `output.py` was rebuilt from its transcript and graded
+once on the host with the same grader. No trial read the Infrahub
+or SDK source: every attempt (PyPI, GitHub, a web fetch, the
+emptied SDK package of the virtual environment) failed.
 
 ## When the grader and the rule disagree, decide which side moves
 
