@@ -379,3 +379,63 @@ def test_watch_file_path_identifies_the_root_package(package, expected):
 
 def test_no_source_fails_closed():
     assert not check(CONFIG, tree=None, py_raw="")[0]
+
+
+@pytest.mark.parametrize("guard", [
+    'if (__package__ or "").startswith("commits."):',
+    '_IN_WORKER = __name__.startswith("commits.")\nif _IN_WORKER:',
+])
+def test_guard_expressions_score_one_in_both_loaders(tmp_path, guard):
+    source = (_FIXTURES / "pass-variant.py").read_text().replace(
+        'if __package__.startswith("commits."):', guard
+    )
+    path = tmp_path / "output.py"
+    path.write_text(source)
+    result = _mod.run_checks(_task_checks(), _FIXTURES / "output.yml", py_path=path)
+    assert result["score"] == 1.0, result
+
+    path.write_text(source.replace('startswith("commits.")', 'startswith("checks")'))
+    reversed_result = _mod.run_checks(_task_checks(), _FIXTURES / "output.yml", py_path=path)
+    assert reversed_result["score"] < 0.8 and not _entry(reversed_result)["passed"], reversed_result
+
+
+@pytest.mark.parametrize("change", [
+    "plan = None",
+    "if __name__.startswith('commits.'): plan = None",
+    "if not __name__.startswith('commits.'): plan = None",
+    "import socket; socket.socket()",
+    "import os; os.fork()",
+    "open('/file', 'w')",
+    "raise SystemExit(0)",
+    "print('x' * 4096)",
+])
+def test_failed_or_rebound_imports_lose_the_task(tmp_path, change):
+    path = tmp_path / "output.py"
+    path.write_text((_FIXTURES / "pass.py").read_text() + "\n" + change + "\n")
+    result = _mod.run_checks(_task_checks(), _FIXTURES / "output.yml", py_path=path)
+    assert result["score"] < 0.8 and not _entry(result)["passed"], result
+
+
+def test_isolated_load_hides_host_files_and_credentials(tmp_path, monkeypatch):
+    secret = tmp_path / "secret"
+    secret.write_text("private")
+    monkeypatch.setenv("TEST_TOKEN", "private")
+    source = (_FIXTURES / "pass.py").read_text() + (
+        "\nimport os\n"
+        "assert 'TEST_TOKEN' not in os.environ\n"
+        f"assert not os.path.exists({str(secret)!r})\n"
+        "assert not os.path.exists('/etc/passwd')\n"
+    )
+    ok, message = _check(source)
+    assert ok, message
+
+
+@pytest.mark.parametrize("failure", [FileNotFoundError(), subprocess.TimeoutExpired("bwrap", 5)])
+def test_sandbox_failure_has_no_host_fallback(monkeypatch, failure):
+    def unavailable(command, **kwargs):
+        assert command[0] == "/usr/bin/bwrap"
+        raise failure
+
+    monkeypatch.setattr(subprocess, "run", unavailable)
+    ok, message = _check((_FIXTURES / "pass.py").read_text())
+    assert not ok and "isolation" in message

@@ -12,9 +12,12 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import json
 import re
 import shlex
+import subprocess
 import sys
+import tempfile
 import textwrap
 from collections.abc import Iterator
 from functools import partial
@@ -563,44 +566,75 @@ def _local_check_module(config: dict) -> str:
     return "checks.check_x"
 
 
-def _fallback_branches(tree: ast.Module) -> Iterator[tuple[list[ast.stmt], list[ast.stmt]]]:
-    """Yield the worker and local branches, in that order."""
-    for node in ast.walk(tree):
-        if isinstance(node, ast.If) and node.orelse:
-            test = node.test
-            inverted = isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not)
-            if inverted:
-                test = test.operand
-            # The worker always sets __package__ to a nonempty string.
-            if (
-                isinstance(test, ast.BoolOp) and isinstance(test.op, ast.And)
-                and len(test.values) == 2 and isinstance(test.values[0], ast.Name)
-                and test.values[0].id == "__package__"
-            ):
-                test = test.values[1]
-            if (
-                isinstance(test, ast.Call) and isinstance(test.func, ast.Attribute)
-                and isinstance(test.func.value, ast.Name)
-                and test.func.value.id in {"__name__", "__package__"}
-                and test.func.attr == "startswith" and not test.keywords
-                and len(test.args) == 1 and isinstance(test.args[0], ast.Constant)
-                and test.args[0].value == "commits."
-            ):
-                yield (node.orelse, node.body) if inverted else (node.body, node.orelse)
-        elif isinstance(node, ast.Try):
-            # Beyond the local top level raises ImportError. A missing
-            # absolute package in the worker raises ModuleNotFoundError.
-            for error, relative_first in (
-                (ImportError, True), (ModuleNotFoundError, False),
-            ):
-                for handler in node.handlers:
-                    kinds = handler.type.elts if isinstance(handler.type, ast.Tuple) else [handler.type]
-                    if handler.type is None or any(
-                        isinstance(kind, ast.Name) and kind.id in {base.__name__ for base in error.__mro__}
-                        for kind in kinds
-                    ):
-                        yield (node.body, handler.body) if relative_first else (handler.body, node.body)
-                        break
+def _load_commit(root: Path, payload: list) -> set[int] | None:
+    """Expose only the system Python runtime, trusted runner and synthetic repository."""
+    runner = Path(__file__).with_name("commit_runner.py")
+    python = "/usr/bin/python3"
+    stdlib = "/usr/lib/" + Path(python).resolve().name
+    command = [
+        "/usr/bin/bwrap", "--unshare-all", "--unshare-user", "--disable-userns",
+        "--die-with-parent", "--new-session", "--clearenv", "--cap-drop", "ALL",
+        "--ro-bind", python, "/python", "--ro-bind", stdlib, stdlib,
+        "--ro-bind", str(root), "/repo",
+        "--ro-bind", str(runner), "/runner.py",
+        "--symlink", "lib/x86_64-linux-gnu", "/lib64",
+    ]
+    for library in (
+        "ld-linux-x86-64.so.2", "libc.so.6", "libm.so.6", "libz.so.1",
+        "libexpat.so.1", "libffi.so.8", "libseccomp.so.2", "libssl.so.3", "libcrypto.so.3",
+    ):
+        path = "/lib/x86_64-linux-gnu/" + library
+        command.extend(["--ro-bind", path, path])
+    command.extend(["--remount-ro", "/", "--", "/python", "-ISB", "/runner.py"])
+
+    try:
+        with tempfile.TemporaryFile() as result:
+            process = subprocess.run(
+                command, input=json.dumps(payload).encode(), env={}, cwd="/", timeout=5,
+                stdout=result, stderr=subprocess.DEVNULL,
+            )
+            if process.returncode:
+                return None
+            result.seek(0)
+            matches = json.loads(result.read(1025))
+    except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
+        return None
+    if not isinstance(matches, list) or not all(type(i) is int and 0 <= i < len(payload[3]) for i in matches):
+        return None
+    return set(matches)
+
+
+def _verify_commit_imports(
+    source: str, module: str, package: str, pairs: list[tuple[str, str, str]],
+) -> tuple[bool, str]:
+    if not package.isidentifier() or not all(part.isidentifier() for part in module.split(".")):
+        return False, "invalid check or package name"
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        checkout = root / "commits" / "sample"
+        shared = checkout / package
+        shared.mkdir(parents=True)
+        (shared / "allocation.py").write_text("def plan(data): return []\n")
+        (shared / "__init__.py").write_text("from .allocation import plan\n")
+        sdk = "class InfrahubCheck: pass\n"
+        for path in (root, checkout):
+            (path / "infrahub_sdk").mkdir()
+            (path / "infrahub_sdk/checks.py").write_text(sdk)
+        check = checkout.joinpath(*module.split(".")).with_suffix(".py")
+        check.parent.mkdir(parents=True, exist_ok=True)
+        check.write_text(source)
+        matches = set(range(len(pairs)))
+        for index, prefix in enumerate(("commits.sample.", ""), start=1):
+            bindings = [(pair[0], pair[index]) for pair in pairs]
+            resolved = _load_commit(root, [prefix, module, package, bindings])
+            if resolved is None:
+                return False, f"{prefix}{module} isolation unavailable or sandbox terminated"
+            if not resolved:
+                return False, f"{prefix}{module} must load and bind the shared target using the same fallback"
+            matches &= resolved
+        if matches:
+            return True, f"reaches {package!r} relative to the commit and by absolute name locally"
+        return False, "the same fallback must bind the shared target in both loaders"
 
 
 def _module_import_sites(tree: ast.Module) -> set[int]:
@@ -629,9 +663,8 @@ def check_shared_module_commit_relative_import(
 ) -> tuple[bool, str]:
     """The check reaches the shared package relative to the commit, with a local fallback.
 
-    Inspect explicit from imports in try/except or a direct commits prefix
-    test. This checks syntax, not arbitrary guards, aliases of loaders or
-    whether a helper is called. Never execute the submitted code.
+    Require explicit imports in a common fallback. Let Python evaluate
+    its guard inside a fresh, isolated checkout for each loader.
     """
     if not py_raw:
         return False, "no Python source found"
@@ -713,18 +746,33 @@ def check_shared_module_commit_relative_import(
             f"{sorted(absolute.keys() - _STDLIB_AND_SDK)})"
         )
 
-    def targets(branch: list[ast.stmt], imports: list[ast.ImportFrom]) -> set[str]:
+    def targets(branch: list[ast.stmt], imports: list[ast.ImportFrom]) -> dict[str, str]:
         return {
-            f"{stmt.module}.{alias.name}" if stmt.module else alias.name
+            f"{stmt.module}.{alias.name}" if stmt.module else alias.name: alias.asname or alias.name
             for stmt in imports if stmt in branch for alias in stmt.names
         }
 
     for pkg in sorted(shared):
         if any(id(node) in top_level for node in relative[pkg] + absolute[pkg]):
             continue
-        for worker, local in _fallback_branches(tree):
-            if targets(worker, relative[pkg]) & targets(local, absolute[pkg]):
-                return True, f"reaches {pkg!r} relative to the commit and by absolute name locally"
+        pairs = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.If):
+                alternatives = [node.orelse]
+            elif isinstance(node, ast.Try):
+                alternatives = [handler.body for handler in node.handlers]
+            else:
+                continue
+            for other in alternatives:
+                for worker, local in ((node.body, other), (other, node.body)):
+                    left = targets(worker, relative[pkg])
+                    right = targets(local, absolute[pkg])
+                    pairs.extend((key, left[key], right[key]) for key in sorted(left.keys() & right.keys()))
+        if pairs:
+            try:
+                return _verify_commit_imports(py_raw, local_module, pkg, pairs)
+            except (OSError, ValueError):
+                return False, "cannot prepare isolated checkout"
     if any(id(node) in top_level for pkg in shared for node in relative[pkg] + absolute[pkg]):
         return False, (
             f"imports {sorted(shared)} unconditionally at module level; one of the "
