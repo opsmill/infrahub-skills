@@ -20,7 +20,7 @@ import sys
 import tempfile
 import textwrap
 from collections.abc import Iterator
-from functools import partial
+from functools import cache, partial
 from pathlib import Path
 from typing import Any
 
@@ -628,13 +628,30 @@ def _verify_commit_imports(
             bindings = [(pair[0], pair[index]) for pair in pairs]
             resolved = _load_commit(root, [prefix, module, package, bindings])
             if resolved is None:
-                return False, f"{prefix}{module} isolation unavailable or sandbox terminated"
+                return False, f"{prefix}{module} candidate sandbox terminated"
             if not resolved:
                 return False, f"{prefix}{module} must load and bind the shared target using the same fallback"
             matches &= resolved
         if matches:
             return True, f"reaches {package!r} relative to the commit and by absolute name locally"
         return False, "the same fallback must bind the shared target in both loaders"
+
+
+@cache
+def require_commit_sandbox() -> None:
+    """Check both loaders with trusted code before scoring any answer."""
+    source = (
+        "try:\n    from ..netdomain.allocation import plan\n"
+        "except ImportError:\n    from netdomain.allocation import plan\n"
+    )
+    ok, _ = _verify_commit_imports(
+        source, "checks.probe", "netdomain", [("netdomain.allocation.plan", "plan", "plan")],
+    )
+    if not ok:
+        raise SystemExit(
+            "Shared import sandbox probe failed. Requires Linux x86-64, system Python 3, "
+            "bubblewrap, libseccomp2 and enabled user namespaces."
+        )
 
 
 def _module_import_sites(tree: ast.Module) -> set[int]:
@@ -770,6 +787,7 @@ def check_shared_module_commit_relative_import(
                     pairs.extend((key, left[key], right[key]) for key in sorted(left.keys() & right.keys()))
         if pairs:
             try:
+                require_commit_sandbox()
                 return _verify_commit_imports(py_raw, local_module, pkg, pairs)
             except (OSError, ValueError):
                 return False, "cannot prepare isolated checkout"
@@ -1548,6 +1566,8 @@ def run_checks(
     ``dockerfile_raw``, and the proposed-change commit check inspects a shell
     script, received as ``sh_raw``.
     """
+    if "shared-module-commit-relative-import" in check_names:
+        require_commit_sandbox()
     config, _ = load_output(output_path)
     tree, py_raw = load_output_py(py_path) if py_path else (None, "")
     dockerfile_raw = ""

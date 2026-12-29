@@ -43,6 +43,14 @@ check = _mod.check_shared_module_commit_relative_import
 CONFIG = yaml.safe_load((_FIXTURES / "output.yml").read_text())
 
 
+@pytest.fixture(scope="module")
+def commit_sandbox():
+    try:
+        _mod.require_commit_sandbox()
+    except SystemExit as exc:
+        pytest.skip(str(exc))
+
+
 def _task_checks() -> list[str]:
     """The CHECKS list the task grader runs, read without importing the script."""
     tree = ast.parse((_GRADER_DIR / "check_shared_module_commit.py").read_text())
@@ -88,6 +96,7 @@ def test_task_grader_runs_the_check():
     "wrong-transform-class",
     "wrong-query-binding",
 ])
+@pytest.mark.usefixtures("commit_sandbox")
 def test_task_grader_requires_the_vlan_plan_setup(tmp_path, defect):
     config = yaml.safe_load((_FIXTURES / "output.yml").read_text())
     source = (_FIXTURES / "pass.py").read_text()
@@ -118,6 +127,7 @@ def test_task_grader_requires_the_vlan_plan_setup(tmp_path, defect):
     assert any(entry["name"] == failing_check and not entry["passed"] for entry in result["checks"])
 
 
+@pytest.mark.usefixtures("commit_sandbox")
 def test_task_grader_rejects_query_field_on_check_definition(tmp_path):
     config = yaml.safe_load((_FIXTURES / "output.yml").read_text())
     config["check_definitions"][0]["query"] = "vlan_pool_state"
@@ -136,11 +146,13 @@ def test_task_grader_rejects_query_field_on_check_definition(tmp_path):
 
 
 @pytest.mark.parametrize("case", ["pass", "pass-variant"])
+@pytest.mark.usefixtures("commit_sandbox")
 def test_compliant_fixtures_score_one(case):
     result = _run_fixture(case)
     assert result["score"] == 1.0, result
 
 
+@pytest.mark.usefixtures("commit_sandbox")
 def test_violating_fixture_fails_on_the_absolute_only_import():
     result = _run_fixture("fail")
     assert result["score"] < 0.8
@@ -149,6 +161,7 @@ def test_violating_fixture_fails_on_the_absolute_only_import():
     assert "absolutely only" in entry["message"]
 
 
+@pytest.mark.usefixtures("commit_sandbox")
 def test_near_miss_fails_on_the_single_dot():
     result = _run_fixture("fail-nearmiss")
     assert result["score"] < 0.8
@@ -212,6 +225,7 @@ def test_sys_path_edit_fails():
     assert not ok and "sys.path" in msg
 
 
+@pytest.mark.usefixtures("commit_sandbox")
 def test_package_truthiness_cannot_distinguish_nested_check_loads():
     source = (
         "if __package__:\n"
@@ -230,6 +244,7 @@ def test_package_truthiness_cannot_distinguish_nested_check_loads():
     ("Exception", True),
     ("BaseException", True),
 ])
+@pytest.mark.usefixtures("commit_sandbox")
 def test_fallback_must_catch_beyond_top_level_import_error(exception, expected):
     source = (
         "try:\n    from ..netdomain.allocation import plan\n"
@@ -239,6 +254,7 @@ def test_fallback_must_catch_beyond_top_level_import_error(exception, expected):
     assert ok == expected, msg
 
 
+@pytest.mark.usefixtures("commit_sandbox")
 def test_bare_except_catches_the_local_import_error(tmp_path):
     source = (
         "try:\n    from ..netdomain import allocation\n"
@@ -278,6 +294,7 @@ def _load_in_both_contexts(tmp_path, source, check_module="checks.sample"):
     "if __package__ and __package__.startswith('commits.'):\n    from ..netdomain import allocation\nelse:\n    from netdomain import allocation",
     "if not __name__.startswith('commits.'):\n    from netdomain import allocation\nelse:\n    from ..netdomain import allocation",
 ])
+@pytest.mark.usefixtures("commit_sandbox")
 def test_explicit_imports_resolve_in_both_loaders(tmp_path, source):
     worker, local = _load_in_both_contexts(tmp_path, source)
     assert worker.stdout.strip() == "commits.sample.netdomain.allocation", worker.stderr
@@ -294,6 +311,7 @@ def test_explicit_imports_resolve_in_both_loaders(tmp_path, source):
     "try:\n    from ..netdomain import allocation\nexcept ModuleNotFoundError:\n    pass\n"
     "except ValueError:\n    from netdomain import allocation",
 ])
+@pytest.mark.usefixtures("commit_sandbox")
 def test_invalid_explicit_pair_fails(source):
     assert not _check(source)[0]
 
@@ -317,6 +335,7 @@ def test_invalid_explicit_pair_fails(source):
     "try: from ..netdomain import allocation\nexcept ImportError: from netdomain import allocation\n"
     "importlib.import_module('.netdomain.allocation', package=__package__)",
 ])
+@pytest.mark.usefixtures("commit_sandbox")
 def test_dynamic_imports_fail_task(tmp_path, source):
     path = tmp_path / "output.py"
     path.write_text(source + '\nclass CheckVlanPlan: query = "vlan_pool_state"\n')
@@ -344,6 +363,7 @@ def test_three_dots_from_checks_overshoots_the_commit():
     assert not ok
 
 
+@pytest.mark.usefixtures("commit_sandbox")
 def test_a_deeper_check_file_needs_three_dots():
     config = {
         "check_definitions": [{"file_path": "checks/vlan/check_vlan_plan.py"}],
@@ -367,6 +387,7 @@ def test_the_package_has_to_be_the_watched_one():
 
 
 @pytest.mark.parametrize(("package", "expected"), [("allocation", False), ("netdomain", True)])
+@pytest.mark.usefixtures("commit_sandbox")
 def test_watch_file_path_identifies_the_root_package(package, expected):
     config = {"python_transforms": [{"watch": {"files": ["./netdomain/allocation.py"]}}]}
     src = (
@@ -385,6 +406,7 @@ def test_no_source_fails_closed():
     'if (__package__ or "").startswith("commits."):',
     '_IN_WORKER = __name__.startswith("commits.")\nif _IN_WORKER:',
 ])
+@pytest.mark.usefixtures("commit_sandbox")
 def test_guard_expressions_score_one_in_both_loaders(tmp_path, guard):
     source = (_FIXTURES / "pass-variant.py").read_text().replace(
         'if __package__.startswith("commits."):', guard
@@ -409,6 +431,7 @@ def test_guard_expressions_score_one_in_both_loaders(tmp_path, guard):
     "raise SystemExit(0)",
     "print('x' * 4096)",
 ])
+@pytest.mark.usefixtures("commit_sandbox")
 def test_failed_or_rebound_imports_lose_the_task(tmp_path, change):
     path = tmp_path / "output.py"
     path.write_text((_FIXTURES / "pass.py").read_text() + "\n" + change + "\n")
@@ -416,6 +439,7 @@ def test_failed_or_rebound_imports_lose_the_task(tmp_path, change):
     assert result["score"] < 0.8 and not _entry(result)["passed"], result
 
 
+@pytest.mark.usefixtures("commit_sandbox")
 def test_isolated_load_hides_host_files_and_credentials(tmp_path, monkeypatch):
     secret = tmp_path / "secret"
     secret.write_text("private")
@@ -436,6 +460,15 @@ def test_sandbox_failure_has_no_host_fallback(monkeypatch, failure):
         assert command[0] == "/usr/bin/bwrap"
         raise failure
 
+    _mod.require_commit_sandbox.cache_clear()
     monkeypatch.setattr(subprocess, "run", unavailable)
-    ok, message = _check((_FIXTURES / "pass.py").read_text())
-    assert not ok and "isolation" in message
+    with pytest.raises(SystemExit, match="Linux x86-64.*bubblewrap.*libseccomp2.*user namespaces"):
+        _run_fixture("pass")
+
+
+def test_terminated_candidate_loses_score(commit_sandbox, monkeypatch):
+    _mod.require_commit_sandbox()
+    monkeypatch.setattr(_mod, "_load_commit", lambda *args: None)
+    result = _run_fixture("pass")
+    assert result["score"] == 0.75
+    assert "candidate sandbox terminated" in _entry(result)["message"]
