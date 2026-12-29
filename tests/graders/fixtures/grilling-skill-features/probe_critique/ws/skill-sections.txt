@@ -1,0 +1,5 @@
+# Sections
+
+## Check structure (check-)
+
+The check class, its GraphQL query, and its registration in `.infrahub.yml`.

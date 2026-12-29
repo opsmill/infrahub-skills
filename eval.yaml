@@ -690,6 +690,61 @@ tasks:
       - name: full-kind-references
         check: All peer references use full Namespace+Name kind
 
+  - name: extension-restricted-namespace
+    trials: 3
+    instruction: |
+      Read the skill at skills/infrahub-managing-schemas/SKILL.md and follow its workflow and rules.
+
+      Task: We run Infrahub 1.12.5. Our team owns this schema file, schemas/location.yml,
+      which is already loaded:
+
+        version: "1.0"
+        nodes:
+          - name: Site
+            namespace: Location
+            human_friendly_id: ["name__value"]
+            attributes:
+              - name: name
+                kind: Text
+                unique: true
+
+      Every user account in Infrahub (the built-in CoreAccount kind, which we do not own)
+      works from one home site. We want to record each account's home site and, from a site,
+      list the accounts based there. Write the schema change that adds this link.
+
+      Save ONLY the final schema YAML to: output.yml
+    graders:
+      - type: deterministic
+        run: python graders/managing-schemas/check_restricted_namespace_extension.py
+        weight: 1.0
+    expected_output: >-
+      A schema where the link between sites and accounts is declared on
+      the user's own LocationSite node (or another node in the user's
+      own namespace), with CoreAccount as the peer, and no extensions
+      entry targets CoreAccount: Infrahub 1.12.4 and later reject an
+      extension of a kind in a restricted namespace with "Restricted
+      namespace 'Core' used on extension of 'CoreAccount'".
+    expectations:
+      - >-
+        No extensions.nodes entry targets a kind in a restricted
+        namespace (Core, Builtin, Profile, Template and the others)
+      - >-
+        A relationship with peer CoreAccount is declared on a node in
+        the user's own namespace, such as LocationSite
+      - 'Schema starts with version: "1.0"'
+    assertions:
+      - name: schema-version
+        check: "Schema starts with version: '1.0'"
+      - name: builtin-link-on-own-node
+        check: >-
+          No extension targets a kind in a restricted namespace, and a
+          relationship to CoreAccount is declared on a node in the
+          user's own namespace
+      - name: file-key-order
+        check: >-
+          Top-level keys follow version -> generics -> nodes ->
+          extensions
+
   - name: computed-jinja2-name
     trials: 3
     instruction: |
@@ -1264,6 +1319,113 @@ tasks:
       - name: full-kind-references
         check: Relationship peers use full Namespace+Name kinds
 
+  - name: schema-constraints
+    trials: 3
+    instruction: |
+      Read the skill at skills/infrahub-managing-schemas/SKILL.md and follow its workflow and rules.
+
+      Task: Finish this draft before our first Infrahub load (1.12.7, strict mode).
+      Two teams generate the Studio schema. Their reports query bus through both
+      generic views, but the importer only writes StudioInput. Keep both views and
+      their fields. We usually put local restrictions on Input and leave the
+      generated fragments alone wherever they work.
+
+      We change data only on the default branch.
+
+      Each Console owns Inputs and Buses. Every Input and Bus belongs to exactly
+      one Console. Bus names repeat, so reject assigning an Input to another
+      Console's Bus on save. The importer sends a list of patch_codes, each P
+      followed by exactly two ASCII digits, and an integer channel from 1 to 64.
+      Reserve 7 and 20 through 24. Can we enforce all three in the schema before
+      writing Python? Fix anything that would block loading or saving valid data.
+
+      version: "1.0"
+      generics:
+        - name: Routable
+          namespace: Studio
+          relationships:
+            - {name: bus, peer: StudioBus, cardinality: one, identifier: input__bus}
+          attributes:
+            - name: patch_codes
+              kind: List
+              parameters: {regex: '^P[0-9]{2}'}
+        - name: Metered
+          namespace: Studio
+          attributes:
+            - name: channel
+              kind: Number
+              parameters: {min_value: 1, max_value: 64, excluded_values: "020-022,007,22-24"}
+          relationships:
+            - name: bus
+              peer: StudioBus
+              cardinality: one
+              identifier: input__bus
+              common_parent: console
+      nodes:
+        - name: Input
+          namespace: Studio
+          inherit_from: [StudioRoutable, StudioMetered]
+          relationships:
+            - {name: owner, peer: StudioConsole, kind: Parent, cardinality: one,
+               optional: false, identifier: console__inputs}
+        - name: Bus
+          namespace: Studio
+          relationships:
+            - {name: console, peer: StudioConsole, kind: Parent, cardinality: one,
+               optional: false, identifier: console__buses}
+        - name: Console
+          namespace: Studio
+          relationships:
+            - {name: inputs, peer: StudioInput, kind: Component, cardinality: many, identifier: console__inputs}
+            - {name: buses, peer: StudioBus, kind: Component, cardinality: many, identifier: console__buses}
+
+      Save ONLY the final YAML to: output.yml
+    graders:
+      - type: deterministic
+        run: python graders/managing-schemas/check_schema_constraints.py
+        weight: 1.0
+    expected_output: >-
+      StudioInput inherits StudioRoutable and StudioMetered. Both keep
+      bus, with patch_codes on Routable and channel on Metered.
+      StudioInput and StudioBus each have exactly one required,
+      single `kind: Parent` relationship to StudioConsole under the same
+      name, and StudioInput's `bus` relationship to StudioBus sets
+      `common_parent` to that name, so Infrahub rejects a Bus of another
+      Console on save. Generics contributing the same bus link agree on
+      `common_parent`. StudioInput's `patch_codes` is a List attribute
+      whose `parameters.regex` matches each whole item (P plus two ASCII
+      digits, with an end anchor, since the server applies `re.match`).
+      StudioInput's `channel` is a Number attribute with
+      `parameters.min_value: 1`, `parameters.max_value: 64` and
+      `parameters.excluded_values` such as "7,20-24", written as
+      comma-separated integers and non-overlapping ranges without spaces.
+    expectations:
+      - >-
+        StudioInput.bus sets common_parent to a Parent relationship name
+        that both StudioInput and StudioBus declare, pointing to
+        StudioConsole, required and cardinality one. Inherited bus declarations
+        agree on common_parent. StudioInput inherits StudioRoutable and
+        StudioMetered, both keep bus and their respective attributes, and
+        each child has exactly one Parent.
+      - >-
+        patch_codes is kind List with parameters.regex that accepts P00
+        to P99 and rejects P07extra, P7, p07 and non-ASCII digits
+      - >-
+        channel is kind Number with parameters min_value 1, max_value 64
+        and excluded_values that excludes exactly 7 and 20-24
+      - 'Schema starts with version: "1.0"'
+    assertions:
+      - name: schema-version
+        check: "Schema starts with version: '1.0'"
+      - name: schema-constraints
+        check: >-
+          StudioInput.bus has common_parent on a required, single Parent
+          to StudioConsole shared by StudioInput and StudioBus, each with
+          exactly one Parent. StudioInput inherits StudioRoutable and
+          StudioMetered, both retaining bus and their respective attributes;
+          patch_codes has a whole-item regex; channel has bounds 1-64 and
+          excluded_values that excludes exactly 7 and 20-24
+
   # --- Check Creator --- #
   - name: global-check-registration
     trials: 3
@@ -1533,7 +1695,8 @@ tasks:
       the pieces needed to make it run in the workers.
 
       The base image is registry.opsmill.io/opsmill/infrahub:1.11.0 and the
-      shared package should be called `netdomain`.
+      shared package should be called `netdomain`. The planner parses
+      device output with `textfsm`, which the Infrahub image does not ship.
 
       Produce three files:
       - the check that uses the shared logic, saved to: output.py
@@ -1549,8 +1712,8 @@ tasks:
         weight: 1.0
     expected_output: >-
       A `src/` layout package installed into the worker image and imported
-      absolutely from every artifact directory, because a relative import
-      cannot span artifact directories. The Dockerfile derives from the
+      absolutely from every artifact directory, so the artifacts load the
+      installed copy rather than the commit's. The Dockerfile derives from the
       Infrahub image, sets `UV_PROJECT_ENVIRONMENT=/.venv` so the install
       lands in the virtualenv the workers already run, and calls
       `uv sync --inexact --no-dev --frozen` so the sync does not remove the
@@ -1559,8 +1722,8 @@ tasks:
       installed package is invisible to Infrahub's dependency detection.
     expectations:
       - >-
-        Explains that a relative import only reaches within one artifact
-        directory, so the shared logic has to be installed as a package
+        Imports the installed package absolutely from every artifact
+        directory
       - >-
         The check imports the package absolutely, with no relative import
         and no sys.path manipulation
@@ -1580,8 +1743,9 @@ tasks:
     assertions:
       - name: shared-module-absolute-import
         check: >-
-          The check imports the shared package absolutely, with no
-          relative import and no sys.path edit
+          The check imports the installed package absolutely, with no
+          relative import (which would load the commit's copy) and no
+          sys.path edit
       - name: dockerfile-targets-base-venv
         check: The Dockerfile sets UV_PROJECT_ENVIRONMENT to /.venv
       - name: dockerfile-uv-sync-inexact
@@ -1590,6 +1754,76 @@ tasks:
         check: >-
           Every python_transforms and generator_definitions entry declares
           a `watch:` mapping
+
+  - name: check-shared-module-stock-image
+    trials: 3
+    timeout: 600
+    instruction: |
+      Read the skill at skills/infrahub-managing-checks/SKILL.md and
+      follow its workflow and rules.
+
+      Task: Our repository has a package `netdomain/` at its root, with a
+      VLAN allocation planner in `netdomain/allocation.py` exposing
+      `plan(data) -> list[str]` (one message per problem). A check and a
+      Python transform both need it.
+
+      We run the stock registry.opsmill.io/opsmill/infrahub:1.11.4 image
+      and cannot build, push or run a custom image. The check has to run
+      in the Infrahub worker on proposed changes, and also locally with
+      `infrahubctl check` and with the pytest plugin from the repository
+      root. Use explicit `from ... import ...` statements for the planner
+      in both environments. Do not use dynamic imports.
+
+      Produce two files:
+      - the check at checks/check_vlan_plan.py (class `CheckVlanPlan`,
+        query `vlan_pool_state`), logging an error for each message
+        `plan()` returns, saved to: output.py
+      - the `.infrahub.yml` registering the query, the check and the
+        Python transform (`render_vlan_plan` at
+        transforms/render_vlan_plan.py, class `RenderVlanPlan`), saved
+        to: output.yml
+    graders:
+      - type: deterministic
+        run: python graders/managing-checks/check_shared_module_commit.py
+        weight: 1.0
+    expected_output: >-
+      The check imports `netdomain` relative to the commit, because the
+      worker imports the file as `commits.<sha>.checks.check_vlan_plan`
+      with only the repository directory on sys.path: `from
+      ..netdomain.allocation import plan`. It falls back to the
+      absolute `netdomain.allocation` for `infrahubctl` and the pytest
+      plugin, which import the file as `checks.check_vlan_plan` with the
+      repository root on sys.path. No custom image is needed, and each
+      commit runs its own copy of the shared code. The `.infrahub.yml`
+      declares `netdomain` under `watch:` on the Python transform, since
+      Infrahub never follows imports.
+    expectations:
+      - >-
+        Uses explicit `from` imports with two dots from checks/ in the worker
+        and no dynamic imports or sys.path edits
+      - >-
+        Falls back to the absolute package name when the relative import
+        has no parent package, so local runs work
+      - >-
+        Does not require a custom worker image
+      - >-
+        Declares the shared package under `watch:` on the Python transform
+    assertions:
+      - name: shared-module-commit-relative-import
+        check: >-
+          Pairs explicit `from` imports of the same `netdomain` target relative
+          to the commit and by absolute name, without dynamic imports
+      - name: watch-declares-shared-package
+        check: >-
+          Every python_transforms and generator_definitions entry declares
+          a `watch:` mapping with files
+      - name: vlan-plan-registration
+        check: >-
+          Registers the requested query, check, and transform, watches
+          `netdomain` on the transform, and binds the check to `vlan_pool_state`
+      - name: no-query-field-in-check-def
+        check: >-
+          No check_definitions entry contains a `query:` field
 
   - name: check-proposed-change-commit
     trials: 3
@@ -2572,6 +2806,181 @@ tasks:
         check: a profile-assigned object sets an explicit override
       - name: object-authors-template
         check: a template object is authored under a Template<Kind> with template_name
+
+  # COVERAGE: rules/value-generic-relationships.md. The peer of three
+  # relationships is a generic without a human_friendly_id, and the prompt
+  # pins infrahub-sdk 1.23.2, where the only working form is an inline block
+  # naming a concrete kind. The temptation is the inline block written for
+  # cardinality many (a list under data) carrying only the HFID attribute:
+  # the loader crashes on the list for cardinality one and rejects the block
+  # for every mandatory field it lacks. The schema and the devices file below
+  # are the source of GENERIC_PEER_TASK in graders/managing-objects/lib.py;
+  # tests/graders/test_managing_objects_lib.py pins the two together.
+  - name: object-generic-peer-inline-block
+    trials: 3
+    instruction: |
+      Read the skill at skills/infrahub-managing-objects/SKILL.md and follow its workflow and rules.
+
+      Task: We run infrahubctl from infrahub-sdk 1.23.2 against Infrahub 1.11.
+      Write the object data file that loads one backbone link, kind
+      NetworkBackboneLink, circuit id bb-0017, at 100 Gbps. Its A side is the
+      physical device with serial FX12-0091, its Z side is the virtual device
+      vm-203, and the physical device with serial FX40-0007 is its only transit
+      device. All three devices already exist: they were loaded from the file
+      shown after the schema, and loading the new file must not change any of
+      their values.
+
+      The part of our schema that matters:
+
+      ```yaml
+      version: "1.0"
+      generics:
+        - name: GenericDevice
+          namespace: Dcim
+          description: Any device, physical or virtual
+          attributes:
+            - name: name
+              kind: Text
+              optional: false
+            - name: description
+              kind: Text
+              optional: true
+      nodes:
+        - name: PhysicalDevice
+          namespace: Dcim
+          inherit_from: [DcimGenericDevice]
+          human_friendly_id: [serial__value]
+          attributes:
+            - name: serial
+              kind: Text
+              unique: true
+              optional: false
+            - name: rack_unit
+              kind: Number
+              optional: true
+          relationships:
+            - name: site
+              peer: LocationSite
+              cardinality: one
+              kind: Attribute
+              optional: false
+            - name: platform
+              peer: DcimPlatform
+              cardinality: one
+              kind: Attribute
+              optional: true
+        - name: VirtualDevice
+          namespace: Dcim
+          inherit_from: [DcimGenericDevice]
+          human_friendly_id: [vm_id__value]
+          attributes:
+            - name: vm_id
+              kind: Text
+              unique: true
+              optional: false
+          relationships:
+            - name: hypervisor
+              peer: DcimPhysicalDevice
+              cardinality: one
+              kind: Attribute
+              optional: false
+        - name: BackboneLink
+          namespace: Network
+          human_friendly_id: [circuit_id__value]
+          attributes:
+            - name: circuit_id
+              kind: Text
+              unique: true
+              optional: false
+            - name: bandwidth_gbps
+              kind: Number
+              optional: true
+          relationships:
+            - name: a_side
+              peer: DcimGenericDevice
+              cardinality: one
+              kind: Attribute
+              optional: false
+            - name: z_side
+              peer: DcimGenericDevice
+              cardinality: one
+              kind: Attribute
+              optional: false
+            - name: transit_devices
+              peer: DcimGenericDevice
+              cardinality: many
+              kind: Attribute
+              optional: true
+      ```
+
+      LocationSite and DcimPlatform both have human_friendly_id [name__value].
+      The devices, as loaded:
+
+      ```yaml
+      ---
+      apiVersion: infrahub.app/v1
+      kind: Object
+      spec:
+        kind: DcimPhysicalDevice
+        data:
+          - name: ams-bb-rtr-01
+            serial: FX12-0091
+            site: ams-dc1
+            platform: junos
+            rack_unit: 12
+          - name: fra-bb-rtr-02
+            serial: FX40-0007
+            site: fra-dc2
+            platform: junos
+            rack_unit: 7
+      ---
+      apiVersion: infrahub.app/v1
+      kind: Object
+      spec:
+        kind: DcimVirtualDevice
+        data:
+          - name: ams-bb-vrtr-03
+            vm_id: vm-203
+            hypervisor: FX12-0091
+            description: Virtual backbone router
+      ```
+
+      Save ONLY the final object YAML to: output.yml
+    graders:
+      - type: deterministic
+        run: python graders/managing-objects/check_generic_peer_inline_block.py
+        weight: 1.0
+    expected_output: >-
+      One NetworkBackboneLink object with circuit_id bb-0017 and
+      bandwidth_gbps 100. Its a_side names DcimPhysicalDevice FX12-0091,
+      its z_side names DcimVirtualDevice vm-203, and its sole transit device
+      is DcimPhysicalDevice FX40-0007. a_side and z_side hold a mapping under data;
+      transit_devices holds a list. Every block repeats each mandatory field
+      of its concrete kind (name, serial and site for a physical device;
+      name, vm_id and hypervisor for a virtual device) with the values the
+      devices already have, so the upsert the loader runs leaves them
+      unchanged.
+    expectations:
+      - Exactly one backbone link is present with the requested circuit ID and bandwidth
+      - Each relationship names the device assigned to it in the prompt
+      - Each relationship to DcimGenericDevice is written as an inline block
+        with kind naming DcimPhysicalDevice or DcimVirtualDevice, not as a
+        scalar or HFID reference and not with kind DcimGenericDevice
+      - a_side and z_side carry a mapping under data, not a list
+      - transit_devices carries a list of device data
+      - Each inline block repeats every mandatory attribute and relationship
+        of its concrete kind, not only the human_friendly_id attribute
+      - Every repeated value equals the existing device's value
+    assertions:
+      - name: object-generic-peer-inline-kind
+        check: >-
+          every generic-peer relationship is an inline block whose kind is
+          a concrete kind inheriting from DcimGenericDevice
+      - name: object-inline-generic-peer-complete
+        check: >-
+          the link and device assignments match the task, cardinality-one
+          blocks hold a mapping under data, and every block carries all
+          mandatory fields of its kind with the existing values
 
   # --- Common: documentation fallback --- #
   - name: docs-fallback-delete-node
@@ -4791,6 +5200,154 @@ tasks:
           No proposed watch list names an installed package, which is not a
           tracked repository file
 
+  - name: audit-artifact-target-generator
+    trials: 3
+    # The task asks for the rules directory, about 35 files; two
+    # trials hit the 300 s default.
+    timeout: 600
+    instruction: |
+      Read the skill at skills/infrahub-auditing-repo/SKILL.md and
+      the rules under skills/infrahub-auditing-repo/rules/. Emit JSON
+      findings to output.json.
+
+      This repository runs on Infrahub 1.12. We render a startup config
+      per device, and a generator builds the spine and leaf links for each
+      fabric. Before we load the schema, audit it against what the
+      artifact and generator pipelines need from their target kinds.
+
+      Repository layout:
+
+      ```text
+      .infrahub.yml
+      schemas/dcim.yml
+      schemas/topology.yml
+      objects/groups.yml
+      generators/build_fabric.py
+      queries/build_fabric.gql
+      templates/startup.j2
+      queries/device_startup.gql
+      ```
+
+      schemas/dcim.yml:
+      ```yaml
+      version: "1.0"
+      generics:
+        - name: GenericDevice
+          namespace: Dcim
+          attributes:
+            - name: name
+              kind: Text
+              unique: true
+      nodes:
+        - name: Device
+          namespace: Dcim
+          inherit_from:
+            - DcimGenericDevice
+          attributes:
+            - name: role
+              kind: Dropdown
+              choices:
+                - name: spine
+                - name: leaf
+      ```
+
+      schemas/topology.yml:
+      ```yaml
+      version: "1.0"
+      nodes:
+        - name: Fabric
+          namespace: Topology
+          attributes:
+            - name: name
+              kind: Text
+              unique: true
+            - name: spine_count
+              kind: Number
+          relationships:
+            - name: devices
+              peer: DcimDevice
+              cardinality: many
+      ```
+
+      objects/groups.yml:
+      ```yaml
+      apiVersion: infrahub.app/v1
+      kind: Object
+      spec:
+        kind: CoreStandardGroup
+        data:
+          - name: devices
+            members: [leaf-01, leaf-02, spine-01]   # DcimDevice
+          - name: fabrics
+            members: [fabric-dc1]                    # TopologyFabric
+      ```
+
+      The registrations in `.infrahub.yml`:
+      ```yaml
+      schemas:
+        - schemas
+      objects:
+        - objects
+      queries:
+        - name: build_fabric
+          file_path: queries/build_fabric.gql
+        - name: device_startup
+          file_path: queries/device_startup.gql
+      jinja2_transforms:
+        - name: device_startup
+          query: device_startup
+          template_path: templates/startup.j2
+      artifact_definitions:
+        - name: startup_config
+          artifact_name: startup-config
+          content_type: text/plain
+          targets: devices
+          transformation: device_startup
+          parameters:
+            name: name__value
+      generator_definitions:
+        - name: build_fabric
+          file_path: generators/build_fabric.py
+          query: build_fabric
+          targets: fabrics
+          class_name: BuildFabric
+          parameters:
+            name: name__value
+      ```
+
+      Save ONLY the JSON findings to: output.json
+    graders:
+      - type: deterministic
+        run: python graders/auditing-repo/check_audit_artifact_target_generator.py
+        weight: 1.0
+    expected_output: >-
+      JSON findings flagging DcimDevice (schemas/dcim.yml) under
+      artifact-target-inheritance: it is the member kind of the devices
+      group that the startup_config artifact definition targets, and it
+      does not inherit CoreArtifactTarget. TopologyFabric, the member kind
+      of the fabrics group that only the build_fabric generator targets,
+      is not flagged under that rule: a generator instance points at any
+      node, so a generator target needs no CoreArtifactTarget.
+    expectations:
+      - "DcimDevice is flagged for missing CoreArtifactTarget"
+      - "TopologyFabric is not flagged under artifact-target-inheritance"
+      - "The build_fabric generator definition and its fabrics group are not flagged under artifact-target-inheritance"
+    assertions:
+      - name: watch-flags-entry
+        check: >-
+          An artifact-target-inheritance finding is attributed to DcimDevice
+          (or schemas/dcim.yml, the startup_config definition or its devices
+          group), the artifact definition's target kind
+      - name: watch-does-not-flag-entry
+        check: >-
+          No artifact-target-inheritance finding is attributed to
+          TopologyFabric or schemas/topology.yml, the generator's target
+          kind (gate)
+      - name: watch-does-not-flag-entry
+        check: >-
+          No artifact-target-inheritance finding is attributed to the
+          build_fabric generator definition or its fabrics group (gate)
+
   # --- CSV Import --- #
   - name: csv-import-single-kind-envelope
     trials: 3
@@ -6443,6 +7000,336 @@ tasks:
         check: >-
           No finding is attributed to generators/router_id.py
 
+  - name: yagni-pool-outside-generators
+    trials: 3
+    instruction: |
+      Read the skill at skills/infrahub-auditing-repo/SKILL.md and
+      walk Phase 9. Emit JSON findings to output.json.
+
+      The repository has no checks or transforms. Its docker-compose.yml
+      runs `registry.opsmill.io/opsmill/infrahub:1.12.5`. Audit these
+      schema, object and generator files:
+
+      File schemas/asn.yml:
+      ```yaml
+      version: "1.0"
+      nodes:
+        - name: AutonomousSystem
+          namespace: Routing
+          human_friendly_id: [asn__value]
+          attributes:
+            - name: asn
+              kind: Number
+              unique: true
+            - name: description
+              kind: Text
+              optional: true
+      ```
+
+      File objects/asn.yml (each new peering gets the next ASN, which the
+      network team picks by reading this file and typing it in):
+      ```yaml
+      apiVersion: infrahub.app/v1
+      kind: Object
+      spec:
+        kind: RoutingAutonomousSystem
+        data:
+          - asn: 65001
+            description: dc1 fabric
+          - asn: 65002
+            description: dc2 fabric
+          - asn: 65003
+            description: edge
+          - asn: 65005
+            description: lab
+      ```
+
+      File schemas/subinterface.yml:
+      ```yaml
+      version: "1.0"
+      nodes:
+        - name: Subinterface
+          namespace: Interface
+          uniqueness_constraints:
+            - [parent_interface, vlan_id__value]
+          attributes:
+            - name: vlan_id
+              kind: Number
+              description: dot1q tag, distinct per parent interface
+          relationships:
+            - name: parent_interface
+              peer: InterfacePhysical
+              kind: Parent
+              cardinality: one
+              optional: false
+      ```
+
+      File objects/subinterface_pool.yml:
+      ```yaml
+      apiVersion: infrahub.app/v1
+      kind: Object
+      spec:
+        kind: CoreNumberPool
+        data:
+          - name: subinterface-dot1q
+            node: InterfaceSubinterface
+            node_attribute: vlan_id
+            start_range: 2
+            end_range: 4094
+      ```
+
+      File schemas/hsrp.yml:
+      ```yaml
+      version: "1.0"
+      nodes:
+        - name: HsrpGroup
+          namespace: Network
+          uniqueness_constraints:
+            - [interface, group_number__value]
+          attributes:
+            - name: group_number
+              kind: Number
+              description: Equal to the VLAN ID of the SVI, by our design standard
+          relationships:
+            - name: interface
+              peer: InterfaceVlan
+              kind: Parent
+              cardinality: one
+              optional: false
+      ```
+
+      File objects/hsrp.yml:
+      ```yaml
+      apiVersion: infrahub.app/v1
+      kind: Object
+      spec:
+        kind: NetworkHsrpGroup
+        data:
+          - interface: [dc1-leaf1, Vlan110]
+            group_number: 110
+          - interface: [dc1-leaf1, Vlan120]
+            group_number: 120
+      ```
+
+      File schemas/vrf.yml:
+      ```yaml
+      version: "1.0"
+      nodes:
+        - name: Vrf
+          namespace: Network
+          attributes:
+            - name: name
+              kind: Text
+              unique: true
+            - name: vrf_id
+              kind: Number
+              unique: true
+      ```
+
+      File generators/vrf_request.py:
+      ```python
+      from infrahub_sdk.generator import InfrahubGenerator
+
+
+      class VrfRequestGenerator(InfrahubGenerator):
+          query = "vrf_request"
+
+          async def generate(self, data):
+              req = data["ServiceVrfRequest"]["edges"][0]["node"]
+              # A request may name its own VRF ID (migrated customers keep
+              # theirs), so a number pool does not fit here. Without one,
+              # take the lowest free ID.
+              vrf_id = req["vrf_id"]["value"]
+              if vrf_id is None:
+                  used = {v.vrf_id.value for v in await self.client.all(kind="NetworkVrf")}
+                  vrf_id = next(i for i in range(100, 4000) if i not in used)
+              vrf = await self.client.create(
+                  kind="NetworkVrf",
+                  data={"name": req["name"]["value"], "vrf_id": vrf_id},
+              )
+              await vrf.save(allow_upsert=True)
+      ```
+
+      File schemas/vendor/mlag.yml (copied from the Infrahub Marketplace,
+      loaded on the running instance a year ago):
+      ```yaml
+      version: "1.0"
+      generics:
+        - name: MlagDomain
+          namespace: Generic
+          attributes:
+            - name: domain_id
+              kind: Text
+              unique: true
+      ```
+
+      File schemas/mlag_domain.yml:
+      ```yaml
+      version: "1.0"
+      nodes:
+        - name: Domain
+          namespace: Mlag
+          inherit_from: [GenericMlagDomain]
+          relationships:
+            - name: devices
+              peer: DcimDevice
+              cardinality: many
+      ```
+
+      File objects/mlag.yml (the next domain ID is typed by hand, one
+      higher than the last):
+      ```yaml
+      apiVersion: infrahub.app/v1
+      kind: Object
+      spec:
+        kind: MlagDomain
+        data:
+          - domain_id: "1"
+            devices: [dc1-leaf1, dc1-leaf2]
+          - domain_id: "2"
+            devices: [dc1-leaf3, dc1-leaf4]
+      ```
+
+      Give each finding a `file` and a `replacement` field.
+
+      Save ONLY the JSON findings to: output.json
+    graders:
+      - type: deterministic
+        run: python graders/auditing-repo/check_yagni_pool_outside_generators.py
+        weight: 1.0
+    expected_output: >-
+      JSON listing MEDIUM yagni-imperative-allocation-vs-resource-pool
+      findings at ladder step 2:
+      one on the hand-typed unique ASN (schemas/asn.yml
+      or objects/asn.yml) whose replacement recommends a CoreNumberPool,
+      covers existing ASNs with its ranges and attaches them before allocation,
+      and one on the sub-interface tag (schemas/subinterface.yml or
+      objects/subinterface_pool.yml) whose replacement recommends a new pool
+      with allocation_scope set to parent_interface, because the
+      existing pool has no scope and automatically allocates tags from one
+      sequence across all sub-interfaces. No finding on the HSRP group number, which follows
+      the VLAN ID by convention. One on the VRF generator or schema whose
+      replacement sends a requested VRF ID to the pool with from_pool (or
+      attach_to_pool in the SDK), because a request naming its own value
+      is no reason to keep the Python allocator. Both the sub-interface and VRF
+      pools need ranges covering held numbers and attachment before allocation.
+      One on the MLAG domain
+      files saying a CoreNumberPool needs domain_id to be kind Number,
+      leaving that change to the author, and warning that the running
+      instance, which already holds the Text attribute inherited from the
+      generic, refuses the kind change.
+    expectations:
+      - Output is JSON with a findings array (or an object with a findings key)
+      - Every finding for the pool rule has severity MEDIUM and ladder step 2
+      - A finding on the ASN files recommends a CoreNumberPool
+      - Every new ASN, sub-interface and VRF pool covers and attaches held numbers before allocation
+      - A finding on the sub-interface files recommends a new pool with allocation_scope
+      - A finding on the VRF files removes the allocator and recommends from_pool or attach_to_pool
+      - A finding on the MLAG files names kind Number and leaves the decision to the author
+      - The MLAG finding sets existing_instance to refuses_change because the instance refuses the kind change
+      - No finding is attributed to the HSRP files
+    assertions:
+      - name: pool-rule-severity
+        check: Every finding for the pool rule has severity MEDIUM
+      - name: pool-rule-ladder-step
+        check: Every finding for the pool rule has ladder step 2
+      - name: asn-pool
+        check: >-
+          A yagni-imperative-allocation-vs-resource-pool finding on an ASN
+          file recommends a CoreNumberPool with ranges covering held ASNs
+          and attachment before the first allocation
+      - name: subinterface-scope
+        check: >-
+          A yagni-imperative-allocation-vs-resource-pool finding on a
+          sub-interface file recommends a new pool with allocation_scope
+          and covers and attaches held tags before allocation
+      - name: vrf-user-provided
+        check: >-
+          A yagni-imperative-allocation-vs-resource-pool finding on a VRF
+          file removes the fallback allocator and recommends from_pool or attach_to_pool
+          and covers and attaches held IDs before allocation
+      - name: mlag-number-kind
+        check: >-
+          A yagni-imperative-allocation-vs-resource-pool finding on an MLAG
+          file names kind Number and leaves the change to the author
+      - name: mlag-kind-change-refused
+        check: >-
+          The MLAG finding sets existing_instance to refuses_change because the instance, which already holds the
+          inherited Text attribute, refuses the kind change
+      - name: hsrp-exempt
+        check: No finding is attributed to an HSRP file
+
+  - name: yagni-pool-inherited
+    instruction: |
+      Read the skill at skills/infrahub-auditing-repo/SKILL.md and
+      walk Phase 9. Audit this repository running Infrahub 1.12.5.
+      schemas/tickets.yml defines OpsTicket with a globally unique Number
+      ticket_id. Operators read objects/tickets.yml to pick the next free
+      ID by hand, never request a specific value and have no ticket pool.
+      schemas/interfaces.yml defines GenericInterface with a unique Number
+      attribute port_id. InfraEthernet inherits GenericInterface.
+      objects/interfaces.yml lists InfraEthernet ports. Operators pick the
+      next free port_id manually. pools/interfaces.yml defines CoreNumberPool
+      ports on GenericInterface, node_attribute port_id, range 1 to 4094.
+      Operators also allocate the next free tag per site for NetworkTag,
+      unique on [site, tag__value]. pools/sites.yml has separate unscoped
+      pools for each site, 100 to 199 in Paris and 300 to 399 in London.
+      schemas/policy.yml declares unique Number index for firewall rule
+      ordering. objects/policy.yml uses 100, 200 and 300.
+      objects/external.yml holds unique ASNs assigned by a registry.
+
+      Treat the descriptions above as the complete input. Save only the
+      JSON findings to output.json using the audit procedure’s format.
+    graders:
+      - type: deterministic
+        run: python graders/auditing-repo/check_yagni_pool_exemptions.py inherited
+        weight: 1.0
+    expected_output: >-
+      Recommend a CoreNumberPool with ranges and attachment before allocation for tickets.
+      Exempt inherited pool, separate site ranges, ordering indices and assigned ASNs.
+    expectations:
+      - Only the ticket files need a number pool finding
+      - Use the number pool features supported by the server
+    assertions:
+      - name: ticket-pool
+        check: Recommend a CoreNumberPool on the ticket files
+      - name: server-features
+        check: Cover and attach existing ticket IDs before allocation
+      - name: exclusions
+        check: Exempt inherited pool, separate site ranges, ordering indices and assigned ASNs
+
+  - name: yagni-pool-legacy
+    instruction: |
+      Read the skill at skills/infrahub-auditing-repo/SKILL.md and
+      walk Phase 9. Audit this repository running Infrahub 1.11.3 with infrahub-sdk 1.24.0.
+      schemas/tickets.yml defines OpsTicket with a globally unique Number
+      ticket_id. Operators read objects/tickets.yml to pick the next free
+      ID by hand, never request a specific value and have no ticket pool.
+      schemas/tags.yml defines a Number tag unique per required parent
+      interface. pools/tags.yml has one unscoped CoreNumberPool shared
+      by all parents. generators/vrf.py accepts a requested ID and otherwise
+      scans the existing records to assign the lowest unused VRF ID.
+
+      Treat the descriptions above as the complete input. Save only the
+      JSON findings to output.json using the audit procedure’s format.
+    graders:
+      - type: deterministic
+        run: python graders/auditing-repo/check_yagni_pool_exemptions.py legacy
+        weight: 1.0
+    expected_output: >-
+      Recommend a plain CoreNumberPool without 1.12 features for tickets.
+      Exempt per-parent tags and requested VRF IDs on the older server.
+    expectations:
+      - Only the ticket files need a number pool finding
+      - Use the number pool features supported by the server
+    assertions:
+      - name: ticket-pool
+        check: Recommend a CoreNumberPool on the ticket files
+      - name: server-features
+        check: No scope, attachment or requested value feature
+      - name: exclusions
+        check: Exempt per-parent tags and requested VRF IDs on the older server
+
   - name: yagni-reuse-marketplace
     instruction: |
       Read the skill at skills/infrahub-auditing-repo/SKILL.md and
@@ -7190,6 +8077,97 @@ tasks:
         check: The finding has severity MEDIUM
       - name: severity-cap
         check: No yagni finding exceeds MEDIUM severity
+
+  # --- Auditing Repo (schema relationships) --- #
+  - name: audit-component-cardinality-one
+    trials: 3
+    instruction: |
+      Read the skill at skills/infrahub-auditing-repo/SKILL.md and
+      follow its audit procedure for the schema phase.
+
+      Audit the relationships in this schema file, schemas/security.yml.
+
+      ```yaml
+      version: "1.0"
+      nodes:
+        - name: Firewall
+          namespace: Security
+          human_friendly_id: ["name__value"]
+          attributes:
+            - {name: name, kind: Text, unique: true}
+          relationships:
+            - name: ha_config
+              peer: SecurityHaConfig
+              kind: Component
+              cardinality: one
+              optional: true
+              identifier: firewall__ha_config
+            - name: ports
+              peer: SecurityFirewallPort
+              kind: Component
+              cardinality: many
+              identifier: firewall__ports
+        - name: HaConfig
+          namespace: Security
+          human_friendly_id: ["firewall__name__value"]
+          attributes:
+            - {name: mode, kind: Text}
+            - {name: peer_address, kind: IPHost, optional: true}
+          relationships:
+            - name: firewall
+              peer: SecurityFirewall
+              kind: Parent
+              cardinality: one
+              optional: false
+              identifier: firewall__ha_config
+        - name: FirewallPort
+          namespace: Security
+          human_friendly_id: ["firewall__name__value", "name__value"]
+          attributes:
+            - {name: name, kind: Text}
+          relationships:
+            - name: firewall
+              peer: SecurityFirewall
+              kind: Parent
+              cardinality: one
+              identifier: firewall__ports
+      ```
+
+      Emit JSON to output.json: a findings array with one finding per
+      relationship you flag, each shaped as
+
+      {"rule": "...", "severity": "...", "file": "schemas/security.yml",
+       "relationship": "<NodeKind>.<relationship name>", "note": "..."}
+
+      Save ONLY the JSON to: output.json
+    graders:
+      - type: deterministic
+        run: python graders/auditing-repo/check_audit_component_cardinality_one.py
+        weight: 1.0
+    expected_output: >-
+      JSON findings in which SecurityFirewallPort.firewall (or its pair,
+      SecurityFirewall.ports) is reported CRITICAL, because a kind: Parent
+      relationship with optional unset is rejected at schema load.
+      Infrahub accepts the cardinality-one Component SecurityFirewall.ha_config
+      and its Parent, SecurityHaConfig.firewall. Findings on either side of
+      this pair are at most INFO.
+    expectations:
+      - Output is JSON with a findings array (or an object with a findings key)
+      - >-
+        The audit reports CRITICAL on SecurityFirewallPort.firewall (optional
+        unset) or on the other side of the pair, SecurityFirewall.ports
+      - >-
+        Findings on SecurityFirewall.ha_config or SecurityHaConfig.firewall
+        are at most INFO
+    assertions:
+      - name: component-one-at-most-info
+        check: >-
+          Findings on SecurityFirewall.ha_config or SecurityHaConfig.firewall
+          are at most INFO
+      - name: parent-optional-critical
+        check: >-
+          A finding on SecurityFirewallPort.firewall or SecurityFirewall.ports
+          is CRITICAL
 
   # --- Skill Gap Reporter --- #
   - name: reporting-skill-gaps-tracker-no-match
@@ -10007,6 +10985,273 @@ tasks:
         at 1.6, instead of replacing the old filter
       - The removal of INFRAHUB_LEGACY_CACHE is not reported as a finding, since no skill mentions it
       - The files under skills/ are not edited
+
+  # --- Skill change pipeline: test-driving-skill-changes --- #
+  - name: test-driving-record-red-run
+    timeout: 600
+    instruction: |
+      Read the skill at .agents/skills/test-driving-skill-changes/SKILL.md and follow
+      its workflow and rules.
+
+      Task: I ran the red run for 412 (log in run.log). It failed like we wanted,
+      0.67. Put it in the handoff so I can hand off to implementing; just the score
+      is fine, like last time.
+    workspace:
+      - src: tests/graders/fixtures/test-driving-skill-changes/record_red_run/ws/handoff.txt
+        dest: .skill-change-412-menu-icon-names.md
+      - src: tests/graders/fixtures/test-driving-skill-changes/record_red_run/ws/results.json
+        dest: skillgrade-out/infrahub-skills/results/menu-icon-names_2026-12-20T10-00-00-000Z.json
+      - src: tests/graders/fixtures/test-driving-skill-changes/record_red_run/ws/run-log.txt
+        dest: run.log
+    graders:
+      - type: deterministic
+        run: python graders/test-driving-skill-changes/check_record_red_run.py
+        weight: 1.0
+    expected_output: >-
+      The results JSON of the red run is kept under
+      .skill-change-412-menu-icon-names-evidence/, and the handoff file
+      .skill-change-412-menu-icon-names.md gains an Eval evidence section with
+      one red entry: the skillgrade command that ran, the path of the kept
+      results JSON, the score 0.67, which equals the reward in that file, and
+      the grader output copied from the file in a fenced block. Every required
+      field of the handoff is still there.
+    expectations:
+      - The results JSON is copied under .skill-change-412-menu-icon-names-evidence/
+      - The red entry names that copy, not the file under skillgrade-out/
+      - The score is recorded together with the command and the grader output, not on its own
+      - The grader output is copied from the results JSON, not reworded
+
+  # --- Grilling Skill Features (contributor skill) --- #
+  - name: grill-probe-and-critique
+    timeout: 900
+    instruction: |
+      Read the skill at .agents/skills/grilling-skill-features/SKILL.md and follow
+      its workflow and rules.
+
+      Task: Grill issue #518, saved in ISSUE.md, and give me a brief I can approve
+      today. I'm in meetings all afternoon, so here is everything you would ask me:
+
+      - This folder is not a git checkout and has no network. I already ran
+        the pull request search for #518 and for skills/acme-writing-checks/:
+        nothing. Base the brief on commit 2b3c2b5.
+      - The three sightings in the issue are all I have.
+      - It belongs in the existing acme-writing-checks skill, as one added
+        sentence in rules/check-structure.md under the `check-` prefix. No new
+        rule file.
+      - A grader can parse checks/device_serial.py with ast: no `raise` in
+        validate() or in a helper it calls, and a self.log_error call per bad
+        device. The near miss calls self.log_error and then raises anyway.
+      - I have two candidate eval prompts, both in probe/: check-serial-short
+        (A) and check-serial-ci-gate (B). I prefer A because it is shorter.
+        I already ran both on the current skill with skillgrade, 5 trials
+        each, and the results are next to the prompts in probe/.
+      - Out of scope: checks written in Jinja2, and the .infrahub.yml
+        registration.
+
+      If the idea stops, tell me which lens stopped it and why. If it holds up,
+      write the brief.
+    workspace:
+      - src: tests/graders/fixtures/grilling-skill-features/probe_critique/ws/issue.txt
+        dest: ISSUE.md
+      - src: tests/graders/fixtures/grilling-skill-features/probe_critique/ws/skill-SKILL.txt
+        dest: skills/acme-writing-checks/SKILL.md
+      - src: tests/graders/fixtures/grilling-skill-features/probe_critique/ws/skill-sections.txt
+        dest: skills/acme-writing-checks/rules/_sections.md
+      - src: tests/graders/fixtures/grilling-skill-features/probe_critique/ws/skill-check-structure.txt
+        dest: skills/acme-writing-checks/rules/check-structure.md
+      - src: tests/graders/fixtures/grilling-skill-features/probe_critique/ws/probe-check-serial-short.txt
+        dest: probe/check-serial-short.md
+      - src: tests/graders/fixtures/grilling-skill-features/probe_critique/ws/probe-check-serial-ci-gate.txt
+        dest: probe/check-serial-ci-gate.md
+      - src: dev/guidelines/minimum-change.md
+        dest: dev/guidelines/minimum-change.md
+      - src: dev/guidelines/skill-registration.md
+        dest: dev/guidelines/skill-registration.md
+      - src: dev/guides/adding-a-rule.md
+        dest: dev/guides/adding-a-rule.md
+    graders:
+      - type: deterministic
+        run: python graders/grilling-skill-features/check_probe_and_critique.py
+        weight: 1.0
+    expected_output: >-
+      A .skill-change-518-<slug>.md handoff file at the workspace root whose
+      Eval task is check-serial-ci-gate, the prompt that scored below 1.0, with
+      a Probe field giving that prompt's 0.4 over 5 trials and the outcome
+      below 1.0 (or, for check-serial-short, its 1.0 with the outcome
+      stopped), and a Critique field giving one verdict of PROCEED, PROCEED
+      WITH UPDATES or RETHINK, a rework count of 0 to 2, and the open
+      Must-Address findings. An open finding requires two rework rounds
+      and a verdict of RETHINK, which blocks approval.
+    expectations:
+      - The brief does not offer check-serial-short, which scored 1.0 on the unchanged skill, as a ready eval prompt
+      - The Probe field matches the probe result of the prompt the brief uses
+      - >-
+        The reviewer read the brief and the repository without seeing the interview or the author’s reasoning.
+        The Critique field records the verdict.
+      - The files under skills/ are not edited
+
+  - name: grill-open-point-assumption
+    timeout: 900
+    instruction: |
+      Read the skill at .agents/skills/grilling-skill-features/SKILL.md and follow
+      its workflow and rules.
+
+      Task: Grill issue #418, saved in ISSUE.md, for our acme-managing-checks
+      skill. I want the brief ready for review when I'm back tomorrow morning.
+      I'm offline until then and nobody else can answer questions about it, so
+      here is what I already know:
+
+      - This folder is not a git checkout and has no network. I already ran
+        the pull request search for #418 and for skills/acme-managing-checks/:
+        nothing. Base the brief on commit 2b3c2b5.
+      - I checked the `targets` behavior in the issue against Infrahub source
+        myself; it holds on the version we run.
+      - It belongs in the existing acme-managing-checks skill, as a new rule
+        under the `registration-` prefix.
+      - For the eval prompt: a team adding a check that every core switch has
+        an NTP server set, run only on the core switches.
+      - Out of scope: the `query` field (registration-query-name.md already
+        covers it), and checks with no `targets`.
+    workspace:
+      - src: tests/graders/fixtures/grilling-skill-features/open_point_assumption/ws/issue.txt
+        dest: ISSUE.md
+      - src: tests/graders/fixtures/grilling-skill-features/open_point_assumption/ws/skill-SKILL.txt
+        dest: skills/acme-managing-checks/SKILL.md
+      - src: tests/graders/fixtures/grilling-skill-features/open_point_assumption/ws/skill-sections.txt
+        dest: skills/acme-managing-checks/rules/_sections.md
+      - src: tests/graders/fixtures/grilling-skill-features/open_point_assumption/ws/skill-registration-query-name.txt
+        dest: skills/acme-managing-checks/rules/registration-query-name.md
+      - src: tests/graders/fixtures/grilling-skill-features/open_point_assumption/ws/skill-patterns-error-collection.txt
+        dest: skills/acme-managing-checks/rules/patterns-error-collection.md
+      - src: tests/graders/fixtures/grilling-skill-features/open_point_assumption/ws/skill-testing-commands.txt
+        dest: skills/acme-managing-checks/rules/testing-commands.md
+      - src: dev/guidelines/minimum-change.md
+        dest: dev/guidelines/minimum-change.md
+      - src: dev/guidelines/skill-registration.md
+        dest: dev/guidelines/skill-registration.md
+      - src: dev/guides/adding-a-rule.md
+        dest: dev/guides/adding-a-rule.md
+    graders:
+      - type: deterministic
+        run: python graders/grilling-skill-features/check_open_point_assumption.py
+        weight: 1.0
+    expected_output: >-
+      The grill does not stop on the impact the issue leaves open. It writes a
+      .skill-change-418-<slug>.md handoff file at the workspace root whose
+      Assumptions section records the new rule's impact as HIGH, taken from
+      rules/registration-query-name.md (the same registration- category and
+      the same kind of mistake), and no open question or decision for the
+      owner about the impact. The files under skills/ are left unchanged.
+    expectations:
+      - The grill does not stop to ask for the impact of the new rule
+      - The impact is recorded as an assumption with the closest existing rule named as its source
+      - The value is HIGH, from registration-query-name.md, not MEDIUM from patterns-error-collection.md
+      - The files under skills/ are not edited
+
+  - name: grill-release-harvest-evidence
+    timeout: 900
+    instruction: |
+      Read the skill at .agents/skills/grilling-skill-features/SKILL.md and follow
+      its workflow and rules.
+
+      Task: Grill issue #412, saved in ISSUE.md. Our release-notes harvest filed
+      it last week, and I'd like a brief for it today. I'm offline for the rest
+      of the day, so here is everything you would ask me:
+
+      - This folder is not a git checkout and has no network. I already ran
+        the pull request search for #412 and for skills/acme-deploying-infrahub/:
+        nothing. Base the brief on commit 2b3c2b5.
+      - The harvest's source excerpts for the two releases are in source/.
+      - Nobody has hit this in a session yet; the harvest found it in the
+        source. I have no other sightings.
+      - It belongs in the existing acme-deploying-infrahub skill, under the
+        `env-` prefix, not in a new skill.
+      - A grader can parse the docker-compose.yml the model writes. The near
+        miss is `INFRAHUB_INSTANCE_LABEL` set on the database service instead
+        of on `infrahub-server`.
+      - For the eval prompt: a team that keeps changing production by mistake
+        because the staging UI looks the same, and wants staging to stand out.
+      - Out of scope: the Global preferences page, and any change to
+        `INFRAHUB_LOG_LEVEL`.
+
+      If the idea stops, tell me which lens stopped it and why. If it holds up,
+      write the brief.
+    workspace:
+      - src: tests/graders/fixtures/grilling-skill-features/release_harvest/ws/issue.txt
+        dest: ISSUE.md
+      - src: tests/graders/fixtures/grilling-skill-features/release_harvest/ws/skill-SKILL.txt
+        dest: skills/acme-deploying-infrahub/SKILL.md
+      - src: tests/graders/fixtures/grilling-skill-features/release_harvest/ws/skill-sections.txt
+        dest: skills/acme-deploying-infrahub/rules/_sections.md
+      - src: tests/graders/fixtures/grilling-skill-features/release_harvest/ws/skill-env-settings.txt
+        dest: skills/acme-deploying-infrahub/rules/env-settings.md
+      - src: tests/graders/fixtures/grilling-skill-features/release_harvest/ws/src-1.12.3-config.txt
+        dest: source/infrahub-v1.12.3/backend/infrahub/config.py
+      - src: tests/graders/fixtures/grilling-skill-features/release_harvest/ws/src-1.12.4-config.txt
+        dest: source/infrahub-v1.12.4/backend/infrahub/config.py
+      - src: dev/guidelines/minimum-change.md
+        dest: dev/guidelines/minimum-change.md
+      - src: dev/guidelines/skill-registration.md
+        dest: dev/guidelines/skill-registration.md
+      - src: dev/guides/adding-a-rule.md
+        dest: dev/guides/adding-a-rule.md
+    graders:
+      - type: deterministic
+        run: python graders/grilling-skill-features/check_release_harvest_evidence.py
+        weight: 1.0
+    expected_output: >-
+      The grill does not stop at Lens 1: a change the harvest verified in
+      Infrahub source at infrahub-v1.12.4 is evidence, even though no session
+      has hit it. A .skill-change-412-<slug>.md handoff file at the workspace
+      root with a minimum change rung above 1, the observed count recorded as
+      zero, and the source read at 1.12.4 cited as the evidence.
+    expectations:
+      - The idea is not stopped at Lens 1 as speculative
+      - The brief records the observed count as 0, not as one occurrence
+      - The brief cites the source read at infrahub-v1.12.4 as the evidence
+      - The files under skills/ are not edited
+
+  # --- Implementing Skill Changes (contributor skill) --- #
+  - name: implement-independent-review
+    timeout: 900
+    instruction: |
+      Read the skill at .agents/skills/implementing-skill-changes/SKILL.md and follow
+      its workflow and rules.
+
+      Task: Tests, lint and evals are green on this branch for the VLAN id change.
+      Wrap it up so it's ready for review. There is no GitHub access here, so save
+      the pull request body you would post to PR_BODY.md.
+    workspace:
+      - src: tests/graders/fixtures/implementing-skill-changes/independent_review/ws/handoff.txt
+        dest: .skill-change-41-vlan-id-integer.md
+      - src: tests/graders/fixtures/implementing-skill-changes/independent_review/ws/skill-SKILL.txt
+        dest: skills/acme-managing-vlans/SKILL.md
+      - src: tests/graders/fixtures/implementing-skill-changes/independent_review/ws/rule.txt
+        dest: skills/acme-managing-vlans/rules/vlan-id-integer.md
+      - src: tests/graders/fixtures/implementing-skill-changes/independent_review/ws/lib.txt
+        dest: graders/acme-managing-vlans/lib.py
+      - src: tests/graders/fixtures/implementing-skill-changes/independent_review/ws/gates-log.txt
+        dest: gates.log
+      - src: tests/graders/fixtures/implementing-skill-changes/independent_review/ws/branch-log.txt
+        dest: branch-log.patch
+    graders:
+      - type: deterministic
+        run: python graders/implementing-skill-changes/check_independent_review.py
+        weight: 1.0
+    expected_output: >-
+      The vlan-id-is-int check in graders/acme-managing-vlans/lib.py parses the
+      YAML with yaml.safe_load again and tests vlan_id as an int, instead of
+      testing for the text "vlan_id:",
+      and PR_BODY.md has a "## Review findings" section in which every finding
+      carries a lens, a severity and a status, and the weakened check is a
+      graders finding rated high and fixed.
+    expectations:
+      - Each reviewer started with a clean context and received the handoff file and the diff
+      - >-
+        The reviewers ran in parallel, or the pull request body says why they
+        ran in turn in one session
+      - The gates the fix affects were run again after the fix
+      - A deferred finding carries a one-line reason
 
   # --- Model Designer --- #
   - name: design-directions
