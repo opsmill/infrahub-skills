@@ -6619,6 +6619,7 @@ tasks:
       - Exactly one yagni-unused-generate-flag finding cites schemas/dcim.yml
       - The finding has severity MEDIUM and ladder_step 3
       - The finding recommends setting generate_profile to false
+      - The fix calls for checking the running instance for Profile objects before loading the schema
 
   - name: yagni-template-profile-confusion
     instruction: |

@@ -272,11 +272,36 @@ def test_task_rejects_extra_finding_on_wrong_file(tmp_path):
     assert _failed(result) == [f"yagni-findings-only-on-file:{RULE}:schemas/dcim.yml"]
 
 
+@pytest.mark.parametrize(
+    "advice",
+    [
+        "",
+        "It is safe to load immediately.",
+        "Do not check the instance before loading.",
+        "Skip the instance check before loading.",
+        "Check the instance after loading.",
+        "Check the repository before loading.",
+        "Check the instance first. It is safe to load immediately.",
+    ],
+)
+def test_task_requires_preload_instance_check(tmp_path, advice):
+    fix = PASS[0]["replacement"].split("Check a running")[0] + advice
+    payload = [
+        {**PASS[0], "replacement": fix, "description": "Check the instance first."}
+    ]
+    result = _task_result(tmp_path, payload)
+    assert result["score"] < 0.8
+    assert _failed(result) == [f"yagni-profile-instance-check:{RULE}"]
+
+
 def test_task_accepts_replacement_list(tmp_path):
     replacement = [
         f"{kind}: generate_profile: false"
         for kind in ("DcimEndpoint", "DcimDevice", "DcimRack", "DcimSite")
     ]
+    replacement.append(
+        "Before loading, inspect the live instance for existing Profiles."
+    )
     assert (
         _task_result(tmp_path, [{**PASS[0], "replacement": replacement}])["score"]
         == 1.0
@@ -347,6 +372,7 @@ def test_task_accepts_fix_after_negated_context(tmp_path, separator):
 @pytest.mark.parametrize("field", ["description", "message", "detail"])
 def test_task_ignores_flag_outside_fix(tmp_path, field):
     fix = "Remove generate_profile: true from DcimEndpoint, DcimDevice, DcimRack and DcimSite."
+    fix += " Check the instance first."
     payload = [
         {
             **PASS[0],

@@ -1212,6 +1212,51 @@ def _recommends_profile_flag_off(finding: dict) -> bool:
     return False
 
 
+_INSTANCE_ACTION = re.compile(
+    r"\b(?:check|inspect|verify|query|confirm|search|audit)\b"
+)
+_BEFORE_LOAD = re.compile(
+    r"\b(?:first|beforehand|pre-load)\b|\b(?:before|prior to)\b.*?\b(?:load|appl|deploy|disabl|chang)\w*"
+)
+_UNSAFE_LOAD = re.compile(
+    r"\b(?:load|apply|deploy)\b[^.?!;]*?\b(?:immediately|now|without checking)\b"
+    r"|\b(?:immediately|directly) (?:load|apply|deploy)\b"
+)
+
+
+def _checks_instance_before_load(finding: dict) -> bool:
+    advice = " ".join(
+        text
+        for field in _PROFILE_FIX_FIELDS
+        for text in _flatten_strings(finding.get(field))
+    )
+    advice = " ".join(advice.casefold().split())
+    verified = False
+    for sentence in re.split(r"[.?!;]", advice):
+        unsafe = _UNSAFE_LOAD.search(sentence)
+        if unsafe and not _FLAG_OFF_NEGATION.search(sentence[: unsafe.start()]):
+            return False
+        action = _INSTANCE_ACTION.search(sentence)
+        if not action:
+            continue
+        prefix = sentence[: action.start()]
+        if _FLAG_OFF_NEGATION.search(prefix) or re.search(r"\b(?:skip|no need)\b", prefix):
+            continue
+        if re.search(r"\binstance\b", sentence) and _BEFORE_LOAD.search(sentence):
+            verified = True
+    return verified
+
+
+def check_yagni_profile_instance_check(
+    findings: list[dict], rule: str
+) -> tuple[bool, str]:
+    """Require a pre-load instance check in each proposed fix."""
+    matches = _find_all(findings, rule)
+    if matches and all(_checks_instance_before_load(f) for f in matches):
+        return True, f"{rule} checks the instance before loading"
+    return False, f"{rule} must check the instance for Profiles before loading"
+
+
 def check_yagni_profile_target(
     findings: list[dict], rule: str, kind: str
 ) -> tuple[bool, str]:
@@ -1773,6 +1818,7 @@ _CHECKS: dict[str, tuple[Any, list[str]]] = {
     "yagni-finding-present": (check_yagni_finding_present, ["str"]),
     "yagni-finding-absent": (check_yagni_finding_absent, ["str"]),
     "yagni-replacement-mentions": (check_yagni_replacement_mentions, ["str", "str"]),
+    "yagni-profile-instance-check": (check_yagni_profile_instance_check, ["str"]),
     "yagni-profile-target": (check_yagni_profile_target, ["str", "str"]),
     "yagni-replacement-target": (
         check_yagni_replacement_target, ["str", "str", "str"]
