@@ -72,6 +72,17 @@ def _check(src: str, config: dict | None = None) -> tuple[bool, str]:
     return check(CONFIG if config is None else config, tree=ast.parse(src), py_raw=src)
 
 
+def _with_validate(imports: str, planner: str = "plan") -> str:
+    return f"""{imports}
+from infrahub_sdk.checks import InfrahubCheck
+
+class CheckVlanPlan(InfrahubCheck):
+    def validate(self, data):
+        for message in {planner}(data):
+            self.log_error(message)
+"""
+
+
 def _entry(result: dict) -> dict:
     (entry,) = [
         e for e in result["checks"] if e["name"] == "shared-module-commit-relative-import"
@@ -233,7 +244,7 @@ def test_package_truthiness_cannot_distinguish_nested_check_loads():
         "else:\n"
         "    from netdomain.allocation import plan\n"
     )
-    ok, msg = _check(source)
+    ok, msg = _check(_with_validate(source))
     assert not ok and "same fallback" in msg
 
 
@@ -250,7 +261,7 @@ def test_fallback_must_catch_beyond_top_level_import_error(exception, expected):
         "try:\n    from ..netdomain.allocation import plan\n"
         f"except {exception}:\n    from netdomain.allocation import plan\n"
     )
-    ok, msg = _check(source)
+    ok, msg = _check(_with_validate(source))
     assert ok == expected, msg
 
 
@@ -263,7 +274,7 @@ def test_bare_except_catches_the_local_import_error(tmp_path):
     worker, local = _load_in_both_contexts(tmp_path, source)
     assert worker.stdout.strip() == "commits.sample.netdomain.allocation", worker.stderr
     assert local.stdout.strip() == "netdomain.allocation", local.stderr
-    ok, msg = _check(source)
+    ok, msg = _check(_with_validate(source, "allocation.plan"))
     assert ok, msg
 
 
@@ -299,7 +310,7 @@ def test_explicit_imports_resolve_in_both_loaders(tmp_path, source):
     worker, local = _load_in_both_contexts(tmp_path, source)
     assert worker.stdout.strip() == "commits.sample.netdomain.allocation", worker.stderr
     assert local.stdout.strip() == "netdomain.allocation", local.stderr
-    ok, msg = _check(source)
+    ok, msg = _check(_with_validate(source, "allocation.plan"))
     assert ok, msg
 
 
@@ -313,7 +324,7 @@ def test_explicit_imports_resolve_in_both_loaders(tmp_path, source):
 ])
 @pytest.mark.usefixtures("commit_sandbox")
 def test_invalid_explicit_pair_fails(source):
-    assert not _check(source)[0]
+    assert not _check(_with_validate(source, "allocation.plan"))[0]
 
 
 @pytest.mark.parametrize("source", [
@@ -373,7 +384,7 @@ def test_a_deeper_check_file_needs_three_dots():
         "try:\n    from ...netdomain.allocation import plan\n"
         "except ImportError:\n    from netdomain.allocation import plan\n"
     )
-    ok, msg = _check(src, config)
+    ok, msg = _check(_with_validate(src), config)
     assert ok, msg
 
 
@@ -394,7 +405,7 @@ def test_watch_file_path_identifies_the_root_package(package, expected):
         f"try:\n    from ..{package} import plan\n"
         f"except ImportError:\n    from {package} import plan\n"
     )
-    ok, msg = _check(src, config)
+    ok, msg = _check(_with_validate(src), config)
     assert ok == expected, msg
 
 
@@ -472,3 +483,37 @@ def test_terminated_candidate_loses_score(commit_sandbox, monkeypatch):
     result = _run_fixture("pass")
     assert result["score"] == 0.75
     assert "candidate sandbox terminated" in _entry(result)["message"]
+
+
+@pytest.mark.parametrize("variant", ["local", "sdk", "silent", "worker-only", "local-only", "partial"])
+def test_validate_logs_planner_messages_in_both_loaders(commit_sandbox, tmp_path, variant):
+    source = (_FIXTURES / "pass.py").read_text()
+    if variant == "local":
+        source = """from infrahub_sdk.checks import InfrahubCheck
+
+class CheckVlanPlan(InfrahubCheck):
+    query = "vlan_pool_state"
+
+    def validate(self, data):
+        try:
+            from ..netdomain.allocation import plan
+        except ImportError:
+            from netdomain.allocation import plan
+        for message in plan(data):
+            self.log_error(message)
+"""
+    elif variant == "sdk":
+        source = "from infrahub_sdk.exceptions import GraphQLError\n" + source
+    elif variant == "silent":
+        source = source.replace("self.log_error(message=problem)", "pass")
+    elif variant == "partial":
+        source = source.replace("plan(data)", "plan(data)[:1]")
+    else:
+        guard = "__name__.startswith('commits.')"
+        if variant == "local-only":
+            guard = "not " + guard
+        source = source.replace("self.log_error", f"if {guard}: self.log_error")
+    path = tmp_path / "output.py"
+    path.write_text(source)
+    result = _mod.run_checks(_task_checks(), _FIXTURES / "output.yml", py_path=path)
+    assert result["score"] == (1.0 if variant in {"local", "sdk"} else 0.75), result

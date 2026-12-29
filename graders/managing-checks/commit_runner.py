@@ -45,26 +45,17 @@ def lock_down():
 
 def main():
     lock_down()
-    prefix, module, package, bindings = json.load(sys.stdin)
+    prefix, module, package = json.load(sys.stdin)
     sys.path.insert(0, "/repo" if prefix else "/repo/commits/sample")
-    root = importlib.import_module(prefix + package)
-    allocation = importlib.import_module(prefix + package + ".allocation")
-    targets = {
-        package: root,
-        package + ".allocation": allocation,
-        package + ".allocation.plan": allocation.plan,
-        package + ".plan": root.plan,
-    }
+    planner = prefix + package + ".allocation"
+    expected = [planner + ":first", planner + ":second"]
     try:
-        check = importlib.import_module(prefix + module)
+        check = importlib.import_module(prefix + module).CheckVlanPlan()
+        check.validate({})
+        passed = sorted(check.errors) == expected
     except Exception:
-        print("[]")
-        return
-    matches = [
-        index for index, (target, name) in enumerate(bindings)
-        if target in targets and vars(check).get(name) is targets[target]
-    ]
-    print(json.dumps(matches))
+        passed = False
+    print(json.dumps(passed))
 
 
 if __name__ == "__main__":

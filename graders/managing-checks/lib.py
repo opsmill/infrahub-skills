@@ -566,7 +566,7 @@ def _local_check_module(config: dict) -> str:
     return "checks.check_x"
 
 
-def _load_commit(root: Path, payload: list) -> set[int] | None:
+def _load_commit(root: Path, payload: list[str]) -> bool | None:
     """Expose only the system Python runtime, trusted runner and synthetic repository."""
     runner = Path(__file__).with_name("commit_runner.py")
     python = "/usr/bin/python3"
@@ -599,13 +599,11 @@ def _load_commit(root: Path, payload: list) -> set[int] | None:
             matches = json.loads(result.read(1025))
     except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
         return None
-    if not isinstance(matches, list) or not all(type(i) is int and 0 <= i < len(payload[3]) for i in matches):
-        return None
-    return set(matches)
+    return matches if isinstance(matches, bool) else None
 
 
 def _verify_commit_imports(
-    source: str, module: str, package: str, pairs: list[tuple[str, str, str]],
+    source: str, module: str, package: str,
 ) -> tuple[bool, str]:
     if not package.isidentifier() or not all(part.isidentifier() for part in module.split(".")):
         return False, "invalid check or package name"
@@ -614,39 +612,50 @@ def _verify_commit_imports(
         checkout = root / "commits" / "sample"
         shared = checkout / package
         shared.mkdir(parents=True)
-        (shared / "allocation.py").write_text("def plan(data): return []\n")
+        (shared / "allocation.py").write_text(
+            'def plan(data): return [__name__ + ":first", __name__ + ":second"]\n'
+        )
         (shared / "__init__.py").write_text("from .allocation import plan\n")
-        sdk = "class InfrahubCheck: pass\n"
+        sdk = """class InfrahubCheck:
+    def __init__(self):
+        self.errors = []
+
+    def log_error(self, message, **kwargs):
+        self.errors.append(message)
+"""
         for path in (root, checkout):
             (path / "infrahub_sdk").mkdir()
             (path / "infrahub_sdk/checks.py").write_text(sdk)
+            (path / "infrahub_sdk/exceptions.py").write_text(
+                "class GraphQLError(Exception): pass\n"
+                "class NodeNotFound(Exception): pass\n"
+                "class SchemaNotFoundError(Exception): pass\n"
+            )
+            (path / "infrahub_sdk/node.py").write_text("class InfrahubNode: pass\n")
         check = checkout.joinpath(*module.split(".")).with_suffix(".py")
         check.parent.mkdir(parents=True, exist_ok=True)
         check.write_text(source)
-        matches = set(range(len(pairs)))
-        for index, prefix in enumerate(("commits.sample.", ""), start=1):
-            bindings = [(pair[0], pair[index]) for pair in pairs]
-            resolved = _load_commit(root, [prefix, module, package, bindings])
+        for prefix in ("commits.sample.", ""):
+            resolved = _load_commit(root, [prefix, module, package])
             if resolved is None:
                 return False, f"{prefix}{module} candidate sandbox terminated"
             if not resolved:
-                return False, f"{prefix}{module} must load and bind the shared target using the same fallback"
-            matches &= resolved
-        if matches:
-            return True, f"reaches {package!r} relative to the commit and by absolute name locally"
-        return False, "the same fallback must bind the shared target in both loaders"
+                return False, f"{prefix}{module} must load and log each planner message using the same fallback"
+        return True, f"logs planner messages from {package!r} in both loaders"
 
 
 @cache
 def require_commit_sandbox() -> None:
     """Check both loaders with trusted code before scoring any answer."""
     source = (
+        "from infrahub_sdk.checks import InfrahubCheck\n"
         "try:\n    from ..netdomain.allocation import plan\n"
         "except ImportError:\n    from netdomain.allocation import plan\n"
+        "class CheckVlanPlan(InfrahubCheck):\n"
+        "    def validate(self, data):\n"
+        "        for message in plan(data): self.log_error(message)\n"
     )
-    ok, _ = _verify_commit_imports(
-        source, "checks.probe", "netdomain", [("netdomain.allocation.plan", "plan", "plan")],
-    )
+    ok, _ = _verify_commit_imports(source, "checks.probe", "netdomain")
     if not ok:
         raise SystemExit(
             "Shared import sandbox probe failed. Requires Linux x86-64, system Python 3, "
@@ -763,16 +772,10 @@ def check_shared_module_commit_relative_import(
             f"{sorted(absolute.keys() - _STDLIB_AND_SDK)})"
         )
 
-    def targets(branch: list[ast.stmt], imports: list[ast.ImportFrom]) -> dict[str, str]:
-        return {
-            f"{stmt.module}.{alias.name}" if stmt.module else alias.name: alias.asname or alias.name
-            for stmt in imports if stmt in branch for alias in stmt.names
-        }
-
     for pkg in sorted(shared):
         if any(id(node) in top_level for node in relative[pkg] + absolute[pkg]):
             continue
-        pairs = []
+        paired = False
         for node in ast.walk(tree):
             if isinstance(node, ast.If):
                 alternatives = [node.orelse]
@@ -782,13 +785,12 @@ def check_shared_module_commit_relative_import(
                 continue
             for other in alternatives:
                 for worker, local in ((node.body, other), (other, node.body)):
-                    left = targets(worker, relative[pkg])
-                    right = targets(local, absolute[pkg])
-                    pairs.extend((key, left[key], right[key]) for key in sorted(left.keys() & right.keys()))
-        if pairs:
+                    if any(stmt in worker for stmt in relative[pkg]) and any(stmt in local for stmt in absolute[pkg]):
+                        paired = True
+        if paired:
             try:
                 require_commit_sandbox()
-                return _verify_commit_imports(py_raw, local_module, pkg, pairs)
+                return _verify_commit_imports(py_raw, local_module, pkg)
             except (OSError, ValueError):
                 return False, "cannot prepare isolated checkout"
     if any(id(node) in top_level for pkg in shared for node in relative[pkg] + absolute[pkg]):
