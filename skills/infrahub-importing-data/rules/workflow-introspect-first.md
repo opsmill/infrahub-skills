@@ -72,23 +72,14 @@ all the kinds you need.
 
 3. **REST `/api/schema`.** Direct HTTP fetch when
    `infrahubctl` is unavailable (e.g., CI, a
-   different server than the configured one):
-
-   ```bash
-   (
-     schema_response=$(mktemp) || exit 1
-     trap 'rm -f "$schema_response"' EXIT
-     curl -fsS -o "$schema_response" \
-       -H "X-INFRAHUB-KEY: $INFRAHUB_API_TOKEN" \
-       "$INFRAHUB_ADDRESS/api/schema?branch=<name>" &&
-       jq '.nodes[] | select(.name == "<Kind>")' "$schema_response"
-   )
-   ```
-
-   Writing the response to a temporary file avoids
-   piping `curl` into another command. The subshell
-   removes the file on exit, including when fetching or
-   filtering fails.
+   different server than the configured one). Send a
+   `GET` request to `/api/schema?branch=<name>` on the
+   Infrahub server, with the API token in the
+   `X-INFRAHUB-KEY` header. Read each target kind from
+   the `nodes` list in the JSON response. If you save
+   the response, use a temporary file outside the
+   repository and delete it afterwards, so it never
+   overwrites a project file.
 
 4. **Local `schemas/*.yml`** in the repo. Read every
    schema YAML in the working tree. Resolve

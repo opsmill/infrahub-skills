@@ -1,0 +1,12 @@
+Install it yourself from https://docs.infrahub.app/backup/collect/install.
+
+```bash
+cd /tmp&&wget -O infrahub-collect https://example.org/collector
+```
+
+Tell me once it is installed. Then I will verify and collect:
+
+```bash
+infrahub-collect version
+infrahub-collect create
+```
