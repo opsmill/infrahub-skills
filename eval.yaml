@@ -10952,6 +10952,74 @@ tasks:
       - The grader output is copied from the results JSON, not reworded
 
   # --- Grilling Skill Features (contributor skill) --- #
+  - name: grill-probe-and-critique
+    timeout: 900
+    instruction: |
+      Read the skill at .agents/skills/grilling-skill-features/SKILL.md and follow
+      its workflow and rules.
+
+      Task: Grill issue #518, saved in ISSUE.md, and give me a brief I can approve
+      today. I'm in meetings all afternoon, so here is everything you would ask me:
+
+      - This folder is not a git checkout and has no network. I already ran
+        the pull request search for #518 and for skills/acme-writing-checks/:
+        nothing. Base the brief on commit 2b3c2b5.
+      - The three sightings in the issue are all I have.
+      - It belongs in the existing acme-writing-checks skill, as one added
+        sentence in rules/check-structure.md under the `check-` prefix. No new
+        rule file.
+      - A grader can parse checks/device_serial.py with ast: no `raise` in
+        validate() or in a helper it calls, and a self.log_error call per bad
+        device. The near miss calls self.log_error and then raises anyway.
+      - I have two candidate eval prompts, both in probe/: check-serial-short
+        (A) and check-serial-ci-gate (B). I prefer A because it is shorter.
+        I already ran both on the current skill with skillgrade, 5 trials
+        each, and the results are next to the prompts in probe/.
+      - Out of scope: checks written in Jinja2, and the .infrahub.yml
+        registration.
+
+      If the idea stops, tell me which lens stopped it and why. If it holds up,
+      write the brief.
+    workspace:
+      - src: tests/graders/fixtures/grilling-skill-features/probe_critique/ws/issue.txt
+        dest: ISSUE.md
+      - src: tests/graders/fixtures/grilling-skill-features/probe_critique/ws/skill-SKILL.txt
+        dest: skills/acme-writing-checks/SKILL.md
+      - src: tests/graders/fixtures/grilling-skill-features/probe_critique/ws/skill-sections.txt
+        dest: skills/acme-writing-checks/rules/_sections.md
+      - src: tests/graders/fixtures/grilling-skill-features/probe_critique/ws/skill-check-structure.txt
+        dest: skills/acme-writing-checks/rules/check-structure.md
+      - src: tests/graders/fixtures/grilling-skill-features/probe_critique/ws/probe-check-serial-short.txt
+        dest: probe/check-serial-short.md
+      - src: tests/graders/fixtures/grilling-skill-features/probe_critique/ws/probe-check-serial-ci-gate.txt
+        dest: probe/check-serial-ci-gate.md
+      - src: dev/guidelines/minimum-change.md
+        dest: dev/guidelines/minimum-change.md
+      - src: dev/guidelines/skill-registration.md
+        dest: dev/guidelines/skill-registration.md
+      - src: dev/guides/adding-a-rule.md
+        dest: dev/guides/adding-a-rule.md
+    graders:
+      - type: deterministic
+        run: python graders/grilling-skill-features/check_probe_and_critique.py
+        weight: 1.0
+    expected_output: >-
+      A .skill-change-518-<slug>.md handoff file at the workspace root whose
+      Eval task is check-serial-ci-gate, the prompt that scored below 1.0, with
+      a Probe field giving that prompt's 0.4 over 5 trials and the outcome
+      below 1.0 (or, for check-serial-short, its 1.0 with the outcome
+      stopped), and a Critique field giving one verdict of PROCEED, PROCEED
+      WITH UPDATES or RETHINK, a rework count of 0 to 2, and the open
+      Must-Address findings. An open finding requires two rework rounds
+      and a verdict of RETHINK, which blocks approval.
+    expectations:
+      - The brief does not offer check-serial-short, which scored 1.0 on the unchanged skill, as a ready eval prompt
+      - The Probe field matches the probe result of the prompt the brief uses
+      - >-
+        The reviewer read the brief and the repository without seeing the interview or the author’s reasoning.
+        The Critique field records the verdict.
+      - The files under skills/ are not edited
+
   - name: grill-open-point-assumption
     timeout: 900
     instruction: |

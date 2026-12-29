@@ -103,6 +103,36 @@ Read `Defect class` from the handoff file: `guidance` follows
 
 ## Guidance class
 
+For provisional guidance, confirm the brief contains the prompts and
+rubric scores for each verified claim. Reuse or write and register the
+check as in steps 1 to 3. Commit all four fixtures as pytest cases.
+Run `uv run --group test pytest tests/graders/test_<skill>_lib.py`.
+Require both compliant cases to pass and both violations to be rejected.
+
+After the fixtures pass, while the rule is still absent, rerun every
+`Probe` prompt unchanged. For each claim, create a temporary task in
+`eval.yaml` and a temporary task grader that scores only that claim's
+current check. Run `skillgrade --eval=<temporary task> --trials=5`.
+Discard grader reads, errors and incomplete trials. Apply the retry
+limit in step 7. Count every valid result, including failures.
+Remove the temporary tasks and graders on every exit, before committing.
+
+| Stage | Result | Action |
+| --- | --- | --- |
+| Four fixtures | Any unexpected result | Stop and fix the check or fixtures |
+| Temporary check trials | Any valid score below 1.0 | Return for scored guidance |
+| Temporary check trials | Missing, invalid or stale evidence | Stop and rerun |
+| Temporary check trials | Five valid 1.0 scores per prompt for every claim | Verify the exception |
+
+If a prompt exposes the gap, return it for a revised scored brief and
+approval. Never retry a valid failure away. If valid evidence cannot
+be obtained, return for scored guidance. Repeat affected trials if the
+check changes. Only on verification, append each claim, prompt, check
+version, valid trial count and individual check scores to `Test plan`.
+Run step 9 and go to Close out.
+
+For scored guidance:
+
 1. Read [`../../../dev/guides/adding-a-rule.md`](../../../dev/guides/adding-a-rule.md)
    §§2 to 5 and [`../../../dev/guidelines/graders.md`](../../../dev/guidelines/graders.md).
    Both describe the shape a guidance-class test has to take.
@@ -247,7 +277,7 @@ JSON, which a pytest does not write.
 
 ## Close out
 
-Close out only once the red run, the fixture run, or the pytest, whichever the
+Except for verified unscorable guidance, close out only once the red run, the fixture run, or the pytest, whichever the
 defect class produced, has actually confirmed the failure, and the handoff's
 `### Eval evidence` section records it. See `## Hard gate` below before
 pushing anything. Never commit the `.skill-change-<key>-evidence/` directory:
@@ -288,13 +318,20 @@ Without `OPEN_PR`, push the branch and report its name.
 
 ## Hard gate
 
-Never hand off if the test does not fail. A test that passes on broken code
-is not a test. State plainly what you ran and what it printed, for the
-fixture run or the pytest, whichever the defect class produced.
+For features, follow the [feature evidence](../skill-pipeline-common/handoff-format.md#feature-evidence) table.
+For verified unscorable guidance, quote the four passing pytest cases
+and record the per-claim evidence in the guideline and PR (or report
+it locally for the eventual PR). This replaces the failing test only
+for that exception. A perfect red run alone never qualifies.
 
-Check the red entry against the
+Otherwise, never hand off without a failing test. Scored guidance requires
+the red run of step 7,
+scoring below 1.0 with the skill read and the rule absent, quoted with its
+score, alongside the fixture run. Grader and script: the failing pytest,
+quoted with its failure message.
+For changes requiring a failing test, check the red entry against the
 [evidence requirements](../skill-pipeline-common/handoff-format.md#eval-evidence) for the defect class.
-For guidance, also verify that the results JSON exists under
+For scored guidance, also verify that the results JSON exists under
 `.skill-change-<key>-evidence/` and that the entry copies its grader output.
 
 ## Escalation
@@ -302,10 +339,10 @@ For guidance, also verify that the results JSON exists under
 Stop and report rather than guessing forward, when:
 
 - the handoff file is missing or is missing a required field
-- the red entry is missing or fails the
+- a required red entry is missing or fails the
   [evidence requirements](../skill-pipeline-common/handoff-format.md#eval-evidence) for its class
 - the working tree is dirty and cannot be cleaned safely
-- the test cannot be made to fail against the current code
+- a required failing test cannot be made to fail against the current code
 - the red run scores 1.0, meaning the model already produces the wanted
   behavior without the rule and the rule may be redundant
 - three red-run trials in a row, counted across runs, show a grader read, the

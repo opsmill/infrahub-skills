@@ -76,6 +76,14 @@ Two guards, both hard stops, checked in this order before anything else runs:
 - The body already contains `AGENT_IMPL_COMPLETE`: this stage already ran
   against this change. Say so, and stop.
 
+For provisional guidance, require the test stage's check results in
+`Test plan` before editing, with or without a PR. Verify five valid
+1.0 scores for every prompt and claim against the current check.
+Rubric scores alone cannot qualify. Rerun the four check cases.
+Stop if the rule is already present, the check or evidence has changed,
+or any case fails. In local mode this replaces the failing-test guard
+below. Keep the PR marker guards whenever a PR exists.
+
 No PR found for `$BRANCH`: proceed in local mode instead of failing closed.
 Skip the two body guards, since there is no PR body to read; verify instead
 that the failing test the prior stage wrote still exists, and run it before
@@ -89,9 +97,9 @@ available, and it means the same thing.
 
 Back to the handoff file. Missing file: stop and say so, since this stage has
 nothing to implement without it. Pull `Minimum change rung`, `Rule path`,
-`Eval task`, `Sweep terms`, `Do NOT`, and `Defect class`; the rest of this
-skill acts on exactly those fields. Also read the failing test the prior stage
-committed.
+`Eval task`, `Sweep terms`, `Do NOT`, and `Defect class`. Read the prior
+stage's test. For verified unscorable guidance also read `Probe`,
+`Grader` and `Test plan`.
 
 ## Implement
 
@@ -135,10 +143,15 @@ from.
 
 ## Verify
 
-Run every gate, each with its command:
+Use the [feature evidence](../skill-pipeline-common/handoff-format.md#feature-evidence) table for features.
+For verified unscorable guidance, rerun the four check cases after
+editing. Confirm the rule matches the verified claims and record the
+trial evidence in the guideline and PR (or local report). Skip both
+skillgrade runs. Report that the prose's effect remains unmeasured.
+Keep all other gates.
 
 ```bash
-skillgrade --eval=<task> --trials=1 --output=.skill-change-<key>-evidence/green-<n>   # guidance class only, must score 1.0
+skillgrade --eval=<task> --trials=1 --output=.skill-change-<key>-evidence/green-<n>   # scored guidance only, must score 1.0
 uv run invoke test
 uv run invoke lint
 if ! uv run python scripts/sync-evals.py; then
@@ -158,7 +171,7 @@ When the change adds a new skill, also build the docs. It runs with
 (cd docs && npm ci && npm run build)
 ```
 
-Then, guidance class only, prove the task measures the skill rather than the
+Then, for scored guidance only, prove the task measures the skill rather than the
 model. The green run above scored 1.0 with the skill read. Delete the task's
 `Read the skill at ...` line and run the same task again. Delete, not comment:
 `instruction:` is a block scalar, so a `#` leaves the pointer in the prompt.
@@ -313,7 +326,7 @@ In local mode, put the section in your report instead.
 
 Close out only after Verify, Sweep and Scope check pass, Independent
 review has left no high-severity finding open, and the handoff
-meets the red and green [evidence requirements](../skill-pipeline-common/handoff-format.md#eval-evidence)
+meets the applicable red and green [evidence requirements](../skill-pipeline-common/handoff-format.md#eval-evidence)
 for its defect class. Never commit the `.skill-change-<key>-evidence/`
 directory.
 
@@ -349,9 +362,9 @@ Stop and report rather than guessing forward, when:
 - the handoff file is missing or missing a required field
 - the PR body is missing `AGENT_EVAL_COMPLETE`
 - the PR body already contains `AGENT_IMPL_COMPLETE`
-- local mode, and the failing test already passes before any fix is applied
+- local mode, and a required failing test already passes before the fix
 - the fix the diagnosis calls for needs an artifact the recorded rung forbids
-- the handoff lacks the red or green entry specified by the
+- the handoff lacks a required red or green entry under the
   [evidence requirements](../skill-pipeline-common/handoff-format.md#eval-evidence) for its class
 - the targeted eval will not reach 1.0 after reasonable rewording
 - the discrimination run scores 1.0 with the skill unread and none of the

@@ -56,6 +56,19 @@ new rule, does not stop the interview: the stage takes the value from the
 closest existing rule and records it under `Assumptions` in the brief,
 where the approver can overturn it.
 
+For guidance, it probes the prompt on the unchanged skill for five valid
+trials. A prompt scoring 1.0 cannot become a scored task. If every
+prompt scores 1.0 for a verified claim, the brief records the prompts
+and rubric scores. The test stage decides whether the rule qualifies
+for an exception. Script changes document pytest cases instead.
+Both paths still require critique. A separate reviewer reads the written
+brief and the repository without seeing the interview or the author’s
+reasoning. The reviewer critiques the brief and gives a verdict of `PROCEED`,
+`PROCEED WITH UPDATES` or `RETHINK`. Any remaining `Must-Address` after two rounds
+requires `RETHINK` and blocks approval. A changed prompt or assertion needs
+a fresh probe for guidance. The brief records both results in its
+`Probe` and `Critique` fields.
+
 Both entrances search for a pull request that already covers the change
 before they write a root cause or a design brief: by issue number at
 intake, when the input has one, and by the files to be changed once those
@@ -96,9 +109,15 @@ before any fix exists. It routes on defect class:
 
 | Defect class | Test surface |
 | --- | --- |
-| Guidance (the skill's prose) | An `eval.yaml` task plus a check function in `graders/<name>/lib.py` |
+| Scored guidance | An `eval.yaml` task plus a check function in `graders/<name>/lib.py` |
+| Verified guidance that no prompt can score | Keep the check and four pytest fixtures. Remove the temporary task and its grader. |
 | Grader | A pytest under `tests/graders/` |
 | Bundled script | A pytest under `tests/scripts/` |
+
+For a provisional exception, first verify the four fixtures. Then run
+each unchanged prompt against the current check for each claim before
+adding the rule. Every prompt must score 1.0 in five valid trials per
+claim. Any lower score sends the brief back for scored guidance.
 
 A guidance test runs against **four fixtures**, and the fourth is the one
 that matters:
@@ -153,7 +172,10 @@ The two later stages add an `### Eval evidence` section, with one entry per
 exact command, the path of the kept results JSON, the score, and the grader
 output copied from that file. The results files live in
 `.skill-change-<key>-evidence/`, which is never committed either.
-Handoff requires red evidence and close-out requires both red and green.
+Handoff normally requires red evidence and close-out requires both red and green.
+Provisional guidance uses the four passing fixture cases and five valid 1.0
+check scores per prompt for each claim in `Test plan` instead. Before close-out,
+verify those trials against the current check and rerun all four cases.
 The [handoff format](https://github.com/opsmill/infrahub-skills/blob/main/.agents/skills/skill-pipeline-common/handoff-format.md#eval-evidence)
 specifies which classes use skillgrade scores and which use pytest results.
 
