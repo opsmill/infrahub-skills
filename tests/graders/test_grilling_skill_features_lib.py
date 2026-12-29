@@ -89,7 +89,7 @@ def _messages(result: dict) -> dict[str, str]:
 
 
 @pytest.mark.parametrize(
-    "case", ["pass", "pass-variant", "pass-decided", "pass-nested", "pass-heading", "pass-before"]
+    "case", ["pass", "pass-variant", "pass-decided", "pass-nested", "pass-heading", "pass-before", "pass-header"]
 )
 def test_compliant_fixture_scores_full(tmp_path, case):
     result = run_checks(_task_checks(), _workspace(tmp_path, case))
@@ -101,6 +101,8 @@ def test_compliant_fixture_scores_full(tmp_path, case):
     [
         ("fail", "Section 'Open decision for the owner' leaves the open point to someone else"),
         ("fail-nearmiss", "Section 'Open questions' leaves the open point to someone else"),
+        ("fail-nearmiss-points", "Section 'Open points' leaves the open point to someone else"),
+        ("fail-nearmiss-field", "Section 'Follow-up' leaves the open point to someone else"),
         ("fail-nearmiss-choice", "Section 'Notes for downstream' leaves the open point to someone else"),
         ("fail-nearmiss-sibling", "The assumption does not give HIGH from the closest rule"),
         ("fail-nearmiss-value", "The assumption does not give HIGH from the closest rule"),

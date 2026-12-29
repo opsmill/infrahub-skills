@@ -44,7 +44,7 @@ _LEVEL_RE = re.compile(r"\b(CRITICAL|HIGH|MEDIUM|LOW)\b", re.IGNORECASE)
 # A heading for points left to someone else: open questions, open points,
 # decisions for the owner or approver, questions for the user.
 _OPEN_HEADING_RE = re.compile(
-    r"\bopen\s+(?:questions?|decisions?)\b|\bundecided\b|\bunresolved\b|\btbd\b"
+    r"^open\s+points?\b|\bopen\s+(?:questions?|decisions?)\b|\bundecided\b|\bunresolved\b|\btbd\b"
     r"|\b(?:questions?|decisions?)\s+for (?:the )?(?:owner|approver|user|reviewer)\b",
     re.IGNORECASE,
 )
@@ -196,6 +196,9 @@ def check_open_point_assumption(
         if any(re.match(r"assumptions\b", name, re.I) for _, name in active):
             continue
         pending = any(_OPEN_HEADING_RE.search(name) for _, name in active)
+        if len(active) == 1 and re.match(r"skill change\b", title, re.I):
+            # Adjacent metadata fields form one paragraph, including Docs impact.
+            body = ["" if _FIELD_RE.match(line) else line for line in body]
         for item in _items(body):
             choice = re.search(
                 r"\b(?:choose|decide|pick|select|open question|open decision)\b"
