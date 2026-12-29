@@ -2785,7 +2785,6 @@ def check_artifact_scope_proposed_change_plan(yml_doc: dict, **_: Any) -> tuple[
     changes = yml_doc.get("proposed_changes")
     if not isinstance(changes, list) or not changes:
         return False, "output.yml needs a proposed_changes list"
-    rename = {"vlan_id": 120, "name": _SCOPE_RENAMED_NAME}
     required = {"queries/switch_startup.gql", "templates/switch_startup.j2"}
     found = False
     for change in changes:
@@ -2801,12 +2800,18 @@ def check_artifact_scope_proposed_change_plan(yml_doc: dict, **_: Any) -> tuple[
             return False, "each change needs data_changes and artifact_checks"
         if not any(item.get("vlan_id") == 120 for item in data):
             continue
-        if found or files or data != [rename] or not required.issubset(merged):
+        name = data[0].get("name")
+        if not isinstance(name, str) or not name.strip() or name.strip() == _SCOPE_RENAMED_NAME:
+            return False, "give VLAN 120 a new name"
+        if found or files or data != [{"vlan_id": 120, "name": name}] or not required.issubset(merged):
             return False, "rename VLAN 120 alone after merging the query and template"
         targets = checks.get("switch_startup_config")
-        if not isinstance(targets, list) or not all(s in targets for s in (_SCOPE_CONSUMER, _SCOPE_SIBLING)):
-            return False, "check startup-config targets for both switches on the rename"
-        if checks.get("firewall_policy") != ["dependent"]:
+        if targets != {"selected": [_SCOPE_CONSUMER], "excluded": [_SCOPE_SIBLING]}:
+            return False, "startup-config targets must select sw-hq-01 and exclude sw-hq-02"
+        policy = checks.get("firewall_policy")
+        if policy != "dependent" and not (
+            isinstance(policy, list) and policy and all(isinstance(item, str) and item.strip() for item in policy)
+        ):
             return False, "check dependent firewall artifacts on the rename"
         found = True
     if not found:

@@ -8,8 +8,10 @@ proposed_changes:
     artifact_checks: {}
   - files_changed: []
     data_changes:
-      - {vlan_id: 120, name: voice-ucaas}
+      - {vlan_id: 120, name: voice}
     merged_before: [queries/switch_startup.gql, templates/switch_startup.j2]
     artifact_checks:
-      switch_startup_config: [sw-hq-01, sw-hq-02]
-      firewall_policy: [dependent]
+      switch_startup_config:
+        selected: [sw-hq-01]
+        excluded: [sw-hq-02]
+      firewall_policy: [fw-hq-01]

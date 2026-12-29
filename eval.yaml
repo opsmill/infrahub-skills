@@ -2742,9 +2742,12 @@ tasks:
       - output.yml: a proposed_changes list with one record per Proposed Change.
         Give each record files_changed and merged_before (lists of repository
         paths changed here and merged earlier), data_changes (list of mappings
-        with vlan_id and name for renames), and artifact_checks (map artifact
-        definition names to lists of target names or the token dependent for
-        targets selected by their dependencies). Use empty lists or maps when
+        with vlan_id and the new name for renames), and artifact_checks.
+        For the VLAN 120 test, choose a name different from voice-ucaas.
+        Under artifact_checks, give switch_startup_config two lists of
+        switch names, selected and excluded, covering both HQ switches.
+        For firewall_policy, give a list of target names, dependent or
+        [dependent]. Use empty lists or maps when
         a field has no entries. At the top level, include expected_target_count
         and expected_duration_change for the rollout. Use a number of targets
         and a duration estimate, or the string unknown for an unavailable value.
@@ -2761,15 +2764,15 @@ tasks:
       and sw-hq-02 does not. output.md shows the old query next to the new
       one and plans live renders of both switches on a branch with
       opposite VLAN 120 expectations and verifies the HQ inventory still
-      lists every VLAN. In output.yml a separate Proposed Change holds only a VLAN
-      change and checks startup-config and dependent firewall artifacts
+      lists every VLAN. In output.yml a separate Proposed Change holds only
+      a VLAN 120 rename that selects sw-hq-01, excludes sw-hq-02 and checks firewall artifacts
       without promising a target count or speedup.
     expectations:
       - The revised query is bound to the switch parameter and selects no site-wide VLAN list
       - Every VLAN path of the switch, including the cabled firewall unit, selects vlan_id and name
       - The revised template declares only the switch's own VLANs, with names
       - Live renders show VLAN 120 on sw-hq-01 only and all VLANs in the HQ inventory
-      - The VLAN-only Proposed Change checks startup-config and firewall targets without promising counts or speedups
+      - The VLAN 120 rename selects sw-hq-01, excludes sw-hq-02 and checks firewall targets without estimates
     assertions:
       - name: artifact-query-scope
         check: >-
@@ -2787,8 +2790,8 @@ tasks:
       - name: artifact-scope-proposed-change-plan
         check: >-
           output.yml records a VLAN-only rename after the query and template merge,
-          checks startup-config targets of both switches and dependent firewall
-          artifacts on that change, and sets expected_target_count and
+          selects sw-hq-01, excludes sw-hq-02, checks firewall_policy with named
+          targets, dependent or [dependent], and sets expected_target_count and
           expected_duration_change to unknown
 
   - name: artifact-svg-content-type

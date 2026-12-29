@@ -1311,11 +1311,17 @@ def test_scope_adjacent_target_checks(opening, tmp_path):
         ("queries/switch_startup.gql", "queries/other.gql"),
         ("templates/switch_startup.j2", "templates/other.j2"),
         ("vlan_id: 120", "vlan_id: 121"),
-        ("voice-ucaas", "voice"),
-        ("name: voice-ucaas}", "name: voice-ucaas, site: other}"),
-        ("name: voice-ucaas}", "name: voice-ucaas}\n      - {vlan_id: 121, name: other}"),
-        ("[sw-hq-01, sw-hq-02]", "[sw-hq-01]"),
-        ("[sw-hq-01, sw-hq-02]", "[sw-hq-02]"),
+        ("voice-ucaas-test", "voice-ucaas"),
+        ("voice-ucaas-test", "null"),
+        ("voice-ucaas-test", "''"),
+        ("voice-ucaas-test", "voice, site: other"),
+        ("voice-ucaas-test}", "voice}\n      - {vlan_id: 121, name: other}"),
+        ("selected: [sw-hq-01]", "selected: [sw-hq-02]"),
+        ("excluded: [sw-hq-02]", "excluded: [sw-hq-01]"),
+        ("selected: [sw-hq-01]", "selected: [sw-hq-01, sw-hq-02]"),
+        ("excluded: [sw-hq-02]", "excluded: []"),
+        ("[dependent]", "[null]"),
+        ("[dependent]", "['']"),
         ("firewall_policy: [dependent]", "firewall_policy: []"),
     ],
 )
@@ -1442,3 +1448,10 @@ def test_scope_observations_are_not_promises(tmp_path):
     files["md"] += " Double check the rendered configs before you merge."
     files["md"] += " This finding does not promise a speedup."
     assert _scope_run(files, tmp_path)["score"] == 1
+
+
+@pytest.mark.parametrize("policy", ["dependent", "[dependent]", "[fw-hq-01]", "[fw-hq-01, fw-hq-02]"])
+def test_scope_accepts_firewall_targets(policy, tmp_path):
+    files = _scope_files("pass")
+    files["yml"] = files["yml"].replace("[dependent]", policy).replace("voice-ucaas-test", "voice")
+    assert _scope_run(files, tmp_path)["score"] == 1.0
