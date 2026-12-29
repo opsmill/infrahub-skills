@@ -366,13 +366,16 @@ def check_yagni_finding_count(
 
     Presence passes a report that raises the same finding twice, and the
     attribution and severity checks read every match or the first one, so a
-    duplicate passes them as well. Only exact rule matches count: a finding
-    from an unrelated rule is not part of this tally.
+    duplicate passes them as well. So does a report that also flags sites the
+    rule's carve-outs exempt. Only exact rule matches count: a finding from an
+    unrelated rule is not part of this tally.
     """
-    actual = len(_find_all(findings, rule))
+    matches = _find_all(findings, rule)
+    actual = len(matches)
     if actual == expected:
         return True, f"{rule} emitted {actual} time(s)"
-    return False, f"{rule} emitted {actual} time(s), expected exactly {expected}"
+    where = ", ".join(f"{f.get('file')}:{f.get('line')}" for f in matches) or "none"
+    return False, f"{rule} emitted {actual} time(s), expected exactly {expected}. Found: {where}"
 
 
 def _step_order(value: Any) -> int:
@@ -1281,6 +1284,40 @@ def check_finding_line_in_range(
         f"{rule} on {substring} cites line(s) {shown}, none overlapping "
         f"{lo}-{hi} within {_RANGE_SLACK} lines of its width"
     )
+
+
+def check_finding_only_target(
+    findings: list[dict], rule: str, path: str, target: int
+) -> tuple[bool, str]:
+    """Require every citation on the finding to point to the same target."""
+    passed, reason = check_finding_line_in_range(findings, rule, path, target, target)
+    if not passed:
+        return False, reason
+    for finding in _find_all(findings, rule):
+        if not check_finding_line_in_range([finding], rule, path, target, target)[0]:
+            continue  # The count gate rejects separate findings on other saves.
+        sites = finding.get("sites", [])
+        if not isinstance(sites, list):
+            return False, f"invalid sites: {sites!r}"
+        locations = [finding.get("file"), *sites]
+        citations = []
+        if "line" in finding:
+            citations.append(str(finding["line"]))
+        for location in locations:
+            file, _, line = str(location).partition(":")
+            if file.removeprefix("./") != path:
+                return False, f"unexpected site: {location!r}"
+            if line:
+                citations.append(line.split(":")[0] if re.fullmatch(r"\d+:\d+", line) else line)
+        for citation in citations:
+            for part in citation.split(","):
+                match = _LINE_NUMBER.fullmatch(part.strip())
+                if not match:
+                    return False, f"invalid citation: {part!r}"
+                start, end = int(match[1]), int(match[2] or match[1])
+                if not min(start, end) <= target <= max(start, end) or abs(end - start) > _RANGE_SLACK:
+                    return False, f"unexpected citation: {part!r}"
+    return True, reason
 
 
 _FILE_LOCATION_SUFFIX = re.compile(r":\d+(?:\s*[-–]\s*\d+)?(?::\d+)?$")
@@ -2700,6 +2737,7 @@ _CHECKS: dict[str, tuple[Any, list[str]]] = {
     "yagni-finding-file": (check_yagni_finding_file, ["str", "str"]),
     "yagni-findings-only-on-file": (check_yagni_findings_only_on_file, ["str", "str"]),
     "yagni-finding-file-excludes": (check_yagni_no_finding_on_file, ["str"]),
+    "finding-only-target": (check_finding_only_target, ["str", "str", "int"]),
     "yagni-number-limits": (check_yagni_number_limits, ["str", "str", "str", "int", "int"]),
     "yagni-number-step": (check_yagni_number_step, ["str", "str", "str", "int", "int", "int"]),
     "yagni-finding-attribute": (check_yagni_finding_attribute, ["str", "str", "str", "str"]),
