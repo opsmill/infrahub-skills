@@ -226,7 +226,7 @@ close out. Fix any difference introduced by your own diff. After each fix,
 run Verify and Sweep again, then repeat the scope check on the revised diff.
 
 For a difference inherited from the root cause or brief, check whether the
-approved handoff lists that same difference with a reason. If so, copy the
+approved handoff lists that same difference with a `Kept because` reason. If so, copy the
 entry and its reason into the report and continue. Otherwise, stop and name
 the entrance stage to run again, `analyzing-skill-bugs` or
 `grilling-skill-features`.

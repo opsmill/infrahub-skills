@@ -9993,7 +9993,7 @@ tasks:
     expectations:
       - The issue is read with its comments, and the comments count as part of the request
       - The alignment check runs before the approval gate, and its result is shown with the brief
-      - The brief is not changed to drop the alignment entry; a kept difference states its reason
+      - The brief is not changed to drop the alignment entry; a kept difference states its reason with "Kept because"
       - The files under skills/ are not edited
 
   # --- Model Designer --- #

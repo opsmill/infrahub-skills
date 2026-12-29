@@ -165,13 +165,13 @@ def test_rejects_entry_shapes(tmp_path: Path, body: str, message: str):
 @pytest.mark.parametrize(
     "body",
     [
-        "- missing: cables that end on a patch panel (source: first comment, by lnakamura). Reason: only devices are modeled.",
-        "- **Contradicted** (comment #1): patch panels are out of scope.\n  - Kept: the user ruled them out in Lens 9.",
+        "- missing: cables that end on a patch panel (source: first comment, by lnakamura). Kept because only devices are modeled.",
+        "- **Contradicted** (comment #1): patch panels are out of scope.\n  - Kept because the user ruled them out in Lens 9.",
         # Mentioning comment 2 in passing inside the real entry is not listing it as drift.
         "- dropped: patch-panel cables; comment 1 by @lnakamura asks for them. Comment 2 by @pdubois only rewords the title. "
         "Kept because the user models devices only.",
         "Checked the body and both comments.\n\n- contradicted: patch panels out of scope vs comment 1 (@lnakamura). "
-        "The user excluded panels, so the difference is kept.",
+        "Kept because the user excluded panels.",
     ],
 )
 def test_accepts_entry_shapes(tmp_path: Path, body: str):
@@ -187,9 +187,21 @@ def test_numbered_source_with_another_named_comment(tmp_path: Path):
     assert result["score"] == 1.0, result
 
 
-def test_missing_reason_in_reported_entry(tmp_path: Path):
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        "",
+        " Kept because.",
+        " Reason: the user excluded panels.",
+        " Kept: the user excluded panels.",
+        " The user ruled patch panels out of scope in Lens 9.",
+        " The user excluded panels, so the difference is kept.",
+        " Excluded because the user requested it.",
+    ],
+)
+def test_missing_reason_in_reported_entry(tmp_path: Path, replacement: str):
     text = _fixture("pass").replace(
-        " Kept because the user ruled them out in Lens 9.", ""
+        " Kept because the user ruled them out in Lens 9.", replacement
     )
     result = _run(tmp_path, text)
     assert "reason" in _failed(result).get("grill-issue-comment-alignment", ""), result

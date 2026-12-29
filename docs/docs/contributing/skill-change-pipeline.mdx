@@ -68,7 +68,8 @@ the issue owner can explicitly replace an earlier request in a comment.
 The entrance asks the owner to settle any remaining conflict. It lists
 each difference as `missing`, `added`, `changed`, `dropped`, or
 `contradicted`, with the comment it comes from. The check only reports: the
-entrance either changes its output or keeps the difference and states why.
+entrance either changes its output or keeps the difference and writes
+`Kept because <reason>.` in the entry.
 
 Pick by whether the behavior is known-wrong. A defect goes left, an idea
 goes right. Either way the next stop is the same: the failing test comes
@@ -124,7 +125,7 @@ contradicts, adds the changelog fragment, and pushes. At its scope check
 it runs the same alignment check on the finished diff. It fixes any
 difference it introduced. For a difference inherited from the root cause
 or brief, it checks the approved handoff's `Alignment with the issue`
-section. If the same difference appears there with a reason, it will
+section. If the same difference appears there with a `Kept because` reason, it will
 copy the entry and its reason into the report and continue. Otherwise,
 it stops and names the entrance stage to run again.
 

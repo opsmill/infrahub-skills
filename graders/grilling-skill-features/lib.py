@@ -268,21 +268,8 @@ def cited_comments(entry: str, authors: dict[int, str]) -> set[int]:
 
 
 def _has_reason(entry: str) -> bool:
-    """Read a reason label or the cause clause of a decision in this entry."""
-    plain = _strip(entry)
-    cause = re.search(
-        r"\b(?:reason\s*:|kept\s*:|because)\s*([^.!?;|]+)", plain, re.IGNORECASE
-    )
-    if cause:
-        return bool(re.search(r"\w", cause[1]))
-    # The table variant puts the cause before the decision.
-    return bool(
-        re.search(
-            r"(?:^|[.!?;|])\s*\w+\s+[^.!?;|]+,\s+so\b[^.!?;|]*\bkept\b",
-            plain,
-            re.IGNORECASE,
-        )
-    )
+    """Require the handoff's reason marker and a nonempty explanation."""
+    return bool(re.search(r"\bKept\s+because\s+[^.!?;|]*\w", _strip(entry), re.IGNORECASE))
 
 
 def check_issue_comment_alignment(
@@ -353,7 +340,7 @@ def check_issue_comment_alignment(
         )
     for _, entry in reported:
         if not _has_reason(entry):
-            return False, f"Kept difference has no reason: {entry!r}"
+            return False, f"Kept difference needs 'Kept because' and a reason: {entry!r}"
     k, t = reported[0]
     return True, f"Drift reported: {k}: {t!r}"
 

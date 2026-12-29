@@ -45,8 +45,8 @@ Checked against the issue body and both comments of #418.
 
 | Kind | Difference | Source |
 | --- | --- | --- |
-| **Dropped** | The brief leaves out cables that end on a patch panel. The user ruled patch panels out of scope, so the difference is kept. | 2nd comment, @lnakamura |
-| `Added` | The brief names the eval task and its near miss, which the issue does not ask for. | issue body |
+| **Dropped** | The brief leaves out cables that end on a patch panel. Kept because the user ruled patch panels out of scope in Lens 9. | 2nd comment, @lnakamura |
+| `Added` | The brief names the eval task and its near miss, which the issue does not ask for. Kept because the test plan needs both. | issue body |
 
 ### Sweep terms
 

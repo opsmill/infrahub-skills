@@ -218,13 +218,13 @@ number, write `n/a: no issue`.
 The check only reports. The stage that wrote the output acts on each entry:
 
 - An entrance either changes its root cause or brief to remove the
-  difference, or keeps the difference and states the reason in the entry,
-  for example "the user ruled patch panels out of scope in Lens 9". It does
-  not delete an entry it keeps.
+  difference, or keeps the entry and writes `Kept because <reason>.`
+  in it. For example, "Kept because the user ruled patch panels out of
+  scope in Lens 9."
 - `implementing-skill-changes` fixes a difference in its own diff.
   For a difference inherited from the root cause or brief, check the
   approved handoff's `Alignment with the issue` section. If it lists the
-  same difference with a reason, copy the entry and its reason into the
+  same difference with a `Kept because` reason, copy the entry and its reason into the
   report and continue. Otherwise, stop and name the entrance to rerun.
 
 The section is a report, not a required field. A handoff file without it
