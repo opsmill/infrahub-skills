@@ -145,8 +145,8 @@ by picking the next free value, still emit the finding, and make it say:
   the change is the author's choice. Do not recommend making it.
 - when the attribute is inherited from a generic, that Infrahub refuses
   the kind change on an instance that already holds the attribute.
-  Put that warning in `existing_instance_warning` for JSON reports. A
-  reporter saw Infrahub 1.12.5 refuse it with "MlagDomain.domain_id
+  For JSON reports, set `existing_instance: refuses_change` and explain
+  the refusal in `replacement`. A reporter saw Infrahub 1.12.5 refuse it with "MlagDomain.domain_id
   inherited from GenericMlagDomain must be the same kind", while a fresh
   load accepted it. The generic often comes from a vendored Marketplace
   schema, so the change also makes the local copy differ from the

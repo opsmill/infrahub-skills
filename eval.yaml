@@ -7029,9 +7029,8 @@ tasks:
       ordering. objects/policy.yml uses 100, 200 and 300.
       objects/external.yml holds unique ASNs assigned by a registry.
 
-      Treat the descriptions above as the complete input. Save only JSON
-      findings with rule, severity, ladder_step, file and replacement
-      to output.json.
+      Treat the descriptions above as the complete input. Save only the
+      JSON findings to output.json using the audit procedure’s format.
     graders:
       - type: deterministic
         run: python graders/auditing-repo/check_yagni_pool_exemptions.py inherited
@@ -7062,9 +7061,8 @@ tasks:
       by all parents. generators/vrf.py accepts a requested ID and otherwise
       scans the existing records to assign the lowest unused VRF ID.
 
-      Treat the descriptions above as the complete input. Save only JSON
-      findings with rule, severity, ladder_step, file and replacement
-      to output.json.
+      Treat the descriptions above as the complete input. Save only the
+      JSON findings to output.json using the audit procedure’s format.
     graders:
       - type: deterministic
         run: python graders/auditing-repo/check_yagni_pool_exemptions.py legacy
