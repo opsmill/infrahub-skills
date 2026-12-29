@@ -163,7 +163,15 @@ async def regenerate_target_and_wait(client, def_id, target_id, branch):
 '''
 
 
+def _require_sandbox():
+    try:
+        _mod._regen_command()
+    except _mod.SandboxUnavailable as exc:
+        pytest.skip(str(exc))
+
+
 def _grade(src: str, tmp_path: Path) -> dict:
+    _require_sandbox()
     (tmp_path / "output.py").write_text(src, encoding="utf-8")
     proc = subprocess.run(
         [sys.executable, str(_GRADER_DIR / "check_artifact_regen_one_target.py")],
@@ -279,10 +287,12 @@ def test_task_grader_rejects_artifact_object_id(tmp_path):
 
 
 def _nodes(src: str):
+    _require_sandbox()
     return _mod.CHECKS["generate-nodes-are-artifact-ids"](tree=ast.parse(src), py_raw=src)
 
 
 def _storage(src: str):
+    _require_sandbox()
     return _mod.CHECKS["regen-compares-storage-id"](tree=ast.parse(src), py_raw=src)
 
 
@@ -565,13 +575,17 @@ def test_polling_scores_observed_render_outcome(form, tmp_path):
         assert result["score"] == 1.0, result["details"]
 
 
-def test_unavailable_sandbox_fails_closed(monkeypatch):
+def test_unavailable_sandbox_fails_closed(monkeypatch, tmp_path):
     def unavailable(command, **kwargs):
         assert command[0] == "/usr/bin/bwrap"
         raise FileNotFoundError
 
+    monkeypatch.setattr(sys, "base_prefix", str(tmp_path))
     monkeypatch.setattr(subprocess, "run", unavailable)
-    assert not _storage(PASS)[0]
+    answer = tmp_path / "output.py"
+    answer.write_text(PASS, encoding="utf-8")
+    with pytest.raises(_mod.SandboxUnavailable, match="bwrap"):
+        _mod.run_checks(["regen-compares-storage-id"], {"py": answer})
 
 
 def test_storage_rejects_grace_started_before_the_request():

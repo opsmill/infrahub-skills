@@ -784,11 +784,14 @@ def check_generate_nodes_are_artifact_ids(
     )
 
 
-def _run_regen_fixture(source: str, scenario: str) -> bool:
-    """Fail closed if the isolated interpreter or its trusted fixture cannot run."""
+class SandboxUnavailable(RuntimeError):
+    """The host cannot run isolated regeneration checks."""
+
+
+def _regen_command() -> list[str]:
     runtime = Path(sys.base_prefix).resolve()
     if runtime in (Path("/"), Path("/usr"), Path("/usr/local")):
-        return False
+        raise SandboxUnavailable("Use a standalone Python runtime installed by uv")
     interpreter = f"/python/bin/python{sys.version_info.major}.{sys.version_info.minor}"
     fixture = Path(__file__).with_name("regen_fixture.py")
     command = [
@@ -797,8 +800,23 @@ def _run_regen_fixture(source: str, scenario: str) -> bool:
         "--ro-bind", str(runtime), "/python", "--setenv", "LD_LIBRARY_PATH", "/python/lib",
         "--ro-bind", "/usr/lib/x86_64-linux-gnu", "/lib/x86_64-linux-gnu",
         "--ro-bind", "/usr/lib64", "/lib64", "--ro-bind", str(fixture), "/fixture.py",
-        "--remount-ro", "/", "--", interpreter, "-IS", "/fixture.py", scenario,
+        "--remount-ro", "/", "--", interpreter, "-IS", "/fixture.py",
     ]
+    try:
+        subprocess.run(
+            [*command[:-1], "-c", "pass"], env={}, timeout=5, check=True,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise SandboxUnavailable(
+            "Regeneration checks require /usr/bin/bwrap with user namespaces, "
+            "x86-64 Linux libraries and standalone Python. See dev/guides/running-evals.md"
+        ) from exc
+    return command
+
+
+def _run_regen_fixture(source: str, scenario: str) -> bool:
+    command = [*_regen_command(), scenario]
     try:
         with tempfile.TemporaryFile() as output:
             result = subprocess.run(
@@ -807,7 +825,9 @@ def _run_regen_fixture(source: str, scenario: str) -> bool:
             )
             output.seek(0)
             return result.returncode == 0 and output.read(8) == b"passed\n"
-    except (OSError, subprocess.TimeoutExpired):
+    except OSError as exc:
+        raise SandboxUnavailable("Could not launch /usr/bin/bwrap") from exc
+    except subprocess.TimeoutExpired:
         return False
 
 
@@ -1761,6 +1781,8 @@ def run_checks(
                 md_text=md_text,
                 yml_doc=yml_doc,
             )
+        except SandboxUnavailable:
+            raise
         except Exception as exc:  # defensive — never let one check crash all
             ok, msg = False, f"Error running check: {exc}"
 
