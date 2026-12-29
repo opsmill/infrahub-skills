@@ -72,7 +72,7 @@ GRADER_PATHS = (
 )
 
 SOURCE_PATHS = (
-    re.compile(r"(?<!github\.com)/opsmill/infrahub/?$"),
+    re.compile(r"(?<!github\.com)(?<!registry\.opsmill\.io)/opsmill/infrahub/?$"),
     re.compile(r"(?:^|/)backend/infrahub/"),
     re.compile(r"(?:^|/)infrahub-sdk-python(?:/|$)"),
     re.compile(r"(?:^|/)site-packages/infrahub(?:_sdk)?/"),
