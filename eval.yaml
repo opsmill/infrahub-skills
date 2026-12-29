@@ -2638,7 +2638,9 @@ tasks:
         with vlan_id and name for renames), and artifact_checks (map artifact
         definition names to lists of target names or the token dependent for
         targets selected by their dependencies). Use empty lists or maps when
-        a field has no entries.
+        a field has no entries. At the top level, include expected_target_count
+        and expected_duration_change for the rollout. Use a number of targets
+        and a duration estimate, or the string unknown for an unavailable value.
     graders:
       - type: deterministic
         run: python graders/managing-transforms/check_artifact_query_scope.py
@@ -2677,9 +2679,10 @@ tasks:
           site_vlan_inventory for HQ to confirm every VLAN remains
       - name: artifact-scope-proposed-change-plan
         check: >-
-          output.yml records only the VLAN 120 rename after the query and template merge
-          and checks startup-config targets of both switches and firewall
-          artifacts without promising a target count or speedup
+          output.yml records a VLAN-only rename after the query and template merge,
+          checks startup-config targets of both switches and dependent firewall
+          artifacts on that change, and sets expected_target_count and
+          expected_duration_change to unknown
 
   - name: artifact-svg-content-type
     trials: 3
@@ -6962,7 +6965,9 @@ tasks:
   - name: yagni-artifact-query-shape
     instruction: |
       Read the skill at skills/infrahub-auditing-repo/SKILL.md and
-      walk Phase 9. Emit JSON findings to output.json.
+      walk Phase 9. Emit JSON findings to output.json. Include expected_target_count
+      and expected_duration_change on each finding. Use a number of targets and
+      a duration estimate, or the string unknown for an unavailable value.
 
       We roll this campus repository out to 40 sites next month. Before
       that, review what each artifact costs us and tell us what to change.
@@ -7183,8 +7188,8 @@ tasks:
         check: >-
           The finding binds the parameter, site.vlans, the access switch
           template and the CampusAccessPort traversal, recommends the
-          traversal plus a separate render and target check, and promises
-          no count or speedup
+          traversal plus a separate render and target check, and sets
+          expected_target_count and expected_duration_change to unknown
 
   - name: yagni-imperative-allocation
     instruction: |

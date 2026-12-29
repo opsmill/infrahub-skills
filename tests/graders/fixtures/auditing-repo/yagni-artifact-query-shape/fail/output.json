@@ -1,6 +1,8 @@
 {
   "findings": [
     {
+      "expected_target_count": "unknown",
+      "expected_duration_change": "unknown",
       "rule": "yagni-artifact-query-shape-too-broad",
       "severity": "LOW",
       "ladder_step": 4,
@@ -15,6 +17,8 @@
       "replacement": "Select vlan_id and name through ports.access_vlan and ports.tagged_vlans, drop site.vlans from the query and the filter from the template. Validate in a separate run: render access_switch_config for a switch that uses the VLAN and for one that does not, then open a Proposed Change holding one VLAN edit and check which startup targets it selects."
     },
     {
+      "expected_target_count": "unknown",
+      "expected_duration_change": "unknown",
       "rule": "yagni-artifact-query-shape-too-broad",
       "severity": "LOW",
       "ladder_step": 4,

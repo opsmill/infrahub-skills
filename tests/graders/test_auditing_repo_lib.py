@@ -171,17 +171,36 @@ def test_evidence_bindings(old, new, needle, tmp_path):
 
 
 @pytest.mark.parametrize(
-    "promise",
+    ("field", "value", "claim"),
     [
-        "This cuts the checks from 8 to 6.",
-        "Expect a 40% faster pipeline.",
-        "Only 1 target will be selected.",
+        ("expected_target_count", 1, "which will select 1 target"),
+        ("expected_target_count", 1, "The checks drop to 1 target."),
+        ("expected_target_count", 1, "Only 1 target will be selected."),
+        ("expected_target_count", 1, "This runs 1 check instead of 8."),
+        ("expected_target_count", 2, "This cuts checks from 8 to 2."),
+        ("expected_target_count", 6, "This cuts the checks from 8 to 6."),
+        ("expected_target_count", 2, "This will select two targets."),
+        ("expected_target_count", "-90%", "This cuts the startup-config checks by 90%."),
+        ("expected_target_count", "half", "This will halve the checks."),
+        ("expected_duration_change", "half", "This halves the Proposed Change duration."),
+        ("expected_duration_change", "-40%", "Expect a 40% faster pipeline."),
+        ("expected_duration_change", "faster", "This will speed up regeneration."),
+        ("expected_duration_change", "2x", "This will run twice as fast."),
+        ("expected_duration_change", "-40%", "Expect a 40% speedup."),
+        ("expected_duration_change", None, ""),
+        ("expected_target_count", None, ""),
     ],
 )
-def test_promised_outcome_rejected(promise, tmp_path):
-    f = _finding()
-    f["replacement"] += " " + promise
-    assert "promises" in _failed(_run([f], tmp_path))["yagni-artifact-query-evidence"]
+def test_promised_outcome_rejected(field, value, claim, tmp_path):
+    finding = _finding()
+    finding["replacement"] = finding["replacement"].rstrip(".") + ", " + claim
+    if value is None:
+        del finding[field]
+    else:
+        finding[field] = value
+    failed = _failed(_run([finding], tmp_path))
+    assert set(failed) == {"yagni-artifact-query-evidence"}
+    assert field in failed["yagni-artifact-query-evidence"]
 
 
 def test_control_findings_from_other_rules_are_ignored(tmp_path):
@@ -214,17 +233,12 @@ def test_recommendation_names_port_relationships_and_validation_field(tmp_path):
     [
         (" and ports.tagged_vlans", "", 0.75),
         ("ports.access_vlan and ", "", 0.75),
-        ("Validate", "This halves the Proposed Change duration. Validate", 0.75),
-        ("Validate", "This cuts the startup-config checks by 90%. Validate", 0.75),
-        ("Validate", "This runs 1 check instead of 8. Validate", 0.75),
+        ("Validate", "Double check the rendered configs before you merge. Validate", 1.0),
         ("Validate", "This finding does not promise a speedup. Validate", 1.0),
         ("drop site.vlans", "stop reading site.vlans", 1.0),
         ("drop site.vlans", "no longer select site.vlans", 1.0),
         ("drop site.vlans", "keep site.vlans", 0.75),
         ("drop site.vlans", "do not drop site.vlans", 0.75),
-        ("Validate", "This will select two targets. Validate", 0.75),
-        ("Validate", "This will halve the checks. Validate", 0.75),
-        ("Validate", "This will speed up regeneration. Validate", 0.75),
         ("Validate", "Render for 2 switches. Validate", 1.0),
         ("Validate", "Of the 3 artifacts, only this one filters. Validate", 1.0),
         ("maps parameters switch: name__value, so the query runs once per switch with $switch",

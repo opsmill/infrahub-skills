@@ -45,15 +45,8 @@ from __future__ import annotations
 import json
 import re
 import shlex
-import sys
 from pathlib import Path
 from typing import Any
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "common"))
-try:
-    from artifact_claims import promised_outcome
-finally:
-    sys.path.pop(0)
 
 
 # ---------------------------------------------------------------------------
@@ -1798,9 +1791,9 @@ def check_artifact_query_finding_evidence(findings: list[dict], rule: str) -> tu
         return False, f"{rule} recommendation does not remove site.vlans"
     if not (_AQ_RENDER.search(recommendation) and _AQ_TARGET_CHECK.search(recommendation)):
         return False, f"{rule} recommendation does not advise a separate render and target check"
-    for field in _flatten_strings(finding):
-        if promise := promised_outcome(field):
-            return False, f"{rule} finding promises a measured outcome: {promise!r}"
+    for field in ("expected_target_count", "expected_duration_change"):
+        if finding.get(field) != "unknown":
+            return False, f"{rule} must report {field} as unknown before measurement"
     return True, f"{rule} finding cites parameter, collection, renderer and schema path"
 
 

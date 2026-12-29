@@ -1,4 +1,6 @@
 ---
+expected_target_count: unknown
+expected_duration_change: unknown
 proposed_changes:
   - files_changed: []
     data_changes:

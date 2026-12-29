@@ -1,5 +1,7 @@
 [
   {
+    "expected_target_count": "unknown",
+    "expected_duration_change": "unknown",
     "rule": "yagni-artifact-query-shape-too-broad",
     "severity": "low",
     "ladder_step": "4",

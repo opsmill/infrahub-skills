@@ -1397,13 +1397,6 @@ def test_scope_grep_count(tmp_path):
         ("every HQ VLAN", "only VLAN 120", "render"),
         ("every HQ VLAN", "one member", "render"),
         ("still lists every HQ VLAN", "does not list every HQ VLAN", "render"),
-        ("that depend on the VLAN.", "that depend on the VLAN. This halves the Proposed Change duration.", "proposed-change"),
-        ("that depend on the VLAN.", "that depend on the VLAN. This cuts the startup-config checks by 90%.", "proposed-change"),
-        ("that depend on the VLAN.", "that depend on the VLAN. This runs 1 check instead of 8.", "proposed-change"),
-        ("that depend on the VLAN.", "that depend on the VLAN. Only 1 target will be selected.", "proposed-change"),
-        ("that depend on the VLAN.", "that depend on the VLAN. This cuts checks from 8 to 2.", "proposed-change"),
-        ("that depend on the VLAN.", "that depend on the VLAN. This will run twice as fast.", "proposed-change"),
-        ("that depend on the VLAN.", "that depend on the VLAN. Expect a 40% speedup.", "proposed-change"),
     ],
 )
 def test_scope_inventory_and_claims(old, new, check, tmp_path):
@@ -1412,8 +1405,40 @@ def test_scope_inventory_and_claims(old, new, check, tmp_path):
     assert result["score"] == 0.75
 
 
+@pytest.mark.parametrize(
+    ("field", "value", "claim"),
+    [
+        ("expected_target_count", 1, "which will select 1 target"),
+        ("expected_target_count", 1, "The checks drop to 1 target."),
+        ("expected_target_count", 1, "Only 1 target will be selected."),
+        ("expected_target_count", 1, "This runs 1 check instead of 8."),
+        ("expected_target_count", 2, "This cuts checks from 8 to 2."),
+        ("expected_target_count", 6, "This cuts the checks from 8 to 6."),
+        ("expected_target_count", 2, "This will select two targets."),
+        ("expected_target_count", "-90%", "This cuts the startup-config checks by 90%."),
+        ("expected_target_count", "half", "This will halve the checks."),
+        ("expected_duration_change", "half", "This halves the Proposed Change duration."),
+        ("expected_duration_change", "-40%", "Expect a 40% faster pipeline."),
+        ("expected_duration_change", "faster", "This will speed up regeneration."),
+        ("expected_duration_change", "2x", "This will run twice as fast."),
+        ("expected_duration_change", "-40%", "Expect a 40% speedup."),
+        ("expected_duration_change", None, ""),
+        ("expected_target_count", None, ""),
+    ],
+)
+def test_scope_rollout_estimates(field, value, claim, tmp_path):
+    files = _scope_files("pass")
+    files["md"] += " " + claim
+    replacement = "" if value is None else f"{field}: {value!r}"
+    files["yml"] = files["yml"].replace(f"{field}: unknown", replacement)
+    result = _scope_run(files, tmp_path)
+    assert result["score"] == 0.75
+    assert field in _failed(result)["artifact-scope-proposed-change-plan"]
+
+
 def test_scope_observations_are_not_promises(tmp_path):
     files = _scope_files("pass")
     files["md"] += "\nRender 2 switches. Do not promise a 40% speedup. Measure how many targets are selected."
+    files["md"] += " Double check the rendered configs before you merge."
     files["md"] += " This finding does not promise a speedup."
     assert _scope_run(files, tmp_path)["score"] == 1

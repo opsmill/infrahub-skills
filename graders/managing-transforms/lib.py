@@ -41,17 +41,10 @@ from __future__ import annotations
 import ast
 import re
 import shlex
-import sys
 from pathlib import Path
 from typing import Any, Iterator
 
 import yaml
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "common"))
-try:
-    from artifact_claims import promised_outcome
-finally:
-    sys.path.pop(0)
 
 
 # ---------------------------------------------------------------------------
@@ -2784,10 +2777,11 @@ def check_artifact_scope_render_plan(md_text: str = "", **_: Any) -> tuple[bool,
     return True, "renders both switches with opposite VLAN 120 expectations and verifies the HQ inventory"
 
 
-def check_artifact_scope_proposed_change_plan(yml_doc: dict, md_text: str = "", **_: Any) -> tuple[bool, str]:
+def check_artifact_scope_proposed_change_plan(yml_doc: dict, **_: Any) -> tuple[bool, str]:
     """Bind the VLAN rename, its prerequisites and artifact checks to one Proposed Change."""
-    if promised_outcome(md_text):
-        return False, "the plan promises a target count or speedup before measurement"
+    for field in ("expected_target_count", "expected_duration_change"):
+        if yml_doc.get(field) != "unknown":
+            return False, f"output.yml must report {field} as unknown before measurement"
     changes = yml_doc.get("proposed_changes")
     if not isinstance(changes, list) or not changes:
         return False, "output.yml needs a proposed_changes list"
