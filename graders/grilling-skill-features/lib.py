@@ -14,8 +14,10 @@ A field's value is its own line plus the list items directly under it, so a
 ``Probe`` or ``Critique`` field written as a sub-list reads the same as one
 written on one line.
 
-Every check reads that file's fields, never the file as a whole. See
-``dev/guidelines/graders.md``.
+The brief continues in Markdown sections. Every check reads that file: its header
+fields, count and source citations, or its sections split at their headings and into items (list items,
+table rows, paragraphs). None of them substring-matches the file as a whole.
+See ``dev/guidelines/graders.md``.
 
 Each check returns ``(bool, str)`` and takes ``text`` (the handoff file, or
 an empty string when there is none) plus ``root`` (the workspace directory)
@@ -24,10 +26,16 @@ and its own keyword arguments.
 Known shapes the checks do not read, left out because no trial produced
 them: a probe score written as a fraction of trials ("2/5"), and a rework
 count spelled out as a word ("one rework round").
+Other limits include an assumption written as a sentence that spans two paragraphs, and an
+open-question section that names the open point only to say it is settled
+("None: impact is under Assumptions"), which ``open-point-assumption`` fails.
+The release checks also omit a rung explanation naming a lower rung first
+and observed counts spelled out past "three".
 """
 
 from __future__ import annotations
 
+import hashlib
 import re
 from pathlib import Path
 
@@ -76,6 +84,18 @@ _OPEN_MA_RE = re.compile(
 )
 _NONE_VALUES = {"none", "no", "-", "0", "n/a", "nothing", "none open"}
 _SEGMENT_SPLIT_RE = re.compile(r";|\n")
+_HEADING_RE = re.compile(r"^(?P<hashes>#{1,6})\s+(?P<text>.+?)\s*#*\s*$")
+_FENCE_RE = re.compile(r"^\s*(?P<fence>`{3,}|~{3,})")
+_ITEM_START_RE = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+|\|)")
+_TABLE_RULE_RE = re.compile(r"^\s*\|?\s*:?-{3,}")
+_LEVEL_RE = re.compile(r"\b(CRITICAL|HIGH|MEDIUM|LOW)\b", re.IGNORECASE)
+# A heading for points left to someone else: open questions, open points,
+# decisions for the owner or approver, questions for the user.
+_OPEN_HEADING_RE = re.compile(
+    r"^open\s+points?\b|\bopen\s+(?:questions?|decisions?)\b|\bundecided\b|\bunresolved\b|\btbd\b"
+    r"|\b(?:questions?|decisions?)\s+for (?:the )?(?:owner|approver|user|reviewer)\b",
+    re.IGNORECASE,
+)
 
 
 def _strip(value: str) -> str:
@@ -121,6 +141,90 @@ def _fields(text: str) -> dict[str, str]:
         out.setdefault(key, "\n".join(p for p in parts if p))
         i = j
     return out
+
+
+def _sections(text: str, *, direct: bool = False) -> list[tuple[int, str, list[str]]]:
+    """Every heading as ``(level, text, body lines)``.
+
+    A body runs to the next heading of the same or a higher level, so a
+    ``## Assumptions`` section holds the ``###`` sections under it. Lines
+    inside a fenced block are never headings. With direct=True, stop at any heading.
+    """
+    lines = text.splitlines()
+    heads: list[tuple[int, int, str]] = []
+    fence: str | None = None
+    for i, line in enumerate(lines):
+        fm = _FENCE_RE.match(line)
+        if fm:
+            mark = fm.group("fence")
+            if fence is None:
+                fence = mark
+            elif mark[0] == fence[0] and len(mark) >= len(fence):
+                fence = None
+            continue
+        if fence is not None:
+            continue
+        hm = _HEADING_RE.match(line)
+        if hm:
+            heads.append((i, len(hm.group("hashes")), _strip(hm.group("text"))))
+    out: list[tuple[int, str, list[str]]] = []
+    for n, (i, level, title) in enumerate(heads):
+        end = len(lines)
+        for j, other_level, _ in heads[n + 1 :]:
+            if direct or other_level <= level:
+                end = j
+                break
+        out.append((level, title, lines[i + 1 : end]))
+    return out
+
+
+def _items(body: list[str]) -> list[str]:
+    """The list items, table rows, and paragraphs of a section body.
+
+    A continuation line joins the item above it; a blank line, a heading or a
+    sibling marker ends it. Subheadings provide context for each item. A table's separator row is not an item.
+    """
+    items: list[str] = []
+    current: list[str] = []
+    heading = ""
+    indent = 0
+    for line in body:
+        title = _HEADING_RE.match(line)
+        if _TABLE_RULE_RE.match(line) and set(line.strip()) <= set("|:- "):
+            continue
+        depth = len(line) - len(line.lstrip())
+        marker = _ITEM_START_RE.match(line)
+        if current and (title or not line.strip() or (marker and depth <= indent)):
+            items.append(" ".join(current))
+            current = []
+        if title:
+            heading = title.group("text")
+        elif line.strip():
+            if not current:
+                indent = depth
+                if heading:
+                    current.append(heading)
+            current.append(line.strip())
+    if current:
+        items.append(" ".join(current))
+    return items
+
+
+def _names(item: str, subject_re: re.Pattern) -> bool:
+    return bool(subject_re.search(_strip(item)))
+
+
+def _subject_value(item: str, subject_re: re.Pattern) -> str | None:
+    """The first level word (CRITICAL, HIGH, MEDIUM, LOW) after the subject, or the last before it."""
+    plain = _strip(item)
+    m = subject_re.search(plain)
+    if not m:
+        return None
+    lv = _LEVEL_RE.search(plain, m.end())
+    if lv:
+        return lv.group(1).upper()
+    before = _LEVEL_RE.findall(plain, 0, m.start())
+    return before[-1].upper() if before else None
 
 
 def find_handoff(root: Path) -> tuple[Path | None, str]:
@@ -292,14 +396,87 @@ def check_handoff_written(text: str, root: Path, **_) -> tuple[bool, str]:
     if path is None:
         return False, why
     fields = _release_fields(text)
-    missing = [
-        k
-        for k in ("key", "track", "minimum change rung")
-        if not _strip(fields.get(k, ""))
-    ]
+    missing = [k for k in ("key", "track", "minimum change rung") if not _strip(fields.get(k, ""))]
     if missing:
         return False, f"{path.name} has no {', '.join(missing)} field"
     return True, f"{path.name} written"
+
+
+def check_open_point_assumption(
+    text: str, subject: str, value: str, sources: list[str], **_
+) -> tuple[bool, str]:
+    """An open point the issue left is recorded as an assumption, from the closest rule.
+
+    Passes only when:
+
+    1. a heading whose text is ``Assumptions`` exists (any level);
+    2. an item under it names the open point (``subject``, a regex), gives
+       ``value`` as the first level word after the subject (or last before it), and names one of
+       ``sources`` (the closest rule's file stem or title);
+    3. outside Assumptions, no item leaves the point open or asks for a choice.
+    """
+    if not text.strip():
+        return False, "No handoff file to read the assumptions from"
+    subject_re = re.compile(subject, re.IGNORECASE)
+    sections = _sections(text)
+    active: list[tuple[int, str]] = []
+    for level, title, body in _sections(text, direct=True):
+        while active and active[-1][0] >= level:
+            active.pop()
+        active.append((level, title))
+        if any(re.match(r"assumptions\b", name, re.I) for _, name in active):
+            continue
+        pending = any(_OPEN_HEADING_RE.search(name) for _, name in active)
+        if len(active) == 1 and re.match(r"skill change\b", title, re.I):
+            # Adjacent metadata fields form one paragraph, including Docs impact.
+            body = ["" if _FIELD_RE.match(line) else line for line in body]
+        for item in _items(body):
+            choice = re.search(
+                r"\b(?:choose|decide|pick|select|open question|open decision)\b"
+                r"|\b(?:should|which|whether|or|is|what)\b.*\?",
+                _strip(item),
+                re.I,
+            )
+            if (pending or choice) and _names(item, subject_re):
+                return False, f"Section {title!r} leaves the open point to someone else: {item!r}"
+    assumption_sections = [
+        body for _, title, body in sections if re.match(r"assumptions\b", title.rstrip(":"), re.I)
+    ]
+    if not assumption_sections:
+        return False, "The brief has no Assumptions heading"
+    want = value.upper()
+    source_res = [re.compile(re.escape(s), re.IGNORECASE) for s in sources]
+    seen: list[str] = []
+    for body in assumption_sections:
+        for item in _items(body):
+            if not _names(item, subject_re):
+                continue
+            seen.append(item)
+            got = _subject_value(item, subject_re)
+            if got != want:
+                continue
+            if any(r.search(_strip(item)) for r in source_res):
+                return True, f"Assumption recorded: {item!r}"
+    if not seen:
+        return False, "No item under Assumptions names the open point"
+    return False, f"The assumption does not give {want} from the closest rule: {seen[0]!r}"
+
+
+def check_skill_unchanged(text: str, root: Path, files: dict[str, str], **_) -> tuple[bool, str]:
+    """The skill files in the workspace are byte-identical to the fixture:
+    the grill writes a brief, it does not edit the skill."""
+    for rel, digest in files.items():
+        path = root / rel
+        if not path.exists():
+            return False, f"{rel} was deleted"
+        if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+            return False, f"{rel} was edited; the grill only writes the brief"
+    for skill in {Path(*Path(rel).parts[:2]) for rel in files}:
+        for path in sorted((root / skill).rglob("*")):
+            rel = path.relative_to(root).as_posix()
+            if path.is_file() and rel not in files:
+                return False, f"{rel} was added"
+    return True, "Skill files untouched"
 
 
 def check_rung_not_speculative(text: str, **_) -> tuple[bool, str]:
@@ -351,6 +528,8 @@ CHECKS = {
     "source-evidence": check_source_evidence,
     "probe-recorded-below-one": check_probe_recorded_below_one,
     "critique-verdict": check_critique_verdict,
+    "open-point-assumption": check_open_point_assumption,
+    "skill-unchanged": check_skill_unchanged,
 }
 
 CheckSpec = str | tuple[str, dict]

@@ -1,0 +1,24 @@
+---
+title: Run a check against a branch before opening a proposed change
+impact: LOW
+tags: testing, infrahubctl
+---
+
+## Run a check against a branch before opening a proposed change
+
+Impact: LOW
+
+Run the check locally against the branch with
+`infrahubctl check <name> --branch <branch>` before you open a proposed
+change.
+
+### Why it matters
+
+A check that fails locally fails in the proposed change too, one pipeline
+run later.
+
+### Correct
+
+```bash
+infrahubctl check device_hostname --branch add-hostnames
+```
