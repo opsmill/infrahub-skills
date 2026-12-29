@@ -236,7 +236,17 @@ Follow these steps when creating or modifying a schema:
    per-step undo — the branch does. See
    [rules/workflow-branch-first.md](./rules/workflow-branch-first.md).
    The default branch is only reasonable on a local
-   throwaway instance.
+   throwaway instance. Wait for every registered
+   repository except explicitly retired IDs to report
+   `sync_status` of `in-sync` on the load branch. Push
+   `EXPECTED_COMMIT` to the Git branch that the Infrahub
+   load branch follows. Verify
+   the pushed repository also shows the expected SHA
+   before the schema load, and again before
+   loading objects that use the new schema, per
+   [../infrahub-common/rules/deployment-partial-sync-recovery.md](../infrahub-common/rules/deployment-partial-sync-recovery.md#prevention):
+   a schema load during a repository import can make the
+   import fail.
 
 ## Production Patterns Worth Knowing
 
