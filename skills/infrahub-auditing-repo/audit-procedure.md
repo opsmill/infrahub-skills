@@ -515,10 +515,13 @@ The default verdict is `clear (unverified)`.
   carrying a single, fixed value with no competing Profile
   offering a different value is doing the job of an attribute
   `default_value`.
-- `yagni-unused-generate-flag` (step 3, MEDIUM) —
-  `generate_profile: true` / `generate_template: true` with no
-  Profile/template instance or `object_template` reference
-  anywhere in the repo.
+- `yagni-unused-generate-flag` (step 3, MEDIUM) — a Profile
+  kind (`generate_profile` true **or missing**) with no Profile
+  instance, `profiles:` assignment, or read in a query,
+  Transform, or Check. For `generate_template: true`, look for
+  a template instance or `object_template` reference. See the
+  [rule](rules/yagni-unused-generate-flag.md) for exceptions.
+  One finding per schema file.
 - `yagni-template-profile-confusion` (step 3, MEDIUM) — an
   Object Template pushing shared constant values with no
   structural children (a Profile's job), or a Profile
@@ -610,6 +613,11 @@ same way. `rule` is the name of the rule file the
 finding applies, without `.md`, for example
 `artifact-target-inheritance`. A description in your
 own words does not tell the reader which rule to open.
+
+When a finding recommends `generate_profile: false`, include
+`"instance_check": "required before load"` in that finding.
+The replacement must tell the operator to check the running
+instance for existing Profile objects before loading the change.
 
 For JSON findings under `yagni-imperative-allocation-vs-resource-pool`,
 keep the explanation in `replacement`. Record each applicable number
