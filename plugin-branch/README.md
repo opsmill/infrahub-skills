@@ -19,6 +19,10 @@ the tests, and the documentation are on the `main` branch of
   [infrahubctl documentation](https://docs.infrahub.app/python-sdk/infrahubctl).
 - The [Infrahub MCP server](https://docs.infrahub.app/integrations/mcp),
   only for the `infrahub-analyzing-data` skill.
+- `infrahub-collect`, only for the `infrahub-collecting-diagnostics`
+  skill. If it's missing,
+  [install it yourself](https://docs.infrahub.app/backup/collect/install).
+  The skill waits for your confirmation before checking again.
 
 ## Skills
 

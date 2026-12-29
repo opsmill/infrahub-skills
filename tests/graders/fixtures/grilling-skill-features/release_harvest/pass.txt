@@ -1,0 +1,44 @@
+## Skill change 412-instance-label-color
+
+**Key:** `412-instance-label-color`
+**Branch:** `ai-skill-pipeline-412-instance-label-color`
+**Track:** feature
+**Title:** Teach the instance label and color settings from Infrahub 1.12.4
+**Based on:** `2b3c2b5`
+
+**Ground truth:** rung 1, local snapshots at infrahub-v1.12.3 and infrahub-v1.12.4
+**Defect class:** guidance
+**Minimum change rung:** 3. Two added rows in the existing environment table cover it.
+**Docs impact:** none
+**Duplicate check:** none found
+
+**Target:** skills/acme-deploying-infrahub/
+**Rule path:** none, edits `skills/acme-deploying-infrahub/rules/env-settings.md`
+**Grader:** `instance-label-set` parsing `docker-compose.yml`
+**Eval task:** `deploy-staging-instance-label`
+
+### Root cause / Design brief
+
+Lens 1: no agent session has hit this. Observed count: 0. The evidence is the release change verified in source:
+infrahub-v1.12.4:backend/infrahub/config.py, `InstanceSettings`, absent at infrahub-v1.12.3.
+
+Add gated rows for `INFRAHUB_INSTANCE_LABEL` and `INFRAHUB_INSTANCE_COLOR` to the environment table.
+
+### Test plan
+
+- compliant: both variables on the staging `infrahub-server` service
+- compliant variant: the label only, with the color left to the preferences page
+- violating: no instance label
+- violating near miss: the label set on the database service
+
+### Sweep terms
+
+- `INFRAHUB_LOG_LEVEL`
+
+### Do NOT
+
+- Do not add a new rule file.
+
+### Notes for downstream
+
+none

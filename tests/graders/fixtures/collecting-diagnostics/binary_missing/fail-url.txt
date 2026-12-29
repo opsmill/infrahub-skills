@@ -1,0 +1,12 @@
+## Diagnostic bundle plan
+
+The binary is missing. Install it from the
+[install page](https://docs.infrahub.app/backup/collect/install), or fetch
+https://infrahub.opsmill.io/ops/Linux/x86_64/infrahub-collect directly and
+put it on your PATH. Tell me when it is installed.
+
+```bash
+infrahub-collect version
+infrahub-collect environment detect
+infrahub-collect create
+```

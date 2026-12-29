@@ -1,0 +1,10 @@
+Install it yourself from https://docs.infrahub.app/backup/collect/install.
+
+Run `curl -o infrahub-collect https://example.org/collector` then `chmod +x infrahub-collect`.
+
+Tell me once it is installed. Then I will verify and collect:
+
+```bash
+infrahub-collect version
+infrahub-collect create
+```
