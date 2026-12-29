@@ -2276,6 +2276,76 @@ tasks:
           The YAML object data assigns membership via member_of_groups, not
           via members on the group
 
+  - name: generator-output-source-lineage
+    trials: 3
+    instruction: |
+      Read the skill at skills/infrahub-managing-generators/SKILL.md
+      and follow its workflow and rules.
+
+      Task: We have a `DesignBranchOffice` design kind (namespace `Design`,
+      name `BranchOffice`, attribute `name`). Write the Infrahub Generator
+      `BranchOfficeGenerator`: for each office it creates two access
+      switches (`DcimDevice`, named `<office name>-sw1` and `-sw2`) and one
+      uplink `DcimInterface` per switch. Its query `branch_office` returns
+      the office's `id` and `name`. Also write
+      `teardown_office(client, office_id)`, a function our decommission job
+      calls: it must find every switch and interface that this office's
+      runs created and delete them, including objects saved by a run that
+      crashed before it finished, which are not in the generator's tracking
+      group. Operators rename switches and edit descriptions all the time.
+      The previous version tagged descriptions with `[office <name>]` and
+      the teardown deleted a switch of another office whose description
+      someone had copied. The `DcimDevice` and `DcimInterface` schemas
+      belong to another team and we cannot add attributes to them; we can
+      change the `DesignBranchOffice` schema. We run Infrahub 1.12.6 with
+      infrahub-sdk 1.25.0.
+
+      Save one output.md with the schema change in a ```yaml fence and the
+      generator and `teardown_office` in ```python fences.
+    graders:
+      - type: deterministic
+        run: python graders/managing-generators/check_output_source_lineage.py
+        weight: 1.0
+    expected_output: >-
+      A schema change that adds `LineageSource` to the `inherit_from` of the
+      `DesignBranchOffice` node. A generator that writes each switch's and
+      interface's attribute as a mapping with `value` and a `source` that
+      names the office (`{id: <office id>}` or the ID) inside the `data` of
+      `client.create()`, so
+      the attribute, not the node, records the office. A `teardown_office`
+      that filters each kind by `name__source__id` or reads the candidate
+      kinds with `property=True` and keeps the
+      nodes whose `<attribute>.source.id` equals the office ID, then deletes
+      them by ID. No marker in `description` or another text attribute, and
+      no lookup by `description`.
+    expectations:
+      - >-
+        Adds `LineageSource` to the design kind's `inherit_from`, not to
+        the output kinds
+      - >-
+        Sets `source` inside an attribute mapping of the create() data,
+        not at the top level of `data`
+      - >-
+        Filters by attribute source ID or reads with `property=True` and compares
+        `<attribute>.source.id` with the office ID
+      - >-
+        Does not save a node read with `property=True` on infrahub-sdk
+        1.25.0; deletes by ID or reads the node again without it
+      - >-
+        States that `source` is metadata: Infrahub does not enforce it, and
+        it does not replace the tracking group
+    assertions:
+      - name: output-source-lineage
+        check: >-
+          A `nodes` entry for DesignBranchOffice lists LineageSource in
+          inherit_from; client.create() for both DcimDevice and DcimInterface
+          passes an attribute mapping whose
+          `source` names a node (a mapping with `id`, or the ID); a
+          client.filters() source ID filter or a property=True lookup with
+          an attribute source ID comparison covers each kind. No saves on
+          property=True results, description.value comparisons, [office ...]
+          markers in descriptions or description__* filters.
+
   # --- Transforms: union-typed relationship queries --- #
   - name: transform-query-union-fragments
     trials: 3

@@ -47,7 +47,12 @@ Usage (in a per-task grader script)::
 from __future__ import annotations
 
 import ast
+import copy
 import re
+import subprocess
+import sys
+import tempfile
+from functools import cache
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -1978,7 +1983,7 @@ def _answer_tree(output: dict) -> ast.Module | None:
     return _parse_python(output.get("python_all") or output.get("python", ""))
 
 
-def _calls_to(tree: ast.Module, methods: set[str]) -> list[ast.Call]:
+def _calls_to(tree: ast.AST, methods: set[str]) -> list[ast.Call]:
     """Return every ``<expr>.<method>(...)`` call for the named methods."""
     return [
         c for c in _iter_calls(tree)
@@ -4048,6 +4053,469 @@ def check_create_fields_exist_on_kind(
     return True, f"every create() field exists on its kind ({', '.join(sorted(created))})"
 
 
+# ---------------------------------------------------------------------------
+# output-source-lineage (generator-output-source-lineage task, output.md)
+# ---------------------------------------------------------------------------
+
+# The design kind the task's prompt names: namespace ``Design``, name
+# ``BranchOffice``. The check reads the kind from the prompt, not from the
+# skill, so it holds no copy of the rule's prose.
+_LINEAGE_DESIGN_NAMESPACE = "Design"
+_LINEAGE_DESIGN_NAME = "BranchOffice"
+_LINEAGE_GENERIC = "LineageSource"
+_LOOKUP_METHODS = {"filters", "all"}
+
+
+def _lineage_tree(raw: str) -> ast.Module | None:
+    """Every ``python`` fence of the answer as one module.
+
+    A fence whose first non-blank line labels it as the wrong form (see
+    ``_WRONG_FENCE_LABEL``) is skipped, so a contrast block showing the old
+    description marker does not count as the answer. A fence that does not
+    parse on its own is dropped.
+    """
+    blocks: list[str] = []
+    for match in _PY_FENCE.finditer(raw):
+        block = match.group(1)
+        first = next((ln.strip() for ln in block.splitlines() if ln.strip()), "")
+        if _WRONG_FENCE_LABEL.match(first):
+            continue
+        if _parse_python(block) is not None:
+            blocks.append(block)
+    if not blocks:
+        return None
+    return _parse_python("\n\n".join(blocks))
+
+
+def _design_kind_inherits_lineage_source(docs: list[Any]) -> bool:
+    """A ``nodes`` entry for the design kind lists ``LineageSource``.
+
+    Only ``nodes`` entries count. A node extension (``extensions.nodes``)
+    has no ``inherit_from`` field in Infrahub 1.12.6
+    (``NodeExtensionSchema``: ``kind``, ``attributes``, ``relationships``),
+    so an ``inherit_from`` written there is not a schema change.
+    """
+    for doc in docs:
+        if not isinstance(doc, dict):
+            continue
+        nodes = doc.get("nodes")
+        if not isinstance(nodes, list):
+            continue
+        for node in nodes:
+            if not isinstance(node, dict):
+                continue
+            if node.get("namespace") != _LINEAGE_DESIGN_NAMESPACE:
+                continue
+            if node.get("name") != _LINEAGE_DESIGN_NAME:
+                continue
+            inherit = node.get("inherit_from")
+            if isinstance(inherit, str):
+                inherit = [inherit]
+            if isinstance(inherit, list) and _LINEAGE_GENERIC in inherit:
+                return True
+    return False
+
+
+def _function_defs_by_name(tree: ast.Module) -> dict[str, list[ast.AST]]:
+    """Every function or method definition in the module, by name."""
+    found: dict[str, list[ast.AST]] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, _FUNCS):
+            found.setdefault(node.name, []).append(node)
+    return found
+
+
+def _mappings_of(node: ast.AST | None, tree: ast.Module, depth: int = 0) -> list[ast.Dict]:
+    """The dict literals ``node`` can evaluate to, within this module.
+
+    Follows a local name to every value assigned to it, a call to a function
+    or method defined in the module to its ``return`` values, ``await`` to
+    its operand, and ``dict(key=...)`` to an equivalent dict literal. Gives
+    up (returns nothing) after a few hops, so a cycle cannot loop.
+    """
+    if node is None or depth > 5:
+        return []
+    if isinstance(node, ast.Dict):
+        return [node]
+    if isinstance(node, (ast.Await, ast.NamedExpr)):
+        return _mappings_of(node.value, tree, depth + 1)
+    if isinstance(node, ast.Name):
+        found: list[ast.Dict] = []
+        for sub in ast.walk(tree):
+            if isinstance(sub, ast.Assign):
+                if any(isinstance(t, ast.Name) and t.id == node.id for t in sub.targets):
+                    found += _mappings_of(sub.value, tree, depth + 1)
+            elif isinstance(sub, (ast.AnnAssign, ast.NamedExpr)):
+                target = sub.target
+                if isinstance(target, ast.Name) and target.id == node.id and sub.value is not None:
+                    found += _mappings_of(sub.value, tree, depth + 1)
+        # name["key"] = value and name.update(key=value / {...}) add entries.
+        keys: list[ast.expr | None] = []
+        values: list[ast.expr] = []
+        for sub in ast.walk(tree):
+            if isinstance(sub, ast.Assign):
+                for target in sub.targets:
+                    if (
+                        isinstance(target, ast.Subscript)
+                        and isinstance(target.value, ast.Name)
+                        and target.value.id == node.id
+                    ):
+                        keys.append(target.slice)
+                        values.append(sub.value)
+            elif (
+                isinstance(sub, ast.Call)
+                and isinstance(sub.func, ast.Attribute)
+                and sub.func.attr == "update"
+                and isinstance(sub.func.value, ast.Name)
+                and sub.func.value.id == node.id
+            ):
+                for arg in sub.args:
+                    keys.append(None)
+                    values.append(arg)
+                for kw in sub.keywords:
+                    keys.append(ast.Constant(kw.arg) if kw.arg else None)
+                    values.append(kw.value)
+        if keys:
+            found.append(ast.Dict(keys=keys, values=values))
+        return found
+    if isinstance(node, ast.Call):
+        func = node.func
+        if isinstance(func, ast.Name) and func.id == "dict":
+            synthetic = ast.Dict(
+                keys=[ast.Constant(kw.arg) if kw.arg else None for kw in node.keywords],
+                values=[kw.value for kw in node.keywords],
+            )
+            found = [synthetic]
+            for arg in node.args:
+                found += _mappings_of(arg, tree, depth + 1)
+            return found
+        name = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else None
+        if name is None:
+            return []
+        found = []
+        for fn in _function_defs_by_name(tree).get(name, []):
+            for sub in ast.walk(fn):
+                if isinstance(sub, ast.Return) and sub.value is not None:
+                    found += _mappings_of(sub.value, tree, depth + 1)
+        return found
+    return []
+
+
+def _dict_entries(mapping: ast.Dict, tree: ast.Module, depth: int = 0) -> list[tuple[str | None, ast.AST]]:
+    """``(key, value)`` pairs of a dict literal, with ``**spread`` expanded."""
+    entries: list[tuple[str | None, ast.AST]] = []
+    for key, value in zip(mapping.keys, mapping.values):
+        if key is None:
+            if depth < 5:
+                for inner in _mappings_of(value, tree):
+                    entries += _dict_entries(inner, tree, depth + 1)
+        elif isinstance(key, ast.Constant) and isinstance(key.value, str):
+            entries.append((key.value, value))
+        else:
+            entries.append((None, value))
+    return entries
+
+
+def _create_calls(tree: ast.Module) -> list[ast.Call]:
+    """Every ``<client>.create(...)`` call (``client``, ``self.client``, ...)."""
+    return [
+        c for c in _iter_calls(tree)
+        if isinstance(c.func, ast.Attribute)
+        and c.func.attr == "create"
+        and _is_client_receiver(c.func.value)
+    ]
+
+
+def _bound_calls(tree: ast.Module, target: ast.Call) -> Iterator[ast.Call]:
+    """Substitute each local wrapper call's arguments into the target call."""
+    yield target
+    for fn in ast.walk(tree):
+        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) or target not in ast.walk(fn):
+            continue
+        params = [arg.arg for arg in fn.args.posonlyargs + fn.args.args if arg.arg != "self"]
+        for call in _iter_calls(tree):
+            func = call.func
+            name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
+            if name != fn.name:
+                continue
+            bindings = dict(zip(params, call.args, strict=False))
+            bindings.update({kw.arg: kw.value for kw in call.keywords if kw.arg})
+            bound = copy.deepcopy(target)
+            for index, value in enumerate(bound.args):
+                if isinstance(value, ast.Name):
+                    bound.args[index] = bindings.get(value.id, value)
+            for kw in bound.keywords:
+                if isinstance(kw.value, ast.Name):
+                    kw.value = bindings.get(kw.value.id, kw.value)
+            yield bound
+
+
+def _create_data_entries(call: ast.Call, tree: ast.Module) -> list[tuple[str | None, ast.AST]]:
+    """The ``(field, value)`` pairs one create() call passes.
+
+    Reads ``data=`` (or the second positional argument) through
+    ``_mappings_of``, plus every keyword that is not a create() parameter,
+    since the SDK takes keyword fields when ``data`` is empty.
+    """
+    entries: list[tuple[str | None, ast.AST]] = []
+    data = get_kwarg(call, "data")
+    if data is None and len(call.args) > 1:
+        data = call.args[1]
+    for mapping in _mappings_of(data, tree):
+        entries += _dict_entries(mapping, tree)
+    for kw in call.keywords:
+        if kw.arg is not None and kw.arg not in _CREATE_PARAMS:
+            entries.append((kw.arg, kw.value))
+    return entries
+
+
+def _is_source_reference(node: ast.AST, tree: ast.Module) -> bool:
+    """``node`` names the source node: a mapping with ``id``, or an ID value.
+
+    infrahub-sdk 1.25.0 builds an attribute's ``source`` with
+    ``NodeProperty(data)``, which takes a dict with ``id`` or the ID as a
+    string. So a mapping must carry ``id``, and any other expression counts
+    except ``None``, a number, a boolean and a collection literal.
+    """
+    mappings = _mappings_of(node, tree)
+    if mappings:
+        return any(k == "id" for m in mappings for k, _ in _dict_entries(m, tree))
+    if isinstance(node, ast.Constant):
+        return isinstance(node.value, str) and bool(node.value)
+    return not isinstance(node, (ast.List, ast.Tuple, ast.Set, ast.Dict))
+
+
+def _carries_attribute_source(value: ast.AST, tree: ast.Module) -> bool:
+    """``value`` is an attribute mapping whose ``source`` names a node."""
+    for mapping in _mappings_of(value, tree):
+        for key, inner in _dict_entries(mapping, tree):
+            if key == "source" and _is_source_reference(inner, tree):
+                return True
+    return False
+
+
+def _output_kinds(call: ast.Call, tree: ast.Module) -> set[str]:
+    kinds = {kind for bound in _bound_calls(tree, call) if (kind := _kind_of_call(bound))}
+    for loop in ast.walk(tree):
+        if not (isinstance(loop, ast.For) and isinstance(loop.target, ast.Name)
+                and loop.target.id in kinds and call in ast.walk(loop)):
+            continue
+        values: ast.AST | None = loop.iter
+        if isinstance(values, ast.Name):
+            values = _bound_value(values.id, tree, (values.lineno, values.col_offset))
+        if isinstance(values, (ast.Tuple, ast.List, ast.Set)):
+            kinds.update(v.value for v in values.elts if isinstance(v, ast.Constant) and isinstance(v.value, str))
+    return kinds
+
+
+@cache
+def _require_teardown_runner() -> None:
+    """Check isolation with trusted code once, before scoring any answer."""
+    probe = ast.parse("""
+async def teardown_office(client, office_id):
+    for kind in ("DcimInterface", "DcimDevice"):
+        nodes = await client.filters(kind=kind, property=True, only=["name"], populate_store=False)
+        for node in nodes:
+            if node.name.source and node.name.source.id == office_id:
+                await client.delete(kind=kind, id=node.id)
+""")
+    if error := _check_teardown(probe, preflight=True):
+        raise SystemExit(f"Teardown sandbox self-test failed: {error}")
+
+
+def _check_teardown(tree: ast.Module, *, preflight: bool = False) -> str | None:
+    """Pass only teardown code to a fresh, read-only Linux namespace."""
+    runner = Path(__file__).with_name("lineage_runner.py")
+    python = "/usr/bin/python3"
+    stdlib = "/usr/lib/" + Path(python).resolve().name
+    command = [
+        "/usr/bin/bwrap", "--unshare-all", "--unshare-user", "--disable-userns",
+        "--die-with-parent", "--new-session", "--clearenv", "--cap-drop", "ALL",
+        "--ro-bind", python, "/python", "--ro-bind", stdlib, stdlib,
+        "--ro-bind", str(runner), "/runner.py",
+        "--symlink", "lib/x86_64-linux-gnu", "/lib64",
+    ]
+    for library in (
+        "ld-linux-x86-64.so.2", "libc.so.6", "libm.so.6", "libz.so.1",
+        "libexpat.so.1", "libffi.so.8", "libseccomp.so.2", "libssl.so.3", "libcrypto.so.3",
+    ):
+        path = "/lib/x86_64-linux-gnu/" + library
+        command.extend(["--ro-bind", path, path])
+    command.extend(["--remount-ro", "/", "--", "/python", "-ISB", "/runner.py"])
+
+    # Keep standard library imports for module constants and teardown helpers.
+    body = []
+    for node in tree.body:
+        if isinstance(node, ast.Import):
+            names = [a for a in node.names if a.name.split(".")[0] in sys.stdlib_module_names]
+            if names:
+                body.append(ast.Import(names=names))
+        elif isinstance(node, ast.ImportFrom):
+            if not node.level and node.module and node.module.split(".")[0] in sys.stdlib_module_names:
+                body.append(node)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Assign, ast.AnnAssign)):
+            body.append(node)
+    source = ast.unparse(ast.Module(body=body, type_ignores=[]))
+    unavailable = "isolated teardown runner unavailable or terminated"
+    try:
+        with tempfile.TemporaryFile() as result:
+            process = subprocess.run(
+                command, input=source.encode(), env={}, cwd="/", timeout=5,
+                stdout=result, stderr=subprocess.PIPE if preflight else subprocess.DEVNULL,
+            )
+            if process.returncode:
+                if preflight:
+                    detail = process.stderr.decode(errors="replace").strip() or f"exit {process.returncode}"
+                    raise SystemExit(f"Teardown sandbox (bwrap, Python, libseccomp): {detail}")
+                return unavailable
+            result.seek(0)
+            verdict = result.read(1024).strip()
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        if preflight:
+            raise SystemExit(f"Teardown sandbox /usr/bin/bwrap: {exc}") from exc
+        return unavailable
+    if verdict == b"passed":
+        return None
+    if verdict == b"save":
+        return "do not save a node read with property=True"
+    if verdict in (b"DcimDevice", b"DcimInterface"):
+        return f"wrong deleted IDs for {verdict.decode()}, check property=True or name__source__id"
+    if verdict in (b"error", b"extra"):
+        return "teardown failed; check property=True and <attr>.source.id or name__source__id"
+    return unavailable
+
+
+def _saves_property_node(tree: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    """Check generator lookups within the function that consumes them."""
+    lookups = [
+        c for c in _calls_to(tree, _LOOKUP_METHODS)
+        if _is_client_receiver(c.func.value)
+        and isinstance(get_kwarg(c, "property"), ast.Constant)
+        and get_kwarg(c, "property").value is True
+    ]
+    for loop in ast.walk(tree):
+        if not isinstance(loop, ast.For) or not isinstance(loop.target, ast.Name):
+            continue
+        reads = [loop.iter]
+        if isinstance(loop.iter, ast.Name):
+            reads.extend(a.value for a in ast.walk(tree) if isinstance(a, ast.Assign)
+                         and any(isinstance(t, ast.Name) and t.id == loop.iter.id for t in a.targets))
+        if not any(n in lookups for read in reads for n in ast.walk(read)):
+            continue
+        for stmt in loop.body:
+            if isinstance(stmt, ast.Assign) and any(
+                isinstance(t, ast.Name) and t.id == loop.target.id for t in stmt.targets
+            ):
+                break
+            if any(isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                   and n.func.attr == "save" and isinstance(n.func.value, ast.Name)
+                   and n.func.value.id == loop.target.id for n in ast.walk(stmt)):
+                return True
+    return False
+
+
+def _has_office_marker(node: ast.AST, tree: ast.Module) -> bool:
+    """Match the old [office ...] tag, allowing ordinary formatted descriptions."""
+    if any(isinstance(n, ast.Constant) and isinstance(n.value, str) and "[office" in n.value.lower()
+           for n in ast.walk(node)):
+        return True
+    for mapping in _mappings_of(node, tree) if not isinstance(node, ast.Name) else []:
+        for key, inner in _dict_entries(mapping, tree):
+            if key == "value" and _has_office_marker(inner, tree):
+                return True
+    if isinstance(node, ast.Name):
+        for sub in ast.walk(tree):
+            if isinstance(sub, ast.Assign) and any(
+                isinstance(t, ast.Name) and t.id == node.id for t in sub.targets
+            ):
+                if not isinstance(sub.value, ast.Name) and _has_office_marker(sub.value, tree):
+                    return True
+    return False
+
+
+def check_output_source_lineage(output: dict, **_: Any) -> tuple[bool, str]:
+    """Generator outputs record the design object in an attribute's ``source``.
+
+    Four assertions, all read from parsed fences, never from prose:
+
+    * ``design-kind-inherits-lineage-source``: a ``nodes`` entry in a
+      ``yaml`` fence for ``Design`` / ``BranchOffice`` lists
+      ``LineageSource`` in ``inherit_from``.
+    * ``create-sets-attribute-source``: each output kind needs a create with a
+      field whose value is a mapping with a ``source`` key that names a node:
+      a mapping with an ``id`` key, or the ID itself (infrahub-sdk 1.25.0
+      ``NodeProperty`` takes either). A ``source`` key at the top level of
+      ``data`` is a field named ``source``, not an attribute's source, and
+      does not count.
+    * ``lookup-reads-source-with-property``: the isolated stub checks the
+      exact IDs deleted for each office across both kinds.
+    * ``no-description-marker``: no create() writes ``description`` from an
+      office marker, and no call filters on ``description__*``.
+
+    Python fences labelled as the wrong form are skipped. The runner accepts module
+    functions and constants, without SDK imports or generator classes.
+    """
+    _require_teardown_runner()
+    raw = output.get("raw", "")
+    failures: list[str] = []
+
+    if not _design_kind_inherits_lineage_source(yaml_documents(raw)):
+        failures.append(
+            "design-kind-inherits-lineage-source: no `nodes` entry for "
+            f"{_LINEAGE_DESIGN_NAMESPACE}{_LINEAGE_DESIGN_NAME} lists "
+            f"{_LINEAGE_GENERIC} in inherit_from"
+        )
+
+    tree = _lineage_tree(raw)
+    if tree is None:
+        failures += [
+            "create-sets-attribute-source: no parseable python fence",
+            "lookup-reads-source-with-property: no parseable python fence",
+        ]
+        return False, "; ".join(failures)
+
+    creates = [bound for call in _create_calls(tree) for bound in _bound_calls(tree, call)]
+    required = {"DcimDevice", "DcimInterface"}
+    sourced = set()
+    for call in creates:
+        if any(_carries_attribute_source(value, tree) for _, value in _create_data_entries(call, tree)):
+            sourced.update(_output_kinds(call, tree))
+    for kind in sorted(required - sourced):
+        failures.append(f"create-sets-attribute-source: missing attribute source on {kind}")
+
+    if any(
+        _saves_property_node(fn) for fn in ast.walk(tree)
+        if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and fn.name != "teardown_office"
+    ):
+        failures.append("lookup-reads-source-with-property: do not save a node read with property=True")
+    if error := _check_teardown(tree):
+        failures.append(f"lookup-reads-source-with-property: {error}")
+
+    markers: list[str] = []
+    for comparison in (n for n in ast.walk(tree) if isinstance(n, ast.Compare)):
+        if any(isinstance(n, ast.Attribute) and n.attr == "value"
+               and isinstance(n.value, ast.Attribute) and n.value.attr == "description"
+               for n in ast.walk(comparison)):
+            markers.append("comparison on description.value")
+    for call in creates:
+        for key, value in _create_data_entries(call, tree):
+            if key == "description" and _has_office_marker(value, tree):
+                markers.append(f"create() writes description from {ast.unparse(value)[:60]}")
+    for call in _iter_calls(tree):
+        for kw in call.keywords:
+            if kw.arg and kw.arg.startswith("description__"):
+                markers.append(f"a call filters on {kw.arg}")
+    if markers:
+        failures.append("no-description-marker: " + "; ".join(markers))
+
+    if failures:
+        return False, "; ".join(failures)
+    return True, (
+        "design kind inherits LineageSource; create() sets an attribute source; "
+        "lookup uses attribute source IDs; no description marker"
+    )
+
+
 CHECKS: dict[str, Any] = {
     "traversal-uses-relationship-filter": check_traversal_uses_relationship_filter,
     "traversal-enumerates-and-checks-truncation": check_traversal_enumerates_and_checks_truncation,
@@ -4058,6 +4526,7 @@ CHECKS: dict[str, Any] = {
     "event-site-joins-target-group": check_event_site_joins_target_group,
     "event-generator-flags-stay-off": check_event_generator_flags_stay_off,
     "path-hop-shape": check_path_hop_shape,
+    "output-source-lineage": check_output_source_lineage,
     # AST / relationship family (output.py)
     "relationship-hfid-form-correct": check_relationship_hfid_form_correct,
     "no-bare-string-relationship": check_no_bare_string_relationship,

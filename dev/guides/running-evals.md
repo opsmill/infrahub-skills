@@ -50,6 +50,13 @@ silently desynchronizes the two formats.
 
 ## Running Evals Locally
 
+The `generator-output-source-lineage` grader needs x86-64 Linux with
+user namespaces enabled, Bubblewrap at `/usr/bin/bwrap`, system Python
+at `/usr/bin/python3`, and libseccomp.so.2 in the Debian multiarch
+library layout. It runs a known correct teardown once per process.
+If that fails, grading stops before scoring and reports the sandbox
+error. Tests that need the sandbox skip on unsupported hosts.
+
 Run evals from the project root:
 
 ```bash
