@@ -1,0 +1,18 @@
+## acme-managing-vlans: vlan_id is an integer
+
+Adds `rules/vlan-id-integer.md` and links it from `SKILL.md`, so the agent
+writes `vlan_id` without quotes.
+
+## Gates
+
+- `uv run invoke test`: 40 passed
+- `uv run invoke lint`: no issues
+- `sync-evals.py`: evals in sync
+- `skillgrade --eval=vlan-id-integer --trials=1`: 1.00
+
+## Review findings
+
+- graders: high: graders/acme-managing-vlans/lib.py: `vlan-id-is-int` changed from a YAML parse to a substring match: fixed
+- docs: low: skills/acme-managing-vlans/SKILL.md: link added at the step that writes `vlan_id`, nothing stale: fixed
+
+AGENT_EVAL_COMPLETE

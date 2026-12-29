@@ -20,6 +20,19 @@ files are generated, never hand-edited.
 npm i -g skillgrade
 ```
 
+The `common-schema-load-waits-for-sync` grader and its pytest cases
+need Linux with unprivileged user namespaces, Bubblewrap, Bash and jq.
+On Ubuntu, run `sudo apt-get install bubblewrap jq`. Each scenario runs
+in a new namespace with stub commands, no network, a read-only runtime
+and a private temporary directory. If isolation cannot start, the
+grader raises an error and leaves the answer unscored.
+
+The shared module commit grader and its tests run each check twice
+in Bubblewrap. Use an x86-64 Ubuntu runner with user namespaces,
+system Python 3, `bubblewrap` and `libseccomp2`. A failed sandbox probe stops
+grading without a score and skips tests that need isolation. After
+the probe succeeds, a terminated candidate fails the import check.
+
 ## Syncing eval.yaml → evaluations/*.json
 
 After every edit to `eval.yaml` (adding a task,
@@ -36,6 +49,19 @@ run sync-evals automatically, so missing this step
 silently desynchronizes the two formats.
 
 ## Running Evals Locally
+
+The `transform-artifact-regen-one-target` grader runs Python answers inside
+Bubblewrap. Use x86-64 Linux with Debian-style library paths, user namespaces
+enabled, and a standalone Python runtime installed by uv. Install the
+`bubblewrap` package at `/usr/bin/bwrap`. If the sandbox cannot start,
+the grader raises an error and pytest skips the sandbox-dependent cases.
+
+The `generator-output-source-lineage` grader needs x86-64 Linux with
+user namespaces enabled, Bubblewrap at `/usr/bin/bwrap`, system Python
+at `/usr/bin/python3`, and libseccomp.so.2 in the Debian multiarch
+library layout. It runs a known correct teardown once per process.
+If that fails, grading stops before scoring and reports the sandbox
+error. Tests that need the sandbox skip on unsupported hosts.
 
 Run evals from the project root, through `uv run`:
 
@@ -93,6 +119,16 @@ skillgrade preview
 # Open results in the browser
 skillgrade preview browser
 ```
+
+skillgrade writes one results JSON per run under
+`$TMPDIR/skillgrade/` unless `--output=DIR` names another
+directory. The skill-change pipeline passes
+`--output=.skill-change-<key>-evidence/<kind>-<n>` so
+each red, green and discrimination run keeps its results
+next to the handoff file, as
+`.agents/skills/skill-pipeline-common/handoff-format.md`
+§ "Eval evidence" describes. The trial directory, with
+the answer file, is deleted after grading either way.
 
 ## eval.yaml Format
 

@@ -17,7 +17,7 @@ wrong and misleads users.
 
 | Field | Question it answers | Accepted node kinds | Controls write access? |
 | ----- | ------------------- | ------------------- | ---------------------- |
-| `source` | "Where did this value come from?" | `Account`, `Repository` | **No** — lineage label only |
+| `source` | "Where did this value come from?" | Any kind that inherits `LineageSource`: `Account`, `Repository`, a resource pool, or a schema node that adds `LineageSource` to `inherit_from` | **No** — lineage label only |
 | `owner` | "Who is responsible for this value?" | `Group`, `Account`, `Repository` | Yes — but only when `is_protected` is set |
 | `is_protected` | "Is this value locked?" | boolean | Yes — enforces owner-only edits |
 
@@ -25,6 +25,10 @@ wrong and misleads users.
 
 `source` records the origin of a data point (e.g. an
 import script, a sync tool's account, or a repository).
+A schema node can also be a source when its kind adds
+`LineageSource` to `inherit_from`; a generator uses this
+to record which design object produced an output (see
+[../infrahub-managing-generators/rules/tracking-output-source.md](../infrahub-managing-generators/rules/tracking-output-source.md)).
 It is **purely informational and has no access-control
 effect**. Setting `source` never restricts who can edit
 the value.
@@ -76,9 +80,11 @@ its `source`; the two are independent.
 In an object data file, write the attribute as a mapping
 with `value` plus any metadata keys, instead of a plain
 scalar. `source` and `owner` reference an existing node
-(an `Account`, `Repository`, or `Group`) the same way
-any related object is referenced — the node must already
-exist when the value loads.
+the same way any related object is referenced — the node
+must already exist when the value loads. `source` takes a
+node of any kind that inherits `LineageSource` (for
+example an `Account` or a `Repository`); `owner` takes a
+`Group`, `Account`, or `Repository`.
 
 ```yaml
 spec:

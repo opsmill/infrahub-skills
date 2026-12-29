@@ -417,6 +417,36 @@ the check for issue 240 missed a removal by a local
 alias. A future task for these rules would need a check
 written for its own prompt.
 
+For `artifacts-regeneration-triggers.md` (#203), step 4 was
+unmet. At `4515a83`, the cabling label task scored 1.00
+without the rule and 1.00 with it, one trial each. A harder
+prompt supplied the existing `self.peer_map(self.client, device_id)`
+call and asked for a small patch without suggesting a query
+change. It also scored 1.00 without the rule and 1.00 with
+it, one trial each. Each pair used the same prompt and grader.
+
+The shared query had to stay unchanged. Starting at an
+interface let the answer reach the peer device in two hops
+and avoid a second request. All four answers chose a dedicated
+query, selected both port names and the peer device name,
+and passed the client check. Those constraints already
+favored the solution, so neither prompt showed whether
+the rule helped. This exception is a judgment based on
+those four trials. The earlier 0.00 and 1.00 scores used
+a different grader.
+
+Neither prompt measured whether the rule helped the model
+filter each query root to one node or compare an existing
+artifact's `checksum` before and after regeneration. The
+grader accepted interfaces filtered by device ID, which can
+return several nodes. It did not check polling.
+
+Keep the guidance on stale artifacts. Remove the task and
+its grader together. The checks missed client reads through
+helpers and rejected valid query root orders and fenced
+queries, so they and their task-specific fixtures were
+removed too.
+
 Taken again, for the "no `infrahub_info` series" stop in
 `skills/infrahub-diagnosing-performance/rules/check-version-first.md`
 (#256). The task `diagnosing-performance-not-scraped` gave a
@@ -515,6 +545,52 @@ a citation instead of reading it. It does not fail on
 its own when the server changes which kind defaults to
 what; only a new kind or value in `infrahub-sdk`
 reaches it without an edit.
+
+## Open coverage gap for generator batch lookups (#308, #315)
+
+PR #322 keeps the guidance in `patterns-hydration.md` and
+retires the unreliable `generator-batch-lookups` task and
+its grader. Step 4 remains unmet. The evidence does not
+justify a carve-out. [Issue #352](https://github.com/opsmill/infrahub-skills/issues/352)
+tracks independent checks and fresh matched trials.
+
+- **Cold worker crash hint.** One unguided trial scored
+  1.00. No guided trial was recorded. Three attempts were
+  void because Python was missing or the grader missed
+  batched allocations and deferred saves.
+- **Crash hint removed.** Exclude the unguided 0.00 because
+  the grader required `device__ids` even though filtering by
+  segment satisfied the prompt. One guided trial scored
+  1.00. A separate 1.00 omitted the skill pointer and
+  cannot serve as its matched baseline.
+- **Server filtering required.** Two unguided trials scored
+  0.00 and 1.00. Two guided trials scored 1.00 each.
+  The replacement baseline scanned the list per leaf.
+  The fresh pair tied at 1.00. Exclude the earlier baseline
+  that the grader misread when deployment IDs were appended
+  to device buckets. Rescoring it from 0.00 to 1.00 at
+  `6d22b61` did not create a new trial.
+- **800 leaves in allocation order, no starter code.**
+  Zero valid trials on either side. All three scored 0.00
+  in error. The grader treated four batches of 200 as
+  per-leaf queries in the unguided answer. It mistook a
+  preload for a reread in the first guided answer and
+  missed a `setdefault` index in the second.
+
+Each score combined these checks.
+
+- Batch deployment reads and index rows by `row.device.id`.
+- Pass `populate_store=False`. When using `only`, include
+  every deployment field the code reads.
+- Read the shared pool once outside the loop.
+- Use the deployment ID as the allocation identifier.
+- Reuse the returned prefix without reading it again.
+- Compare roles before saving and track unchanged prefix IDs.
+
+The filtering requirement hinted at batching, and the grader
+miscounted chunked reads. The per-leaf scan shows indexing
+can fail, but the grader also missed valid indexes. The
+effect of the guidance on each check remains unmeasured.
 
 ## When the grader and the rule disagree, decide which side moves
 

@@ -40,6 +40,7 @@ The `.infrahub.yml` entry tying them together includes a `watch` dependency decl
 - **Async `generate()` method**: the method signature must be `async def generate(self, data):`
 - **GraphQL query naming**: query name must match the `query` class attribute
 - **`watch` dependencies**: the `generator_definitions` entry always includes a `watch` block naming every first-party module the generator imports, sibling query models included (`files: []` when there are none); imports are never analyzed, so without the key the generator re-runs on every commit, and with an incomplete list a change to a shared helper silently stops re-running it
+- **Output lineage**: when a later run or a teardown must find what one design object produced outside the tracking group, the design kind inherits `LineageSource` and the generator sets that object as the `source` of an attribute it writes; the lookup reads it back with `property=True`, never through a marker in `description`
 
 ## Common mistakes it catches
 
@@ -50,6 +51,7 @@ The `.infrahub.yml` entry tying them together includes a `watch` dependency decl
 | Sync `generate()` method | Uses `async def generate(self, data):` |
 | Creating a `CoreGeneratorGroup`, or converting an existing group, to serve as the target | Targets the existing group as it is, or creates a `CoreStandardGroup` when none exists |
 | Generator that only stamps a fixed structure with constant values | Recommends an Object Template (`generate_template`) to clone instead; the structure is in data, not Python |
+| Reading records the query does not return once per loop item, or reading `row.<rel>.peer` on rows fetched with `populate_store=False` | Reads them in one `filters()` call per kind before the loop, indexes the rows by `row.<rel>.id` (`.peer` raises `NodeNotFoundError` when the client store does not hold the peer), reads a shared pool once, and reuses the node an allocation returns |
 | Hand-editing `schema.graphql` to add a field a query needs | Re-exports it with `infrahubctl graphql export-schema`: the file is generated, so a hand-edit is discarded on the next export |
 
 ## Running it

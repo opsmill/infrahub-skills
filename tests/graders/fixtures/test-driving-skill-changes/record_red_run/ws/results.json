@@ -1,0 +1,54 @@
+{
+  "task": "menu-icon-names",
+  "pass_rate": 0,
+  "pass_at_k": 0,
+  "pass_pow_k": 0,
+  "trials": [
+    {
+      "trial_id": 1,
+      "reward": 0.6667,
+      "grader_results": [
+        {
+          "grader_type": "deterministic",
+          "score": 0.6667,
+          "weight": 1,
+          "details": "2/3 checks passed. Failed: icon-name-valid\n  ✓ apiversion-and-kind: apiVersion infrahub.app/v1, kind Menu\n  ✗ icon-name-valid: icon \"mdi:router-wireless\" is not a Material Design Icons name (item WirelessController)\n  ✓ name-and-namespace: every item has a name and a namespace"
+        }
+      ],
+      "duration_ms": 98214,
+      "n_commands": 2,
+      "input_tokens": 212,
+      "output_tokens": 1874,
+      "session_log": [
+        {
+          "type": "agent_start",
+          "timestamp": "2026-12-20T09:58:21.402Z",
+          "instruction": "Read the skill at skills/infrahub-managing-menus/SKILL.md and follow its workflow and rules.\n\nTask: Build a menu for our wireless team: access points, wireless controllers and sites.\n\nSave ONLY the final YAML file to: output.yml\n"
+        },
+        {
+          "type": "agent_result",
+          "timestamp": "2026-12-20T09:59:59.611Z",
+          "output": "I wrote output.yml with a Wireless group holding access points and controllers, and a Sites item."
+        },
+        {
+          "type": "grader",
+          "timestamp": "2026-12-20T10:00:00.012Z",
+          "grader_result": {
+            "grader_type": "deterministic",
+            "score": 0.6667,
+            "weight": 1,
+            "details": "2/3 checks passed. Failed: icon-name-valid\n  ✓ apiversion-and-kind: apiVersion infrahub.app/v1, kind Menu\n  ✗ icon-name-valid: icon \"mdi:router-wireless\" is not a Material Design Icons name (item WirelessController)\n  ✓ name-and-namespace: every item has a name and a namespace"
+          }
+        },
+        {
+          "type": "reward",
+          "timestamp": "2026-12-20T10:00:00.013Z",
+          "value": 0.6667
+        }
+      ]
+    }
+  ],
+  "skills_used": [
+    "infrahub-managing-menus"
+  ]
+}
