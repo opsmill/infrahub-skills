@@ -67,7 +67,7 @@ are required; read what is present and skip the rest.
 | `skills/<candidate>/SKILL.md` | the workflow step a new rule would be linked from |
 
 When the input carries an issue number, read the issue with
-`gh issue view <number> --json title,body,comments`. Its comments are part
+`gh issue view <number> --json author,title,body,comments`. Its comments are part
 of the request: they can add to, narrow, or change what the body asks.
 Then run Part A of
 [`../skill-pipeline-common/handoff-format.md`](../skill-pipeline-common/handoff-format.md)

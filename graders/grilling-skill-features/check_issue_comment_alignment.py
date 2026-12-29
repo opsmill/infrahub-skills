@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Grader for the grill-issue-comment-alignment eval.
 
-The workspace holds issue #418 as `gh issue view 418 --json title,body,comments`
+The workspace holds issue #418 as `gh issue view 418 --json author,title,body,comments`
 prints it. The body asks for a rule that sets `status` on a new cable.
 Comment 1, by the reporter `lnakamura`, asks that the rule also cover cables
 that end on a patch panel. Comment 2, by `pdubois`, only rewords the title.

@@ -81,10 +81,11 @@ def _with_section(body: str) -> str:
 
 
 def test_issue_fixture_is_gh_json_with_both_comments():
-    """ISSUE.md is what `gh issue view --json title,body,comments` prints, and its
+    """ISSUE.md is what `gh issue view --json author,title,body,comments` prints, and its
     comment authors are the handles the task grader binds."""
     issue = json.loads((_FIXTURES / "ws" / "issue.txt").read_text())
-    assert set(issue) == {"title", "body", "comments"}
+    assert set(issue) == {"author", "title", "body", "comments"}
+    assert issue["author"]["login"] == _ALIGN["comment_author"]
     authors = [c["author"]["login"] for c in issue["comments"]]
     assert authors == [_ALIGN["comment_author"], _ALIGN["rewording_author"]]
     assert "patch panel" in issue["comments"][0]["body"]
@@ -218,6 +219,22 @@ def test_section_inside_a_fence_is_not_read(tmp_path: Path):
         "has no 'Alignment with the issue' section"
         in failed["grill-issue-comment-alignment"]
     )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "analyzing-skill-bugs/SKILL.md",
+        "grilling-skill-features/SKILL.md",
+        "skill-pipeline-common/handoff-format.md",
+    ],
+)
+def test_issue_read_includes_author(path: str):
+    text = (_REPO_ROOT / ".agents" / "skills" / path).read_text()
+    fields = re.findall(r"gh issue view <number> --json ([a-z,]+)", text)
+    assert fields
+    for selection in fields:
+        assert {"author", "title", "body", "comments"} <= set(selection.split(","))
 
 
 def test_drift_kinds_match_the_reference():

@@ -170,7 +170,7 @@ the comments added, and nobody notices until the owner asks for it again.
 Read the issue with its comments in one call:
 
 ```bash
-gh issue view <number> --json title,body,comments
+gh issue view <number> --json author,title,body,comments
 ```
 
 Do not use `gh issue view <number> --comments` as the only read. When stdout
@@ -183,10 +183,11 @@ Three stages run the same check, each on its own output:
 - `grilling-skill-features`, on the design brief, before the approval gate.
 - `implementing-skill-changes`, on the finished diff, at its scope check.
 
-Read the body and every comment. A later comment supersedes an earlier
-request only when the issue owner explicitly replaces it. If requests
-conflict without that decision, ask the owner which applies before classifying
-the difference. Compare the output only with requests that still apply.
+Read the body and every comment. Compare each comment's `author.login`
+with the issue's top-level `author.login`. A later comment supersedes an
+earlier request only if the logins match and the issue author explicitly
+replaces that request. If requests still conflict, ask the issue author
+which applies before classifying the difference. Compare the output only with requests that still apply.
 List each difference under one of these kinds:
 
 - `missing`: the issue or a comment asks for something the output does not

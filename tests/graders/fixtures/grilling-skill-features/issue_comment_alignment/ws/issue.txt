@@ -1,4 +1,7 @@
 {
+  "author": {
+    "login": "lnakamura"
+  },
   "body": "**Skill**: acme-managing-cabling\n**Type**: feature\n\n## What was being attempted\n\nAdding the cables for a new rack with the acme-managing-cabling skill. The agent wrote the `DcimCable` objects with their two endpoints and a label, and loaded them.\n\n## Where it went wrong\n\nNone of the new cables had a `status`. The planning view groups cables by status, so they showed up under \"No status\" and the field team could not tell planned cables from connected ones. This happened three times last month, in three different sessions.\n\n## Rules consulted\n\n- `skills/acme-managing-cabling/rules/cable-endpoints.md`: says how to set `endpoint_a` and `endpoint_b` and the label. It does not mention `status`.\n\n## Proposed rule change\n\nAdd a rule under the `cable-` prefix: when a cable is created, set its `status` attribute. A cable that is not patched yet is `planned`; a cable that is patched on both ends is `connected`.",
   "comments": [
     {

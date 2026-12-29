@@ -64,7 +64,7 @@ and precise enough to act on directly.
 Parse `$ARGUMENTS` for:
 
 - an issue number or URL, fetched with
-  `gh issue view <number> --json title,body,comments`, so the comments are
+  `gh issue view <number> --json author,title,body,comments`, so the comments are
   read with the body
 - a free-text description, when no issue reference is present
 - optional flags: `--infrahub <version>` and `--sdk <version>` pin the ground
