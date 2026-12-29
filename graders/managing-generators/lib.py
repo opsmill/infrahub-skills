@@ -49,6 +49,8 @@ from __future__ import annotations
 import ast
 import copy
 import re
+import subprocess
+import tempfile
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -4290,75 +4292,6 @@ def _carries_attribute_source(value: ast.AST, tree: ast.Module) -> bool:
     return False
 
 
-def _is_attribute_source(node: ast.AST) -> bool:
-    """``node`` is ``<x>.<attr>.source``: the source of an attribute."""
-    return (
-        isinstance(node, ast.Attribute)
-        and node.attr == "source"
-        and isinstance(node.value, ast.Attribute)
-    )
-
-
-def _source_aliases(tree: ast.Module) -> set[str]:
-    """Local names bound to ``<x>.<attr>.source`` anywhere in the module."""
-    names: set[str] = set()
-    for sub in ast.walk(tree):
-        if isinstance(sub, ast.Assign) and _is_attribute_source(sub.value):
-            names |= {t.id for t in sub.targets if isinstance(t, ast.Name)}
-        elif isinstance(sub, (ast.AnnAssign, ast.NamedExpr)) and sub.value is not None:
-            if _is_attribute_source(sub.value) and isinstance(sub.target, ast.Name):
-                names.add(sub.target.id)
-    return names
-
-
-def _source_id_readers(tree: ast.Module) -> set[str]:
-    """Functions whose every ``return`` reads ``<attr>.source.id``.
-
-    Covers a helper such as ``def source_id(node): return node.name.source.id``
-    or one that reads the source into a local first.
-    """
-    found: set[str] = set()
-    for name, fns in _function_defs_by_name(tree).items():
-        for fn in fns:
-            returns = [r.value for r in ast.walk(fn) if isinstance(r, ast.Return) and r.value is not None]
-            if returns and any(_ends_in_source_id(r, tree, frozenset()) for r in returns):
-                found.add(name)
-    return found
-
-
-def _ends_in_source_id(node: ast.AST, tree: ast.Module, readers: frozenset[str] | None = None) -> bool:
-    """``node`` reads the ID of an attribute's source.
-
-    Accepts ``<x>.<attr>.source.id``, ``<alias>.id`` where the alias is bound
-    to ``<x>.<attr>.source``, and a call to a module function that returns
-    one of those. ``<x>.<attr>.id`` and ``<x>.source.id`` (a node-level
-    ``source``) do not count.
-    """
-    aliases = _source_aliases(tree)
-    if readers is None:
-        readers = frozenset(_source_id_readers(tree))
-    if isinstance(node, ast.Compare):
-        names = {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
-        for assignment in ast.walk(tree):
-            if (isinstance(assignment, ast.Assign) and assignment.lineno < node.lineno
-                    and any(isinstance(t, ast.Name) and t.id in names for t in assignment.targets)
-                    and not isinstance(assignment.value, ast.Compare)
-                    and _ends_in_source_id(assignment.value, tree, readers)):
-                return True
-    for sub in ast.walk(node):
-        if isinstance(sub, ast.Attribute) and sub.attr == "id":
-            if _is_attribute_source(sub.value):
-                return True
-            if isinstance(sub.value, ast.Name) and sub.value.id in aliases:
-                return True
-        if isinstance(sub, ast.Call) and readers:
-            func = sub.func
-            name = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else None
-            if name in readers:
-                return True
-    return False
-
-
 def _output_kinds(call: ast.Call, tree: ast.Module) -> set[str]:
     kinds = {kind for bound in _bound_calls(tree, call) if (kind := _kind_of_call(bound))}
     for loop in ast.walk(tree):
@@ -4373,26 +4306,54 @@ def _output_kinds(call: ast.Call, tree: ast.Module) -> set[str]:
     return kinds
 
 
-def _saves_property_node(tree: ast.Module, lookups: list[ast.Call]) -> bool:
-    for loop in ast.walk(tree):
-        if not isinstance(loop, ast.For) or not isinstance(loop.target, ast.Name):
-            continue
-        reads = [loop.iter]
-        if isinstance(loop.iter, ast.Name):
-            reads.extend(a.value for a in ast.walk(tree) if isinstance(a, ast.Assign)
-                         and any(isinstance(t, ast.Name) and t.id == loop.iter.id for t in a.targets))
-        if not any(n in lookups for read in reads for n in ast.walk(read)):
-            continue
-        for stmt in loop.body:
-            if isinstance(stmt, ast.Assign) and any(
-                isinstance(t, ast.Name) and t.id == loop.target.id for t in stmt.targets
-            ):
-                break
-            if any(isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
-                   and n.func.attr == "save" and isinstance(n.func.value, ast.Name)
-                   and n.func.value.id == loop.target.id for n in ast.walk(stmt)):
-                return True
-    return False
+def _check_teardown(tree: ast.Module) -> str | None:
+    """Pass only teardown code to a fresh, read-only Linux namespace."""
+    runner = Path(__file__).with_name("lineage_runner.py")
+    python = "/usr/bin/python3"
+    stdlib = "/usr/lib/" + Path(python).resolve().name
+    command = [
+        "/usr/bin/bwrap", "--unshare-all", "--unshare-user", "--disable-userns",
+        "--die-with-parent", "--new-session", "--clearenv", "--cap-drop", "ALL",
+        "--ro-bind", python, "/python", "--ro-bind", stdlib, stdlib,
+        "--ro-bind", str(runner), "/runner.py",
+        "--symlink", "lib/x86_64-linux-gnu", "/lib64",
+    ]
+    for library in (
+        "ld-linux-x86-64.so.2", "libc.so.6", "libm.so.6", "libz.so.1",
+        "libexpat.so.1", "libffi.so.8", "libseccomp.so.2", "libssl.so.3", "libcrypto.so.3",
+    ):
+        path = "/lib/x86_64-linux-gnu/" + library
+        command.extend(["--ro-bind", path, path])
+    command.extend(["--remount-ro", "/", "--", "/python", "-ISB", "/runner.py"])
+
+    # Skip SDK imports and generator classes. Annotations are deferred by
+    # the runner. Preserve module constants and teardown helpers.
+    body = [node for node in tree.body if isinstance(
+        node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Assign, ast.AnnAssign)
+    )]
+    source = ast.unparse(ast.Module(body=body, type_ignores=[]))
+    unavailable = "isolated teardown runner unavailable or terminated"
+    try:
+        with tempfile.TemporaryFile() as result:
+            process = subprocess.run(
+                command, input=source.encode(), env={}, cwd="/", timeout=5,
+                stdout=result, stderr=subprocess.DEVNULL,
+            )
+            if process.returncode:
+                return unavailable
+            result.seek(0)
+            verdict = result.read(1024).strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return unavailable
+    if verdict == b"passed":
+        return None
+    if verdict == b"save":
+        return "do not save a node read with property=True"
+    if verdict in (b"DcimDevice", b"DcimInterface"):
+        return f"wrong deleted IDs for {verdict.decode()}, check property=True or name__source__id"
+    if verdict in (b"error", b"extra"):
+        return "teardown failed; check property=True and <attr>.source.id or name__source__id"
+    return unavailable
 
 
 def _has_office_marker(node: ast.AST, tree: ast.Module) -> bool:
@@ -4428,18 +4389,13 @@ def check_output_source_lineage(output: dict, **_: Any) -> tuple[bool, str]:
       ``NodeProperty`` takes either). A ``source`` key at the top level of
       ``data`` is a field named ``source``, not an attribute's source, and
       does not count.
-    * ``lookup-reads-source-with-property``: each kind uses a source ID filter,
-      or a client lookup passes ``property=True``, and a comparison reads the
-      ID of an attribute's source: ``<attr>.source.id``, directly, through a
-      local bound to ``<attr>.source``, or through a module function that
-      returns it.
+    * ``lookup-reads-source-with-property``: the isolated stub checks the
+      exact IDs deleted for each office across both kinds.
     * ``no-description-marker``: no create() writes ``description`` from an
       office marker, and no call filters on ``description__*``.
 
-    Python fences labelled as the wrong form are skipped. Known shapes it
-    does not follow: ``property`` passed through ``**kwargs``, a ``data``
-    mapping built in another module, a comparison done through
-    ``getattr``.
+    Python fences labelled as the wrong form are skipped. The runner accepts module
+    functions and constants, without SDK imports or generator classes.
     """
     raw = output.get("raw", "")
     failures: list[str] = []
@@ -4468,32 +4424,8 @@ def check_output_source_lineage(output: dict, **_: Any) -> tuple[bool, str]:
     for kind in sorted(required - sourced):
         failures.append(f"create-sets-attribute-source: missing attribute source on {kind}")
 
-    lookups = [
-        c for c in _calls_to(tree, _LOOKUP_METHODS)
-        if _is_client_receiver(c.func.value)
-        and isinstance(get_kwarg(c, "property"), ast.Constant)
-        and get_kwarg(c, "property").value is True
-    ]
-    compares = [
-        n for n in ast.walk(tree)
-        if isinstance(n, ast.Compare) and _ends_in_source_id(n, tree)
-    ]
-    filtered = {
-        kind for call in _calls_to(tree, {"filters"})
-        if _is_client_receiver(call.func.value)
-        and any(kw.arg and kw.arg.endswith("__source__id") and _is_source_reference(kw.value, tree)
-                for kw in call.keywords)
-        for kind in _output_kinds(call, tree)
-    }
-    covered = filtered | {kind for call in lookups for kind in _output_kinds(call, tree)}
-    for kind in sorted(required - covered):
-        failures.append(f"lookup-reads-source-with-property: missing property=True lookup for {kind}")
-    if _saves_property_node(tree, lookups):
-        failures.append("do not save a node read with property=True")
-    if not compares and required - filtered:
-        failures.append(
-            "lookup-reads-source-with-property: no comparison reads <attr>.source.id"
-        )
+    if error := _check_teardown(tree):
+        failures.append(f"lookup-reads-source-with-property: {error}")
 
     markers: list[str] = []
     for comparison in (n for n in ast.walk(tree) if isinstance(n, ast.Compare)):

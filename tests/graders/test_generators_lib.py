@@ -2045,7 +2045,7 @@ def test_output_source_lineage_requires_source_dot_id_chain(tmp_path):
     path.write_text(body, encoding="utf-8")
     ok, msg = _mod.check_output_source_lineage(_mod.load_output(path))
     assert ok is False
-    assert "no comparison reads <attr>.source.id" in msg
+    assert "check property=True and <attr>.source.id" in msg
 
 
 def _lineage_check(tmp_path, body: str):
@@ -2088,7 +2088,7 @@ def test_output_source_lineage_rejects_non_attribute_source_reads(tmp_path, comp
     )
     ok, msg = _lineage_check(tmp_path, body)
     assert ok is False
-    assert "no comparison reads <attr>.source.id" in msg
+    assert "check property=True and <attr>.source.id" in msg
 
 
 @pytest.mark.parametrize("value", ["None", "[office_id]", "42"])
@@ -2211,6 +2211,18 @@ def test_lineage_filter_by_attribute_source(tmp_path, field):
     return [n for n in nodes if n.name.source and n.name.source.id == office_id]
 
 async def teardown_office(client, office_id):
+    for kind in ("DcimInterface", "DcimDevice"):
+        for node in await _outputs_of(client, kind, office_id):
+            await client.delete(kind=kind, id=node.id)
+""",
+            True,
+        ),
+        (
+            """async def _outputs_of(client, kind, office_id):
+    nodes = await client.filters(kind=kind, property=True)
+    return [n for n in nodes if n.name.source and n.name.source.id == office_id]
+
+async def teardown_office(client, office_id):
     interfaces = await _outputs_of(client, "DcimInterface", office_id)
     devices = await _outputs_of(client, kind="DcimDevice", office_id=office_id)
     for node in interfaces + devices:
@@ -2249,4 +2261,48 @@ def test_lineage_lookup_kinds(lookup, passes, tmp_path):
     ok, msg = _mod.check_output_source_lineage(_mod.load_output(path))
     assert ok is passes, msg
     if not passes:
-        assert "missing property=True lookup for DcimDevice" in msg
+        assert "wrong deleted IDs for DcimDevice" in msg
+
+
+@pytest.mark.parametrize("condition", [
+    "node.name.source and node.name.source.id != office_id",
+    "node.name.source",
+    "False",
+    "True",
+])
+def test_lineage_requires_exact_deletions(tmp_path, condition):
+    body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text(encoding="utf-8")
+    ok, message = _lineage_check(tmp_path, body.replace(
+        "node.name.source and node.name.source.id == office_id", condition,
+    ))
+    assert not ok and "wrong deleted IDs" in message
+
+
+def test_lineage_runner_isolation(tmp_path, monkeypatch):
+    canary = tmp_path / "host"
+    canary.write_text("host", encoding="utf-8")
+    monkeypatch.setenv("LINEAGE_CANARY", "host")
+    body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text(encoding="utf-8")
+    probe = f"""    import os
+    assert "LINEAGE_CANARY" not in os.environ
+    assert not os.path.exists({str(canary)!r})
+    assert not os.path.exists("/proc")
+    assert not os.path.exists("/etc/passwd")
+"""
+    ok, message = _lineage_check(tmp_path, body.replace("    for kind in", probe + "    for kind in"))
+    assert ok, message
+
+
+@pytest.mark.parametrize("operation", ["socket.socket()", "os.fork()"])
+def test_lineage_runner_denies_network_and_processes(operation):
+    source = f"async def teardown_office(client, office_id):\n    import socket, os\n    {operation}"
+    assert "terminated" in _mod._check_teardown(ast.parse(source))
+
+
+def test_lineage_no_fallback_without_bubblewrap(monkeypatch):
+    def missing(command, **kwargs):
+        assert command[0] == "/usr/bin/bwrap"
+        raise FileNotFoundError
+
+    monkeypatch.setattr(subprocess, "run", missing)
+    assert "unavailable" in _mod._check_teardown(ast.parse("pass"))
