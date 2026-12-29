@@ -21,6 +21,11 @@ The stub answers the way GitHub does, including the parts that caused misses:
 - `gh repo view` answers `opsmill/infrahub-skills`, and each closing reference
   carries its repository, as `gh pr list` returns it.
 - `FAKE_GH_FAIL` makes every call fail, like a lost token.
+- `FAKE_GH_FAIL_MATCH` makes the calls whose arguments match it fail with
+  `FAKE_GH_FAIL_MSG` on stderr, `FAKE_GH_FAIL_TIMES` times and then succeed
+  (every time when it is unset), like a GitHub server error that clears.
+- `FAKE_GH_LOG` records every call, one line of arguments each, so a test
+  can count how often the search retried a call.
 
 A search that leans on a GitHub text search, stops at one page, narrows merged
 PRs by date, or trusts the first 100 files therefore misses a fixture or prints
@@ -48,9 +53,22 @@ NOT_IN_HEAD = "0123456789abcdef0123456789abcdef01234567"
 STUB_GH = r"""#!/usr/bin/env python3
 import json, os, re, sys
 
+args = sys.argv[1:]
+call = " ".join(args)
+with open(os.environ["FAKE_GH_LOG"], "a") as log:
+    log.write(call + "\n")
 if os.environ.get("FAKE_GH_FAIL"):
     sys.exit("stub gh: HTTP 401: Bad credentials")
-args = sys.argv[1:]
+fail_match = os.environ.get("FAKE_GH_FAIL_MATCH")
+if fail_match and re.search(fail_match, call):
+    counter = os.environ["FAKE_GH_FAIL_COUNTER"]
+    failed = int(open(counter).read()) if os.path.exists(counter) else 0
+    times = os.environ.get("FAKE_GH_FAIL_TIMES")
+    if times is None or failed < int(times):
+        open(counter, "w").write(str(failed + 1))
+        if "--jq" in args and os.environ["FAKE_GH_FAIL_MSG"] == "gh: HTTP 502":
+            sys.exit("unexpected end of JSON input")
+        sys.exit(os.environ["FAKE_GH_FAIL_MSG"])
 prs = json.load(open(os.environ["FAKE_GH_FIXTURES"]))
 
 if args[:2] == ["repo", "view"]:
@@ -60,7 +78,11 @@ if args[:2] == ["repo", "view"]:
 if args[:1] == ["api"]:
     number = int(re.search(r"pulls/(\d+)/files", " ".join(args)).group(1))
     pr = next(p for p in prs if p["number"] == number)
-    print("\n".join(f["path"] for f in pr["files"]))
+    files = [{"filename": f["path"]} for f in pr["files"]]
+    if "--slurp" in args:
+        print(json.dumps([files[i:i+100] for i in range(0, len(files), 100)]))
+    else:
+        print("\n".join(f["filename"] for f in files))
     sys.exit(0)
 
 if args[:2] != ["pr", "list"]:
@@ -186,6 +208,9 @@ def _execute(
     filler: int = 0,
     extra: tuple = (),
     gh_fails: bool = False,
+    fail_match: str | None = None,
+    fail_msg: str = "",
+    fail_times: int | None = None,
     shallow: bool = False,
     raw_args: tuple[str, ...] | None = None,
 ) -> subprocess.CompletedProcess[str]:
@@ -234,9 +259,16 @@ def _execute(
         "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
         "HOME": str(tmp_path),
         "FAKE_GH_FIXTURES": str(fixtures),
+        "FAKE_GH_LOG": str(tmp_path / "gh-calls.log"),
+        "FAKE_GH_FAIL_COUNTER": str(tmp_path / "gh-failures"),
     }
     if gh_fails:
         env["FAKE_GH_FAIL"] = "1"
+    if fail_match is not None:
+        env["FAKE_GH_FAIL_MATCH"] = fail_match
+        env["FAKE_GH_FAIL_MSG"] = fail_msg
+        if fail_times is not None:
+            env["FAKE_GH_FAIL_TIMES"] = str(fail_times)
     args = [sys.executable, str(SCRIPT)]
     if issue:
         args += ["--issue", issue]
@@ -263,6 +295,25 @@ def _run(
     return {int(m) for m in re.findall(r"^#(\d+)\b", result.stdout, re.M)}
 
 
+def _calls(tmp_path: Path, pattern: str) -> int:
+    """How many `gh` calls the stub recorded whose arguments match `pattern`."""
+    log = tmp_path / "gh-calls.log"
+    lines = log.read_text().splitlines() if log.exists() else []
+    return sum(1 for line in lines if re.search(pattern, line))
+
+
+def _printed(result: subprocess.CompletedProcess[str]) -> set[int]:
+    return {int(m) for m in re.findall(r"^#(\d+)\b", result.stdout, re.M)}
+
+
+def _large_pr(number: int) -> dict:
+    """An open PR of 120 files whose one target file is past the 100th."""
+    files = tuple(f"docs/docs/page-{n}.mdx" for n in range(114))
+    files += ("skills/infrahub-managing-transforms/rules/x.md",)
+    files += tuple(f"docs/docs/late-{n}.mdx" for n in range(5))
+    return _pr(number, "OPEN", title="docs: large restructure", files=files)
+
+
 def _assert_fails_loudly(result: subprocess.CompletedProcess[str], what: str) -> None:
     assert result.returncode != 0, f"the search exited 0 although {what}"
     assert "SEARCH FAILED" in result.stdout + result.stderr, (
@@ -283,6 +334,10 @@ def test_handoff_format_points_at_the_script() -> None:
     section = rest[: end.start()] if end else rest
     assert SCRIPT.relative_to(ROOT).as_posix() in section, (
         f"{SECTION!r} must tell the stages to run {SCRIPT.relative_to(ROOT)}"
+    )
+    assert "files (shared only)" in section, (
+        f"{SECTION!r} must say what the stage does with a match the script "
+        "labels `files (shared only)`"
     )
 
 
@@ -372,12 +427,8 @@ def test_search_reads_files_past_the_first_hundred(tmp_path: Path) -> None:
     the only one under the target is number 115, so a search that trusts the
     listed files never sees it.
     """
-    files = tuple(f"docs/docs/page-{n}.mdx" for n in range(114))
-    files += ("skills/infrahub-managing-transforms/rules/x.md",)
-    files += tuple(f"docs/docs/late-{n}.mdx" for n in range(5))
-    large = _pr(210, "OPEN", title="docs: large restructure", files=files)
     assert _run(
-        tmp_path, "", "skills/infrahub-managing-transforms/", extra=(large,)
+        tmp_path, "", "skills/infrahub-managing-transforms/", extra=(_large_pr(210),)
     ) == {210}
 
 
@@ -388,6 +439,86 @@ def test_search_fails_loudly_when_gh_fails(tmp_path: Path) -> None:
     stage would record `none found` without having searched.
     """
     _assert_fails_loudly(_execute(tmp_path, "25", "", gh_fails=True), "gh failed")
+    assert _calls(tmp_path, r"^pr list") == 1, (
+        "an HTTP 401 is not a server error, so the search must not retry it"
+    )
+
+
+FILES_CALL = r"^api --paginate repos/\{owner\}/\{repo\}/pulls/210/files"
+
+
+@pytest.mark.parametrize(
+    "message", ["gh: HTTP 502", "gh: Service Unavailable (HTTP 503)"]
+)
+def test_search_retries_a_server_error_on_the_files_call(
+    tmp_path: Path, message: str
+) -> None:
+    """A GitHub 5xx that clears on the next call does not stop the search.
+
+    The pull-files call for #210 fails once with a server error, then answers. The
+    search runs it once more and prints the same match as without the error.
+    """
+    result = _execute(
+        tmp_path,
+        "",
+        "skills/infrahub-managing-transforms/",
+        extra=(_large_pr(210),),
+        fail_match=FILES_CALL,
+        fail_msg=message,
+        fail_times=1,
+    )
+    assert result.returncode == 0, f"the search failed:\n{result.stderr}"
+    assert _printed(result) == {210}
+    assert _calls(tmp_path, FILES_CALL) == 2
+
+
+def test_search_retries_a_server_error_on_the_merged_list(tmp_path: Path) -> None:
+    """The retry covers every `gh` call, not only the first one.
+
+    `gh pr list --state merged` runs after `--state open` has answered, and
+    fails once with HTTP 502. A retry wrapped around the first call only
+    still stops here.
+    """
+    merged = r"^pr list --state merged"
+    result = _execute(
+        tmp_path,
+        "25",
+        "skills/infrahub-managing-checks/",
+        fail_match=merged,
+        fail_msg="HTTP 502: Bad Gateway (https://api.github.com/graphql)",
+        fail_times=1,
+    )
+    assert result.returncode == 0, f"the search failed:\n{result.stderr}"
+    assert _printed(result) == {201, 204, 301, 305}
+    assert _calls(tmp_path, r"^pr list --state open") == 1
+    assert _calls(tmp_path, merged) == 2
+
+
+def test_search_retries_a_server_error_once_only(tmp_path: Path) -> None:
+    """A 5xx that does not clear is SEARCH FAILED after one retry, not a loop."""
+    result = _execute(
+        tmp_path,
+        "25",
+        "",
+        fail_match=r"^pr list",
+        fail_msg="HTTP 502: Bad Gateway (https://api.github.com/graphql)",
+    )
+    _assert_fails_loudly(result, "every gh pr list call failed")
+    assert _calls(tmp_path, r"^pr list") == 2
+
+
+def test_search_does_not_retry_a_client_error(tmp_path: Path) -> None:
+    """An HTTP 4xx whose text carries `502` elsewhere is not a server error."""
+    result = _execute(
+        tmp_path,
+        "",
+        "skills/infrahub-managing-transforms/",
+        extra=(_large_pr(210),),
+        fail_match=FILES_CALL,
+        fail_msg="HTTP 404: Not Found (https://api.github.com/repos/opsmill/infrahub-skills/pulls/502/files)",
+    )
+    _assert_fails_loudly(result, "the pull-files call failed with HTTP 404")
+    assert _calls(tmp_path, FILES_CALL) == 1
 
 
 def test_search_fails_loudly_on_data_it_cannot_read(tmp_path: Path) -> None:
@@ -415,21 +546,149 @@ def test_search_ignores_an_issue_closed_in_another_repository(tmp_path: Path) ->
     ) == {201, 204, 301, 305}
 
 
-def test_search_says_what_matched(tmp_path: Path) -> None:
-    """Each line ends with what matched, so the agent need not guess.
+def _columns(result: subprocess.CompletedProcess[str]) -> dict[int, dict[str, str]]:
+    """The `matched: ...` and `files: ...` columns of each line, by PR number."""
+    lines = {}
+    for line in result.stdout.splitlines():
+        number, *rest = line.split("\t")
+        lines[int(number[1:])] = {
+            col.split(": ", 1)[0]: col.split(": ", 1)[1]
+            for col in rest
+            if col.startswith(("matched: ", "files: "))
+        }
+    return lines
 
-    The user's choice depends on it: a file match is often a PR doing
-    different work in the same files. #201 closes the issue only, #203 only
-    touches a target file.
+
+@pytest.mark.parametrize(
+    ("issue", "targets", "extra", "expected"),
+    [
+        pytest.param(
+            "25",
+            "skills/infrahub-managing-menus/",
+            (),
+            {
+                201: {"matched": "issue"},
+                204: {"matched": "issue"},
+                301: {"matched": "issue"},
+                305: {"matched": "issue"},
+                203: {
+                    "matched": "files",
+                    "files": "skills/infrahub-managing-menus/rules/menu-icons.md",
+                },
+            },
+            id="issue-only-and-files-only",
+        ),
+        pytest.param(
+            "",
+            "eval.yaml evaluations/ changelog/",
+            (
+                _pr(
+                    212,
+                    "OPEN",
+                    files=(
+                        "eval.yaml",
+                        "evaluations/infrahub-managing-checks.json",
+                        "changelog/12.added.md",
+                    ),
+                ),
+            ),
+            {
+                212: {
+                    "matched": "files (shared only)",
+                    "files": "eval.yaml, evaluations/infrahub-managing-checks.json, "
+                    "changelog/12.added.md",
+                },
+            },
+            id="shared-files-only",
+        ),
+        pytest.param(
+            "",
+            "tests/test_eval_wiring.py skills/infrahub-managing-checks/",
+            (
+                _pr(
+                    213,
+                    "OPEN",
+                    files=(
+                        "tests/test_eval_wiring.py",
+                        "skills/infrahub-managing-menus/SKILL.md",
+                    ),
+                ),
+            ),
+            {
+                213: {
+                    "matched": "files (shared only)",
+                    "files": "tests/test_eval_wiring.py",
+                },
+            },
+            id="shared-only-among-the-overlapping-files",
+        ),
+        pytest.param(
+            "",
+            "eval.yaml skills/infrahub-managing-checks/",
+            (
+                _pr(
+                    214,
+                    "OPEN",
+                    files=(
+                        "eval.yaml",
+                        "skills/infrahub-managing-checks/rules/validation-foo.md",
+                    ),
+                ),
+            ),
+            {
+                214: {
+                    "matched": "files",
+                    "files": "eval.yaml, "
+                    "skills/infrahub-managing-checks/rules/validation-foo.md",
+                },
+            },
+            id="shared-and-rule-file",
+        ),
+        pytest.param(
+            "",
+            "CHANGELOG.md evaluations-archive/ tests/",
+            (
+                _pr(
+                    215,
+                    "OPEN",
+                    files=(
+                        "CHANGELOG.md",
+                        "evaluations-archive/old.json",
+                        "tests/test_eval_wiring_helpers.py",
+                    ),
+                ),
+            ),
+            {
+                215: {
+                    "matched": "files",
+                    "files": "CHANGELOG.md, evaluations-archive/old.json, "
+                    "tests/test_eval_wiring_helpers.py",
+                },
+            },
+            id="paths-that-only-start-like-shared-files",
+        ),
+    ],
+)
+def test_search_says_what_matched(
+    tmp_path: Path,
+    issue: str,
+    targets: str,
+    extra: tuple,
+    expected: dict[int, dict[str, str]],
+) -> None:
+    """Each line says what matched and which files overlap, so the agent need not guess.
+
+    The stage's decision depends on it: a file match is often a PR doing
+    different work in the same files, and a match on shared files only
+    (`eval.yaml`, `evaluations/`, `changelog/`, `tests/test_eval_wiring.py`)
+    does not stop the pipeline. The label is computed from the files under a
+    target, not from every file of the PR, and a path that only starts like
+    a shared file (`CHANGELOG.md`, `evaluations-archive/`,
+    `tests/test_eval_wiring_helpers.py`) is not one.
     """
-    result = _execute(tmp_path, "25", "skills/infrahub-managing-menus/")
+    result = _execute(tmp_path, issue, targets, extra=extra)
     assert result.returncode == 0, result.stderr
-    reasons = {
-        int(line.split("\t")[0][1:]): line.rsplit("\t", 1)[1]
-        for line in result.stdout.splitlines()
-    }
-    assert reasons[201] == "matched: issue"
-    assert reasons[203] == "matched: files"
+    assert _columns(result) == expected
 
 
 @pytest.mark.parametrize("issue", ["#25", ""], ids=["hash-prefix", "empty"])

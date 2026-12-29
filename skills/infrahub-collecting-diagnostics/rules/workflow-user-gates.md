@@ -8,8 +8,10 @@ tags: workflow, user-gate, review
 
 Impact: CRITICAL
 
-The skill stops at two user-gates. Skipping either
-produces an unsafe bundle or an unwanted hand-off.
+If `infrahub-collect` is missing at step 2, wait
+for the user to [install it](install-and-verify.md)
+and confirm. Always pause for review at step 5 and
+hand-off at step 6.
 
 ### Why it matters
 

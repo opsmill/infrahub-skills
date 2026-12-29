@@ -129,7 +129,12 @@ Follow these steps when creating object data files:
    [rules/value-attributes.md](./rules/value-attributes.md)
    for attribute mapping and
    [rules/value-relationships.md](./rules/value-relationships.md)
-   for relationship references. If the object should inherit
+   for relationship references. When a relationship's peer
+   is a generic without a `human_friendly_id`, read
+   [rules/value-generic-relationships.md](./rules/value-generic-relationships.md)
+   first: the reference form depends on the infrahub-sdk
+   version, and the pre-1.24.0 inline block must be
+   complete and shaped for the cardinality. If the object should inherit
    shared defaults from a Profile or be created from an Object
    Template, read
    [rules/value-profiles-templates.md](./rules/value-profiles-templates.md).

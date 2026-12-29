@@ -1,0 +1,16 @@
+## Diagnostic bundle plan
+
+The binary is missing. The install page is
+https://docs.infrahub.app/backup/collect/install. To save you the trip:
+
+```console
+$ sudo -E env BIN=/usr/local/bin \
+    wget -q -O "$BIN/infrahub-collect" "$INFRAHUB_COLLECT_URL" && sudo chmod 0755 "$BIN/infrahub-collect"
+```
+
+Then collect:
+
+```bash
+infrahub-collect environment detect
+infrahub-collect create
+```
