@@ -223,6 +223,13 @@ def test_notes_after_code_spans_count(tmp_path, suffix):
     assert ok, msg
 
 
+def test_score_with_code_span_in_note_counts(tmp_path):
+    root = _pass_root(tmp_path)
+    _edit(root, "- score: 0.67", "- score: 0.67 (`reward` in the results JSON)")
+    ok, msg = _mod.check_trial_evidence_recorded(root=root, task="menu-icon-names")
+    assert ok, msg
+
+
 def test_command_behind_a_wrapper_counts(tmp_path):
     root = _pass_root(tmp_path)
     _edit(
