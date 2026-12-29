@@ -113,7 +113,8 @@ passes all four is not testing the rule, it is testing for a word.
 
 **`implementing-skill-changes`** runs last. It makes the failing test
 pass, runs the repository's gates, sweeps every layer the change
-contradicts, adds the changelog fragment, and pushes.
+contradicts, adds the changelog fragment, has independent reviewers read
+the diff and records their findings in the pull request, and pushes.
 
 The sweep is the step people skip. A rule change that leaves the old
 claim standing in `examples.md`, in a grader comment, or in a docs page

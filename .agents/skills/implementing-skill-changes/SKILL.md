@@ -2,8 +2,9 @@
 name: implementing-skill-changes
 description: >-
   Implements the fix for a skill change whose failing test already exists, runs
-  the repository's gates, sweeps the layers the change contradicts, and pushes
-  the branch, updating the pull request when one exists.
+  the repository's gates, sweeps the layers the change contradicts, has
+  independent reviewers read the diff, and pushes the branch, updating the
+  pull request when one exists.
   Follow the workflow in the body; the description does not summarize it. TRIGGER when: a .skill-change-<key>.md handoff file and
   a failing test both exist and you are ready to make the test pass; you are at
   the final step of the skill-change pipeline. DO NOT TRIGGER when: no failing
@@ -218,21 +219,98 @@ Read `git diff` against the base branch. Nothing unrelated widened, and no
 file changed that the handoff did not name. A fix that grew past the
 handoff's `Target` needs a fresh diagnosis, not a bigger commit.
 
+## Independent review
+
+The gates in Verify prove that the test passes. They do not prove that the
+change is right: a wrong claim in a rule, or a grader check weakened to make
+the test pass, goes through every gate. Before close-out, have the diff read
+by reviewers who did not write it.
+
+Commit the changes under review first, including new files. Leave the
+handoff file and eval workspaces untracked.
+
+Start one reviewer per lens below, in parallel, each with a clean context:
+the reviewer gets no history from this session. Give each one the handoff
+file and the diff against the base branch, working tree included
+(`git diff --merge-base "origin/$DEFAULT_BRANCH"`, with
+`DEFAULT_BRANCH` derived as in
+[`../skill-pipeline-common/handoff-format.md`](../skill-pipeline-common/handoff-format.md)),
+and nothing else. A reviewer returns findings only and changes no file.
+
+- **`content`**: every claim about Infrahub, checked against the source at
+  the version in the handoff's `Ground truth` field, as
+  [`../skill-pipeline-common/ground-truth.md`](../skill-pipeline-common/ground-truth.md)
+  describes. With `Ground truth: n/a`, the diff must make no such claim.
+- **`graders`**: no grader check weakened, no fixture dropped, and no eval
+  prompt loosened, compared with the base branch. A check that parsed the
+  answer and now matches its text is weakened.
+- **`docs`**: every surface in the handoff's `Docs impact` field updated,
+  and every link to and from the changed skill still true.
+- **`wording`**: the new text against the rest of the skill,
+  [`../../../dev/guidelines/skill-authoring.md`](../../../dev/guidelines/skill-authoring.md),
+  and
+  [`../../../dev/knowledges/skill-writing-guide.md`](../../../dev/knowledges/skill-writing-guide.md).
+
+When no tool can start a subagent, run the four lenses in turn in this
+session, each from the handoff file and the diff alone, and say so where the
+findings are recorded.
+
+Each finding names its lens, a severity, the file, and what is wrong. A
+wrong claim, a weakened check, a dropped fixture, a loosened eval prompt,
+and a stale surface are `high`; the rest are `low`. Fix every high-severity
+finding, then rerun each Verify gate the fix affects. A high-severity
+finding you cannot fix is `deferred`. Record its reason and stop after
+publishing the findings below, before Close out.
+
+Record the findings under a `## Review findings` heading, one per line, each
+with its lens, severity, file, what is wrong, and status: `fixed`, or
+`deferred` with a one-line reason. With no findings, the heading holds the
+line `none`.
+
+```markdown
+## Review findings
+
+- graders: high: graders/<skill>/lib.py: `<check>` matches text instead of parsing the YAML: fixed
+- wording: low: skills/<skill>/rules/<rule>.md: the title repeats the heading: deferred, the other rules do the same
+```
+
+Commit any review fixes after rerunning the affected gates.
+Write the section to `/tmp/review-findings.md`. With a PR, add it to the
+body after pushing the branch, even if a high finding remains open. Replace
+any earlier findings section and keep the other sections intact:
+
+```bash
+BRANCH="<the Branch field from .skill-change-<key>.md>"
+PR_NUMBER=$(gh pr list --head "$BRANCH" --json number --jq '.[0].number')
+git push -u origin "$BRANCH" || exit 1
+gh pr view "$PR_NUMBER" --json body --jq .body > /tmp/current-"$PR_NUMBER".md || exit 1
+awk '
+  /^##?[[:space:]]/ { skip = /^## Review findings[[:space:]]*$/ }
+  skip { next }
+  /^[[:space:]]*$/ { blanks++; next }
+  { while (blanks > 0) { print ""; blanks-- } print }
+' /tmp/current-"$PR_NUMBER".md > /tmp/pr-body-"$PR_NUMBER".md || exit 1
+printf '\n%s\n' "$(cat /tmp/review-findings.md)" >> /tmp/pr-body-"$PR_NUMBER".md || exit 1
+gh pr edit "$PR_NUMBER" --body-file /tmp/pr-body-"$PR_NUMBER".md
+```
+
+In local mode, put the section in your report instead.
+
 ## Close out
 
-Close out only once Verify, Sweep, and Scope check have all passed.
+Close out only once Verify, Sweep, and Scope check have all passed, and
+Independent review has left no high-severity finding open.
 
 In local mode there is no PR body to update, so push the branch, report its
 name, and say plainly that the change still needs a pull request opened. Do
 not run `gh pr edit`: `PR_NUMBER` is empty by construction on this path, and
 this skill never opens the PR itself.
 
-With a PR, push, then update the PR body by appending `AGENT_IMPL_COMPLETE`:
+With a PR, the branch is already pushed. Append `AGENT_IMPL_COMPLETE`:
 
 ```bash
 BRANCH="<the Branch field from .skill-change-<key>.md>"
 PR_NUMBER=$(gh pr list --head "$BRANCH" --json number --jq '.[0].number')
-git push -u origin "$BRANCH"
 gh pr view "$PR_NUMBER" --json body --jq .body > /tmp/pr-body-"$PR_NUMBER".md
 printf '\n\nAGENT_IMPL_COMPLETE\n' >> /tmp/pr-body-"$PR_NUMBER".md
 gh pr edit "$PR_NUMBER" --body-file /tmp/pr-body-"$PR_NUMBER".md
@@ -273,6 +351,7 @@ Stop and report rather than guessing forward, when:
 | Linking the rule only from `_sections.md` | The rule is read after the mistake, which is the same as not writing it down |
 | Skipping the discrimination proof | An unread run scoring 1.0 is unexplained until one of the readings in `dev/guides/running-evals.md` accounts for it |
 | Skipping the sweep | An old claim the change makes wrong survives next to the new one |
+| Closing out on green gates without the independent review | A wrong claim or a weakened check passes every gate and reaches the human reviewers |
 | Committing `eval.yaml` without the regenerated JSON | `evaluations/*.json` silently diverges from the source it was built from |
 | Editing `CHANGELOG.md` by hand | Bypasses the fragment system that assembles the release notes |
 | Claiming a timed-out eval run passed | An interruption is not a score; the next reader trusts a result that never happened |
