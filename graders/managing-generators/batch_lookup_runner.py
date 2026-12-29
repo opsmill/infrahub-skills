@@ -48,6 +48,10 @@ class NodeNotFoundError(Exception):
     pass
 
 
+class FieldSelectionConflictError(Exception):
+    pass
+
+
 class Record:
     """What one ``generate()`` call did, as the stub client saw it."""
 
@@ -63,7 +67,7 @@ class Record:
         self.allocations = []  # (identifier, prefix id)
         self.allocated = False
         self.prefix_rereads = 0
-        self.saves = []  # (node kind, node id, role value at save)
+        self.saves = []  # (node kind, node id, role value at save, tracked by the save)
         self.tracked = []
         self.unchanged_at_allocation = set()  # prefixes that already had the role
 
@@ -98,8 +102,9 @@ class RelatedNode:
 
     @property
     def peer(self):
-        # The real call looks the peer up in the store and raises
-        # NodeNotFoundError when populate_store=False left it out.
+        # The real call looks the peer up in the client store, which holds
+        # it only if other code loaded it, and raises NodeNotFoundError
+        # otherwise. The rule forbids it, so the stub records it instead.
         self._record.peer_reads += 1
         return Device(self._id)
 
@@ -176,7 +181,9 @@ class Prefix(InfrahubNode):
 
     async def save(self, allow_upsert=False, update_group_context=None, timeout=None,
                    request_context=None, priority=None):
-        self._client.record.saves.append((self._kind, self.id, self.role.value))
+        self._client.record.saves.append(
+            (self._kind, self.id, self.role.value, update_group_context is not False)
+        )
 
 
 class GroupContext:
@@ -184,7 +191,8 @@ class GroupContext:
         self._client = client
 
     async def add_related_nodes(self, ids, update_group_context=None):
-        self._client.record.tracked.extend(ids)
+        if update_group_context is not False:
+            self._client.record.tracked.extend(ids)
 
     async def add_related_groups(self, ids, update_group_context=None):
         pass
@@ -206,9 +214,7 @@ class Batch:
         tasks, self._tasks = self._tasks, []
         for task, node, args, kwargs in tasks:
             try:
-                result = task(*args, **kwargs)
-                if inspect.isawaitable(result):
-                    result = await result
+                result = await task(*args, **kwargs)
             except Exception as exc:
                 if not self.return_exceptions:
                     raise
@@ -238,6 +244,7 @@ class Client:
         self.group_context = GroupContext(self)
         self.default_branch = "main"
         self.log = Logger()
+        self.store = Store()
 
     def _deployments(self):
         rows = []
@@ -300,7 +307,7 @@ class Client:
                       partial_match=False, property=False, parallel=False, order=None, include_metadata=False,
                       query_name=None, priority=None, only=None, **kwargs):
         if only is not None and (include is not None or exclude is not None):
-            raise ValueError("FieldSelectionConflictError: only with include or exclude")
+            raise FieldSelectionConflictError("only with include or exclude")
         options = {"populate_store": populate_store, "only": only, "include": include}
         rows = self._read(kind, options, dict(kwargs))
         start = offset or 0
@@ -319,6 +326,8 @@ class Client:
                   prefetch_relationships=False, property=False, include_metadata=False, query_name=None,
                   priority=None, only=None, **kwargs):
         filters = dict(kwargs)
+        if id is None and hfid is None and not filters:
+            raise ValueError("At least one filter must be provided to get()")
         if id is not None:
             filters["id"] = id
         if hfid is not None:
@@ -336,6 +345,8 @@ class Client:
     async def allocate_next_ip_prefix(self, resource_pool, kind=None, identifier=None, prefix_length=None,
                                       member_type=None, prefix_type=None, data=None, branch=None,
                                       timeout=None, tracker=None):
+        if getattr(resource_pool, "get_kind", lambda: None)() != POOL_KIND:
+            raise ValueError("resource_pool is not a CoreIPPrefixPool node")
         record = self.record
         record.allocated = True
         index = len(self.prefixes)
@@ -366,19 +377,38 @@ class Logger:
         return lambda *args, **kwargs: None
 
 
-class InfrahubGenerator:
-    """Stub base class. The runner sets the attributes a generator reads."""
+class Store:
+    def get(self, key, kind=None, raise_when_missing=True, **kwargs):
+        if raise_when_missing:
+            raise NodeNotFoundError(f"{key} is not in the store")
+        return None
 
-    def __init__(self, *args, **kwargs):
+    def set(self, *args, **kwargs):
         pass
 
-    @property
-    def logger(self):
-        return self.log
+
+class InfrahubGenerator:
+    """Stub base class, built the way the SDK builds a generator."""
+
+    def __init__(self, query="", client=None, infrahub_node=None, branch="", root_directory="",
+                 generator_instance="", params=None, convert_query_response=False, logger=None,
+                 request_context=None):
+        self.query = query
+        self.client = client
+        self.branch = branch
+        self.params = params or {}
+        self.logger = logger
+        self.log = logger
+        self.nodes = []
+        self.related_nodes = []
 
     @property
-    def nodes(self):
-        return []
+    def branch_name(self):
+        return self.branch
+
+    @property
+    def store(self):
+        return self.client.store
 
 
 def _install_sdk_stubs():
@@ -404,6 +434,7 @@ def _install_sdk_stubs():
     sys.modules["infrahub_sdk.node"].InfrahubNode = InfrahubNode
     sys.modules["infrahub_sdk.node.node"].InfrahubNode = InfrahubNode
     sys.modules["infrahub_sdk.exceptions"].NodeNotFoundError = NodeNotFoundError
+    sys.modules["infrahub_sdk.exceptions"].FieldSelectionConflictError = FieldSelectionConflictError
     sys.modules["infrahub_sdk.batch"].InfrahubBatch = Batch
     sys.modules["infrahub_sdk.client"].InfrahubClient = Client
     sys.modules["infrahub_sdk"].InfrahubClient = Client
@@ -526,10 +557,10 @@ def _judge(record, leaf_ids):
     unchanged = record.unchanged_at_allocation
     allocated = {prefix_id for _, prefix_id in record.allocations}
     changed = allocated - unchanged
-    saved = [(kind, node_id, role) for kind, node_id, role in record.saves if kind == PREFIX_KIND]
-    saved_ids = {node_id for _, node_id, _ in saved}
+    saved = [save for save in record.saves if save[0] == PREFIX_KIND]
+    saved_ids = {node_id for _, node_id, _, _ in saved}
     extra = saved_ids & unchanged
-    missing = changed - {node_id for _, node_id, role in saved if role == ROLE}
+    missing = changed - {node_id for _, node_id, role, _ in saved if role == ROLE}
     if extra or missing:
         verdict["save-on-change"] = (
             False,
@@ -537,10 +568,12 @@ def _judge(record, leaf_ids):
             f"without a save of the new role {where}: compare the role, then save only a change",
         )
     else:
-        verdict["save-on-change"] = (True, f"{len(saved_ids)} saves, one per changed prefix {where}")
+        verdict["save-on-change"] = (
+            True, f"{len(saved_ids)} saves for {len(changed)} prefixes whose role changed {where}",
+        )
 
-    tracked = set(record.tracked)
-    untracked = unchanged - tracked - saved_ids
+    tracked = set(record.tracked) | {node_id for _, node_id, _, by_save in saved if by_save}
+    untracked = unchanged - tracked
     if POOL_ID in tracked:
         verdict["track-unchanged"] = (False, f"add_related_nodes got the pool ID {where}: track outputs only")
     elif untracked:
@@ -555,11 +588,13 @@ def _judge(record, leaf_ids):
 
 
 async def run(namespace):
-    classes = [
+    candidates = [
         value for value in namespace.values()
         if isinstance(value, type) and value is not InfrahubGenerator
         and issubclass(value, InfrahubGenerator) and inspect.iscoroutinefunction(getattr(value, "generate", None))
     ]
+    # A base class of another candidate is not the generator that runs.
+    classes = [c for c in candidates if not any(o is not c and issubclass(o, c) for o in candidates)]
     if len(classes) != 1:
         return {claim: (False, f"expected one InfrahubGenerator subclass with async generate(), found "
                                f"{len(classes)}") for claim in CLAIMS}
@@ -568,12 +603,12 @@ async def run(namespace):
     for scenario, existing in _scenarios(leaf_ids):
         record = Record(scenario)
         client = Client(record, leaf_ids, existing)
-        generator = classes[0].__new__(classes[0])
-        generator.client = client
-        generator.branch = "main"
-        generator.log = client.log
-        generator.params = {}
         try:
+            generator = classes[0](
+                query="segment_rollout", client=client, infrahub_node=None, branch="main",
+                root_directory="", generator_instance="", params={}, convert_query_response=False,
+                logger=client.log,
+            )
             await generator.generate(_data(leaf_ids))
         except Exception as exc:
             message = f"the generator raised {type(exc).__name__}: {str(exc)[:120]} ({scenario})"

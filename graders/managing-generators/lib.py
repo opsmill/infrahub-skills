@@ -5407,7 +5407,9 @@ def _batch_lookup_verdict(source: str) -> dict[str, tuple[bool, str]]:
     The runner executes the answer only inside Bubblewrap, with the
     lock-down of ``sandbox_lockdown.py``, against a stub client; see
     ``batch_lookup_runner.py`` for the scenarios and what each claim
-    measures. A runner that does not finish fails every claim.
+    measures. A runner that does not finish fails every claim. The host
+    needs x86-64 Linux with user namespaces, /usr/bin/bwrap,
+    /usr/bin/python3 and libseccomp.so.2.
     """
     if source not in _batch_lookup_verdicts:
         unavailable = {c: (False, "isolated batch lookup runner unavailable or terminated")
@@ -5454,23 +5456,33 @@ def _batch_lookup_check(claim: str):
 # * batched-reads: ServiceSegmentDeployment reads stay at or below one per 20
 #   leaves (chunks pass, one read per leaf fails).
 # * index-by-id: no ``row.device.peer`` / ``.get()``, and no scan of the rows
-#   per leaf (list passes and ``row.device.id`` reads are counted).
+#   per leaf: the stub counts iterations over each returned row list and
+#   ``row.device.id`` reads.
 # * pool-once: one CoreIPPrefixPool read per run.
 # * populate-store: every deployment read passes ``populate_store=False``.
 # * only-fields: no field read on a row that its ``only=[...]`` left out.
 # * identifier: one allocation per leaf, with that leaf's deployment ID on
 #   this segment.
-# * reuse-prefix: no IpamPrefix read after the first allocation.
-# * save-on-change: exactly the prefixes whose role differed are saved with
+# * reuse-prefix: no IpamPrefix read after the first allocation, and no read
+#   by the ID of an allocated prefix.
+# * save-on-change: exactly the prefixes whose role differed are saved, with
 #   the new role; deferred saves (a list, ``create_batch``) count.
-# * track-unchanged: every unchanged prefix ID reaches
-#   ``group_context.add_related_nodes``, and the pool ID does not.
+#   ``allow_upsert`` is not scored: the allocated prefix already exists, so
+#   ``save()`` updates it either way (infrahub-sdk 1.25.0 ``InfrahubNode.save``).
+# * track-unchanged: every unchanged prefix reaches the run's group, through
+#   ``group_context.add_related_nodes`` or a tracked save, and the pool ID
+#   does not.
 #
 # Requirements: those of ``generator-output-source-lineage`` (x86-64 Linux,
-# user namespaces, /usr/bin/bwrap, /usr/bin/python3, libseccomp.so.2).
+# user namespaces, /usr/bin/bwrap, /usr/bin/python3, libseccomp.so.2). The
+# check cannot start inside another Bubblewrap sandbox that forbids a nested
+# user namespace; it then stops without a score.
 # Known shapes it does not score: a generator that is not an
-# InfrahubGenerator subclass, and imports of project modules other than
-# ``infrahub_sdk`` (they are dropped, so a name they define is missing).
+# InfrahubGenerator subclass; imports of project modules other than
+# ``infrahub_sdk`` (they are dropped, so a name they define is missing); a
+# per-leaf scan over a copy of the rows rather than the returned list;
+# tracking IDs of shared inputs other than the pool; and an answer written
+# to overwrite the runner's own functions, since it runs in the same process.
 BATCH_LOOKUP_CHECKS = {f"batch-lookups-{claim}": _batch_lookup_check(claim) for claim in _BATCH_LOOKUP_CLAIMS}
 
 

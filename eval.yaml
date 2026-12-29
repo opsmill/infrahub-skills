@@ -2224,7 +2224,8 @@ tasks:
       - name: batch-lookups-index-by-id
         check: >-
           No row.device.peer or .get() read on the rows, and no scan of the
-          rows per leaf (list passes and row.device.id reads counted).
+          rows per leaf: the stub counts the iterations over each returned
+          row list and the row.device.id reads.
       - name: batch-lookups-pool-once
         check: "CoreIPPrefixPool is read once per run."
       - name: batch-lookups-populate-store
@@ -2236,15 +2237,18 @@ tasks:
           One allocation per leaf, with the ID of that leaf's deployment on
           this segment as identifier.
       - name: batch-lookups-reuse-prefix
-        check: "No IpamPrefix read after the first allocation."
+        check: >-
+          No IpamPrefix read after the first allocation, and no read by the
+          ID of an allocated prefix.
       - name: batch-lookups-save-on-change
         check: >-
           Exactly the prefixes whose role differed are saved, with the new
           role, on a first run, a rerun and a mixed run; deferred saves count.
       - name: batch-lookups-track-unchanged
         check: >-
-          Every unchanged prefix ID is passed to
-          group_context.add_related_nodes, and the pool ID is not.
+          Every unchanged prefix reaches the run's group, through
+          group_context.add_related_nodes or a tracked save, and the pool ID
+          does not.
 
   - name: generator-natural-key-preflight
     trials: 3

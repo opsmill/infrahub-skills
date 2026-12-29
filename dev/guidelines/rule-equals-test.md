@@ -559,7 +559,7 @@ The task `generator-batch-lookups` now runs the answer's generator
 in Bubblewrap against a stub client (`batch_lookup_runner.py`) and
 scores each claim as its own assertion. Its prompt gives no starter
 code and does not mention filters or batches. Nine valid trials,
-graded at the commit that added the check:
+graded with the check of the commit that added it:
 
 - the skill pointer kept: 3 trials;
 - the skill pointer deleted: 3 trials, after one void trial that
@@ -567,19 +567,15 @@ graded at the commit that added the check:
 - the skill pointer kept and the section removed from the rule,
   with the sentences that link to it: 3 trials.
 
-Every claim scored 1.00 in all nine trials:
-
-| Claim (assertion) | Pointer kept | Pointer deleted | Section removed |
-| ----------------- | ------------ | --------------- | --------------- |
-| `batch-lookups-batched-reads` | 3/3 | 3/3 | 3/3 |
-| `batch-lookups-index-by-id` | 3/3 | 3/3 | 3/3 |
-| `batch-lookups-pool-once` | 3/3 | 3/3 | 3/3 |
-| `batch-lookups-populate-store` | 3/3 | 3/3 | 3/3 |
-| `batch-lookups-only-fields` | 3/3 | 3/3 | 3/3 |
-| `batch-lookups-identifier` | 3/3 | 3/3 | 3/3 |
-| `batch-lookups-reuse-prefix` | 3/3 | 3/3 | 3/3 |
-| `batch-lookups-save-on-change` | 3/3 | 3/3 | 3/3 |
-| `batch-lookups-track-unchanged` | 3/3 | 3/3 | 3/3 |
+All nine assertions passed in all nine trials:
+`batch-lookups-batched-reads`, `batch-lookups-index-by-id`,
+`batch-lookups-pool-once`, `batch-lookups-populate-store`,
+`batch-lookups-only-fields`, `batch-lookups-identifier`,
+`batch-lookups-reuse-prefix`, `batch-lookups-save-on-change` and
+`batch-lookups-track-unchanged`. Review then made the stub follow
+the SDK more closely (for example, `update_group_context=False`
+now tracks nothing). The same nine answers pass the revised check
+too. They were not counted again as new trials.
 
 The pointer comparison does not measure the guidance. In each of
 the three counted trials without the pointer, the model loaded the
@@ -598,38 +594,48 @@ and it is equal for every claim. What is known for each claim:
   sentence, and the `populate_store=False` example that stays in
   `tracking-output-source.md`, may supply the answer. A prompt
   without the sentence was not run.
-- **only-fields.** The claim applies only to a read that passes
-  `only`, and no answer read a field outside it. Here the section
-  changed the answer, but not the score: all six answers that read
-  the section passed `only=["device"]`, and none of the three
-  answers without it passed `only`. The check scores `only` only
-  when a read passes it. The rule asks for `only` on infrahub-sdk
-  1.24.0 or later, and the prompt names 1.25.0, so a check that
-  requires it would score this difference. No such check exists
-  yet.
+- **only-fields.** No answer read a field outside `only`. The
+  section did change the answers: all six answers that read it
+  passed `only=["device"]`, and none of the three without it passed
+  `only`. No check requires `only`, so the difference is not
+  scored. The rule asks for `only` on infrahub-sdk 1.24.0 or later,
+  and the prompt names 1.25.0, so a check that requires it could
+  score this difference.
 - **identifier.** The prompt names the deployment ID as the
   allocation identifier.
 - **reuse-prefix.** No answer read the prefix again. Why is not
   known.
-- **save-on-change, track-unchanged.** `tracking-idempotent.md`
-  teaches the comparison before a save and `add_related_nodes` for
-  an unchanged output, and it stays in the skill when this section
-  is removed.
+- **save-on-change, track-unchanged.** With the section removed,
+  no rule of `infrahub-managing-generators` teaches either claim.
+  One of the three answers read
+  `infrahub-auditing-repo/rules/yagni-generator-redundant-save-on-rerun.md`,
+  which teaches both. Why the other two did the same is not known.
 
 None of these is a reason that no prompt can score the claim, so
 every claim stays in this open gap. The task stays in `eval.yaml`:
-it fails a later edit that breaks a claim the skill's other rules
-also teach. The checks and their fixtures are in
-`tests/graders/test_generators_batch_lookups.py`.
+it fails an answer that breaks any of the nine claims, so a later
+change to the skill that leads the model to break one shows up as a
+lower score. The checks are in `graders/managing-generators/lib.py`
+and `batch_lookup_runner.py`, their fixtures in
+`tests/graders/fixtures/managing-generators/batch-lookups/`, and
+their tests in `tests/graders/test_generators_batch_lookups.py`.
 
 The grader needs a user namespace for Bubblewrap. In the trials
 above, skillgrade ran inside another Bubblewrap sandbox that hides
 the Infrahub and SDK source, where a second namespace cannot be
-created, so skillgrade recorded a grader error for every trial.
-Each trial's `output.py` was rebuilt from its transcript and graded
-once on the host with the same grader. No trial read the Infrahub
-or SDK source: every attempt (PyPI, GitHub, a web fetch, the
-emptied SDK package of the virtual environment) failed.
+created. So skillgrade recorded a grader error for every trial that
+finished, and no answer for the one that timed out. Each finished
+trial's `output.py` was rebuilt from its transcript: the last file
+the model wrote, plus, in one trial, a later `sed -i` of the model
+that added a missing `await`. Before that edit the answer failed
+`batch-lookups-track-unchanged` only. Each answer was then graded on
+the host with the same grader.
+
+No trial read the Infrahub or SDK source. Every attempt failed:
+PyPI, GitHub, a web fetch, and the SDK package of the virtual
+environment, which the sandbox empties. Later trials of a run could
+list an earlier trial's scratch folder, which held only that trial's
+own files.
 
 ## When the grader and the rule disagree, decide which side moves
 

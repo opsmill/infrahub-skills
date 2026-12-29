@@ -191,3 +191,52 @@ def test_no_fallback_without_bubblewrap(monkeypatch, tmp_path):
             _mod.run_checks(list(CLAIMS), path)
     finally:
         _mod._require_batch_lookup_runner.cache_clear()
+
+
+@pytest.mark.usefixtures("batch_runner")
+def test_tracking_opted_out_fails_track_unchanged(tmp_path):
+    # add_related_nodes(..., update_group_context=False) tracks nothing.
+    source = _compliant().replace(
+        "add_related_nodes(ids=[prefix.id])", "add_related_nodes(ids=[prefix.id], update_group_context=False)"
+    )
+    results = _grade_source(tmp_path, source)
+    failed = {name for name, (ok, _) in results.items() if not ok}
+    assert failed == {"batch-lookups-track-unchanged"}, results
+
+
+@pytest.mark.usefixtures("batch_runner")
+@pytest.mark.parametrize(
+    "variant",
+    ["base-class", "own-init", "branch-name"],
+)
+def test_generator_shapes_the_sdk_supports(tmp_path, variant):
+    source = _compliant()
+    if variant == "base-class":
+        source = source.replace(
+            "class SegmentRolloutGenerator(InfrahubGenerator):",
+            "class RolloutBase(InfrahubGenerator):\n"
+            "    async def generate(self, data: dict) -> None:\n"
+            "        raise NotImplementedError\n\n\n"
+            "class SegmentRolloutGenerator(RolloutBase):",
+        )
+    elif variant == "own-init":
+        source = source.replace(
+            "    async def generate(self, data: dict) -> None:\n",
+            "    def __init__(self, *args, **kwargs):\n"
+            "        super().__init__(*args, **kwargs)\n"
+            "        self._pool_name = POOL_NAME\n\n"
+            "    async def generate(self, data: dict) -> None:\n",
+            1,
+        ).replace("name__value=POOL_NAME)", "name__value=self._pool_name)")
+    else:
+        source = source.replace("            populate_store=False,\n", "            populate_store=False,\n            branch=self.branch_name,\n")
+    results = _grade_source(tmp_path, source)
+    assert all(ok for ok, _ in results.values()), results
+
+
+@pytest.mark.usefixtures("batch_runner")
+def test_pool_id_instead_of_pool_node_fails(tmp_path):
+    # allocate_next_ip_prefix() needs the pool node; the SDK rejects anything else.
+    source = _compliant().replace("resource_pool=pool,", "resource_pool=pool.id,")
+    results = _grade_source(tmp_path, source)
+    assert all(not ok and "ValueError" in msg for ok, msg in results.values()), results
