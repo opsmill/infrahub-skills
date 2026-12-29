@@ -70,7 +70,7 @@ its value and that rule; or: none>
 ### Eval evidence
 
 - run: red | green | discrimination
-- command: `<the exact command, for example skillgrade --eval=<task> --trials=1 --output=.skill-change-<key>-evidence/red-1>`
+- command: `<the exact command, for example uv run skillgrade --eval=<task> --trials=1 --output=.skill-change-<key>-evidence/red-1>`
 - results: `.skill-change-<key>-evidence/red-1/<repository directory name>/results/<task>_<timestamp>.json`
 - score: <the trial's reward>
 - void: <reason, if the agent failed to run, read the grader, timed out or hit a grader fault>
