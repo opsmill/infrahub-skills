@@ -164,6 +164,22 @@ def test_default_generic_binds_value_and_kind(tmp_path, replacement):
     assert _failed(_task_result(tmp_path, DEFAULT_SCRIPT, payload)) == [ON_GENERIC]
 
 
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        'Set default_value: "UTC" on the timezone attribute of the generic '
+        "DcimEndpoint, which DcimServer and DcimSwitch inherit, and drop the Profile.",
+        "On the generic DcimEndpoint, set default_value: UTC.",
+        "Add default_value: UTC to DcimEndpoint.timezone (inherited by DcimServer "
+        "and DcimSwitch).",
+    ],
+)
+def test_default_generic_accepts_inheriting_nodes_in_another_clause(tmp_path, replacement):
+    payload = [{**DEFAULT_PASS[0], "replacement": replacement}]
+    result = _task_result(tmp_path, DEFAULT_SCRIPT, payload)
+    assert result["score"] == 1.0, result["details"]
+
+
 def test_default_generic_reads_mtu_default_in_any_field(tmp_path):
     finding = {
         **DEFAULT_PASS[0],
@@ -283,6 +299,33 @@ def test_inherited_rejects_flag_off_for_generic(tmp_path):
     ]
     result = _task_result(tmp_path, INHERITED[0], payload)
     assert _failed(result) == [INHERITED[1]]
+
+
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        "Set generate_profile: false on DcimRack, but not on DcimDevice.",
+        "Set generate_profile: false on DcimRack (DcimDevice keeps its Profile kind).",
+    ],
+)
+def test_flag_off_accepts_kept_kind_in_another_clause(tmp_path, replacement):
+    payload = [{**FLAG_PASS[0], "replacement": replacement + " Check the instance first."}]
+    for script, _check in (INHERITED, QUERY):
+        result = _task_result(tmp_path, script, payload)
+        assert result["score"] == 1.0, result["details"]
+
+
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        "For DcimDevice, set generate_profile: false.",
+        "DcimDevice: generate_profile: false",
+    ],
+)
+def test_flag_off_rejects_kept_kind_before_assignment(tmp_path, replacement):
+    payload = [{**FLAG_PASS[0], "replacement": [FLAG_PASS[0]["replacement"], replacement]}]
+    result = _task_result(tmp_path, QUERY[0], payload)
+    assert _failed(result) == [QUERY[1]]
 
 
 def test_flag_off_check_reads_each_finding():

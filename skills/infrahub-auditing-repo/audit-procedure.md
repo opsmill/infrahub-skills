@@ -521,10 +521,9 @@ The default verdict is `clear (unverified)`.
   a node or generic carrying a single, fixed value with no
   competing Profile offering a different value is doing the job
   of an attribute `default_value`. For a Profile of a generic,
-  report it only when no inheriting node defines the attribute
-  itself and every object of the inheriting nodes is assigned
-  the Profile. See the
-  [rule](rules/yagni-profile-over-default.md).
+  the default goes on the generic; see the
+  [rule](rules/yagni-profile-over-default.md) for when an
+  inheriting node rules it out.
 - `yagni-unused-generate-flag` (step 3, MEDIUM) — a Profile
   kind (`generate_profile` true **or missing**) with no Profile
   instance, `profiles:` assignment, or read in a query,

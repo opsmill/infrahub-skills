@@ -52,8 +52,8 @@ that operators re-tune centrally. One constant value is a
    per-fleet variation in the data).
 
 4. For a Profile of a generic, the `default_value` goes on the
-   attribute of the generic, and it gives the same result only
-   when both of these hold:
+   attribute of the generic. It gives every object the value the
+   Profile gives it today only when both of these hold:
    - No node that inherits from the generic defines the
      attribute itself. A node inherits an attribute of a generic,
      with its default value, only when the node does not define
@@ -67,21 +67,25 @@ that operators re-tune centrally. One constant value is a
      left without the Profile may depend on having no value or
      another value.
 
-   When the repository does not show both, do not report the
-   Profile, or say in the finding what the author must check.
+   When the repository shows that one of them fails, do not
+   report the Profile. When the repository does not show them,
+   for example because an inheriting node's schema or its object
+   files are missing, report the Profile and name in the finding
+   what the author must check.
 
 [inherit-from-interface]: https://github.com/opsmill/infrahub/blob/infrahub-v1.12.7/backend/infrahub/core/schema/node_inheritance_handler.py#L42-L46
 
 ## What NOT to flag
 
-- Nodes with **two or more** Profiles offering different values
+- Nodes or generics with **two or more** Profiles offering different values
   for the same attribute (real central tuning).
 - Profiles whose values operators are expected to change over
   time across a fleet (the "edit one place" benefit is real).
 - `default_value` already in use — nothing to migrate.
-- A Profile of a generic when a node that inherits from the
-  generic defines the attribute itself, or when objects of an
-  inheriting node are not assigned the Profile (check 4).
+- A Profile of a generic when the repository shows that a node
+  that inherits from the generic defines the attribute itself, or
+  that objects of an inheriting node are not assigned the Profile
+  (check 4).
 
 ## Common Issues
 
@@ -99,11 +103,11 @@ that operators re-tune centrally. One constant value is a
   `poll_interval` attribute of the generic `DcimSensor` and drop
   the Profile instance and its assignments.
 - A single `ProfileDcimPowerFeed` instance on the generic
-  `DcimPowerFeed` pinning `voltage: 230`, assigned to every power
-  feed, where the inheriting node `DcimDcPowerFeed` defines
-  `voltage` itself with `default_value: 48`. Do not report it: a
-  default on the generic does not reach `DcimDcPowerFeed`, so its
-  objects would get 48 instead of 230.
+  `DcimPowerFeed` pinning `voltage: 230`, assigned to every object
+  of the inheriting node `DcimAcPowerFeed`, while the objects of
+  the other inheriting node, `DcimDcPowerFeed`, have no Profile
+  and no `voltage` value. Do not report it: a default on the
+  generic would also give 230 to every `DcimDcPowerFeed` object.
 - A "defaults" Profile created early in a project's life that was
   never joined by a second variant — the fixed value should have
   been a schema default from the start.
@@ -111,9 +115,18 @@ that operators re-tune centrally. One constant value is a
 ## Finding shape
 
 Emit one finding per over-modeled Profile:
-`{ "rule": "yagni-profile-over-default", "severity": "MEDIUM", "ladder_step": 2, "file": "<schema or profile file>", "line": "<n>" }`
+`{ "rule": "yagni-profile-over-default", "severity": "MEDIUM", "ladder_step": 2, "file": "<schema or profile file>", "line": "<n>", "replacement": "<default_value on the node or generic, and the Profile to drop>" }`
 
 The `replacement` names the node or generic that receives the
-`default_value`. Adding a `default_value` does not change
-objects that already exist: its update mode is `allowed`, so the
-schema load runs no data migration.
+`default_value`. The schema load that adds a `default_value`
+runs no data migration, because its
+[update mode is `allowed`][default-value-update], so it rewrites
+no stored value. An object that stores no value for the attribute
+[reads the new default][attribute-default] after the load,
+including objects that existed before it. Whether an object
+keeps the Profile's value after the Profile is removed is not
+known, so the `replacement` asks the author to check it on an
+instance before dropping the Profile.
+
+[default-value-update]: https://github.com/opsmill/infrahub/blob/infrahub-v1.12.7/backend/infrahub/core/schema/generated/attribute_schema.py#L109-L111
+[attribute-default]: https://github.com/opsmill/infrahub/blob/infrahub-v1.12.7/backend/infrahub/core/attribute.py#L198-L201

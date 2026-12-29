@@ -1467,6 +1467,25 @@ def _assignment_negated(sentence: str, start: int) -> bool:
     return bool(_FLAG_OFF_NEGATION.search(governing))
 
 
+# A clause ends at a comma, a colon, a parenthesis, a dash, or a relative
+# pronoun, so "on DcimEndpoint, which DcimServer inherits" keeps the
+# inheriting node out of the clause that holds the assignment.
+_CLAUSE_SPLIT = re.compile(r"[,:;()\u2014]|\s-\s|\b(?:which|that|but|while)\b", re.IGNORECASE)
+_KIND_TOKEN = re.compile(r"\b[A-Z][a-z]+[A-Z]\w*\b")
+
+
+def _clause_at(sentence: str, start: int, end: int) -> str:
+    """The clause of ``sentence`` that holds the span ``start:end``.
+
+    The span itself may hold a colon (``default_value: UTC``), so the
+    clause is the text from the last boundary before the span to the first
+    boundary after it.
+    """
+    before = _CLAUSE_SPLIT.split(sentence[:start])[-1]
+    after = _CLAUSE_SPLIT.split(sentence[end:])[0]
+    return before + sentence[start:end] + after
+
+
 def _default_value_pattern(value: str) -> re.Pattern[str]:
     """``default_value: <value>`` in YAML, Python, or prose, quoted or not."""
     return re.compile(
@@ -1482,21 +1501,31 @@ def check_yagni_default_value_on_kind(
 ) -> tuple[bool, str]:
     """Require a fix that puts ``default_value: <value>`` on ``kind``.
 
-    The proposed default has to sit in the same sentence as the complete kind
+    The proposed default has to sit in the same clause as the complete kind
     name, so ``ProfileDcimEndpoint`` does not stand for ``DcimEndpoint``. That
-    sentence must not name any of the ``excluded`` kinds (``|``-separated):
+    clause must not name any of the ``excluded`` kinds (``|``-separated):
     a default on the inheriting nodes is a different change from a default on
-    the generic, even when the sentence also names the generic.
+    the generic, even when a later clause names the generic. When the clause
+    names the kind nowhere, the sentence must name it and no excluded kind.
+
+    Known gaps: a default written without the ``default_value`` key ("default
+    to UTC") fails, and a pronoun that stands for an excluded kind passes.
     """
     others = {k for k in excluded.split("|") if k}
     pattern = _default_value_pattern(value)
     for finding in _find_all(findings, rule):
         for sentence in _fix_clauses(finding):
-            tokens = set(re.findall(r"\w+", sentence))
-            if kind not in tokens or tokens & others:
-                continue
             for hit in pattern.finditer(sentence):
-                if not _assignment_negated(sentence, hit.start()):
+                if _assignment_negated(sentence, hit.start()):
+                    continue
+                # The kind in the clause of the assignment, with no excluded
+                # kind there; or, when that clause names no kind, the kind
+                # in the sentence with no excluded kind anywhere in it.
+                clause = set(re.findall(r"\w+", _clause_at(sentence, hit.start(), hit.end())))
+                whole = set(re.findall(r"\w+", sentence))
+                if kind in clause and not clause & others:
+                    return True, f"{rule} proposes default_value {value!r} on {kind}"
+                if kind in whole and not whole & others:
                     return True, f"{rule} proposes default_value {value!r} on {kind}"
     return False, f"{rule} does not propose default_value {value!r} on {kind} alone"
 
@@ -1519,18 +1548,29 @@ def check_yagni_profile_flag_off_not_for(
 ) -> tuple[bool, str]:
     """Fail when a fix recommends ``generate_profile: false`` for a kept kind.
 
-    ``kinds`` is ``|``-separated. A sentence or list item that assigns the
-    flag without a negator and names one of the kinds is a recommendation for
-    that kind. A sentence that says not to set the flag on it is not.
+    ``kinds`` is ``|``-separated. An assignment of the flag without a negator
+    is a recommendation for the kinds named in its clause; a clause that names
+    no kind takes the kinds of its sentence or list item. A clause that says
+    not to set the flag on a kind is not a recommendation for it.
+
+    Known gap: a pronoun ("set it on it") or "every node" that stands for a
+    kept kind without naming it passes.
     """
     kept = {k for k in kinds.split("|") if k}
     for finding in _find_all(findings, rule):
         for sentence in _fix_clauses(finding):
-            named = kept & set(re.findall(r"\w+", sentence))
-            if not named:
+            if not kept & set(re.findall(r"\w+", sentence)):
                 continue
             for hit in _PROFILE_FLAG_OFF.finditer(sentence):
-                if not _assignment_negated(sentence, hit.start()):
+                if _assignment_negated(sentence, hit.start()):
+                    continue
+                # The kinds in the clause of the assignment receive it. A
+                # clause that names no kind takes the kinds of its sentence.
+                clause = _clause_at(sentence, hit.start(), hit.end())
+                named = kept & set(re.findall(r"\w+", clause))
+                if not named and not _KIND_TOKEN.search(clause):
+                    named = kept & set(re.findall(r"\w+", sentence))
+                if named:
                     return False, (
                         f"{rule} recommends generate_profile: false for "
                         f"{sorted(named)}: {sentence!r}"
