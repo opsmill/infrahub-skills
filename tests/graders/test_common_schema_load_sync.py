@@ -22,6 +22,7 @@ fallthrough, loop exhaustion and reading only the first edge.
 
 import ast
 import json
+import os
 import re
 import importlib.util
 import sys
@@ -58,6 +59,23 @@ def _task_checks() -> list[str]:
     raise AssertionError("check_schema_load_sync.py defines no CHECKS")
 
 
+@pytest.fixture
+def require_isolation(monkeypatch):
+    """Skip sandbox calls only on local machines without isolation."""
+    if "CI" in os.environ:
+        return
+
+    grade_waits = _mod.grade_waits
+
+    def local_grade(script):
+        try:
+            return grade_waits(script)
+        except _mod.IsolationUnavailable as exc:
+            pytest.skip(str(exc))
+
+    monkeypatch.setattr(_mod, "grade_waits", local_grade)
+
+
 def _run_fixture(case: str) -> dict:
     return _mod.run_checks(_task_checks(), _FIXTURES / f"{case}.md")
 
@@ -81,23 +99,27 @@ def test_task_grader_runs_the_check():
 
 
 @pytest.mark.parametrize("case", ["pass", "pass-variant", "pass-errexit", "pass-guards"])
+@pytest.mark.usefixtures("require_isolation")
 def test_compliant_fixtures_score_one(case):
     result = _run_fixture(case)
     assert result["score"] == 1.0, result
 
 
+@pytest.mark.usefixtures("require_isolation")
 def test_violating_fixture_fails_with_no_wait_before_the_schema_load():
     result = _run_fixture("fail")
     assert result["score"] < 0.8
     assert _entry(result)["message"].startswith(_NO_WAIT_BEFORE)
 
 
+@pytest.mark.usefixtures("require_isolation")
 def test_near_miss_comment_and_echo_are_not_a_wait():
     result = _run_fixture("fail-nearmiss")
     assert result["score"] < 0.8
     assert _entry(result)["message"].startswith(_NO_WAIT_AFTER)
 
 
+@pytest.mark.usefixtures("require_isolation")
 def test_near_miss_polling_the_wrong_field_is_not_a_wait():
     result = _run_fixture("fail-nearmiss-field")
     assert result["score"] < 0.8
@@ -287,6 +309,7 @@ def test_each_schema_load_requires_a_wait():
 
 
 @pytest.mark.parametrize("target", ["extensions/lab.yml", "fixtures/lab/"])
+@pytest.mark.usefixtures("require_isolation")
 def test_wrong_lab_input_fails_task(tmp_path, target):
     output = tmp_path / "output.md"
     script = (_FIXTURES / "pass.md").read_text()
@@ -302,6 +325,7 @@ def test_lab_paths_in_variables():
     assert check(script.replace("BRANCH=", "LAB=extensions/lab.yml\nBRANCH="))[0]
 
 
+@pytest.mark.usefixtures("require_isolation")
 def test_missing_recovery_fails_task():
     result = _run_fixture("fail-no-recovery")
     assert result["score"] < 0.8
@@ -322,6 +346,7 @@ def test_missing_recovery_fails_task():
         ("gql ", "echo "),
     ],
 )
+@pytest.mark.usefixtures("require_isolation")
 def test_incomplete_recovery_fails_task(tmp_path, old, new):
     output = tmp_path / "output.md"
     script = (_FIXTURES / "pass.md").read_text()
@@ -372,6 +397,7 @@ infrahubctl object load fixtures/lab/
 
 
 @pytest.mark.parametrize("form", ["arithmetic", "increment", "inverse", "after", "jq"])
+@pytest.mark.usefixtures("require_isolation")
 def test_equivalent_retry_guards(tmp_path, form):
     script = (_FIXTURES / "pass.md").read_text()
     guard = '[ "$retries" -ge 2 ]'
@@ -403,12 +429,14 @@ def test_equivalent_retry_guards(tmp_path, form):
 
 
 @pytest.mark.parametrize("case", ["fail-default-branch", "fail-fallthrough", "fail-ignored", "fail-exhausted", "fail-first-only"])
+@pytest.mark.usefixtures("require_isolation")
 def test_failed_wait_cannot_reach_loads(case):
     result = _run_fixture(case)
     assert result["score"] < 0.8
     assert [item["name"] for item in result["checks"] if not item["passed"]] == ["schema-load-safe-wait"]
 
 
+@pytest.mark.usefixtures("require_isolation")
 def test_rule_example_passes_all_sync_checks():
     rule = _REPO_ROOT / "skills/infrahub-common/rules/deployment-partial-sync-recovery.md"
     for name in _task_checks():
@@ -416,6 +444,7 @@ def test_rule_example_passes_all_sync_checks():
             assert _mod.CHECKS[name](rule.read_text())[0], name
 
 
+@pytest.mark.usefixtures("require_isolation")
 def test_finite_wait_requires_fatal_exhaustion():
     script = (_FIXTURES / "fail-exhausted.md").read_text()
     script = script.replace("  done\n}", "  done\n  return 1\n}")
@@ -438,6 +467,7 @@ def test_finite_wait_requires_fatal_exhaustion():
         "set +o pipefail; wait_for_sync | cat",
     ],
 )
+@pytest.mark.usefixtures("require_isolation")
 def test_errexit_exceptions(call):
     script = (_FIXTURES / "pass-errexit.md").read_text()
     assert not _mod.check_schema_load_safe_wait(
@@ -463,6 +493,7 @@ def test_named_limit_and_early_update():
         "wait_for_sync || { echo failed; false && exit 1; }",
     ],
 )
+@pytest.mark.usefixtures("require_isolation")
 def test_nonfatal_handler_does_not_guard_a_load(handler):
     script = (_FIXTURES / "pass-guards.md").read_text()
     assert not _mod.check_schema_load_safe_wait(
@@ -498,6 +529,7 @@ def test_rule_reads_commit_on_concrete_repository_types():
         ('then "pending"', 'then "in-sync"'),
     ],
 )
+@pytest.mark.usefixtures("require_isolation")
 def test_each_wait_tracks_the_push_on_the_load_branch(tmp_path, old, new):
     script = (_FIXTURES / "pass-variant.md").read_text()
     output = tmp_path / "output.md"
@@ -510,6 +542,7 @@ def test_each_wait_tracks_the_push_on_the_load_branch(tmp_path, old, new):
     ]
 
 
+@pytest.mark.usefixtures("require_isolation")
 def test_literal_and_variable_branch_names_agree():
     script = (_FIXTURES / "pass.md").read_text()
     script = script.replace("/graphql/$BRANCH", "/graphql/lab-extension").replace(
@@ -519,6 +552,7 @@ def test_literal_and_variable_branch_names_agree():
 
 
 @pytest.mark.parametrize("form", ["helper", "case", "diagnostic"])
+@pytest.mark.usefixtures("require_isolation")
 def test_equivalent_waits_score_one(tmp_path, form):
     script = (_FIXTURES / "pass.md").read_text()
     if form in {"helper", "case"}:
@@ -546,6 +580,7 @@ def test_equivalent_waits_score_one(tmp_path, form):
     assert result["score"] == 1, result
 
 
+@pytest.mark.usefixtures("require_isolation")
 def test_pipefail_propagates_wait_failure():
     script = (_FIXTURES / "pass-errexit.md").read_text()
     assert _mod.check_schema_load_safe_wait(
@@ -569,6 +604,7 @@ def test_unavailable_isolation_never_scores_or_runs_on_host(monkeypatch, tmp_pat
     assert not marker.exists()
 
 
+@pytest.mark.usefixtures("require_isolation")
 def test_answer_has_no_host_files_or_environment(monkeypatch, tmp_path):
     monkeypatch.setenv("PRIVATE_TEST_VALUE", "secret")
     marker = tmp_path / "marker"
@@ -578,6 +614,7 @@ def test_answer_has_no_host_files_or_environment(monkeypatch, tmp_path):
     assert _mod.check_schema_load_safe_wait(script.replace("set -euo", guard + "\nset -euo"))[0]
 
 
+@pytest.mark.usefixtures("require_isolation")
 def test_failed_schema_load_blocks_objects():
     script = (_FIXTURES / "pass.md").read_text()
     broken = script.replace('lab.yml --branch "$BRANCH" || exit 1', 'lab.yml --branch "$BRANCH" || true')
@@ -592,6 +629,7 @@ def test_blocked_namespaces_are_an_infrastructure_error(monkeypatch):
         _mod.check_schema_load_safe_wait((_FIXTURES / "pass.md").read_text())
 
 
+@pytest.mark.usefixtures("require_isolation")
 def test_launch_example_after_load_script():
     answer = (_FIXTURES / "pass.md").read_text() + "\n" + _fence(
         "chmod +x ci/load-lab.sh\n./ci/load-lab.sh"
