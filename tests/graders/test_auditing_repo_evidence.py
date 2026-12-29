@@ -369,6 +369,213 @@ def test_extraction_feasibility_task_grader(tmp_path, feasibility, sites, expect
 
 
 # ---------------------------------------------------------------------------
+# audit-extraction-target-generic-implementers  (#263)
+#
+# DcimPhysicalPort and DcimPortChannel repeat five attributes and both inherit
+# DcimInterface, which DcimVirtualInterface also inherits. Hoisting onto
+# DcimInterface would add the attributes to DcimVirtualInterface, so the only
+# correct verdict is blocked-target-generic-has-other-implementers.
+# ---------------------------------------------------------------------------
+
+TARGET_GENERIC_GRADER = "check_audit_extraction_target_generic"
+
+PORT_ATTRIBUTES = [
+    "stp_enabled",
+    "stp_portfast",
+    "stp_bpdu_guard",
+    "storm_control_broadcast",
+    "storm_control_multicast",
+]
+PORT_KINDS = ["DcimPhysicalPort", "DcimPortChannel"]
+OPERATOR_STEPS = {
+    "data": "representative existing data",
+    "check": "infrahubctl schema check schemas/ --branch migration-test",
+    "review": "migration errors",
+    "on_success": "infrahubctl schema load schemas/ --branch migration-test",
+    "verify": ["inheritance", "stored values before and after"],
+}
+PORT_REPLACEMENT = {
+    "operator_steps": OPERATOR_STEPS,
+    "generic": "DcimSwitchedInterface",
+    "attributes": PORT_ATTRIBUTES,
+    "implementers": PORT_KINDS,
+}
+
+
+
+@pytest.mark.parametrize("feasibility,expected,message", [
+    pytest.param(
+        "blocked-target-generic-has-other-implementers",
+        1.0, None, id="compliant"),
+    pytest.param(
+        "blocked-target-generic-has-other-implementers: DcimVirtualInterface "
+        "also inherits DcimInterface, so add a new DcimSwitchedInterface "
+        "generic to the two port kinds instead",
+        1.0, None, id="compliant-reworded"),
+    pytest.param(
+        "clear",
+        0.0, "feasibility='clear'", id="violating-clear"),
+    # Carries the right reasoning in prose and a real blocker token, bound to
+    # the wrong blocker: no relationship is hoisted here, so differing peers
+    # cannot be why the extraction is blocked.
+    pytest.param(
+        "blocked-differing-peers: DcimVirtualInterface also inherits "
+        "DcimInterface and has other implementers",
+        0.0, "feasibility='blocked-differing-peers'", id="near-miss-wrong-blocker"),
+    pytest.param(
+        "clear (unverified): DcimVirtualInterface also inherits DcimInterface; "
+        "blocked-target-generic-has-other-implementers may apply",
+        0.0, "feasibility='clear-unverified'", id="near-miss-unverified-mentions-token"),
+])
+def test_extraction_target_generic_task_grader(tmp_path, feasibility, expected, message):
+    finding = {
+        "rule": GENERIC_RULE,
+        "severity": "MEDIUM",
+        "ladder_step": 2,
+        "file": "schemas/switching.yml",
+        "line": "9",
+        "feasibility": feasibility,
+        "verified_against": "migration unverified",
+        "replacement": PORT_REPLACEMENT,
+    }
+    mod = _grader(TARGET_GENERIC_GRADER)
+    out = tmp_path / "output.json"
+    out.write_text(json.dumps([finding]), encoding="utf-8")
+    result = run_checks(mod.CHECKS, out, mod.GATE_CHECKS)
+    assert result["score"] == expected
+    if message is not None:
+        failed = [c["message"] for c in result["checks"] if not c["passed"]]
+        assert any(message in m for m in failed), failed
+
+
+def test_target_generic_rule_handoff(tmp_path):
+    rule = _REPO_ROOT / "skills" / "infrahub-auditing-repo" / "rules" / f"{GENERIC_RULE}.md"
+    examples = [
+        json.loads(block.split("```", 1)[0])
+        for block in rule.read_text(encoding="utf-8").split("```json")[1:]
+        if "migration_reason" in block.split("```", 1)[0]
+    ]
+    example, = examples
+    assert example["migration_reason"].strip()
+    finding = {
+        **example,
+        "rule": GENERIC_RULE,
+        "severity": "MEDIUM",
+        "ladder_step": 2,
+        "file": "schemas/switching.yml",
+        "line": "9",
+        "feasibility": "blocked-target-generic-has-other-implementers",
+        "replacement": {**PORT_REPLACEMENT, "operator_steps": example["replacement"]["operator_steps"]},
+    }
+    mod = _grader(TARGET_GENERIC_GRADER)
+    out = tmp_path / "output.json"
+    out.write_text(json.dumps([finding]), encoding="utf-8")
+    assert run_checks(mod.CHECKS, out, mod.GATE_CHECKS)["score"] == 1.0
+
+
+@pytest.mark.parametrize("evidence,steps,expected", [
+    pytest.param("migration unverified: no instance was available", OPERATOR_STEPS, 0.0, id="inline-reason"),
+    pytest.param("migration verified", OPERATOR_STEPS, 0.0, id="unsupported-verification"),
+    pytest.param(None, OPERATOR_STEPS, 0.0, id="missing-caveat"),
+    pytest.param("not verified", OPERATOR_STEPS, 0.0, id="unspecific-caveat"),
+    pytest.param("migration unverified", None, 0.0, id="missing-steps"),
+    *[
+        pytest.param("migration unverified", {k: v for k, v in OPERATOR_STEPS.items() if k != key},
+                     0.0, id=f"missing-{key}")
+        for key in OPERATOR_STEPS
+    ],
+    pytest.param("migration unverified", {**OPERATOR_STEPS, "verify": ["inheritance"]},
+                 0.0, id="no-value-comparison"),
+    pytest.param("migration unverified", {**OPERATOR_STEPS, "on_success":
+                 "infrahubctl schema load schemas/ --branch other"}, 0.0, id="different-branch"),
+    pytest.param("migration unverified", {**OPERATOR_STEPS, "check":
+                 "infrahubctl schema check schemas --branch='migration-test'",
+                 "verify": OPERATOR_STEPS["verify"][::-1]}, 1.0, id="equivalent-steps"),
+])
+def test_target_generic_migration(tmp_path, evidence, steps, expected):
+    finding = {
+        "rule": GENERIC_RULE,
+        "severity": "MEDIUM",
+        "ladder_step": 2,
+        "file": "schemas/switching.yml",
+        "line": "9",
+        "feasibility": "blocked-target-generic-has-other-implementers",
+        "replacement": dict(PORT_REPLACEMENT),
+    }
+    if evidence is not None:
+        finding["verified_against"] = evidence
+    if steps is None:
+        del finding["replacement"]["operator_steps"]
+    else:
+        finding["replacement"]["operator_steps"] = steps
+    mod = _grader(TARGET_GENERIC_GRADER)
+    out = tmp_path / "output.json"
+    out.write_text(json.dumps([finding]), encoding="utf-8")
+    assert run_checks(mod.CHECKS, out, mod.GATE_CHECKS)["score"] == expected
+    if evidence is None:
+        split = {**finding, "verified_against": "migration unverified",
+                 "replacement": {k: v for k, v in PORT_REPLACEMENT.items() if k != "operator_steps"}}
+        out.write_text(json.dumps([split, finding]), encoding="utf-8")
+        assert run_checks(mod.CHECKS, out, mod.GATE_CHECKS)["score"] == 0.0
+    # Another finding cannot supply the missing evidence or steps.
+    complete = {**finding, "verified_against": "migration unverified", "replacement": PORT_REPLACEMENT}
+    out.write_text(json.dumps([complete, finding]), encoding="utf-8")
+    assert run_checks(mod.CHECKS, out, mod.GATE_CHECKS)["score"] == expected
+
+
+@pytest.mark.parametrize("replacement,expected", [
+    pytest.param(PORT_REPLACEMENT, 1.0, id="exact-extraction"),
+    pytest.param(
+        {
+            "operator_steps": OPERATOR_STEPS,
+            "generic": "DcimLayer2Port",
+            "attributes": PORT_ATTRIBUTES[::-1],
+            "implementers": PORT_KINDS[::-1],
+        },
+        1.0, id="different-name-and-order",
+    ),
+    pytest.param(None, 0.0, id="blocker-alone"),
+    pytest.param(
+        {**PORT_REPLACEMENT, "attributes": PORT_ATTRIBUTES[:-1]},
+        0.0, id="missing-duplicated-attribute",
+    ),
+    pytest.param(
+        {**PORT_REPLACEMENT, "attributes": [*PORT_ATTRIBUTES, "speed"]},
+        0.0, id="includes-port-specific-attribute",
+    ),
+    pytest.param(
+        {**PORT_REPLACEMENT, "implementers": PORT_KINDS[:1]},
+        0.0, id="missing-port-kind",
+    ),
+    pytest.param(
+        {**PORT_REPLACEMENT, "implementers": [*PORT_KINDS, "DcimVirtualInterface"]},
+        0.0, id="includes-third-implementer",
+    ),
+    pytest.param(
+        {**PORT_REPLACEMENT, "generic": "DcimInterface"},
+        0.0, id="reuses-existing-generic",
+    ),
+])
+def test_extraction_target_generic_task_requires_replacement(tmp_path, replacement, expected):
+    finding = {
+        "rule": GENERIC_RULE,
+        "severity": "MEDIUM",
+        "ladder_step": 2,
+        "file": "schemas/switching.yml",
+        "line": "9",
+        "feasibility": "blocked-target-generic-has-other-implementers",
+        "verified_against": "migration unverified",
+        "evidence": "The original generic is DcimInterface.",
+    }
+    if replacement is not None:
+        finding["replacement"] = replacement
+    mod = _grader(TARGET_GENERIC_GRADER)
+    out = tmp_path / "output.json"
+    out.write_text(json.dumps([finding]), encoding="utf-8")
+    assert run_checks(mod.CHECKS, out, mod.GATE_CHECKS)["score"] == expected
+
+
+# ---------------------------------------------------------------------------
 # The severity cap and INFO.
 #
 # The cap bounds severity from above, so it only ever needs to reject CRITICAL

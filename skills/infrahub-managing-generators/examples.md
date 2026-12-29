@@ -415,7 +415,7 @@ flips an attribute on each peer.
 See [rules/patterns-hydration.md](./rules/patterns-hydration.md)
 for the decision tree and detection heuristic.
 
-### Original (one round trip per peer)
+### Original (one extra read per peer)
 
 ```python
 from infrahub_sdk.generator import InfrahubGenerator
@@ -436,9 +436,9 @@ class DrainBgpNeighborsGenerator(InfrahubGenerator):
 ```
 
 For `N` peers: `1` cascade query + `N` re-fetches =
-`N + 1` round trips.
+`N + 1` reads, plus one upsert per peer.
 
-### Refactored (one round trip total)
+### Refactored (one read total)
 
 Query change — add `__typename` to the iterated peer's node
 selection:
@@ -476,7 +476,7 @@ class DrainBgpNeighborsGenerator(InfrahubGenerator):
 ```
 
 For `N` peers: `1` cascade query + `0` re-fetches =
-`1` round trip.
+`1` read, plus one upsert per peer.
 
 ### Verification
 
@@ -485,9 +485,10 @@ After the refactor, confirm:
 1. The branch state matches pre-refactor — every peer's
    mutated attribute landed correctly (spot-check via
    `infrahubctl` or a follow-up GraphQL query).
-2. A re-fire of the generator on an unchanged design produces
-   no updates — `save(allow_upsert=True)` with identical
-   values elides the mutation, so idempotency is preserved.
+2. Run the generator again with unchanged input. Confirm that
+   every peer still has `drained=True`. On infrahub-sdk 1.24.0,
+   `save(allow_upsert=True)` sends a mutation even when the
+   value is unchanged.
 3. Unfetched optional one-cardinality relationships on the
    peers are still set — confirm by querying the same peers
    for those relationships post-refactor (partial-hydration

@@ -1,0 +1,56 @@
+# Branch office generator
+
+The design kind inherits `LineageSource`, so each switch and interface can
+record the office that produced it in the `source` of its `name` attribute.
+
+```yaml
+---
+version: "1.0"
+nodes:
+  - name: BranchOffice
+    namespace: Design
+    inherit_from: [LineageSource]
+    attributes:
+      - name: name
+        kind: Text
+        unique: true
+```
+
+```python
+from infrahub_sdk.generator import InfrahubGenerator
+
+
+class BranchOfficeGenerator(InfrahubGenerator):
+    async def generate(self, data: dict) -> None:
+        office = data["DesignBranchOffice"]["edges"][0]["node"]
+        office_id = office["id"]
+        office_name = office["name"]["value"]
+        for suffix in ("sw1", "sw2"):
+            switch = await self.client.create(
+                kind="DcimDevice",
+                data={"name": {"value": f"{office_name}-{suffix}", "source": {"id": office_id}}},
+            )
+            await switch.save(allow_upsert=True)
+            uplink = await self.client.create(
+                kind="DcimInterface",
+                data={
+                    "name": {"value": "uplink", "source": {"id": office_id}},
+                    "device": switch.id,
+                },
+            )
+            await uplink.save(allow_upsert=True)
+```
+
+```python
+async def teardown_office(client, office_id: str) -> None:
+    for kind in ("DcimInterface", "DcimDevice"):
+        nodes = await client.filters(
+            kind=kind, only=["name"], property=True, populate_store=False
+        )
+        for node in nodes:
+            if node.name.source and node.name.source.id == office_id:
+                await client.delete(kind=kind, id=node.id)
+```
+
+`source` is metadata: Infrahub does not enforce it, and it does not replace
+the generator's tracking group.

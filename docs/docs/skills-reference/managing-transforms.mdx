@@ -34,6 +34,7 @@ The Transform Manager produces, modifies, and debugs data transforms that conver
 - **Return type**: Python transform must return `dict` for JSON output or `str` for text; wrong return type causes rendering failure
 - **`data` variable**: Jinja2 templates always receive the GraphQL response as `data`; accessing the wrong key is a common mistake
 - **Artifact definitions**: if the transform output should be stored as a versioned artifact in Infrahub, an `artifact_definitions` entry is required in `.infrahub.yml`; the skill generates this when appropriate
+- Keep **artifact inputs** in the stored query. For node edits in a proposed change, Infrahub checks fields the query reads. If it cannot narrow the selection, it can process all targets. It cannot track extra reads through `self.client`, so a peer rename can leave the file stale.
 - **`netutils` availability**: `netutils` filters are available in Jinja2 templates; the skill uses them where appropriate for IP and interface operations
 - **`watch` dependencies**: a Python transform always includes a `watch` block naming every first-party module it imports and every file it reads at runtime (`files: []` when there are none); Infrahub never analyzes imports, so without the key the artifacts re-render on every commit, and with an incomplete list they silently go stale. A Jinja2 transform needs one only for a reference its parser cannot follow, such as a computed `{% include %}`
 
@@ -47,6 +48,7 @@ The Transform Manager produces, modifies, and debugs data transforms that conver
 | Declaring an incomplete `watch` list that names some imports but not others | Names every first-party module and file the transform reads, since a partial list reads as complete while missing real dependencies |
 | A whole-directory `watch` entry | Names the specific modules, so an unrelated edit elsewhere in the directory doesn't re-render the artifact |
 | Missing `.infrahub.yml` registration under `python_transforms` or `jinja2_transforms` | Generates the registration entry alongside the transform |
+| An artifact query that reads a shared collection, such as every VLAN in a site, and filters it in the Jinja2 template | Reads each value through the rendered target's own relationships, because Infrahub picks the targets a change affects from the stored query, not the template |
 
 ## Transform types
 
