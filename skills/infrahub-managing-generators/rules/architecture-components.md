@@ -53,11 +53,13 @@ A Generator runs automatically in three cases:
     `generator` names the Generator definition. It runs
     the definition against the node that caused the
     event.
+
   - The rule is a `CoreNodeTriggerRule` (a `node_kind`
     and a `mutation_action` of `created` or `updated`) or
     a `CoreGroupTriggerRule` (a `group` and
     a `member_update` of `added` or `removed`). Its
     `action` names the Generator action.
+
   - The node must already be a member of the
     definition's target group, or the run fails with
     "is not part of the group". A node created outside
@@ -67,11 +69,116 @@ A Generator runs automatically in three cases:
     the target group, and a
     `CoreGroupTriggerRule` on that group, member `added`,
     whose action is the Generator action.
+
+  - A `CoreNodeTriggerRule` on `updated` with no match
+    accepts every update event of that kind, including
+    the update the Generator itself writes, so the
+    Generator can start itself again. To run only on
+    some changes, give the rule a match. A match links
+    to its rule through `trigger`, or sits in the rule's
+    `matches`. All matches of one rule must hold, and
+    the schema allows one match per attribute or
+    relationship on a rule. For "role becomes `leaf` or
+    `spine`", write one rule per value, each pointing at
+    the same Generator action:
+
+    ```yaml
+    ---
+    apiVersion: infrahub.app/v1
+    kind: Object
+    spec:
+      kind: CoreNodeTriggerRule
+      data:
+        - name: fabric-role-leaf
+          node_kind: DcimDevice
+          mutation_action: updated
+          branch_scope: default_branch  # the default
+          active: false
+          action: run-generate-fabric
+          matches:
+            kind: CoreNodeTriggerAttributeMatch
+            data:
+              - attribute_name: role
+                value: leaf
+                # value_match: value (default) tests the new value
+        - name: fabric-interfaces
+          active: false
+          node_kind: DcimDevice
+          mutation_action: updated
+          action: run-generate-fabric
+          matches:
+            kind: CoreNodeTriggerRelationshipMatch
+            data:
+              - relationship_name: interfaces
+                modification_type: updated  # default is added
+    ```
+
+    Check that each rule has its intended match on the default
+    branch. Then load this separate file to activate both rules.
+    Repeat the two steps for `fabric-role-spine` with `value: spine`.
+
+    ```yaml
+    ---
+    apiVersion: infrahub.app/v1
+    kind: Object
+    spec:
+      kind: CoreNodeTriggerRule
+      data:
+        - name: fabric-role-leaf
+          node_kind: DcimDevice
+          mutation_action: updated
+          action: run-generate-fabric
+          active: true
+        - name: fabric-interfaces
+          node_kind: DcimDevice
+          mutation_action: updated
+          action: run-generate-fabric
+          active: true
+    ```
+
+    `CoreNodeTriggerAttributeMatch` takes
+    `attribute_name` and a `value_match` mode. The default
+    mode reads `value` (new). To match a role leaving
+    leaf, set `value_match: value_previous` and
+    `value_previous: leaf`. The `value_full` mode checks
+    both `value_previous` and `value`. Use `any` for
+    any change to the attribute.
+    `CoreNodeTriggerRelationshipMatch` takes
+    `relationship_name`, `modification_type` and an
+    optional `peer` (a node ID). Its default
+    `modification_type: added` misses removals, so use
+    `updated` for both directions, or one `added` and
+    one `removed` rule. Leave `peer` empty to match any
+    peer. Remove or deactivate any unfiltered update
+    rule that already runs the same action; loading new
+    rules does not delete it.
+
+  - Create rules, matches and actions on the default
+    branch alongside the Generator definition. Infrahub
+    reads rules there. A rule created on another branch
+    can load without error and never fire. Use
+    `branch_scope` to select which branches trigger it.
+    Keep each rule inactive (`active: false`) until
+    its matches are in place. Then set `active: true`.
+
+  - If `infrahubctl object load` returns a server error
+    for a match that names its rule by human-friendly
+    ID, as reported on Infrahub 1.12.6, load the rules
+    with `active: false`. Create the matches with the SDK, with
+    `trigger` set to each rule's ID. Before you create a
+    match, look for an existing one with the same
+    trigger and field and update it instead, so a rerun
+    adds no duplicate. Verify the matches, then set
+    `active: true` on each rule. This is a workaround for that
+    error only. It is not known to happen on every
+    installation.
+
   - `execute_in_proposed_change` and
     `execute_after_merge` do not apply to this trigger.
     Setting both to `false` keeps the Generator out of
     proposed changes and merges, and the event rule still
     runs it.
+
   - Each event starts its own run, so a bulk
     load starts many runs at once. See
     [python-concurrent-relationship-writes.md](python-concurrent-relationship-writes.md)

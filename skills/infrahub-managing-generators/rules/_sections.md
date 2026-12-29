@@ -3,7 +3,8 @@
 1. **Architecture (architecture-)** -- CRITICAL.
    Three-component structure (target group + query + Python),
    what triggers generators, execution on proposed changes
-   and after merge.
+   and after merge, and event rules filtered by attribute or
+   relationship matches.
 
 2. **Python Class (python-)** -- CRITICAL.
    InfrahubGenerator base class, async generate() method,
@@ -54,6 +55,8 @@
    rather than which edges are followed.
 
 7. **Testing (testing-)** -- LOW. infrahubctl generator
-   commands, listing and running Generators locally, and the
+   commands, listing and running Generators locally,
+   running a registered definition on the server from a
+   script with `CoreGeneratorDefinitionRun`, and the
    integration-test workflow (run end-to-end against a live
    instance before declaring done).
