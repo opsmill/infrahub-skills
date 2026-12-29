@@ -186,8 +186,8 @@ build.
      [When no task can score the rule](../../../dev/guidelines/rule-equals-test.md#when-no-task-can-score-the-rule).
      For each claim, document the scenarios, trial counts, trial scores
      and why a harder prompt would give away the answer. A single perfect
-     score is insufficient. Record `Probe: n/a (<reason>)` and cite that
-     evidence in the brief. Plan to record it in the guideline and PR.
+     score is insufficient. Put this evidence in `Probe` and plan to
+     record it in the guideline and PR.
      Reassess the evidence if the assertion changes.
 
 Reuse a prior probe only for the same prompt, assertion and unchanged
@@ -235,13 +235,12 @@ needs a new file. Record the rung the idea stops at.
 4. Confirm `.skill-change-*.md` is covered by `.gitignore`. It is a working
    file for this pipeline, not a repository artifact.
 
-For either documented exception, mark `Eval task` and `Grader` as
-`n/a (<reason>)` and use the test plan from Lens 6. Otherwise, the
-`Test plan` section must name the eval task, the grader check and the
-artifact it parses, and all four fixtures (compliant, compliant variant,
-violating, and violating near miss), because `test-driving-skill-changes`
-writes them from exactly this section and nothing else. A brief that skips
-any of the four hands the next stage nothing to build.
+For scripts, mark `Eval task` and `Grader` as `n/a (<reason>)` and plan
+pytest cases. For verified unscorable guidance, mark only `Eval task`
+as `n/a (<reason>)`. For all guidance, name the check and the artifact
+it parses in `Grader`. Sketch all four fixtures in `Test plan` (compliant,
+compliant variant, violating, and violating near miss). Include the
+task name for scored guidance.
 
 Write the `Probe` field from Lens 6 into the brief. The `Critique` field
 comes from the next step.
@@ -289,6 +288,8 @@ Record the result in the brief's `Critique` field: the last verdict, the
 number of rework rounds, and the open `Must-Address` findings, or `none`.
 
 ## Approval gate
+
+Check the brief against the [feature evidence](../skill-pipeline-common/handoff-format.md#feature-evidence) table.
 
 Show the brief in full, with its `Probe` and `Critique` fields, then stop
 and wait for an explicit yes. Ask for approval only with a valid probe

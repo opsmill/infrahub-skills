@@ -86,7 +86,9 @@ MODIFICATION_VERBS = [
 
 
 def _skill_files() -> list[Path]:
-    return sorted(ROOT.glob("skills/*/SKILL.md")) + sorted(ROOT.glob(".agents/skills/*/SKILL.md"))
+    return sorted(ROOT.glob("skills/*/SKILL.md")) + sorted(
+        ROOT.glob(".agents/skills/*/SKILL.md")
+    )
 
 
 def _frontmatter(path: Path) -> dict:
@@ -115,7 +117,9 @@ def test_frontmatter_parses(path: Path) -> None:
     """Frontmatter is valid YAML and carries the fields triggering depends on."""
     fm = _frontmatter(path)
     assert isinstance(fm, dict), f"{path} frontmatter is not a mapping"
-    assert fm.get("name") == path.parent.name, f"{path} name does not match its directory"
+    assert fm.get("name") == path.parent.name, (
+        f"{path} name does not match its directory"
+    )
     assert fm.get("description"), f"{path} has no description"
 
 
@@ -164,7 +168,8 @@ def names_modification_intent(description: str) -> bool:
     """
     scope = _trigger_scope(description)
     return any(
-        re.search(rf"(?<![-\w]){re.escape(verb)}(?!-)", scope, re.I) for verb in MODIFICATION_VERBS
+        re.search(rf"(?<![-\w]){re.escape(verb)}(?!-)", scope, re.I)
+        for verb in MODIFICATION_VERBS
     )
 
 
@@ -249,7 +254,9 @@ INTENT_FIXTURES = [
 
 
 @pytest.mark.parametrize(("description", "expected"), INTENT_FIXTURES)
-def test_modification_intent_detector_discriminates(description: str, expected: bool) -> None:
+def test_modification_intent_detector_discriminates(
+    description: str, expected: bool
+) -> None:
     """The detector grades substance, not vocabulary.
 
     The near miss is the case that matters: it contains both "changes" and
@@ -279,7 +286,9 @@ def asks_for_request_as_args(description: str) -> bool:
     """True when one sentence tells the caller to pass the request verbatim as args."""
     return any(
         re.search(r"\bpass\b", sentence, re.I)
-        and not re.search(r"\b(?:not|never|don't|no need to)\b[^.]{0,20}\bpass\b", sentence, re.I)
+        and not re.search(
+            r"\b(?:not|never|don't|no need to)\b[^.]{0,20}\bpass\b", sentence, re.I
+        )
         and re.search(r"\bverbatim\b", sentence, re.I)
         and re.search(r"\bas args\b", sentence, re.I)
         for sentence in re.split(r"(?<=[.!?])\s+", description)
@@ -297,7 +306,9 @@ def asks_for_request_as_args(description: str) -> bool:
         ("Do not pass the user's request verbatim as args.", False),
     ],
 )
-def test_args_instruction_detector_discriminates(description: str, expected: bool) -> None:
+def test_args_instruction_detector_discriminates(
+    description: str, expected: bool
+) -> None:
     assert asks_for_request_as_args(description) is expected
 
 
@@ -341,7 +352,9 @@ def test_artifact_skill_description_names_modification_triggers(path: Path) -> N
     name = path.parent.name
     description = " ".join((_frontmatter(path).get("description") or "").split())
     if name in NOT_ARTIFACT_PRODUCING:
-        pytest.skip(f"{name} produces no editable artifact: {NOT_ARTIFACT_PRODUCING[name]}")
+        pytest.skip(
+            f"{name} produces no editable artifact: {NOT_ARTIFACT_PRODUCING[name]}"
+        )
     assert names_modification_intent(description), (
         f"{name}: this skill produces an artifact, but its `TRIGGER when:` clauses "
         f"name only building. Add modifying / debugging / extending an existing "
@@ -372,7 +385,10 @@ def test_pipeline_skill_metadata(name: str) -> None:
 
 def test_tool_usage_blocks_are_identical() -> None:
     """The verbatim `## Tool usage` block does not drift between the four stages."""
-    blocks = {n: _section(ROOT / ".agents" / "skills" / n / "SKILL.md", "## Tool usage") for n in PIPELINE_SKILLS}
+    blocks = {
+        n: _section(ROOT / ".agents" / "skills" / n / "SKILL.md", "## Tool usage")
+        for n in PIPELINE_SKILLS
+    }
     reference = blocks[PIPELINE_SKILLS[0]]
     for name, block in blocks.items():
         assert block == reference, (
@@ -384,9 +400,60 @@ def test_tool_usage_blocks_are_identical() -> None:
 def test_boundaries_pointer_stays_one_line() -> None:
     """`## Boundaries` links AGENTS.md rather than restating the list."""
     for name in PIPELINE_SKILLS:
-        body = _section(ROOT / ".agents" / "skills" / name / "SKILL.md", "## Boundaries")
+        body = _section(
+            ROOT / ".agents" / "skills" / name / "SKILL.md", "## Boundaries"
+        )
         assert "AGENTS.md" in body, f"{name}: Boundaries does not point at AGENTS.md"
         assert len(body.splitlines()) <= 3, (
             f"{name}: Boundaries grew to {len(body.splitlines())} lines. "
             "It is a pointer; the list lives in AGENTS.md."
+        )
+
+
+def test_feature_evidence_routes() -> None:
+    """Only scripts may omit the check. Each stage must consult the same routing table."""
+    skills = ROOT / ".agents/skills"
+    handoff = skills / "skill-pipeline-common/handoff-format.md"
+    rows = [
+        tuple(cell.strip() for cell in line.strip("|").split("|"))
+        for line in _section(handoff, "## Feature evidence").splitlines()
+        if line.startswith("|")
+    ]
+    assert rows[2:] == [
+        (
+            "Scored guidance",
+            "Trial mean",
+            "Task name",
+            "Check",
+            "Four fixtures",
+            "Red eval",
+            "Green and unread evals",
+        ),
+        (
+            "Verified unscorable guidance",
+            "Trial evidence",
+            "n/a",
+            "Check",
+            "Four fixtures",
+            "Check pytest",
+            "Check pytest",
+        ),
+        (
+            "Script",
+            "n/a",
+            "n/a",
+            "n/a",
+            "Pytest cases",
+            "Failing pytest",
+            "Passing pytest",
+        ),
+    ]
+    for skill, heading in [
+        ("grilling-skill-features", "## Approval gate"),
+        ("test-driving-skill-changes", "## Hard gate"),
+        ("implementing-skill-changes", "## Verify"),
+    ]:
+        section = _section(skills / skill / "SKILL.md", heading)
+        assert (
+            "(../skill-pipeline-common/handoff-format.md#feature-evidence)" in section
         )

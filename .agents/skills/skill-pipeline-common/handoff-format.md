@@ -79,15 +79,24 @@ indistinguishable once the field is blank.
 `grilling-skill-features` writes them before its Approval gate. A bug-track
 handoff has neither, and no later stage requires them.
 
-For a feature that changes a script or meets the verified unscorable
-rule exception in Lens 6, write `n/a (<reason>)` in `Probe`, `Eval task` and
-`Grader`. Replace the eval fixtures in the test plan with the script's
-pytest cases or the rule's verification and trial evidence. Both still
-require critique.
-
 `Ground truth` is satisfied by `n/a` when the defect lives entirely inside this
 repository and makes no claim about how Infrahub behaves. That is not the same
 as `UNVERIFIED`, which means there was a claim and no rung could check it.
+
+## Feature evidence
+
+| Feature | Probe | Eval task | Grader | Test plan | Test stage | Implementation |
+| --- | --- | --- | --- | --- | --- | --- |
+| Scored guidance | Trial mean | Task name | Check | Four fixtures | Red eval | Green and unread evals |
+| Verified unscorable guidance | Trial evidence | n/a | Check | Four fixtures | Check pytest | Check pytest |
+| Script | n/a | n/a | n/a | Pytest cases | Failing pytest | Passing pytest |
+
+Give a reason for each `n/a`. All three routes require critique.
+For verified unscorable guidance, require verification and
+[trial evidence](../../../dev/guidelines/rule-equals-test.md#when-no-task-can-score-the-rule)
+for each claim against the current check. Record the scenarios, trial
+counts and scores per prompt, and why harder prompts reveal the answer.
+Stop if evidence is missing or stale. The fixtures test the check alone.
 
 ## Deriving the default branch
 

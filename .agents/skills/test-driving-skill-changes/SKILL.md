@@ -103,6 +103,16 @@ Read `Defect class` from the handoff file: `guidance` follows
 
 ## Guidance class
 
+For verified unscorable guidance only, validate the trial evidence
+before taking this route. Reuse or write and register the check as in
+steps 1 to 3, without attaching it to a task. Commit all four fixtures
+as pytest cases against the check. Run them with
+`uv run --group test pytest tests/graders/test_<skill>_lib.py`.
+Require both compliant cases to pass and both violations to be rejected.
+Run step 9 and go to Close out. Skip the task, task grader and red eval.
+
+For scored guidance:
+
 1. Read [`../../../dev/guides/adding-a-rule.md`](../../../dev/guides/adding-a-rule.md)
    §§2 to 5 and [`../../../dev/guidelines/graders.md`](../../../dev/guidelines/graders.md).
    Both describe the shape a guidance-class test has to take.
@@ -210,9 +220,7 @@ the whole test.
 
 ## Close out
 
-Close out only once the red run, the fixture run, or the pytest, whichever the
-defect class produced, has actually confirmed the failure. See `## Hard gate`
-below before pushing anything.
+Check the Hard gate before pushing anything.
 
 With `OPEN_PR`, push and open a draft PR whose body carries
 `AGENT_EVAL_COMPLETE`, reusing an existing PR for the branch rather than
@@ -243,11 +251,14 @@ Without `OPEN_PR`, push the branch and report its name.
 
 ## Hard gate
 
-Never hand off if the test does not fail. A test that passes on broken code
-is not a test. State plainly what you ran and what it printed, for the
-fixture run or the pytest, whichever the defect class produced.
+For features, follow the [feature evidence](../skill-pipeline-common/handoff-format.md#feature-evidence) table.
+For verified unscorable guidance, quote the four passing pytest cases
+and record the per-claim evidence in the guideline and PR (or report
+it locally for the eventual PR). This replaces the failing test only
+for that exception. A perfect red run alone never qualifies.
 
-The required evidence differs by class. Guidance: the red run of step 7,
+Otherwise, never hand off without a failing test. Scored guidance requires
+the red run of step 7,
 scoring below 1.0 with the skill read and the rule absent, quoted with its
 score, alongside the fixture run. Grader and script: the failing pytest,
 quoted with its failure message.
@@ -258,7 +269,7 @@ Stop and report rather than guessing forward, when:
 
 - the handoff file is missing or is missing a required field
 - the working tree is dirty and cannot be cleaned safely
-- the test cannot be made to fail against the current code
+- a required failing test cannot be made to fail against the current code
 - the red run scores 1.0, meaning the model already produces the wanted
   behavior without the rule and the rule may be redundant
 - three red-run trials in a row, counted across runs, show a grader read, the
