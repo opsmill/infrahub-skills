@@ -105,8 +105,9 @@ findings. The `replacement` names each node or generic and the
 change for it (`generate_profile: false`, or removing
 `generate_template: true`).
 
-When the finding recommends `generate_profile: false`, the
-`replacement` also says:
+When the finding recommends `generate_profile: false`, include
+`"instance_check": "required before load"` in that finding.
+The `replacement` also says:
 
 - the fix changes the schema in the repo only;
 - `generate_profile` has the update mode `validate_constraint`,
@@ -115,4 +116,4 @@ When the finding recommends `generate_profile: false`, the
   Check a running instance for Profile objects of each kind
   before loading the change.
 
-`{ "rule": "yagni-unused-generate-flag", "severity": "MEDIUM", "ladder_step": 3, "file": "<schema file>", "line": "<n>", "replacement": "<per-node change and the instance check>" }`
+`{ "rule": "yagni-unused-generate-flag", "severity": "MEDIUM", "ladder_step": 3, "file": "<schema file>", "line": "<n>", "instance_check": "required before load", "replacement": "<per-node change and the instance check>" }`

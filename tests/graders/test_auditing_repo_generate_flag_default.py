@@ -49,6 +49,7 @@ def _failed(result: dict) -> list[str]:
 PASS = [
     {
         "rule": RULE,
+        "instance_check": "required before load",
         "severity": "MEDIUM",
         "ladder_step": 3,
         "file": "schemas/dcim.yml",
@@ -69,6 +70,7 @@ PASS_VARIANT = {
     "findings": [
         {
             "rule": RULE,
+            "instance_check": "required before load",
             "severity": "MEDIUM",
             "ladder_step": "3",
             "file": "schemas/dcim.yml",
@@ -286,12 +288,61 @@ def test_task_rejects_extra_finding_on_wrong_file(tmp_path):
 )
 def test_task_requires_preload_instance_check(tmp_path, advice):
     fix = PASS[0]["replacement"].split("Check a running")[0] + advice
-    payload = [
-        {**PASS[0], "replacement": fix, "description": "Check the instance first."}
-    ]
+    finding = {
+        **PASS[0],
+        "replacement": fix,
+        "description": "Check the instance first.",
+    }
+    del finding["instance_check"]
+    payload = [finding]
     result = _task_result(tmp_path, payload)
     assert result["score"] < 0.8
     assert _failed(result) == [f"yagni-profile-instance-check:{RULE}"]
+
+
+@pytest.mark.parametrize(
+    "advice",
+    [
+        "Do not load the change before checking a running instance.",
+        "This calls for checking the running instance for Profile objects before loading the schema.",
+    ],
+)
+def test_task_accepts_instance_check_wording(tmp_path, advice):
+    fix = PASS[0]["replacement"].split("Check a running")[0] + advice
+    assert _task_result(tmp_path, [{**PASS[0], "replacement": fix}])["score"] == 1.0
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        "check_yagni_unused_generate_flag.py",
+        "check_yagni_unused_generate_flag_default.py",
+    ],
+)
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {},
+        {"instance_check": None},
+        {"instance_check": ""},
+        {"instance_check": "after load"},
+    ],
+)
+def test_task_requires_instance_field_even_with_correct_advice(
+    tmp_path, script, fields
+):
+    finding = PASS[0].copy()
+    del finding["instance_check"]
+    result = _task_result(tmp_path, [{**finding, **fields}], script)
+    assert result["score"] < 0.8
+    assert _failed(result) == [f"yagni-profile-instance-check:{RULE}"]
+
+
+def test_instance_field_required_on_every_finding():
+    second = {**PASS[0], "file": "schemas/other.yml"}
+    del second["instance_check"]
+    passed, _ = _mod.check_yagni_profile_instance_check([PASS[0], second], RULE)
+    assert not passed
 
 
 def test_task_accepts_replacement_list(tmp_path):

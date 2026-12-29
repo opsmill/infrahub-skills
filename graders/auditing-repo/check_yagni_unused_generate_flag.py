@@ -13,7 +13,9 @@ from lib import run_checks  # noqa: E402
 
 RULE = "yagni-unused-generate-flag"
 FLAG_OFF = f"yagni-recommends-profile-flag-off:{RULE}"
+INSTANCE_CHECK = f"yagni-profile-instance-check:{RULE}"
 CHECKS = [
+    INSTANCE_CHECK,
     FLAG_OFF,
     f"yagni-finding-present:{RULE}",
     f"yagni-finding-severity:{RULE}:MEDIUM",
@@ -22,4 +24,10 @@ CHECKS = [
 ]
 
 if __name__ == "__main__":
-    print(json.dumps(run_checks(CHECKS, Path("output.json"), gate_checks=(FLAG_OFF,))))
+    print(
+        json.dumps(
+            run_checks(
+                CHECKS, Path("output.json"), gate_checks=(FLAG_OFF, INSTANCE_CHECK)
+            )
+        )
+    )
