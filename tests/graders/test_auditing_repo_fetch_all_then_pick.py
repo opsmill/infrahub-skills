@@ -209,3 +209,9 @@ def test_exempt_generator_fails_even_with_valid_ingress(tmp_path, subject, path)
     assert [c["name"] for c in result["checks"] if not c["passed"]] == [
         f"yagni-finding-file-excludes:{subject}"
     ]
+
+
+@pytest.mark.parametrize(("severity", "step"), [("MEDIUM", 4), ("LOW", 2), ("MEDIUM", 2)])
+def test_wrong_severity_or_step_fails(tmp_path, severity, step):
+    result = _run(tmp_path, [_finding(severity=severity, ladder_step=step)])
+    assert result["score"] < 0.8, result["details"]

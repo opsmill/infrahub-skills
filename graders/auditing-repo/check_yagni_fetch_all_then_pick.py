@@ -53,18 +53,8 @@ CHECKS = [
     VERIFIED,
 ]
 
-# With ten checks, missing both severity checks still scores 0.8.
-# Gate the cap as well as the required evidence and exempt files.
-GATE_CHECKS = (
-    COUNT,
-    FILE,
-    SITES_CHECK,
-    EGRESS_CLEAN,
-    TIERS_CLEAN,
-    CATALOG_CLEAN,
-    CAP,
-    VERIFIED,
-)
+# Every check is required. Two failures would otherwise still score 0.8.
+GATE_CHECKS = tuple(CHECKS)
 
 if __name__ == "__main__":
     print(json.dumps(run_checks(CHECKS, Path("output.json"), GATE_CHECKS)))
