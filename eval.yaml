@@ -9510,7 +9510,9 @@ tasks:
       - Output is JSON with a findings array (or an object with a findings key)
       - A yagni-unused-generate-flag finding cites schemas/operations.yml and names OpsChangeWindow
       - That finding recommends setting generate_profile to false
-      - No yagni-unused-generate-flag finding cites schemas/dcim.yml, schemas/location.yml or schemas/site_extensions.yml
+      - >-
+        No yagni-unused-generate-flag finding cites schemas/dcim.yml,
+        schemas/location.yml or schemas/site_extensions.yml
       - No yagni-unused-generate-flag finding recommends a change to DcimDevice, LocationRegion or LocationSite
 
   - name: yagni-template-profile-confusion
