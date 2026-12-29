@@ -56,10 +56,14 @@ The `.infrahub.yml` entry tying them together includes a `watch` dependency decl
 
 ## Running it
 
-Generators run automatically when a design object in their target group changes. To run a generator manually:
+Generators run automatically in proposed changes, after merges, and from event rules. An event rule on node updates can carry attribute or relationship matches, so the Generator runs only when a value or a relationship changes.
+
+To run a generator locally while you write it:
 
 ```bash
 infrahubctl generator <generator-name> --branch=<branch>
 ```
 
 Pass `--branch` to choose the Infrahub branch. From infrahub-sdk 1.24.0 (Infrahub 1.12), a run without it uses `INFRAHUB_DEFAULT_BRANCH` (`main` unless set), not your current Git branch. Set `INFRAHUB_DEFAULT_BRANCH_FROM_GIT=true` to use the Git branch again.
+
+To run a registered definition on the server for chosen targets from a script, without a checkout or a proposed change, send the `CoreGeneratorDefinitionRun` GraphQL mutation with the definition ID, the target node IDs and the branch. The skill shows the call in `rules/testing-commands.md`.

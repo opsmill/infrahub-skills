@@ -63,7 +63,9 @@ and precise enough to act on directly.
 
 Parse `$ARGUMENTS` for:
 
-- an issue number or URL, fetched with `gh issue view <number>`
+- an issue number or URL, fetched with
+  `gh issue view <number> --json author,title,body,comments`, so the comments are
+  read with the body
 - a free-text description, when no issue reference is present
 - optional flags: `--infrahub <version>` and `--sdk <version>` pin the ground
   truth check to a version instead of the latest tag; `--fetch` allows the
@@ -202,7 +204,11 @@ from never having looked.
    of `guidance`, `grader`, `script`.
 3. Confirm `.skill-change-*.md` is covered by `.gitignore`. It is a working
    file for this pipeline, not a repository artifact.
-4. Display the analysis in full so the user can review it before the next
+4. Run the check in
+   [`../skill-pipeline-common/handoff-format.md`](../skill-pipeline-common/handoff-format.md)
+   § "Checking alignment with the issue" on the root cause, and write its
+   result under `### Alignment with the issue`.
+5. Display the analysis in full so the user can review it before the next
    stage reads it.
 
 ## Escalation

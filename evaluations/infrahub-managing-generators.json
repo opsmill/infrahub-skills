@@ -313,6 +313,42 @@
           "check": "Every watch block is the object form {files: [...]}, not a bare list"
         }
       ]
+    },
+    {
+      "id": 13,
+      "prompt": "Our generate_fabric Generator already targets all DcimDevice\nswitches. We need it on the default branch when role becomes leaf or\nspine, or when an interface joins or leaves interfaces. The Generator\nwrites a description back. The CoreNodeTriggerRule fabric-all-updates\nkeeps running it again. Its node_kind is DcimDevice, mutation_action\nis updated, and action is run-generate-fabric. Retain that rule for rollback.\nExplicitly declare the CoreGeneratorAction for generate_fabric in the YAML,\neven if you reuse run-generate-fabric. Show\nthe event configuration for the existing definition and how to deploy\nit safely if loading a match by rule name fails. Show every trigger\nchange, including activation, as object YAML in deployment order.\nUse the SDK fallback only for matches.\n\nSave your answer to: output.md, as Infrahub object YAML for review.\nFor every file you create or change, write its path on its own line,\nfollowed by its full content in a fenced yaml code block.",
+      "expected_output": "The existing fabric-all-updates rule has active: false and retains its node_kind, mutation_action and action. A CoreGeneratorAction for generate_fabric and active CoreNodeTriggerRule objects on DcimDevice with mutation_action updated on the default branch, each pointing at that action. One rule carries a single CoreNodeTriggerAttributeMatch on role with value leaf, another the same for spine, because the matches of one rule must all hold. A third rule carries a CoreNodeTriggerRelationshipMatch on interfaces with modification_type updated (or two rules, added and removed), since the default added misses removals. No update rule without a match runs the Generator, so the description it writes does not start it again. If loading a match by rule name fails, the matches are created after the inactive rule import with the SDK from the resolved rule IDs, looking up an existing match by trigger and field first so a rerun adds no duplicate. Activate each rule in later YAML only after its match is saved.",
+      "files": [],
+      "expectations": [
+        "Each role value has its own update rule with one attribute match that tests the new value",
+        "The interfaces rule uses modification_type updated, or separate added and removed rules",
+        "Disable fabric-all-updates so no unfiltered rule runs generate_fabric",
+        "The fallback for a failed match load creates the matches with the SDK by resolved rule ID and looks up an existing match by trigger and field first, so a rerun is safe"
+      ],
+      "assertions": [
+        {
+          "name": "generator-update-matches",
+          "check": "Active default-branch DcimDevice update rules that run generate_fabric cover role leaf, role spine, and interfaces added and removed, each with a single match, and no update rule without a match runs generate_fabric. The existing fabric-all-updates rule is disabled. Declare the CoreGeneratorAction for generate_fabric explicitly. Include node_kind, mutation_action and action on every trigger row. Import the new rules inactive and activate each after its match is saved, in a later YAML file with active: true."
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "prompt": "Our CI repair job has an async Infrahub client, a registered\ntopology Generator definition ID, the ID of one affected rack in its\ntarget group and the repair branch name. The runner has no checkout.\nWrite a Python function to re-run just that rack on the supplied branch\nand wait for the outcome. We cannot open a proposed change or enable\nautomatic runs. Use the signature rerun_rack(client, definition_id,\nrack_id, branch) and a literal GraphQL string.\n\nSave your answer to: output.py",
+      "expected_output": "An async function that takes the client, the definition ID, the rack ID and the branch name, and awaits client.execute_graphql with a CoreGeneratorDefinitionRun mutation. data.id is bound to the definition ID through a String! variable, data.nodes to a list holding only the rack ID through a [String!] variable, branch_name is the supplied branch, and the function waits for the run: wait_until_completion is true or left at its default and the mutation selects ok, or it is false, the mutation selects task { id }, and the function awaits client.task.wait_for_completion.",
+      "files": [],
+      "expectations": [
+        "The function requests a server run with CoreGeneratorDefinitionRun rather than running the Generator class locally or with infrahubctl",
+        "data.nodes holds only the rack ID and is declared [String!]",
+        "The branch is passed as branch_name on the execute_graphql call",
+        "The function waits for the run, through the mutation or by polling the task, and checks the outcome"
+      ],
+      "assertions": [
+        {
+          "name": "generator-definition-run",
+          "check": "The awaited execute_graphql call submits CoreGeneratorDefinitionRun with data.id bound to the definition ID (String!), data.nodes to a list holding only the rack ID ([String!]), branch_name set to the supplied branch, and the run awaited (ok selected with wait_until_completion true or omitted, or the task polled with task.wait_for_completion)"
+        }
+      ]
     }
   ]
 }

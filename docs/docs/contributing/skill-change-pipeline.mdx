@@ -80,6 +80,17 @@ whether to stop, continue on that PR's branch, or continue on a new one.
 Matches limited to files the script labels shared or unrelated sections
 are recorded with the reason for continuing.
 
+Both entrances read an issue together with its comments, with
+`gh issue view <number> --json author,title,body,comments`, because a comment can
+add to or change what the issue asks. Before showing the root cause or the
+brief, each entrance compares it with the requests that still apply. Only
+the issue author can explicitly replace an earlier request in a comment.
+The entrance asks the issue author to settle any remaining conflict. It lists
+each difference as `missing`, `added`, `changed`, `dropped`, or
+`contradicted`, with the comment it comes from. The check only reports: the
+entrance either changes its output or keeps the difference and writes
+`Kept because <reason>.` in the entry.
+
 Pick by whether the behavior is known-wrong. A defect goes left, an idea
 goes right. Either way the next stop is the same: the failing test comes
 before the fix, and the dashed edge below marks the shortcut around it as
@@ -145,7 +156,13 @@ is gone.
 **`implementing-skill-changes`** runs last. It makes the failing test
 pass, runs the repository's gates, sweeps every layer the change
 contradicts, adds the changelog fragment, has independent reviewers read
-the diff and records their findings in the pull request, and pushes.
+the diff and records their findings in the pull request, and pushes. At its scope check
+it runs the same alignment check on the finished diff. It fixes any
+difference it introduced. For a difference inherited from the root cause
+or brief, it checks the approved handoff's `Alignment with the issue`
+section. If the same difference appears there with a `Kept because` reason, it will
+copy the entry and its reason into the report and continue. Otherwise,
+it stops and names the entrance stage to run again.
 
 The sweep is the step people skip. A rule change that leaves the old
 claim standing in `examples.md`, in a grader comment, or in a docs page
@@ -166,6 +183,12 @@ forward.
 `Duplicate check` by `none found`. An entrance that looked and found nothing
 has answered; an entrance that never looked has not, and the two are
 indistinguishable once the field is blank.
+
+The entrances write the result of the alignment check under
+`### Alignment with the issue`, directly after the root cause or the
+brief: one entry per difference, `none` when the output matches the issue
+and its comments, or `n/a: no issue` without an issue. The section is a
+report, not a required field.
 
 The two later stages add an `### Eval evidence` section, with one entry per
 `skillgrade` run: the run kind (`red`, `green` or `discrimination`), the

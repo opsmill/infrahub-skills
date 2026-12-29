@@ -73,6 +73,11 @@ No direct rename -- use a three-step migration:
 2. Migrate data from old to new (via script or manual update)
 3. Remove old attribute with `state: absent`
 
+The same steps move an attribute that several nodes
+declare onto a generic on an instance that already holds
+the nodes. See
+[migration-hoist-attributes-to-generic.md](migration-hoist-attributes-to-generic.md).
+
 ### Changing Attribute Type
 
 Safest approach:

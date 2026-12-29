@@ -37,6 +37,7 @@ SKILL_LINE = re.compile(r"Read the skill at\s+(\S+)")
 CONTRIBUTOR_SKILL_TASKS = frozenset(
     {
         "harvest-release-notes-deprecation-removal",
+        "grill-issue-comment-alignment",
         "grill-open-point-assumption",
         "grill-probe-and-critique",
         "grill-release-harvest-evidence",

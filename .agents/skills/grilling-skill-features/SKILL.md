@@ -66,7 +66,10 @@ are required; read what is present and skip the rest.
 | `skills/<candidate>/rules/_sections.md` | the category prefixes a new rule has to fit or extend |
 | `skills/<candidate>/SKILL.md` | the workflow step a new rule would be linked from |
 
-When the input carries an issue number, run Part A of
+When the input carries an issue number, read the issue with
+`gh issue view <number> --json author,title,body,comments`. Its comments are part
+of the request: they can add to, narrow, or change what the body asks.
+Then run Part A of
 [`../skill-pipeline-common/handoff-format.md`](../skill-pipeline-common/handoff-format.md)
 § "Searching for existing pull requests" before the first question. An idea
 someone is already building does not need an interview.
@@ -263,6 +266,10 @@ needs a new file. Record the rung the idea stops at.
    one of `guidance` (a new rule) or `script` (a new consistency check).
 4. Confirm `.skill-change-*.md` is covered by `.gitignore`. It is a working
    file for this pipeline, not a repository artifact.
+5. Run the check in
+   [`../skill-pipeline-common/handoff-format.md`](../skill-pipeline-common/handoff-format.md)
+   § "Checking alignment with the issue" on the brief, and write its result
+   under `### Alignment with the issue`.
 
 For scripts, mark `Eval task` and `Grader` as `n/a (<reason>)` and plan
 pytest cases. For provisional guidance, mark only `Eval task`
@@ -323,8 +330,8 @@ number of rework rounds, and the open `Must-Address` findings, or `none`.
 
 Check the brief against the [feature evidence](../skill-pipeline-common/handoff-format.md#feature-evidence) table.
 
-Show the brief in full, including `Assumptions`, `Probe` and `Critique`, then stop
-and wait for an explicit yes. The approver can overturn assumptions here.
+Show the brief in full, including `Assumptions`, `Probe`, `Critique` and its
+`### Alignment with the issue` section, then stop and wait for an explicit yes. The approver can overturn assumptions here.
 Ask for approval only with a valid probe
 below 1.0, a script, or a documented provisional case from Lens 6. A missing verdict,
 `RETHINK` or any open `Must-Address` blocks approval in either case. Do not

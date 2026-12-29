@@ -151,7 +151,7 @@ skillgrade runs. Report that the prose's effect remains unmeasured.
 Keep all other gates.
 
 ```bash
-skillgrade --eval=<task> --trials=1 --output=.skill-change-<key>-evidence/green-<n>   # scored guidance only, must score 1.0
+uv run skillgrade --eval=<task> --trials=1 --output=.skill-change-<key>-evidence/green-<n>   # scored guidance only, must score 1.0
 uv run invoke test
 uv run invoke lint
 if ! uv run python scripts/sync-evals.py; then
@@ -177,12 +177,15 @@ model. The green run above scored 1.0 with the skill read. Delete the task's
 `instruction:` is a block scalar, so a `#` leaves the pointer in the prompt.
 
 ```bash
-skillgrade --eval=<task> --trials=1 --output=.skill-change-<key>-evidence/discrimination-<n>   # skill unread, expect below 1.0
+uv run skillgrade --eval=<task> --trials=1 --output=.skill-change-<key>-evidence/discrimination-<n>   # skill unread, expect below 1.0
 # then restore the line
 ```
 
-First check the output for a grader read, which voids the trial at any score
-(see `dev/guides/running-evals.md` § "Prove the task discriminates"). On a
+Run both the green run and this one with the Infrahub and SDK source hidden,
+and run `void_trials.py` on each result file before reading its score, as
+`dev/guides/running-evals.md` § "Prove the task discriminates" shows. A trial
+that read the grader or that source, or gave no answer, is void at any score.
+Record how many trials were void, per reason, in the pull request body. On a
 trial that counts, below 1.0 and the proof lands. A 1.0 does not mean the task
 is broken: the line is a pointer and the sandbox still ships the skill, so read
 the three readings in `dev/guides/running-evals.md` and report which one this
@@ -244,6 +247,19 @@ Never edit `CHANGELOG.md` by hand and never run `towncrier build`. Pick
 Read `git diff` against the base branch. Nothing unrelated widened, and no
 file changed that the handoff did not name. A fix that grew past the
 handoff's `Target` needs a fresh diagnosis, not a bigger commit.
+
+When the handoff names an issue, first read its `Alignment with the issue`
+section if present. Run the check in
+[`../skill-pipeline-common/handoff-format.md`](../skill-pipeline-common/handoff-format.md)
+§ "Checking alignment with the issue" on the diff and report the result at
+close out. Fix any difference introduced by your own diff. After each fix,
+run Verify and Sweep again, then repeat the scope check on the revised diff.
+
+For a difference inherited from the root cause or brief, check whether the
+approved handoff lists that same difference with a `Kept because` reason. If so, copy the
+entry and its reason into the report and continue. Otherwise, stop and name
+the entrance stage to run again, `analyzing-skill-bugs` or
+`grilling-skill-features`.
 
 ## Independent review
 
@@ -352,7 +368,7 @@ overwritten.
 
 Report what ran and what it printed for every gate in Verify, and point to
 the `### Eval evidence` entries for the skillgrade runs. Then offer a
-full `skillgrade --smoke` run as an opt-in the user can decline; never run it
+full `uv run skillgrade --smoke` run as an opt-in the user can decline; never run it
 automatically.
 
 ## Escalation
@@ -369,8 +385,7 @@ Stop and report rather than guessing forward, when:
 - the targeted eval will not reach 1.0 after reasonable rewording
 - the discrimination run scores 1.0 with the skill unread and none of the
   readings in `dev/guides/running-evals.md` accounts for it
-- three discrimination trials in a row, counted across runs, show a grader
-  read, the re-run limit in
+- three discrimination trials in a row, counted across runs, are void for any reason, the re-run limit in
   `dev/guides/running-evals.md` § "Prove the task discriminates"
 - a gate fails for a reason outside the handoff's scope
 

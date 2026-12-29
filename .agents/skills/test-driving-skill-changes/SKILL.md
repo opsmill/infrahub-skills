@@ -112,7 +112,7 @@ Require both compliant cases to pass and both violations to be rejected.
 After the fixtures pass, while the rule is still absent, rerun every
 `Probe` prompt unchanged. For each claim, create a temporary task in
 `eval.yaml` and a temporary task grader that scores only that claim's
-current check. Run `skillgrade --eval=<temporary task> --trials=5`.
+current check. Run `uv run skillgrade --eval=<temporary task> --trials=5`.
 Discard grader reads, errors and incomplete trials. Apply the retry
 limit in step 7. Count every valid result, including failures.
 Remove the temporary tasks and graders on every exit, before committing.
@@ -168,18 +168,25 @@ For scored guidance:
 6. Build and run the four fixtures. See
    [## Four fixtures](#four-fixtures) below.
 
-7. Run the red run: `skillgrade --eval=<task> --trials=1` against the branch
-   with the skill read normally and the new rule still absent. This is the
+7. Run the red run: `uv run skillgrade --eval=<task> --trials=1` against the
+   branch with the skill read normally and the new rule still absent. Start
+   it through `uv run`: a bare `skillgrade` on a host without `python` fails
+   every grader with `python: command not found`, as
+   `dev/guides/running-evals.md` § "Running Evals Locally" explains. This is the
    failing test, and nothing before it is one. The fixtures prove the grader
    discriminates across four files you wrote by hand, which is not the
    repository as it stands scoring below 1.0. Require a score below 1.0 here.
    A score of 1.0 means the model already produces the wanted behavior
    without the rule, so the rule may be redundant: escalate, do not record it
-   as a pass. Before using the score, check whether the agent failed to run
-   (for example, a login or rate-limit error) or read the grader. Record
-   either trial as `void: <reason>` at any score and re-run it within the
-   limit in `dev/guides/running-evals.md` § "Prove the task discriminates".
-   The discrimination proof, the same task run with the skill
+   as a pass. Run it with the Infrahub and SDK source hidden, the way
+   `dev/guides/running-evals.md` § "Prove the task discriminates" shows,
+   because an agent that reads that source scores 1.0 without the rule.
+   Before reading the score, run `void_trials.py` on the result file, as that
+   section says: a trial that read the grader or the Infrahub or SDK source,
+   or gave no answer because the agent failed to run (for example, a login or
+   rate-limit error), is void at any score. Record it as `void: <reason>` and
+   re-run it, up to the re-run limit that section sets. Record how many
+   trials were void, per reason, in the handoff file. The discrimination proof, the same task run with the skill
    unread, belongs to `implementing-skill-changes`: while the rule is absent
    the task scores below 1.0 whether the skill is read or not, so running it
    here proves nothing.
@@ -191,7 +198,7 @@ For scored guidance:
    JSON lands next to the handoff file:
 
    ```bash
-   skillgrade --eval=<task> --trials=1 --output=.skill-change-<key>-evidence/red-<n>
+   uv run skillgrade --eval=<task> --trials=1 --output=.skill-change-<key>-evidence/red-<n>
    ```
 
    `<n>` counts the red runs, so a re-run after a void trial does not
@@ -345,8 +352,7 @@ Stop and report rather than guessing forward, when:
 - a required failing test cannot be made to fail against the current code
 - the red run scores 1.0, meaning the model already produces the wanted
   behavior without the rule and the rule may be redundant
-- three red-run trials in a row, counted across runs, show a grader read, the
-  re-run limit in
+- three red-run trials in a row, counted across runs, are void for any reason, the re-run limit in
   `dev/guides/running-evals.md` § "Prove the task discriminates"
 
 ## Common mistakes

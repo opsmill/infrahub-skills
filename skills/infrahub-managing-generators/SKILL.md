@@ -66,7 +66,7 @@ after the read-only look at the project:
 | HIGH     | API Ref      | `api-`          | Constructor, props     |
 | HIGH     | Registration | `registration-` | .infrahub.yml config   |
 | MEDIUM   | Patterns     | `patterns-`     | Cleaning, batch, store |
-| LOW      | Testing      | `testing-`      | infrahubctl commands   |
+| LOW      | Testing      | `testing-`      | CLI and server runs    |
 
 ## Prerequisites This Skill Depends On
 
@@ -151,7 +151,10 @@ Follow these steps when creating a generator:
    object triggers generation? What objects should be
    created from it? Read
    [rules/architecture-components.md](./rules/architecture-components.md)
-   for the target group and generator components.
+   for the target group and generator components, and
+   its "Execution Triggers" section when the Generator
+   must run only on some node updates (an attribute
+   value or a relationship change).
 2. **Write the GraphQL query** — Create a `.gql` file
    that fetches the design data. Read
    [../infrahub-common/graphql-queries.md](../infrahub-common/graphql-queries.md)
@@ -205,7 +208,9 @@ Follow these steps when creating a generator:
    which also covers reviewing an existing `watch` block
    for entries that are missing, stale, or wrong.
 8. **Test** — Run `infrahubctl generator` to validate.
-   See [rules/testing-commands.md](./rules/testing-commands.md).
+   See [rules/testing-commands.md](./rules/testing-commands.md),
+   which also shows how a script runs a registered
+   definition on the server for one target.
 
 ## Supporting References
 

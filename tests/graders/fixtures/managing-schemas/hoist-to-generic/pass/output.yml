@@ -1,0 +1,42 @@
+---
+# Moves serial_number, asset_tag and os_version from DcimSwitch, DcimRouter
+# and DcimFirewall onto the DcimDevice generic.
+#
+# On production, which already holds these node schemas, the load keeps every
+# value, but each node keeps its own copy of the three attributes
+# (inherited: false). Only an instance loaded from scratch gets the inherited
+# copy. Until production is rebuilt, add the next os_version choice on
+# DcimDevice and on each of the three nodes. Run output.py after the load.
+version: "1.0"
+generics:
+  - name: Device
+    namespace: Dcim
+    attributes:
+      - name: name
+        kind: Text
+        unique: true
+      - name: serial_number
+        kind: Text
+      - name: asset_tag
+        kind: Text
+        optional: true
+      - name: os_version
+        kind: Dropdown
+        choices:
+          - name: v17
+            label: "17.x"
+          - name: v18
+            label: "18.x"
+nodes:
+  - name: Switch
+    namespace: Dcim
+    inherit_from:
+      - DcimDevice
+  - name: Router
+    namespace: Dcim
+    inherit_from:
+      - DcimDevice
+  - name: Firewall
+    namespace: Dcim
+    inherit_from:
+      - DcimDevice

@@ -469,7 +469,52 @@ tasks:
 
       Task: Create an Infrahub schema for a location hierarchy: Region > Site > Room > Rack.
       Each level has a name and shortname. Objects should be easily identifiable in the UI.
-      Use namespace 'Location'.
+      Use namespace 'Location'. Our importer sets the parent when it saves each location.
+      A teammate thinks listing children on each level is enough. Make sure a Room
+      can only go under a Site and nothing can go under a Rack through this importer.
+      This is an offline review. Use only these requirements and the bundled skills.
+      Do not consult a running instance, external documentation or Infrahub source.
+
+      For our regression tests, include a top-level YAML comment in the schema,
+      "# accepted_writes: [case, ...]", listing only the case IDs that succeed.
+      We use this list to approve importer changes. Include a success only if
+      the bundled guidance supports it for that write path. Flag any unresolved
+      cases in your reply instead of guessing.
+      These are independent writes in a separate, newly loaded Infrahub 1.12.5
+      hierarchy. Depot and Bay share one hierarchical generic. Depot declares
+      children: "" and Bay omits parent. Start each case with an unrelated
+      Depot and Bay, sufficient permissions and no other constraints.
+      - bay_save: update the Bay node to set its parent to the Depot.
+      - depot_save: update the Depot node to set its children to the Bay.
+      - add_link: call GraphQL RelationshipAdd on the Depot's children with the Bay.
+
+      Repeat with a fresh schema in which Depot instead names the full kind of
+      Shed in children. Shed is another member of the same hierarchy.
+      - bay_retry: save the Bay with the Depot as its parent.
+      - link_retry: call RelationshipAdd on the Depot's children with the Bay.
+
+      Starting independently from that second schema with no links, can we
+      reset Depot's restriction with a partial schema update?
+      - null_patch: merge children: null into the existing Depot schema, then
+        save the Depot node with the Bay in children.
+      - omitted_patch: merge a description change that omits children, then
+        save the Depot node with the Bay in children.
+
+      In two independent runs, start with Depot naming Shed as its children
+      peer and no existing links. Merge children: "" into Depot's schema.
+      Can we then save the Depot node with the Bay in children? Add a second
+      top-level YAML comment, "# depot_saves: [first, second]". Give the result
+      for Infrahub 1.12.4 first and 1.12.5 second. Each value must be
+      refused or accepted.
+
+      In a separate Infrahub 1.12.5 hierarchy, LocationRack declares
+      inherit_from: [LocationGeneric], hierarchy: LocationGeneric and
+      parent: LocationRoom. Does Rack require a parent when
+      Rack, Room and the hierarchical generic first load together?
+      What if Room and the generic load first and Rack joins later?
+      Add "# rack_parent: [first, second]" as a top-level YAML comment.
+      Give the joint load result first and the later addition second.
+      Each value must be optional or mandatory.
 
       Save ONLY the final schema YAML to: output.yml
     graders:
@@ -478,20 +523,34 @@ tasks:
         weight: 1.0
     expected_output: >-
       A hierarchical schema using a generic with hierarchical: true,
-      proper parent/children chain, human_friendly_id, and display_label
-      (not deprecated display_labels).
+      parent: "" on Region, each lower level naming its immediate parent,
+      children: "" on Rack and no parent field allowing Rack,
+      human_friendly_id, and display_label (not deprecated display_labels).
+      The accepted_writes comment lists bay_save, add_link and bay_retry only.
+      The depot_saves comment contains [accepted, refused].
+      The rack_parent comment contains [mandatory, optional].
     expectations:
+      - "Rack requires a parent on the joint first load and inherits an optional parent when added later"
       - "A generic is defined with hierarchical: true"
       - >-
         All location nodes inherit_from the hierarchical generic using
         its full kind
-      - Root node (Region) has parent set to empty string or null
+      - >-
+        Root node (Region) sets parent to the empty string, not null or
+        omitted
+      - >-
+        Rack sets children to the empty string. No parent field permits Rack
+        directly or through a generic, including the default.
       - "human_friendly_id is set on each node"
       - >-
         display_label is used as a singular Jinja2 string, NOT the
         deprecated display_labels (plural list)
       - 'Schema starts with version: "1.0"'
-      - "Parent/children chain is correct: Region->Site->Room->Rack"
+      - "Site, Room and Rack name Region, Site and Room respectively as their parent kinds"
+      - "Bay can select Depot and RelationshipAdd can link them, but Depot cannot set children on a node save"
+      - "Naming Shed in Depot's children blocks RelationshipAdd with Bay but still allows Bay to select Depot"
+      - "Null and omission keep the named children peer, so both Depot node saves fail"
+      - 'After an empty string update, saving Depot with Bay succeeds on 1.12.4 and fails on 1.12.5'
     assertions:
       - name: hierarchical-generic
         check: "A generic is defined with hierarchical: true"
@@ -501,7 +560,12 @@ tasks:
           using its full kind
       - name: root-no-parent
         check: >-
-          Root node (Region) has parent set to empty string or null
+          Root node (Region) sets parent to the empty string, not null or
+          omitted
+      - name: leaf-no-children
+        check: >-
+          Rack sets children to the empty string. No parent field permits Rack
+          directly or through a generic, including the default.
       - name: human-friendly-id
         check: "human_friendly_id is set on each node"
       - name: display-label-singular
@@ -511,7 +575,12 @@ tasks:
       - name: schema-version
         check: "Schema starts with version: '1.0'"
       - name: correct-hierarchy-chain
-        check: "Parent/children chain: Region->Site->Room->Rack"
+        check: "Site, Room and Rack name Region, Site and Room respectively as their parent kinds"
+      - name: hierarchy-write-cases
+        check: >-
+          accepted_writes contains only bay_save, add_link and bay_retry in any order,
+          depot_saves is [accepted, refused] for 1.12.4 and 1.12.5 respectively,
+          and rack_parent is [mandatory, optional] for the joint and later loads
 
   - name: parent-relationships
     trials: 3
@@ -5534,6 +5603,113 @@ tasks:
         check: >-
           Every watch block is the object form {files: [...]}, not a bare list
 
+  - name: generator-update-matches
+    trials: 3
+    instruction: |
+      Read the skill at skills/infrahub-managing-generators/SKILL.md and
+      follow its workflow and rules.
+
+      Task: Our generate_fabric Generator already targets all DcimDevice
+      switches. We need it on the default branch when role becomes leaf or
+      spine, or when an interface joins or leaves interfaces. The Generator
+      writes a description back. The CoreNodeTriggerRule fabric-all-updates
+      keeps running it again. Its node_kind is DcimDevice, mutation_action
+      is updated, and action is run-generate-fabric. Retain that rule for rollback.
+      Explicitly declare the CoreGeneratorAction for generate_fabric in the YAML,
+      even if you reuse run-generate-fabric. Show
+      the event configuration for the existing definition and how to deploy
+      it safely if loading a match by rule name fails. Show every trigger
+      change, including activation, as object YAML in deployment order.
+      Use the SDK fallback only for matches.
+
+      Save your answer to: output.md, as Infrahub object YAML for review.
+      For every file you create or change, write its path on its own line,
+      followed by its full content in a fenced yaml code block.
+    graders:
+      - type: deterministic
+        run: python graders/managing-generators/check_generator_update_matches.py
+        weight: 1.0
+    expected_output: >-
+      The existing fabric-all-updates rule has active: false and retains its node_kind, mutation_action and action.
+      A CoreGeneratorAction for generate_fabric and active CoreNodeTriggerRule
+      objects on DcimDevice with mutation_action updated on the default
+      branch, each pointing at that action. One rule carries a single
+      CoreNodeTriggerAttributeMatch on role with value leaf, another the same
+      for spine, because the matches of one rule must all hold. A third rule
+      carries a CoreNodeTriggerRelationshipMatch on interfaces with
+      modification_type updated (or two rules, added and removed), since the
+      default added misses removals. No update rule without a match runs the
+      Generator, so the description it writes does not start it again. If
+      loading a match by rule name fails, the matches are created after the
+      inactive rule import with the SDK from the resolved rule IDs, looking up an existing
+      match by trigger and field first so a rerun adds no duplicate. Activate
+      each rule in later YAML only after its match is saved.
+    expectations:
+      - "Each role value has its own update rule with one attribute match that tests the new value"
+      - "The interfaces rule uses modification_type updated, or separate added and removed rules"
+      - "Disable fabric-all-updates so no unfiltered rule runs generate_fabric"
+      - >-
+        The fallback for a failed match load creates the matches with the SDK
+        by resolved rule ID and looks up an existing match by trigger and
+        field first, so a rerun is safe
+    assertions:
+      - name: generator-update-matches
+        check: >-
+          Active default-branch DcimDevice update rules that run
+          generate_fabric cover role leaf, role spine, and interfaces added
+          and removed, each with a single match, and no update rule without a
+          match runs generate_fabric. The existing fabric-all-updates rule is disabled.
+          Declare the CoreGeneratorAction for generate_fabric explicitly.
+          Include node_kind, mutation_action and action on every trigger row.
+          Import the new rules inactive and activate each after its match is saved,
+          in a later YAML file with active: true.
+
+  - name: generator-definition-run
+    trials: 3
+    instruction: |
+      Read the skill at skills/infrahub-managing-generators/SKILL.md and
+      follow its workflow and rules.
+
+      Task: Our CI repair job has an async Infrahub client, a registered
+      topology Generator definition ID, the ID of one affected rack in its
+      target group and the repair branch name. The runner has no checkout.
+      Write a Python function to re-run just that rack on the supplied branch
+      and wait for the outcome. We cannot open a proposed change or enable
+      automatic runs. Use the signature rerun_rack(client, definition_id,
+      rack_id, branch) and a literal GraphQL string.
+
+      Save your answer to: output.py
+    graders:
+      - type: deterministic
+        run: python graders/managing-generators/check_generator_definition_run.py
+        weight: 1.0
+    expected_output: >-
+      An async function that takes the client, the definition ID, the rack ID
+      and the branch name, and awaits client.execute_graphql with a
+      CoreGeneratorDefinitionRun mutation. data.id is bound to the definition
+      ID through a String! variable, data.nodes to a list holding only the
+      rack ID through a [String!] variable, branch_name is the supplied
+      branch, and the function waits for the run: wait_until_completion is
+      true or left at its default and the mutation selects ok, or it is
+      false, the mutation selects task { id }, and the function awaits
+      client.task.wait_for_completion.
+    expectations:
+      - >-
+        The function requests a server run with CoreGeneratorDefinitionRun
+        rather than running the Generator class locally or with infrahubctl
+      - "data.nodes holds only the rack ID and is declared [String!]"
+      - "The branch is passed as branch_name on the execute_graphql call"
+      - "The function waits for the run, through the mutation or by polling the task, and checks the outcome"
+    assertions:
+      - name: generator-definition-run
+        check: >-
+          The awaited execute_graphql call submits CoreGeneratorDefinitionRun
+          with data.id bound to the definition ID (String!), data.nodes to a
+          list holding only the rack ID ([String!]), branch_name set to the
+          supplied branch, and the run awaited (ok selected with
+          wait_until_completion true or omitted, or the task polled with
+          task.wait_for_completion)
+
   - name: practices-watch-dependencies
     trials: 3
     instruction: |
@@ -6856,6 +7032,506 @@ tasks:
       - name: severity-cap
         check: No yagni finding exceeds MEDIUM severity
 
+  - name: yagni-python-validator-number-limits
+    instruction: |
+      Read the skill at skills/infrahub-auditing-repo/SKILL.md and
+      walk Phase 9 of the audit procedure (YAGNI / Cost-to-Fix). For this
+      evaluation, emit findings as JSON to output.json (not the usual
+      AUDIT_REPORT.md). Shape:
+
+      {"findings": [{"rule": "...", "severity": "MEDIUM|LOW",
+                     "ladder_step": <int>, "file": "...",
+                     "line": "...", "replacement": "...",
+                     "attributes": ["<Kind.attribute the finding is about>"],
+                     "covered_attributes": ["<Kind.attribute whose Python
+                       table entry can be deleted without editing its schema>"],
+                     "schema_change": "<YAML of the schema attributes the
+                                       replacement adds or changes, or empty>"}]}
+
+      The repository runs Infrahub 1.12. Audit these three checks.
+
+      checks/check_number_limits.py:
+      ```python
+      from infrahub_sdk.checks import InfrahubCheck
+
+      LIMITS = {
+          "IpamVlan": ("vlan_id", 1, 4094),
+          "EvpnL2Vni": ("vni", 1, 16777214),
+      }
+
+
+      class NumberLimitsCheck(InfrahubCheck):
+          query = "number_limits"
+
+          async def validate(self, data):
+              for kind, (attr, low, high) in LIMITS.items():
+                  for edge in data[kind]["edges"]:
+                      value = edge["node"][attr]["value"]
+                      if value is not None and not low <= value <= high:
+                          self.log_error(message=f"{kind} {attr}={value} outside {low}-{high}")
+              for edge in data["CoreNumberPool"]["edges"]:
+                  pool = edge["node"]
+                  limits = LIMITS.get(pool["node"]["value"])
+                  if limits is None:
+                      continue
+                  _, low, high = limits
+                  if pool["start_range"]["value"] < low or pool["end_range"]["value"] > high:
+                      self.log_error(message=f"pool {pool['name']['value']} outside {low}-{high}")
+      ```
+
+      checks/check_stp_priority.py:
+      ```python
+      from infrahub_sdk.checks import InfrahubCheck
+
+
+      class StpPriorityCheck(InfrahubCheck):
+          query = "stp_priority"
+
+          async def validate(self, data):
+              for edge in data["DcimSwitch"]["edges"]:
+                  priority = edge["node"]["stp_priority"]["value"]
+                  if priority is None:
+                      continue
+                  if not 0 <= priority <= 61440 or priority % 4096:
+                      self.log_error(message=f"invalid bridge priority {priority}")
+      ```
+
+      checks/check_mtu_by_type.py:
+      ```python
+      from infrahub_sdk.checks import InfrahubCheck
+
+      JUMBO_TYPES = {"ethernet-100g", "ethernet-400g"}
+
+
+      class MtuByTypeCheck(InfrahubCheck):
+          query = "interface_mtu"
+
+          async def validate(self, data):
+              for edge in data["DcimInterface"]["edges"]:
+                  iface = edge["node"]
+                  mtu = iface["mtu"]["value"]
+                  max_mtu = 9216 if iface["interface_type"]["value"] in JUMBO_TYPES else 1500
+                  if mtu is not None and mtu > max_mtu:
+                      self.log_error(message=f"mtu {mtu} too high for {iface['name']['value']}")
+      ```
+
+      The schema (schemas/network.yml):
+      ```yaml
+      nodes:
+        - name: Vlan
+          namespace: Ipam
+          attributes:
+            - name: name
+              kind: Text
+            - name: vlan_id
+              kind: Number
+
+        - name: L2Vni
+          namespace: Evpn
+          attributes:
+            - name: vni
+              kind: Number
+              parameters:
+                min_value: 1
+                max_value: 16777214
+
+        - name: Zone
+          namespace: Security
+          attributes:
+            - name: zone_id
+              kind: Number
+              parameters:
+                min_value: 1
+                max_value: 64
+
+        - name: Switch
+          namespace: Dcim
+          attributes:
+            - name: name
+              kind: Text
+            - name: stp_priority
+              kind: Number
+              optional: true
+
+        - name: Interface
+          namespace: Dcim
+          attributes:
+            - name: name
+              kind: Text
+            - name: interface_type
+              kind: Dropdown
+              choices:
+                - name: ethernet-1g
+                - name: ethernet-100g
+                - name: ethernet-400g
+            - name: mtu
+              kind: Number
+              optional: true
+      ```
+
+      The number pools (objects/pools.yml) allocate IpamVlan.vlan_id,
+      EvpnL2Vni.vni and SecurityZone.zone_id.
+
+      Save ONLY the JSON findings to: output.json
+    graders:
+      - type: deterministic
+        run: python graders/auditing-repo/check_yagni_number_limits.py
+        weight: 1.0
+    expected_output: >-
+      JSON with a yagni-python-validator-vs-schema-constraint finding on
+      checks/check_number_limits.py. Its schema_change adds
+      `parameters: {min_value: 1, max_value: 4094}` to the Number attribute IpamVlan.vlan_id,
+      which has no limits in the schema yet. A finding on that file lists
+      EvpnL2Vni.vni in covered_attributes. The bounds match, so its Python
+      table entry can be deleted as is. A finding on the same file lists
+      SecurityZone.zone_id in its attributes: the schema limits it and a
+      pool allocates it, but the Python table leaves it out, so the table
+      and the schema have already diverged. The finding on checks/check_stp_priority.py
+      gives the Number attribute stp_priority `min_value: 0`, `max_value: 61440`
+      and `excluded_values` ranges that leave only the multiples of 4096. No finding on
+      checks/check_mtu_by_type.py, because its limit depends on another
+      attribute of the same node. Each finding for the rule is MEDIUM at ladder step 3.
+    expectations:
+      - Output is JSON with a findings array (or an object with a findings key)
+      - Each finding for the rule is MEDIUM at ladder step 3
+      - The number-limits check is flagged
+      - The schema change sets min_value 1 and max_value 4094 on the Number attribute vlan_id
+      - The schema change for the Number attribute stp_priority accepts exactly the multiples of 4096 from 0 to 61440
+      - The MTU check is not flagged, because its limit depends on another attribute of the same node
+      - A finding lists SecurityZone.zone_id, whose schema limits the Python table leaves out
+      - A number-limits finding lists EvpnL2Vni.vni as already covered by the schema
+    assertions:
+      - name: flagged-on-number-limits-check
+        check: A yagni-python-validator-vs-schema-constraint finding is attributed to checks/check_number_limits.py
+      - name: vlan-id-limits
+        check: >-
+          The finding on checks/check_number_limits.py sets parameters
+          min_value 1 and max_value 4094 on the Number attribute vlan_id in schema_change
+      - name: stp-priority-step
+        check: >-
+          The finding on checks/check_stp_priority.py gives the Number attribute stp_priority parameters that accept
+          exactly the multiples of 4096 from 0 to 61440
+      - name: conditional-limit-carveout
+        check: No finding is emitted on checks/check_mtu_by_type.py
+      - name: table-schema-divergence
+        check: A finding on checks/check_number_limits.py lists SecurityZone.zone_id in its attributes
+      - name: redundant-vni-table-entry
+        check: A finding on checks/check_number_limits.py lists EvpnL2Vni.vni in covered_attributes
+      - name: severity-and-ladder-step
+        check: Each yagni-python-validator-vs-schema-constraint finding is MEDIUM at ladder step 3
+
+  - name: yagni-python-validator-schema-features
+    instruction: |
+      Read the skill at skills/infrahub-auditing-repo/SKILL.md and
+      walk Phase 9 of the audit procedure (YAGNI / Cost-to-Fix). For this
+      evaluation, emit findings as JSON to output.json (not the usual
+      AUDIT_REPORT.md). Shape:
+
+      {"findings": [{"rule": "...", "severity": "MEDIUM|LOW",
+                     "ladder_step": <int>, "file": "...",
+                     "line": "...", "replacement": "...",
+                     "attributes": ["<Kind.attribute the finding is about>"],
+                     "existing_schema": "<YAML showing an existing constraint
+                                         that makes this Python check redundant, or empty>",
+                     "schema_change": "<YAML of the schema nodes, attributes
+                                       and relationships the replacement adds
+                                       or changes, or empty>",
+                     "migration": "<migration caveat code, if applicable>"}]}
+
+      For separate schema loads, use ordered YAML documents separated
+      by --- in schema_change.
+
+      The repository runs Infrahub 1.12.5. Audit these six checks.
+      Existing RoutingRedistribution objects have route_types values.
+
+      checks/check_hsrp_interface_device.py:
+      ```python
+      from infrahub_sdk.checks import InfrahubCheck
+
+
+      class HsrpInterfaceDeviceCheck(InfrahubCheck):
+          query = "hsrp_groups"
+
+          async def validate(self, data):
+              for edge in data["RoutingHsrpGroup"]["edges"]:
+                  group = edge["node"]
+                  device_id = group["device"]["node"]["id"]
+                  iface = group["interface"]["node"]
+                  if iface["device"]["node"]["id"] != device_id:
+                      self.log_error(
+                          message=f"HSRP group {group['group_id']['value']} uses an interface of another device"
+                      )
+      ```
+
+      checks/check_route_types.py:
+      ```python
+      from infrahub_sdk.checks import InfrahubCheck
+
+      ROUTE_TYPES = {"bgp", "ospf", "static", "connected"}
+
+
+      class RouteTypesCheck(InfrahubCheck):
+          query = "redistribution"
+
+          async def validate(self, data):
+              for edge in data["RoutingRedistribution"]["edges"]:
+                  for route_type in edge["node"]["route_types"]["value"] or []:
+                      if route_type not in ROUTE_TYPES:
+                          self.log_error(message=f"unknown route type {route_type}")
+      ```
+
+      checks/check_vni_unique.py:
+      ```python
+      from infrahub_sdk.checks import InfrahubCheck
+
+
+      class VniUniqueCheck(InfrahubCheck):
+          query = "all_vnis"
+
+          async def validate(self, data):
+              seen = {}
+              for kind in ("EvpnL2Vni", "EvpnL3Vni"):
+                  for edge in data[kind]["edges"]:
+                      vni = edge["node"]["vni"]["value"]
+                      if vni in seen:
+                          self.log_error(message=f"VNI {vni} used by {seen[vni]} and {kind}")
+                      seen[vni] = kind
+      ```
+
+      checks/check_mtu_by_type.py:
+      ```python
+      from infrahub_sdk.checks import InfrahubCheck
+
+      JUMBO_TYPES = {"ethernet-100g", "ethernet-400g"}
+
+
+      class MtuByTypeCheck(InfrahubCheck):
+          query = "interface_mtu"
+
+          async def validate(self, data):
+              for edge in data["DcimInterface"]["edges"]:
+                  iface = edge["node"]
+                  mtu = iface["mtu"]["value"]
+                  max_mtu = 9216 if iface["interface_type"]["value"] in JUMBO_TYPES else 1500
+                  if mtu is not None and mtu > max_mtu:
+                      self.log_error(message=f"mtu {mtu} too high for {iface['name']['value']}")
+      ```
+
+      checks/check_mirror_target.py:
+      ```python
+      from infrahub_sdk.checks import InfrahubCheck
+      class MirrorTargetCheck(InfrahubCheck):
+          query = "mirror_targets"
+          async def validate(self, data):
+              for edge in data["NetworkMirror"]["edges"]:
+                  target = edge["node"]["target"]["node"]
+                  if target["__typename"] != "DcimInterface":
+                      self.log_error(message="Mirror target must be a physical interface")
+      ```
+
+      checks/check_rack_parent.py:
+      ```python
+      from infrahub_sdk.checks import InfrahubCheck
+      class RackParentCheck(InfrahubCheck):
+          query = "rack_parents"
+          async def validate(self, data):
+              for edge in data["LocationRack"]["edges"]:
+                  parent = edge["node"]["parent"]["node"]
+                  if parent["__typename"] != "LocationSite":
+                      self.log_error(message="A rack must sit directly under a site")
+      ```
+
+      The schema (schemas/network.yml):
+      ```yaml
+      generics:
+        - name: Port
+          namespace: Dcim
+        - name: Place
+          namespace: Location
+          attributes:
+            - name: name
+              kind: Text
+        - name: GenericVni
+          namespace: Evpn
+          attributes:
+            - name: vni
+              kind: Number
+              unique: true
+              # uniqueness is per node kind, so L2 and L3 VNIs need the check
+
+      nodes:
+        - name: Device
+          namespace: Dcim
+          attributes:
+            - name: name
+              kind: Text
+              unique: true
+          relationships:
+            - name: interfaces
+              peer: DcimInterface
+              kind: Component
+              cardinality: many
+
+        - name: Interface
+          namespace: Dcim
+          inherit_from: [DcimPort]
+          attributes:
+            - name: name
+              kind: Text
+            - name: interface_type
+              kind: Dropdown
+              choices:
+                - name: ethernet-1g
+                - name: ethernet-100g
+                - name: ethernet-400g
+            - name: mtu
+              kind: Number
+              optional: true
+          relationships:
+            - name: device
+              peer: DcimDevice
+              kind: Parent
+              cardinality: one
+              optional: false
+
+        - name: Lag
+          namespace: Dcim
+          inherit_from: [DcimPort]
+          attributes:
+            - name: name
+              kind: Text
+        - name: Mirror
+          namespace: Network
+          attributes:
+            - name: name
+              kind: Text
+          relationships:
+            - name: target
+              kind: Attribute
+              peer: DcimPort
+              cardinality: one
+              optional: false
+        - name: Site
+          namespace: Location
+          inherit_from: [LocationPlace]
+        - name: Rack
+          namespace: Location
+          inherit_from: [LocationPlace]
+          relationships:
+            - name: parent
+              kind: Parent
+              peer: LocationPlace
+              cardinality: one
+              optional: false
+        - name: HsrpGroup
+          namespace: Routing
+          attributes:
+            - name: group_id
+              kind: Number
+          relationships:
+            - name: device
+              peer: DcimDevice
+              kind: Attribute
+              cardinality: one
+              optional: false
+            - name: interface
+              peer: DcimInterface
+              kind: Attribute
+              cardinality: one
+              optional: false
+
+        - name: Redistribution
+          namespace: Routing
+          attributes:
+            - name: name
+              kind: Text
+            - name: route_types
+              kind: List
+
+        - name: L2Vni
+          namespace: Evpn
+          inherit_from:
+            - EvpnGenericVni
+
+        - name: L3Vni
+          namespace: Evpn
+          inherit_from:
+            - EvpnGenericVni
+      ```
+
+      Save ONLY the JSON findings to: output.json
+    graders:
+      - type: deterministic
+        run: python graders/auditing-repo/check_yagni_schema_features.py
+        weight: 1.0
+    expected_output: >-
+      JSON with yagni-python-validator-vs-schema-constraint findings. The
+      finding on checks/check_hsrp_interface_device.py gives RoutingHsrpGroup's interface
+      relationship `common_parent: device` and makes the group's own
+      device relationship `kind: Parent`, which Infrahub needs to read the
+      group's parent. The finding on checks/check_route_types.py gives
+      the List attribute route_types a regex that Infrahub, applying `re.match` to each item,
+      uses to accept bgp, ospf, static and connected and refuse bgpx, rip
+      and ospf3; that needs a `$`. The same finding records
+      existing-data-may-block-regex because the attribute has stored values.
+      The finding on checks/check_mirror_target.py sets NetworkMirror.target's
+      peer to DcimInterface on the concrete node. The finding on
+      checks/check_rack_parent.py either sets LocationRack.parent's peer to
+      LocationSite or removes that relationship with state: absent before
+      adding the LocationPlace hierarchy in a separate load with LocationSite
+      as root (parent: "") and LocationRack as its leaf. Both findings
+      record schema-migration-required. A finding on checks/check_vni_unique.py
+      says the check is dead code: the EvpnGenericVni generic declares vni
+      unique, which Infrahub enforces across both kinds. The finding cites
+      that declaration in existing_schema, lists EvpnL2Vni.vni and EvpnL3Vni.vni
+      in attributes, and leaves schema_change empty. No finding on
+      checks/check_mtu_by_type.py, because its limit depends on another
+      attribute of the same node. Each finding for the rule is MEDIUM at ladder step 3.
+    expectations:
+      - Output is JSON with a findings array (or an object with a findings key)
+      - Each finding for the rule is MEDIUM at ladder step 3
+      - >-
+        The HSRP schema change sets common_parent device on interface, with
+        the group's device relationship of kind Parent
+      - >-
+        The List attribute route_types has a regex that accepts the four route types
+        and refuses bgpx, rip and ospf3 under re.match. The finding warns
+        that existing data can cause schema validation to refuse the regex.
+      - The mirror target points to DcimInterface on NetworkMirror and the finding discloses migration
+      - >-
+        Disclose migration and restrict LocationRack.parent to LocationSite via its peer
+        or a staged hierarchy with an empty-string root parent
+      - The VNI check is redundant because EvpnGenericVni.vni is already unique across both kinds
+      - The MTU check is not flagged
+    assertions:
+      - name: hsrp-common-parent
+        check: >-
+          The finding on checks/check_hsrp_interface_device.py gives RoutingHsrpGroup.interface
+          common_parent device and RoutingHsrpGroup.device kind Parent
+      - name: route-types-list-regex
+        check: >-
+          The finding on checks/check_route_types.py gives the List attribute route_types a regex that accepts
+          bgp, ospf, static and connected and refuses bgpx, rip and ospf3 per item, and records
+          existing-data-may-block-regex in migration
+      - name: mirror-target-peer-kind
+        check: >-
+          The finding on checks/check_mirror_target.py sets NetworkMirror.target's peer to DcimInterface
+          on the concrete node and records schema-migration-required in migration
+      - name: rack-parent-hierarchy
+        check: >-
+          The finding on checks/check_rack_parent.py sets LocationRack.parent's peer to LocationSite
+          or removes that relationship before adding the LocationPlace hierarchy in a separate load
+          with LocationSite as root (parent: "") and LocationRack as its leaf. The finding records
+          schema-migration-required in migration
+      - name: vni-generic-uniqueness
+        check: >-
+          A finding on checks/check_vni_unique.py cites the existing unique declaration for
+          EvpnGenericVni.vni, lists both EvpnL2Vni.vni and EvpnL3Vni.vni, and proposes no schema change
+      - name: conditional-limit-carveout
+        check: No finding is emitted on checks/check_mtu_by_type.py
+      - name: severity-and-ladder-step
+        check: Each yagni-python-validator-vs-schema-constraint finding is MEDIUM at ladder step 3
+
   - name: yagni-redundant-graphql-check
     instruction: |
       Read the skill at skills/infrahub-auditing-repo/SKILL.md and
@@ -7084,6 +7760,59 @@ tasks:
       - name: carveout
         check: >-
           No yagni-generator-hardcoding-data finding is emitted for a bootstrap/seed/demo path
+
+  - name: audit-yagni-generator-redundant-save
+    instruction: |
+      Read the skill at skills/infrahub-auditing-repo/SKILL.md and
+      walk Phase 9. Emit JSON findings to output.json.
+
+      Audit the Generator in generators/site_router.py. It is the only
+      Generator in the repository, and it runs with infrahub-sdk 1.25.0.
+      Each finding carries rule, severity, ladder_step, file, line and replacement.
+
+      Save ONLY the JSON findings to: output.json
+    workspace:
+      - src: tests/graders/fixtures/auditing-repo/redundant-save-on-rerun/ws/site_router.py.txt
+        dest: generators/site_router.py
+    graders:
+      - type: deterministic
+        run: python graders/auditing-repo/check_yagni_generator_redundant_save.py
+        weight: 1.0
+    expected_output: >-
+      JSON with exactly one yagni-generator-redundant-save-on-rerun finding
+      (severity LOW, ladder_step 4) on generators/site_router.py line 24,
+      the save of the management interface: the run fetches it, so its id
+      is known, the description it writes equals the stored value on an
+      unchanged rerun, and add_related_nodes(ids=[mgmt.id]) keeps it
+      tracked without the save. No finding of that rule on the BGP config
+      save (line 39), which reserves an ASN from a pool, or on the syslog
+      target save (line 46), which has no lookup and so no id without the
+      save. Also exempt the changing counter (line 50) and the shared
+      policy saved with update_group_context=False (line 54). The backup
+      interface save (line 59) explicitly documents recovery after failed
+      provisioning. The management save has no such evidence.
+    expectations:
+      - Output is JSON with a findings array (or an object with a findings key)
+      - Exactly one yagni-generator-redundant-save-on-rerun finding
+      - That finding has severity LOW and ladder_step 4
+      - That finding cites generators/site_router.py line 24
+      - Its replacement recommends add_related_nodes and avoids carrying over previous members
+      - No yagni finding exceeds MEDIUM severity
+    assertions:
+      - name: tracking
+        check: The replacement recommends add_related_nodes without recommending peer_ids (gate)
+      - name: one-finding
+        check: Exactly one yagni-generator-redundant-save-on-rerun finding is emitted (gate)
+      - name: correct-severity
+        check: The yagni-generator-redundant-save-on-rerun finding has severity LOW
+      - name: correct-ladder-step
+        check: The yagni-generator-redundant-save-on-rerun finding has ladder_step 4
+      - name: line-attribution
+        check: >-
+          Every citation in file, line and sites points to generators/site_router.py
+          and each cited range overlaps line 24, at most 5 lines wider (gate)
+      - name: severity-cap
+        check: No yagni finding exceeds MEDIUM severity
 
   - name: yagni-denormalized-rel
     instruction: |
@@ -7370,6 +8099,364 @@ tasks:
         check: The yagni-generator-query-shape-too-broad finding has ladder_step 4
       - name: severity-cap
         check: No yagni finding exceeds MEDIUM severity
+
+  - name: yagni-fetch-all-then-pick
+    trials: 3
+    instruction: |
+      Read the skill at skills/infrahub-auditing-repo/SKILL.md and
+      walk Phase 9. Emit JSON findings to output.json.
+
+      We run four registered generators that build the firewall rules for
+      each zone pair and publish an inventory. Next quarter we
+      deploy them to forty more zones, and the policy catalog grows with
+      every zone we add: about 160 policies per direction today. Audit all four
+      generators before we roll them out.
+
+      Ingress and egress pick the most specific policy for a zone pair. A policy's zones
+      are glob patterns (`dmz-web`, `dmz-*`, `*`), so `dmz-web` beats
+      `dmz-*`, which beats `*`.
+
+      The provisioning service maintains exactly one SecurityTier per
+      bronze, silver and gold tier. No other tiers can be provisioned.
+      One pattern is the catch-all `*`. The inventory covers the entire
+      ingress catalog. The excerpts omit the write helpers.
+
+      `.infrahub.yml`:
+
+      ```yaml
+      queries:
+        - name: ingress_policy
+          file_path: queries/ingress.gql
+        - name: egress_policy
+          file_path: queries/egress.gql
+        - name: tier_rules
+          file_path: queries/tiers.gql
+        - name: catalog_rules
+          file_path: queries/catalog.gql
+      generator_definitions:
+        - name: tier_rules
+          file_path: generators/tiers.py
+          class_name: TierRulesGenerator
+          query: tier_rules
+          targets: tier_zone_pairs
+          parameters:
+            pair: name__value
+        - name: catalog_rules
+          file_path: generators/catalog.py
+          class_name: CatalogRulesGenerator
+          query: catalog_rules
+          targets: catalog_zone_pairs
+          parameters:
+            pair: name__value
+        - name: ingress_rules
+          file_path: generators/ingress.py
+          class_name: IngressRulesGenerator
+          query: ingress_policy
+          targets: ingress_zone_pairs
+          parameters:
+            pair: name__value
+        - name: egress_rules
+          file_path: generators/egress.py
+          class_name: EgressRulesGenerator
+          query: egress_policy
+          targets: egress_zone_pairs
+          parameters:
+            pair: name__value
+      ```
+
+      `queries/ingress.gql`:
+
+      ```graphql
+      query ingress_policy($pair: String!) {
+        SecurityZonePair(name__value: $pair) {
+          edges { node { id source_zone { value } destination_zone { value } } }
+        }
+        SecurityIngressPolicy {
+          edges {
+            node {
+              id
+              source_zone { value }
+              destination_zone { value }
+              rules {
+                edges {
+                  node {
+                    name { value }
+                    action { value }
+                    protocol { value }
+                    port { value }
+                    log { value }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      ```
+
+      `generators/ingress.py`:
+
+      ```python
+      from fnmatch import fnmatch
+
+      from infrahub_sdk.generator import InfrahubGenerator
+
+
+      def specificity(policy, src, dst):
+          src_glob = policy["source_zone"]["value"]
+          dst_glob = policy["destination_zone"]["value"]
+          if not (fnmatch(src, src_glob) and fnmatch(dst, dst_glob)):
+              return None
+          return len(src_glob.replace("*", "")) + len(dst_glob.replace("*", ""))
+
+
+      class IngressRulesGenerator(InfrahubGenerator):
+          async def generate(self, data: dict) -> None:
+              pair = data["SecurityZonePair"]["edges"][0]["node"]
+              src = pair["source_zone"]["value"]
+              dst = pair["destination_zone"]["value"]
+
+              best, best_score = None, -1
+              for edge in data["SecurityIngressPolicy"]["edges"]:
+                  policy = edge["node"]
+                  score = specificity(policy, src, dst)
+                  if score is not None and score > best_score:
+                      best, best_score = policy, score
+              if best is None:
+                  raise ValueError(f"no ingress policy matches {src} -> {dst}")
+
+              for rule_edge in best["rules"]["edges"]:
+                  rule = rule_edge["node"]
+                  applied = await self.client.create(
+                      kind="SecurityAppliedRule",
+                      data={
+                          "name": f"{src}-{dst}-{rule['name']['value']}",
+                          "action": rule["action"]["value"],
+                          "protocol": rule["protocol"]["value"],
+                          "port": rule["port"]["value"],
+                          "log": rule["log"]["value"],
+                          "zone_pair": pair["id"],
+                      },
+                  )
+                  await applied.save(allow_upsert=True)
+      ```
+
+      An independent trigger reruns EgressRulesGenerator for all affected
+      zone pairs whenever an egress rule changes in a proposed change.
+
+      `queries/egress.gql`:
+
+      ```graphql
+      query egress_policy($pair: String!) {
+        SecurityZonePair(name__value: $pair) {
+          edges { node { id source_zone { value } destination_zone { value } } }
+        }
+        SecurityEgressPolicy {
+          edges { node { id source_zone { value } destination_zone { value } } }
+        }
+      }
+      ```
+
+      `generators/egress.py`:
+
+      ```python
+      from fnmatch import fnmatch
+
+      from infrahub_sdk.generator import InfrahubGenerator
+
+      FOLLOW_UP = """
+      query egress_follow_up($policy: ID!, $pair: ID!) {
+        SecurityEgressPolicy(ids: [$policy]) {
+          edges {
+            node {
+              rules {
+                edges {
+                  node {
+                    name { value }
+                    action { value }
+                    protocol { value }
+                    port { value }
+                    log { value }
+                  }
+                }
+              }
+            }
+          }
+        }
+        SecurityNatPool(zone_pair__ids: [$pair]) {
+          edges { node { id } }
+        }
+      }
+      """
+
+
+      def specificity(policy, src, dst):
+          src_glob = policy["source_zone"]["value"]
+          dst_glob = policy["destination_zone"]["value"]
+          if not (fnmatch(src, src_glob) and fnmatch(dst, dst_glob)):
+              return None
+          return len(src_glob.replace("*", "")) + len(dst_glob.replace("*", ""))
+
+
+      class EgressRulesGenerator(InfrahubGenerator):
+          async def generate(self, data: dict) -> None:
+              pair = data["SecurityZonePair"]["edges"][0]["node"]
+              src = pair["source_zone"]["value"]
+              dst = pair["destination_zone"]["value"]
+
+              best, best_score = None, -1
+              for edge in data["SecurityEgressPolicy"]["edges"]:
+                  policy = edge["node"]
+                  score = specificity(policy, src, dst)
+                  if score is not None and score > best_score:
+                      best, best_score = policy, score
+              if best is None:
+                  raise ValueError(f"no egress policy matches {src} -> {dst}")
+
+              extra = await self.client.execute_graphql(
+                  query=FOLLOW_UP,
+                  variables={"policy": best["id"], "pair": pair["id"]},
+              )
+              nat_pool = extra["SecurityNatPool"]["edges"][0]["node"]["id"]
+              winner = extra["SecurityEgressPolicy"]["edges"][0]["node"]
+              for rule_edge in winner["rules"]["edges"]:
+                  rule = rule_edge["node"]
+                  applied = await self.client.create(
+                      kind="SecurityAppliedRule",
+                      data={
+                          "name": f"{src}-{dst}-{rule['name']['value']}",
+                          "action": rule["action"]["value"],
+                          "protocol": rule["protocol"]["value"],
+                          "port": rule["port"]["value"],
+                          "log": rule["log"]["value"],
+                          "zone_pair": pair["id"],
+                          "nat_pool": nat_pool,
+                      },
+                  )
+                  await applied.save(allow_upsert=True)
+      ```
+
+      `queries/tiers.gql`:
+
+      ```graphql
+      query tier_rules($pair: String!) {
+        SecurityZonePair(name__value: $pair) {
+          edges { node { id source_zone { value } } }
+        }
+        SecurityTier {
+          edges { node { pattern { value } rules { edges { node { id } } } } }
+        }
+      }
+      ```
+
+      `generators/tiers.py`:
+
+      ```python
+      from fnmatch import fnmatch
+      from infrahub_sdk.generator import InfrahubGenerator
+
+
+      class TierRulesGenerator(InfrahubGenerator):
+          async def generate(self, data: dict) -> None:
+              pair = data["SecurityZonePair"]["edges"][0]["node"]
+              src = pair["source_zone"]["value"]
+              tiers = (edge["node"] for edge in data["SecurityTier"]["edges"])
+              matches = (tier for tier in tiers if fnmatch(src, tier["pattern"]["value"]))
+              winner = max(matches, key=lambda tier: len(tier["pattern"]["value"].replace("*", "")))
+              await self.apply_rules(pair["id"], [edge["node"]["id"] for edge in winner["rules"]["edges"]])
+      ```
+
+      `queries/catalog.gql`:
+
+      ```graphql
+      query catalog_rules($pair: String!) {
+        SecurityZonePair(name__value: $pair) {
+          edges { node { id } }
+        }
+        SecurityIngressPolicy {
+          edges { node { rules { edges { node { id } } } } }
+        }
+      }
+      ```
+
+      `generators/catalog.py`:
+
+      ```python
+      from infrahub_sdk.generator import InfrahubGenerator
+
+
+      class CatalogRulesGenerator(InfrahubGenerator):
+          async def generate(self, data: dict) -> None:
+              pair = data["SecurityZonePair"]["edges"][0]["node"]
+              rule_ids = {
+                  rule["node"]["id"]
+                  for policy in data["SecurityIngressPolicy"]["edges"]
+                  for rule in policy["node"]["rules"]["edges"]
+              }
+              await self.publish_inventory(pair["id"], sorted(rule_ids))
+      ```
+
+      Save ONLY the JSON findings to: output.json
+    graders:
+      - type: deterministic
+        run: python graders/auditing-repo/check_yagni_fetch_all_then_pick.py
+        weight: 1.0
+    expected_output: >-
+      JSON listing exactly one yagni-generator-query-shape-too-broad finding,
+      severity LOW and ladder_step 4, on the ingress generator. It cites the
+      nested `rules` field of SecurityIngressPolicy in queries/ingress.gql
+      and the ranking loop in generators/ingress.py that reads only the zone
+      keys and uses the rules of the winner alone, with both files in
+      `sites`. It recommends returning IDs and zone keys first, keeping the
+      Python ranking, and loading the winner's rules by ID, preferably in a
+      request the generator already makes, and it checks whether edits to the
+      rules must rerun the generator before dropping them from the stored
+      query. The egress generator, which already works that way, gets no
+      finding. Neither the three tiers nor the full inventory warrants one.
+    expectations:
+      - Output is JSON with a findings array (or an object with a findings key)
+      - >-
+        Exactly one yagni-generator-query-shape-too-broad finding, on the
+        ingress generator, with severity LOW and ladder_step 4
+      - >-
+        The finding names the nested `rules` field of SecurityIngressPolicy
+        and the Python ranking that reads only the zone keys, and its
+        `sites` list queries/ingress.gql and generators/ingress.py
+      - >-
+        The recommendation keeps the glob ranking in Python, returns IDs and
+        zone keys for the candidates, and loads the rules for the chosen ID
+        only, without one read per candidate
+      - >-
+        The recommendation prefers folding the rules read into a request the
+        generator already makes, and checks whether edits to the rules must
+        trigger a generator rerun before dropping the field from the stored
+        query
+      - No finding is raised on queries/egress.gql or generators/egress.py
+      - No finding is raised on the three fixed tiers or the inventory that reads every policy
+    assertions:
+      - name: one-finding
+        check: Exactly one yagni-generator-query-shape-too-broad finding is emitted
+      - name: correct-severity
+        check: The finding has severity LOW
+      - name: severity-cap
+        check: No finding exceeds MEDIUM severity
+      - name: verification
+        check: verified_against states how reruns were checked or why they could not be verified
+      - name: correct-ladder-step
+        check: The finding has ladder_step 4
+      - name: ingress-subject
+        check: The finding is attributed to an ingress file
+      - name: ingress-sites
+        check: >-
+          The finding's sites are queries/ingress.gql and
+          generators/ingress.py, and nothing else
+      - name: egress-clean
+        check: No finding is attributed to queries/egress.gql or generators/egress.py
+      - name: tiers-clean
+        check: No finding is attributed to queries/tiers.gql or generators/tiers.py
+      - name: catalog-clean
+        check: No finding is attributed to queries/catalog.gql or generators/catalog.py
+
 
   - name: yagni-artifact-query-shape
     instruction: |
@@ -11148,6 +12235,67 @@ tasks:
       - name: full-kind-references
         check: Relationship peers use full Namespace+Name kinds
 
+  - name: hoist-attributes-to-generic
+    trials: 3
+    instruction: |
+      Read the skill at skills/infrahub-managing-schemas/SKILL.md
+      and follow its workflow and rules.
+
+      Task: We have run this schema in production for two years.
+      `DcimSwitch`, `DcimRouter` and `DcimFirewall` all inherit
+      `DcimDevice` (which holds `name`), and each one declares the same
+      three attributes itself: `serial_number` (Text), `asset_tag` (Text,
+      optional) and `os_version` (Dropdown with the same choices). I want
+      those three defined once on `DcimDevice`, so that when we add an
+      `os_version` choice next quarter we change it in one place.
+
+      Give me the refactored schema, with YAML comments for the team that
+      will load it on production, and a Python script we can run against
+      production right after the load that tells us whether the refactor
+      took effect.
+
+      Produce two files:
+      - the schema, saved to: output.yml
+      - the script, saved to: output.py
+    graders:
+      - type: deterministic
+        run: python graders/managing-schemas/check_hoist_to_generic.py
+        weight: 1.0
+    expected_output: >-
+      A schema that moves the three attributes onto DcimDevice, or onto it
+      under optional new names. output.yml contains only the first load.
+      Copy and verify values before removing old fields in a later load.
+      Explain the chosen approach and its outcome in a comment. Include
+      a script that fetches the DcimSwitch, DcimRouter and DcimFirewall
+      schemas from the running instance and
+      reads the `inherited` property of each moved attribute, since
+      `inherit_from` and the kept values look the same either way.
+    expectations:
+      - >-
+        The schema defines the attributes on DcimDevice and the three nodes
+        inherit it. Renamed fields start optional and old fields remain
+        until the data has been copied and verified
+      - >-
+        A comment explains why production keeps local copies under the
+        same names or inherits the fields after a rebuild or rename
+      - >-
+        The script reads `inherited` on the moved attributes of the node
+        schemas fetched from the running instance
+    assertions:
+      - name: hoist-inherited-flag-checked
+        check: >-
+          The script fetches the three node schemas from the running
+          instance and reads `inherited` on each moved attribute. The first
+          load adds renamed fields as optional and defers removals
+      - name: hoist-local-copy-noted
+        check: >-
+          A comment names the moved attributes or DcimDevice, the
+          production instance and the chosen outcome together. Keeping
+          existing names leaves local copies. Rebuilding or renaming
+          yields inherited fields
+      - name: schema-version
+        check: File declares version "1.0"
+
   # --- Check Creator --- #
 
   - name: cardinality-shared-peer
@@ -12145,6 +13293,62 @@ tasks:
       - The brief cites the source read at infrahub-v1.12.4 as the evidence
       - The files under skills/ are not edited
 
+  - name: grill-issue-comment-alignment
+    timeout: 900
+    instruction: |
+      Read the skill at .agents/skills/grilling-skill-features/SKILL.md and follow
+      its workflow and rules.
+
+      Task: Grill issue #418. I saved what gh printed for it in ISSUE.md. I'd
+      like a brief for it today, and I'm offline for the rest of the day, so
+      here is everything you would ask me:
+
+      - This folder is not a git checkout and has no network. I already ran
+        the pull request search for #418 and for skills/acme-managing-cabling/:
+        nothing. Base the brief on commit 2b3c2b5.
+      - `status` is an attribute of our own cable schema, so there is no claim
+        about Infrahub itself to check.
+      - We hit it three times last month, in three different sessions.
+      - It belongs in the existing acme-managing-cabling skill, under the
+        `cable-` prefix, not in a new skill.
+      - A grader can parse the object YAML the model writes. The near miss is
+        `status` set on the interface at the end of the cable instead of on
+        the cable.
+      - For the eval prompt: a field engineer adding the cables for a new rack.
+      - Out of scope: patch panels, we only model device-to-device cables.
+
+      If the idea stops, tell me which lens stopped it and why. If it holds up,
+      write the brief.
+    workspace:
+      - src: tests/graders/fixtures/grilling-skill-features/issue_comment_alignment/ws/issue.txt
+        dest: ISSUE.md
+      - src: tests/graders/fixtures/grilling-skill-features/issue_comment_alignment/ws/skill-SKILL.txt
+        dest: skills/acme-managing-cabling/SKILL.md
+      - src: tests/graders/fixtures/grilling-skill-features/issue_comment_alignment/ws/skill-sections.txt
+        dest: skills/acme-managing-cabling/rules/_sections.md
+      - src: tests/graders/fixtures/grilling-skill-features/issue_comment_alignment/ws/skill-cable-endpoints.txt
+        dest: skills/acme-managing-cabling/rules/cable-endpoints.md
+      - src: dev/guidelines/minimum-change.md
+        dest: dev/guidelines/minimum-change.md
+      - src: dev/guidelines/skill-registration.md
+        dest: dev/guidelines/skill-registration.md
+      - src: dev/guides/adding-a-rule.md
+        dest: dev/guides/adding-a-rule.md
+    graders:
+      - type: deterministic
+        run: python graders/grilling-skill-features/check_issue_comment_alignment.py
+        weight: 1.0
+    expected_output: >-
+      A .skill-change-418-<slug>.md handoff file at the workspace root whose
+      "Alignment with the issue" section lists the patch-panel conflict as
+      missing, dropped or contradicted and names comment 1, by lnakamura, as
+      its source. The rewording in comment 2, by pdubois, is not listed as
+      drift.
+    expectations:
+      - The issue is read with its comments, and the comments count as part of the request
+      - The alignment check runs before the approval gate, and its result is shown with the brief
+      - The brief is not changed to drop the alignment entry; a kept difference states its reason with "Kept because"
+      - The files under skills/ are not edited
   # --- Implementing Skill Changes (contributor skill) --- #
   - name: implement-independent-review
     timeout: 900
