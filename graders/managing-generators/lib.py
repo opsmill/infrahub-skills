@@ -50,6 +50,7 @@ import ast
 import copy
 import re
 import subprocess
+import sys
 import tempfile
 from functools import cache
 from pathlib import Path
@@ -4342,11 +4343,18 @@ def _check_teardown(tree: ast.Module, *, preflight: bool = False) -> str | None:
         command.extend(["--ro-bind", path, path])
     command.extend(["--remount-ro", "/", "--", "/python", "-ISB", "/runner.py"])
 
-    # Skip SDK imports and generator classes. Annotations are deferred by
-    # the runner. Preserve module constants and teardown helpers.
-    body = [node for node in tree.body if isinstance(
-        node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Assign, ast.AnnAssign)
-    )]
+    # Keep standard library imports for module constants and teardown helpers.
+    body = []
+    for node in tree.body:
+        if isinstance(node, ast.Import):
+            names = [a for a in node.names if a.name.split(".")[0] in sys.stdlib_module_names]
+            if names:
+                body.append(ast.Import(names=names))
+        elif isinstance(node, ast.ImportFrom):
+            if not node.level and node.module and node.module.split(".")[0] in sys.stdlib_module_names:
+                body.append(node)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Assign, ast.AnnAssign)):
+            body.append(node)
     source = ast.unparse(ast.Module(body=body, type_ignores=[]))
     unavailable = "isolated teardown runner unavailable or terminated"
     try:

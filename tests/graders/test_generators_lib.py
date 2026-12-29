@@ -2344,3 +2344,29 @@ def test_lineage_reports_missing_sandbox_library(monkeypatch):
     _mod._require_teardown_runner.cache_clear()
     with pytest.raises(SystemExit, match="missing libseccomp"):
         _mod.check_output_source_lineage({})
+
+
+@pytest.mark.usefixtures("teardown_runner")
+@pytest.mark.parametrize("variant", ["print", "logging", "get", "include", "branch", "sync", "unknown", "spoof"])
+def test_lineage_runner_variants(tmp_path, variant):
+    body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text(encoding="utf-8")
+    prefix, teardown = body.split("async def teardown_office")
+    delete = "await client.delete(kind=kind, id=node.id)"
+    if variant == "sync":
+        body = prefix + "def teardown_office" + teardown.replace("await ", "")
+    elif variant == "logging":
+        body = prefix + "import logging\nlog = logging.getLogger(__name__)\nasync def teardown_office" + teardown
+    elif variant == "print":
+        body = body.replace(delete, delete + '\n                print(f"Deleted {kind} {node.id}")')
+    elif variant == "get":
+        body = body.replace(delete, "fresh = await client.get(kind=kind, id=node.id)\n                await fresh.delete()")
+    elif variant == "spoof":
+        body = body.replace(delete, 'print("passed")\n                raise SystemExit(0)')
+    elif variant == "branch":
+        body = body.replace("office_id: str)", 'office_id: str, branch="main")').replace("only=", "branch=branch, only=")
+    elif variant == "include":
+        body = body.replace("only=", "include=")
+    else:
+        body = body.replace("only=", "bogus__source__id=office_id, only=")
+    ok, message = _lineage_check(tmp_path, body)
+    assert ok == (variant not in {"unknown", "spoof"}), message
