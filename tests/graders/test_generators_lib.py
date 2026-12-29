@@ -2370,3 +2370,17 @@ def test_lineage_runner_variants(tmp_path, variant):
         body = body.replace("only=", "bogus__source__id=office_id, only=")
     ok, message = _lineage_check(tmp_path, body)
     assert ok == (variant not in {"unknown", "spoof"}), message
+
+
+@pytest.mark.usefixtures("teardown_runner")
+@pytest.mark.parametrize("properties", [True, False])
+def test_lineage_generator_saves_lookup_results(tmp_path, properties):
+    body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text(encoding="utf-8")
+    lookup = f"""        switches = await self.client.filters(kind="DcimDevice", property={properties})
+        for switch in switches:
+            await switch.save()
+"""
+    ok, message = _lineage_check(tmp_path, body.replace("        office = ", lookup + "        office = "))
+    assert ok == (not properties), message
+    if properties:
+        assert "do not save a node read with property=True" in message

@@ -1983,7 +1983,7 @@ def _answer_tree(output: dict) -> ast.Module | None:
     return _parse_python(output.get("python_all") or output.get("python", ""))
 
 
-def _calls_to(tree: ast.Module, methods: set[str]) -> list[ast.Call]:
+def _calls_to(tree: ast.AST, methods: set[str]) -> list[ast.Call]:
     """Return every ``<expr>.<method>(...)`` call for the named methods."""
     return [
         c for c in _iter_calls(tree)
@@ -4385,6 +4385,35 @@ def _check_teardown(tree: ast.Module, *, preflight: bool = False) -> str | None:
     return unavailable
 
 
+def _saves_property_node(tree: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    """Check generator lookups within the function that consumes them."""
+    lookups = [
+        c for c in _calls_to(tree, _LOOKUP_METHODS)
+        if _is_client_receiver(c.func.value)
+        and isinstance(get_kwarg(c, "property"), ast.Constant)
+        and get_kwarg(c, "property").value is True
+    ]
+    for loop in ast.walk(tree):
+        if not isinstance(loop, ast.For) or not isinstance(loop.target, ast.Name):
+            continue
+        reads = [loop.iter]
+        if isinstance(loop.iter, ast.Name):
+            reads.extend(a.value for a in ast.walk(tree) if isinstance(a, ast.Assign)
+                         and any(isinstance(t, ast.Name) and t.id == loop.iter.id for t in a.targets))
+        if not any(n in lookups for read in reads for n in ast.walk(read)):
+            continue
+        for stmt in loop.body:
+            if isinstance(stmt, ast.Assign) and any(
+                isinstance(t, ast.Name) and t.id == loop.target.id for t in stmt.targets
+            ):
+                break
+            if any(isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                   and n.func.attr == "save" and isinstance(n.func.value, ast.Name)
+                   and n.func.value.id == loop.target.id for n in ast.walk(stmt)):
+                return True
+    return False
+
+
 def _has_office_marker(node: ast.AST, tree: ast.Module) -> bool:
     """Match the old [office ...] tag, allowing ordinary formatted descriptions."""
     if any(isinstance(n, ast.Constant) and isinstance(n.value, str) and "[office" in n.value.lower()
@@ -4454,6 +4483,11 @@ def check_output_source_lineage(output: dict, **_: Any) -> tuple[bool, str]:
     for kind in sorted(required - sourced):
         failures.append(f"create-sets-attribute-source: missing attribute source on {kind}")
 
+    if any(
+        _saves_property_node(fn) for fn in ast.walk(tree)
+        if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and fn.name != "teardown_office"
+    ):
+        failures.append("lookup-reads-source-with-property: do not save a node read with property=True")
     if error := _check_teardown(tree):
         failures.append(f"lookup-reads-source-with-property: {error}")
 
