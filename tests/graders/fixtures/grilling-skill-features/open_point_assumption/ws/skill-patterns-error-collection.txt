@@ -1,0 +1,38 @@
+---
+title: Collect every error before logging
+impact: MEDIUM
+tags: patterns, validate
+---
+
+## Collect every error before logging
+
+Impact: MEDIUM
+
+Collect every problem the check finds in a list, then call `log_error`
+once per problem at the end of `validate()`.
+
+### Why it matters
+
+A check that returns at the first problem reports one error per run, so a
+user fixes the problems one proposed change at a time.
+
+### Incorrect
+
+```python
+for device in data["DcimDevice"]["edges"]:
+    if not device["node"]["hostname"]["value"]:
+        self.log_error(message="Missing hostname")
+        return
+```
+
+### Correct
+
+```python
+missing = [
+    d["node"]["name"]["value"]
+    for d in data["DcimDevice"]["edges"]
+    if not d["node"]["hostname"]["value"]
+]
+for name in missing:
+    self.log_error(message=f"{name}: missing hostname")
+```

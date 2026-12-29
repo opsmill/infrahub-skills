@@ -416,6 +416,36 @@ the check for issue 240 missed a removal by a local
 alias. A future task for these rules would need a check
 written for its own prompt.
 
+For `artifacts-regeneration-triggers.md` (#203), step 4 was
+unmet. At `4515a83`, the cabling label task scored 1.00
+without the rule and 1.00 with it, one trial each. A harder
+prompt supplied the existing `self.peer_map(self.client, device_id)`
+call and asked for a small patch without suggesting a query
+change. It also scored 1.00 without the rule and 1.00 with
+it, one trial each. Each pair used the same prompt and grader.
+
+The shared query had to stay unchanged. Starting at an
+interface let the answer reach the peer device in two hops
+and avoid a second request. All four answers chose a dedicated
+query, selected both port names and the peer device name,
+and passed the client check. Those constraints already
+favored the solution, so neither prompt showed whether
+the rule helped. This exception is a judgment based on
+those four trials. The earlier 0.00 and 1.00 scores used
+a different grader.
+
+Neither prompt measured whether the rule helped the model
+filter each query root to one node or compare an existing
+artifact's `checksum` before and after regeneration. The
+grader accepted interfaces filtered by device ID, which can
+return several nodes. It did not check polling.
+
+Keep the guidance on stale artifacts. Remove the task and
+its grader together. The checks missed client reads through
+helpers and rejected valid query root orders and fenced
+queries, so they and their task-specific fixtures were
+removed too.
+
 Taken again, for the "no `infrahub_info` series" stop in
 `skills/infrahub-diagnosing-performance/rules/check-version-first.md`
 (#256). The task `diagnosing-performance-not-scraped` gave a
