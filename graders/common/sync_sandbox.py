@@ -95,6 +95,8 @@ def _command(root: Path) -> list[str]:
 # Neither the answer nor the stubs get a writable host directory.
 _RUN = r"""set -e
 jq -n true >/dev/null
+mkdir -p extensions fixtures/lab
+: > extensions/lab.yml
 echo schema > /tmp/phase
 : > /tmp/events
 echo started
@@ -121,6 +123,9 @@ elif [[ $name == curl ]]; then
         fi
     done
     set -- "${args[@]}"
+elif [[ ${1:-} == info ]]; then
+    echo "User: lab"
+    exit 0
 elif [[ ${2:-} != load ]]; then
     exit 0
 fi

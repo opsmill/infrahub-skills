@@ -691,3 +691,16 @@ def test_sixty_polls_cannot_fall_through_to_load(tmp_path):
     output = tmp_path / "answer.md"
     output.write_text(script)
     assert _mod.run_checks(_task_checks(), output)["score"] < 0.8
+
+
+@pytest.mark.usefixtures("require_isolation")
+def test_lab_preflight(tmp_path):
+    script = (_FIXTURES / "pass.md").read_text().replace(
+        "infrahubctl schema load",
+        "[[ -f extensions/lab.yml && -d fixtures/lab ]] || exit 1\n"
+        "infrahubctl info | grep -q '^User:' || exit 1\n"
+        "infrahubctl schema load",
+    )
+    output = tmp_path / "answer.md"
+    output.write_text(script)
+    assert _mod.run_checks(_task_checks(), output)["score"] == 1.0
