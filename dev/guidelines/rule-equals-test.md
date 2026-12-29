@@ -515,47 +515,44 @@ its own when the server changes which kind defaults to
 what; only a new kind or value in `infrahub-sdk`
 reaches it without an edit.
 
-### Generator batch lookups (#308, #315)
+## Open coverage gap for generator batch lookups (#308, #315)
 
-PR #322 keeps the guidance in `patterns-hydration.md`.
-The matched trials for `generator-batch-lookups` tied,
-so step 4 remains unmet. The task left a gap in coverage.
-We have no eval that measures whether this guidance
-improves batching, indexing by relationship ID, reusing
-allocated prefixes or tracking unchanged prefixes.
+PR #322 keeps the guidance in `patterns-hydration.md` and
+retires the unreliable `generator-batch-lookups` task and
+its grader. Step 4 remains unmet. The evidence does not
+justify a carve-out. [Issue #352](https://github.com/opsmill/infrahub-skills/issues/352)
+tracks independent checks and fresh matched trials.
 
-- The original prompt mentioned a cold worker crash.
-  One trial without the rule scored 1.00. Three earlier
-  attempts were void because Python was missing or the
-  grader missed batched allocations and deferred saves.
-- Without the crash hint, one trial without the rule
-  scored 0.00 and one with it scored 1.00. A separate
-  trial without the skill pointer scored 1.00. The zero
-  came from requiring `device__ids` when filtering by
-  segment alone met the prompt. It cannot establish a gain.
-- The revised prompt required server filtering for the
-  selected leaves. The grader missed deployment IDs
-  appended to lists keyed by device ID. Rescoring that
-  excluded baseline at `6d22b61` changed 0.00 to 1.00.
-  The replacement baseline still scored 0.00 for scanning
-  the list per leaf. The saved guided answer scored 1.00.
-  A fresh matched pair scored 1.00 each. That gives three
-  unguided scores (1, 0, 1) and two guided scores (1, 1).
-  The earlier comparison of 0 to 1 did not repeat.
-- A harder prompt removed the starter code and required
-  allocation in leaf order for 800 leaves. One unguided
-  trial scored 0.00. It queried four batches of 200 and
-  used direct mutations. The grader called this a query
-  per leaf. Both guided trials scored 0.00 but neither
-  counts. The grader mistook a preload for a reread after
-  allocation and also missed a `setdefault` index in the
-  retry. No valid matched comparison remains for this prompt.
+- **Cold worker crash hint.** One unguided trial scored
+  1.00. No guided trial was recorded. Three attempts were
+  void because Python was missing or the grader missed
+  batched allocations and deferred saves.
+- **Crash hint removed.** Exclude the unguided 0.00 because
+  the grader required `device__ids` even though filtering by
+  segment satisfied the prompt. One guided trial scored
+  1.00. A separate 1.00 omitted the skill pointer and
+  cannot serve as its matched baseline.
+- **Server filtering required.** Two unguided trials scored
+  0.00 and 1.00. Two guided trials scored 1.00 each.
+  The replacement baseline scanned the list per leaf.
+  The fresh pair tied at 1.00. Exclude the earlier baseline
+  that the grader misread when deployment IDs were appended
+  to device buckets. Rescoring it from 0.00 to 1.00 at
+  `6d22b61` did not create a new trial.
+- **800 leaves in allocation order, no starter code.**
+  Zero valid trials on either side. All three scored 0.00
+  in error. The grader treated four batches of 200 as
+  per-leaf queries in the unguided answer. It mistook a
+  preload for a reread in the first guided answer and
+  missed a `setdefault` index in the second.
 
-The revised prompt supplied the filtering constraint,
-and the harder prompt exposed errors in how the check
-inferred execution order from syntax. We removed the task,
-its script and the unsound `batch-lookups-use-returned-nodes`
-check with its dedicated tests and fixtures.
+Every score combined four claims. The filtering requirement
+hinted at batching, and the grader miscounted chunked reads.
+The per-leaf scan shows indexing can fail, but the grader
+also missed valid indexes. No separate score shows whether
+the guidance prevents reallocating an existing prefix or
+whether it helps retain unchanged prefix IDs in tracking.
+The effect on each claim remains unmeasured.
 
 ## When the grader and the rule disagree, decide which side moves
 
