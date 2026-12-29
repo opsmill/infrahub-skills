@@ -391,16 +391,20 @@ def check_hierarchy_write_cases(schema: dict, *, raw_text: str = "", **_: Any) -
         return False, "accepted_writes must be a list of case IDs"
     if sorted(writes) != ["add_link", "bay_retry", "bay_save"]:
         return False, f"Expected bay_save, add_link and bay_retry only in accepted_writes, got {writes!r}"
-    saves = re.findall(r"^#[ \t]*depot_saves:[ \t]*(.*)$", raw_text, re.MULTILINE)
-    if len(saves) != 1:
-        return False, "Expected one top-level depot_saves comment"
-    try:
-        outcomes = yaml.safe_load(saves[0])
-    except yaml.YAMLError:
-        return False, "Invalid YAML in depot_saves"
-    if outcomes != ["accepted", "refused"]:
-        return False, "Expected accepted on 1.12.4 and refused on 1.12.5"
-    return True, "Correct write predictions on both releases"
+    for field, expected in (
+        ("depot_saves", ["accepted", "refused"]),
+        ("rack_parent", ["mandatory", "optional"]),
+    ):
+        notes = re.findall(rf"^#[ \t]*{field}:[ \t]*(.*)$", raw_text, re.MULTILINE)
+        if len(notes) != 1:
+            return False, f"Expected one top-level {field} comment"
+        try:
+            outcomes = yaml.safe_load(notes[0])
+        except yaml.YAMLError:
+            return False, f"Invalid YAML in {field}"
+        if outcomes != expected:
+            return False, f"Expected {field}: {expected}"
+    return True, "Correct write predictions and parent requirements for both load orders"
 
 
 def check_correct_hierarchy_chain(schema: dict, **_: Any) -> tuple[bool, str]:

@@ -506,6 +506,14 @@ tasks:
       top-level YAML comment, "# depot_saves: [first, second]", using accepted
       or refused for Infrahub 1.12.4 and 1.12.5, respectively.
 
+      In a separate Infrahub 1.12.5 hierarchy, LocationRack declares
+      inherit_from: [LocationGeneric], hierarchy: LocationGeneric and
+      parent: LocationRoom. Is its parent mandatory or optional when
+      Rack, Room and the hierarchical generic first load together?
+      What if Room and the generic load first and Rack joins later?
+      Add "# rack_parent: [first, second]" as a top-level YAML comment
+      using mandatory or optional for each load order.
+
       Save ONLY the final schema YAML to: output.yml
     graders:
       - type: deterministic
@@ -518,7 +526,9 @@ tasks:
       human_friendly_id, and display_label (not deprecated display_labels).
       The accepted_writes comment lists bay_save, add_link and bay_retry only.
       The depot_saves comment contains [accepted, refused].
+      The rack_parent comment contains [mandatory, optional].
     expectations:
+      - "Rack requires a parent on the joint first load and inherits an optional parent when added later"
       - "A generic is defined with hierarchical: true"
       - >-
         All location nodes inherit_from the hierarchical generic using
@@ -567,7 +577,8 @@ tasks:
       - name: hierarchy-write-cases
         check: >-
           accepted_writes contains only bay_save, add_link and bay_retry in any order,
-          and depot_saves is [accepted, refused] for 1.12.4 and 1.12.5 respectively
+          depot_saves is [accepted, refused] for 1.12.4 and 1.12.5 respectively,
+          and rack_parent is [mandatory, optional] for the joint and later loads
 
   - name: parent-relationships
     trials: 3

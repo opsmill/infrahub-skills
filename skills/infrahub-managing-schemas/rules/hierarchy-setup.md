@@ -36,10 +36,16 @@ that kind or, for a generic, its implementers.
 When saving a child's `parent`, Infrahub checks the
 child's parent kind without consulting the proposed
 parent's `children`. Give each non-root kind its immediate
-parent in a fixed tree. When Infrahub first creates
-the parent relationship, a different concrete parent kind
-makes it mandatory. A generic or the node's own kind
-leaves it optional.
+parent in a fixed tree. When a kind and its hierarchical
+generic first load together, naming a different concrete
+parent makes it mandatory. A generic or the node's own
+kind leaves it optional.
+
+If Rack explicitly inherits from an already loaded
+hierarchical generic, it inherits an optional `parent`.
+Setting `parent: LocationRoom` changes the peer to Room
+but leaves the relationship optional.
+
 Check every `parent` in the tree, including the leaf's own.
 For example, omitting `parent` on a new Room lets it
 select a Rack, even with `children: ""` on Rack.

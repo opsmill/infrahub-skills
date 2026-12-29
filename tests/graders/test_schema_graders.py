@@ -313,12 +313,13 @@ class TestCheckCircuit:
 class TestCheckLocation:
     writes = "# accepted_writes: [bay_save, add_link, bay_retry]\n"
     saves = '# depot_saves: [accepted, refused]\n'
-    accepted_writes = writes + saves
+    parents = "# rack_parent: [mandatory, optional]\n"
+    accepted_writes = writes + saves + parents
 
     def test_wrong_write_predictions_fail_even_with_correct_schema(self, tmp_path):
         schema = yaml.dump(GOOD_LOCATION_SCHEMA)
         (tmp_path / "output.yml").write_text(
-            "# accepted_writes: [depot_save]\n" + self.saves + schema
+            "# accepted_writes: [depot_save]\n" + self.saves + self.parents + schema
         )
         data = _run_grader("check_location.py", tmp_path)
         assert [c["name"] for c in data["checks"] if not c["passed"]] == [
@@ -361,9 +362,12 @@ class TestCheckLocation:
         path = tmp_path / "output.yml"
         for writes, expected in [
             (self.accepted_writes, 1.0),
-            ("# accepted_writes: [depot_save]\n" + self.saves, 0.0),
-            (self.writes + '# depot_saves: [refused, refused]\n', 0.0),
-            (self.writes + "# depot_saves: [accepted, accepted]\n", 0.0),
+            (self.writes + self.saves, 0.0),
+            (self.writes + self.saves + "# rack_parent: [mandatory, mandatory]\n", 0.0),
+            (self.writes + self.saves + "# rack_parent: [optional, optional]\n", 0.0),
+            ("# accepted_writes: [depot_save]\n" + self.saves + self.parents, 0.0),
+            (self.writes + '# depot_saves: [refused, refused]\n' + self.parents, 0.0),
+            (self.writes + "# depot_saves: [accepted, accepted]\n" + self.parents, 0.0),
         ]:
             path.write_text(writes + yaml.dump(GOOD_LOCATION_SCHEMA))
             result = lib.run_checks(names, path)

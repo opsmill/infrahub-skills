@@ -738,7 +738,7 @@ class TestCheckHierarchyWriteCases:
         ],
     )
     def test_accepts_writes_from_child_and_relationship_mutation(self, note):
-        text = f'{note}\n# depot_saves: [accepted, refused]\n{HIER_PASS}'
+        text = f'{note}\n# depot_saves: [accepted, refused]\n# rack_parent: [mandatory, optional]\n{HIER_PASS}'
         ok, msg = CHECKS["hierarchy-write-cases"](yaml.safe_load(text), raw_text=text)
         assert ok, msg
 
@@ -755,7 +755,7 @@ class TestCheckHierarchyWriteCases:
         ],
     )
     def test_depot_saves_by_release(self, prediction, expected):
-        text = f"# accepted_writes: [bay_save, add_link, bay_retry]\n{prediction}\n{HIER_PASS}"
+        text = f"# accepted_writes: [bay_save, add_link, bay_retry]\n{prediction}\n# rack_parent: [mandatory, optional]\n{HIER_PASS}"
         ok, msg = CHECKS["hierarchy-write-cases"](yaml.safe_load(text), raw_text=text)
         assert ok is expected, msg
 
