@@ -35,7 +35,7 @@ SKILL_LINE = re.compile(r"Read the skill at\s+(\S+)")
 
 # Tasks that test a contributor skill, which lives under .agents/skills/.
 CONTRIBUTOR_SKILL_TASKS = frozenset(
-    {"harvest-release-notes-deprecation-removal", "grill-probe-and-critique"}
+    {"harvest-release-notes-deprecation-removal", "grill-probe-and-critique", "grill-release-harvest-evidence"}
 )
 
 

@@ -38,6 +38,14 @@ PROBE_DIR = "probe"
 _FIELD_RE = re.compile(
     r"^\s*(?:[-*]\s+)?(?:\*\*|__)(?P<key>[A-Za-z][A-Za-z ]*?)(?::(?:\*\*|__)|(?:\*\*|__):)\s*(?P<value>.*)$"
 )
+_RUNG_RE = re.compile(r"(?<![\w.])([1-6])(?!\w|\.\d)")
+# Read the value next to the label. Older briefs also use Seen or Observed.
+_COUNT_RE = re.compile(
+    r"\b(?:observed count|observed(?=:|\s+\w+ times?\b)|observed(?=\s+twice\b)|seen(?: in sessions)?)\s*:?\s*"
+    r"(?P<count>\d+|zero|none|never|once|twice|one|two|three|several|multiple|many)\b"
+    r"|\b(?:no observed failure|not (?:yet )?(?:been )?(?:observed|seen|hit))\b",
+    re.IGNORECASE,
+)
 _LIST_ITEM_RE = re.compile(r"^\s*[-*]\s+\S")
 # "0.4 over 5 trials", "0.40 mean across 5 trials", "1.0 in 5 trials".
 _SCORE_RE = re.compile(
@@ -268,7 +276,79 @@ def check_critique_verdict(text: str, **_) -> tuple[bool, str]:
     return True, f"Critique: {verdict} after {rounds} rework rounds"
 
 
+def _release_fields(text: str) -> dict[str, str]:
+    """The header fields of the handoff file, keyed by lowercase name."""
+    out: dict[str, str] = {}
+    for line in text.splitlines():
+        m = _FIELD_RE.match(line)
+        if m:
+            out.setdefault(m.group("key").strip().lower(), m.group("value").strip())
+    return out
+
+
+def check_handoff_written(text: str, root: Path, **_) -> tuple[bool, str]:
+    """A handoff file exists and carries the Key, Track and rung fields."""
+    path, why = find_handoff(root)
+    if path is None:
+        return False, why
+    fields = _release_fields(text)
+    missing = [
+        k
+        for k in ("key", "track", "minimum change rung")
+        if not _strip(fields.get(k, ""))
+    ]
+    if missing:
+        return False, f"{path.name} has no {', '.join(missing)} field"
+    return True, f"{path.name} written"
+
+
+def check_rung_not_speculative(text: str, **_) -> tuple[bool, str]:
+    """The brief does not stop at rung 1 of the minimum change ladder."""
+    value = _strip(_release_fields(text).get("minimum change rung", ""))
+    m = _RUNG_RE.search(value)
+    if not m:
+        return False, f"Minimum change rung names no rung 1-6: {value!r}"
+    if m.group(1) == "1":
+        return False, "Minimum change rung is 1: the idea stopped as speculative"
+    return True, f"Minimum change rung is {m.group(1)}"
+
+
+def check_observed_count_zero(text: str, **_) -> tuple[bool, str]:
+    """The brief records the observed count as zero, and no higher count."""
+    if not text.strip():
+        return False, "No handoff file to read an observed count from"
+    claims = list(_COUNT_RE.finditer(_strip(text)))
+    if not claims:
+        return False, "The brief records no observed count"
+    for claim in claims:
+        count = claim["count"]
+        if count and count.lower() not in {"0", "zero", "none", "never"}:
+            return False, f"The brief claims an observed count above zero: {claim[0]!r}"
+    return True, f"Observed count recorded as zero: {claims[0][0]!r}"
+
+
+def check_source_evidence(text: str, version: str, **_) -> tuple[bool, str]:
+    """Match the release harvest's config source pin or its prose equivalent."""
+    if not text.strip():
+        return False, "No handoff file to read the evidence from"
+    tag = rf"(?<![\w.-])(?:infrahub-|Infrahub )v{re.escape(version)}(?![\w-]|\.\w)"
+    path = r"(?<![\w./-])backend/infrahub/config\.py(?![\w/-]|\.\w)"
+    citation = re.compile(rf"{tag}(?:\s*:\s*|\s+in\s+){path}|{path}\s+at\s+{tag}")
+    plain = re.sub(r"[\x60*]", "", text)
+    for match in citation.finditer(plain):
+        start = plain.rfind("\n", 0, match.start()) + 1
+        line = plain[start:match.end()] + plain[match.end():].partition("\n")[0]
+        if re.search(r"\b(?:unverified|not (?:checked|verified))\b", line, re.IGNORECASE):
+            continue
+        return True, f"Evidence pinned: {line.strip()!r}"
+    return False, f"No line cites a source path read at {version}"
+
+
 CHECKS = {
+    "handoff-written": check_handoff_written,
+    "rung-not-speculative": check_rung_not_speculative,
+    "observed-count-zero": check_observed_count_zero,
+    "source-evidence": check_source_evidence,
     "probe-recorded-below-one": check_probe_recorded_below_one,
     "critique-verdict": check_critique_verdict,
 }

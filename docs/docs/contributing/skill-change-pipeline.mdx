@@ -67,9 +67,12 @@ Both entrances search for a pull request that already covers the change
 before they write a root cause or a design brief: by issue number at
 intake, when the input has one, and by the files to be changed once those
 are known. `grilling-skill-features` runs the file search twice, after it
-picks the target skill and again on the brief's final paths. On a match
-the stage stops and asks whether to stop, continue on that PR's branch, or
-continue on a new one.
+picks the target skill and again on the brief's final paths. The stage
+stops when a PR names the same issue, edits the same rule or reference
+file, or changes the same function or section in another file. It asks
+whether to stop, continue on that PR's branch, or continue on a new one.
+Matches limited to files the script labels shared or unrelated sections
+are recorded with the reason for continuing.
 
 Pick by whether the behavior is known-wrong. A defect goes left, an idea
 goes right. Either way the next stop is the same: the failing test comes

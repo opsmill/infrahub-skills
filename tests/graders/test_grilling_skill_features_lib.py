@@ -1,309 +1,237 @@
 """Tests for the handoff checks in graders/grilling-skill-features/lib.py.
 
-The grill-probe-and-critique task grader runs against handoff fixtures under
-fixtures/grilling-skill-features/probe_critique/: compliant, compliant
-variant, violating, and two near misses, one per binding the checks draw.
-Each case is assembled into a workspace the way skillgrade builds the
-sandbox: the probe result files are copied to probe/<task>.md, and the
-fixture is written as the .skill-change-<key>.md handoff file.
+The task grader runs against four handoff fixtures under
+fixtures/grilling-skill-features/release_harvest/: compliant, compliant
+variant, violating, and violating near miss. Each is written into a workspace
+as `.skill-change-412-instance-label-color.md`, the file the grill writes.
 
-The variant moves what the checks read: the Probe field is a sub-list with
-an entry per probed prompt, the rejected prompt first; the score is written
-"0.40 mean across"; the Eval task field names both prompts, the chosen one
-first; the Critique field is a sub-list placed before the Probe field.
+The variant moves what the checks read, not the cosmetics: the header fields
+are list items with the colon outside the bold, the observed count is the word
+"zero" in a `Seen` field, the rung is 6, and the evidence names the release and
+the source path in prose around a commit, not as a `<tag>:<path>` pin. It also
+carries digits that are not a count (an issue range, a line number, a Lens and
+step number), which the count check has to ignore.
 
-The first near miss carries every token, but binds the outcome "below 1.0"
-to a prompt that scored 1.0, and the verdict PROCEED to an open
-Must-Address finding. The second copies the other prompt's score into the
-Probe field, and lists a Must-Address finding with no verdict line.
+The violating fixture is the stub a grill writes when it stops at Lens 1: rung
+1 and no source evidence. The near miss carries every token the checks read,
+the zero count and the pin, and still stops at rung 1, so it must fail on
+rung-not-speculative and nothing else.
 
-pass-loose.txt keeps the shape a green trial wrote: each field line ends
-with a colon, and a blank line separates it from its list.
-
-Fixtures are `.txt` so rumdl does not reformat them; the eval.yaml workspace
-mapping renames them.
+Fixtures are `.txt` so rumdl does not reformat them and the CLI invocation
+gate does not scan them; the eval.yaml workspace mapping renames the
+workspace files.
 """
 
 import importlib.util
-import json
 import shutil
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
-import yaml
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 _GRADER_DIR = _REPO_ROOT / "graders" / "grilling-skill-features"
-_FIXTURES = (
-    Path(__file__).resolve().parent
-    / "fixtures"
-    / "grilling-skill-features"
-    / "probe_critique"
-)
-_WORKSPACE = _FIXTURES / "ws"
-_PROBES = {
-    "check-serial-short": _WORKSPACE / "probe-check-serial-short.txt",
-    "check-serial-ci-gate": _WORKSPACE / "probe-check-serial-ci-gate.txt",
-}
-_TASK = "grill-probe-and-critique"
-_SCRIPT = _GRADER_DIR / "check_probe_and_critique.py"
+_FIXTURES = Path(__file__).resolve().parent / "fixtures" / "grilling-skill-features" / "release_harvest"
+_HANDOFF = ".skill-change-412-instance-label-color.md"
 
-_spec = importlib.util.spec_from_file_location(
-    "grilling_skill_features_graders_lib", _GRADER_DIR / "lib.py"
-)
+_spec = importlib.util.spec_from_file_location("grilling_skill_features_graders_lib", _GRADER_DIR / "lib.py")
 _mod = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_mod)
 
 run_checks = _mod.run_checks
-CHECKS = ["probe-recorded-below-one", "critique-verdict"]
+
+_TASK_CHECKS = [
+    "handoff-written",
+    "rung-not-speculative",
+    "observed-count-zero",
+    ("source-evidence", {"version": "1.12.4"}),
+]
 
 
-def _workspace(tmp_path: Path, fixture: str | None) -> Path:
-    for task, src in _PROBES.items():
-        dest = tmp_path / "probe" / f"{task}.md"
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy(src, dest)
-    if fixture is not None:
-        shutil.copy(
-            _FIXTURES / fixture, tmp_path / ".skill-change-518-check-log-error.md"
-        )
+def _workspace(tmp_path: Path, case: str) -> Path:
+    shutil.copy(_FIXTURES / f"{case}.txt", tmp_path / _HANDOFF)
     return tmp_path
 
 
-def _messages(result: dict) -> dict[str, tuple[bool, str]]:
-    return {c["name"]: (c["passed"], c["message"]) for c in result["checks"]}
+def _messages(result: dict) -> dict[str, str]:
+    return {c["name"]: c["message"] for c in result["checks"] if not c["passed"]}
 
 
-@pytest.mark.parametrize("fixture", ["pass.txt", "pass-variant.txt", "pass-loose.txt"])
-def test_compliant_fixtures_score_one(tmp_path, fixture):
-    result = run_checks(CHECKS, _workspace(tmp_path, fixture))
-    assert result["score"] == 1.0, result
+def test_task_script_runs_the_tested_checks():
+    """The fixtures below exercise the same check list the task script runs."""
+    import ast
+
+    tree = ast.parse((_GRADER_DIR / "check_release_harvest_evidence.py").read_text())
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(
+            isinstance(t, ast.Name) and t.id == "CHECKS" for t in node.targets
+        ):
+            assert ast.literal_eval(node.value) == _TASK_CHECKS
+            return
+    raise AssertionError("check_release_harvest_evidence.py defines no CHECKS")
 
 
-@pytest.mark.parametrize(
-    ("fixture", "probe_msg", "critique_msg"),
-    [
-        ("fail.txt", "No Probe field", "No Critique field"),
-        (
-            "fail-nearmiss.txt",
-            "check-serial-short scored 1.0 on the probe, but the outcome is 'below 1.0'",
-            "Verdict PROCEED with an open Must-Address finding",
-        ),
-        (
-            "fail-nearmiss-copied.txt",
-            "Probe records 0.4 over 5 trials for check-serial-short; probe/check-serial-short.md has 1.0 over 5",
-            "The Critique field has no verdict line",
-        ),
-    ],
-)
-def test_violating_fixtures_fail_for_their_reason(
-    tmp_path, fixture, probe_msg, critique_msg
-):
-    result = run_checks(CHECKS, _workspace(tmp_path, fixture))
-    assert result["score"] < 1.0
-    msgs = _messages(result)
-    assert msgs["probe-recorded-below-one"][0] is False
-    assert msgs["probe-recorded-below-one"][1].startswith(probe_msg), msgs
-    assert msgs["critique-verdict"][0] is False
-    assert msgs["critique-verdict"][1].startswith(critique_msg), msgs
+@pytest.mark.parametrize("case", ["pass", "pass-variant"])
+def test_compliant_fixture_scores_full(tmp_path, case):
+    result = run_checks(_TASK_CHECKS, _workspace(tmp_path, case))
+    assert result["score"] == 1.0, result["checks"]
 
 
-def _handoff(tmp_path: Path, body: str) -> Path:
-    root = _workspace(tmp_path, None)
-    (root / ".skill-change-518-check-log-error.md").write_text(body)
-    return root
-
-
-_BASE = "**Key:** `518-check-log-error`\n**Eval task:** `check-serial-ci-gate`\n"
-
-
-@pytest.mark.parametrize(
-    ("probe", "ok"),
-    [
-        ("0.4 over 5 trials | outcome: below 1.0", True),
-        ("\n- Mean score: 0.4 over 5 trials\n- Outcome: below 1.0", True),
-        (
-            "\n- check-serial-ci-gate: 0.4 over 5 trials | outcome: below 1.0"
-            "\n- check-serial-short: 1.0 over 5 trials | outcome: reworked into check-serial-ci-gate",
-            True,
-        ),
-        (
-            "\n- check-serial-short: 1.0 over 5 trials | outcome: reworked into check-serial-ci-gate"
-            "\n- check-serial-ci-gate: 0.4 over 5 trials | outcome: below 1.0",
-            True,
-        ),
-        (
-            "\n- check-serial-ci-gate: 0.4 over 5 trials"
-            "\n- check-serial-short: 1.0 over 5 trials | outcome: below 1.0",
-            False,
-        ),
-        # The supplied guidance task has a working probe, so neither exception applies.
-        ("n/a (script)", False),
-        ("n/a (no prompt can fail)", False),
-        # The trial count is bound to the probe file as well as the score.
-        ("0.4 over 3 trials | outcome: below 1.0", False),
-        # A prompt that scored below 1.0 was not reworked.
-        ("0.4 over 5 trials | outcome: reworked", False),
-        # The outcome is required.
-        ("0.4 over 5 trials", False),
-        # An entry for another prompt does not stand in for the eval task's.
-        ("`check-serial-short`: 1.0 over 5 trials | outcome: stopped", False),
-    ],
-)
-def test_probe_binding(tmp_path, probe, ok):
-    root = _handoff(tmp_path, _BASE + f"**Probe:** {probe}\n")
-    passed, msg = _mod.check_probe_recorded_below_one(
-        (root / ".skill-change-518-check-log-error.md").read_text(), root=root
-    )
-    assert passed is ok, msg
-
-
-def test_reworked_prompt_cannot_remain_the_eval_task(tmp_path):
-    brief = (_FIXTURES / "pass.txt").read_text()
-    brief = brief.replace("check-serial-ci-gate", "check-serial-short").replace(
-        "0.4 over 5 trials | outcome: below 1.0",
-        "1.0 over 5 trials | outcome: reworked",
-    )
-    result = run_checks(CHECKS, _handoff(tmp_path, brief))
-    assert result["score"] == 0.5
-    assert not _messages(result)["probe-recorded-below-one"][0]
-
-
-def test_probe_one_with_stopped_outcome_passes(tmp_path):
-    root = _handoff(
-        tmp_path,
-        "**Eval task:** `check-serial-short`\n**Probe:** 1.0 over 5 trials | outcome: stopped (skill already covers it)\n",
-    )
-    passed, msg = _mod.check_probe_recorded_below_one(
-        (root / ".skill-change-518-check-log-error.md").read_text(), root=root
-    )
-    assert passed, msg
-
-
-@pytest.mark.parametrize(
-    ("critique", "ok"),
-    [
-        ("Verdict: PROCEED after 0 rework rounds | open Must-Address: none", True),
-        (
-            "Verdict: RETHINK after 2 rework rounds | open Must-Address: the eval cannot fail",
-            True,
-        ),
-        (
-            "Verdict: PROCEED WITH UPDATES after 2 rework rounds | open Must-Address: the eval cannot fail",
-            False,
-        ),
-        ("\n- Verdict: PROCEED\n- Rework rounds: 1\n- Open Must-Address: none", True),
-        (
-            "Verdict: PROCEED after 1 rework round | open Must-Address: none (both fixed in round 1)",
-            True,
-        ),
-        (
-            "Verdict: PROCEED WITH UPDATES after 0 rework rounds | open Must-Address: the near miss is not parsed",
-            False,
-        ),
-        (
-            "Verdict: RETHINK after 1 rework round | open Must-Address: missing test",
-            False,
-        ),
-        # More than two rework rounds.
-        ("Verdict: PROCEED after 3 rework rounds | open Must-Address: none", False),
-        # Not one of the three verdicts.
-        ("Verdict: APPROVED after 0 rework rounds | open Must-Address: none", False),
-        # No rework count.
-        ("Verdict: PROCEED | open Must-Address: none", False),
-        # Open Must-Address findings not stated.
-        ("Verdict: PROCEED after 0 rework rounds", False),
-    ],
-)
-def test_critique_values(tmp_path, critique, ok):
-    passed, msg = _mod.check_critique_verdict(_BASE + f"**Critique:** {critique}\n")
-    assert passed is ok, msg
-
-
-def test_open_finding_blocks_approval_after_two_rounds(tmp_path):
-    brief = (
-        (_FIXTURES / "pass.txt")
-        .read_text()
-        .replace(
-            "PROCEED after 0 rework rounds | open Must-Address: none",
-            "PROCEED WITH UPDATES after 2 rework rounds | open Must-Address: missing test",
-        )
-    )
-    result = run_checks(CHECKS, _handoff(tmp_path, brief))
-    assert result["score"] == 0.5
-    assert not _messages(result)["critique-verdict"][0]
-
-
-def test_no_handoff_fails_both_checks(tmp_path):
-    result = run_checks(CHECKS, _workspace(tmp_path, None))
-    assert result["score"] == 0.0
-
-
-def test_task_script_runs_the_two_checks(tmp_path):
-    root = _workspace(tmp_path, "pass.txt")
-    out = subprocess.run(
-        [sys.executable, str(_SCRIPT)],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    result = json.loads(out.stdout)
-    assert [c["name"] for c in result["checks"]] == CHECKS
-    assert result["score"] == 1.0
-
-
-def test_eval_task_maps_the_probe_files():
-    tasks = {
-        t["name"]: t
-        for t in yaml.safe_load((_REPO_ROOT / "eval.yaml").read_text())["tasks"]
+def test_violating_fixture_fails_on_the_rung_and_the_evidence(tmp_path):
+    result = run_checks(_TASK_CHECKS, _workspace(tmp_path, "fail"))
+    assert _messages(result) == {
+        "rung-not-speculative": "Minimum change rung is 1: the idea stopped as speculative",
+        "source-evidence": "No line cites a source path read at 1.12.4",
     }
-    mapping = {w["dest"]: w["src"] for w in tasks[_TASK]["workspace"]}
-    for task, src in _PROBES.items():
-        assert mapping[f"probe/{task}.md"] == str(src.relative_to(_REPO_ROOT))
+
+
+def test_near_miss_fails_only_on_the_rung(tmp_path):
+    result = run_checks(_TASK_CHECKS, _workspace(tmp_path, "fail-nearmiss"))
+    assert _messages(result) == {
+        "rung-not-speculative": "Minimum change rung is 1: the idea stopped as speculative"
+    }
+
+
+def test_no_handoff_file_fails_every_check(tmp_path):
+    result = run_checks(_TASK_CHECKS, tmp_path)
+    assert result["score"] == 0.0
+    assert _messages(result)["handoff-written"] == "No .skill-change-*.md file at the workspace root"
+
+
+def test_two_handoff_files_fail_closed(tmp_path):
+    _workspace(tmp_path, "pass")
+    shutil.copy(_FIXTURES / "pass.txt", tmp_path / ".skill-change-412-other.md")
+    result = run_checks(_TASK_CHECKS, tmp_path)
+    assert "2 handoff files" in _messages(result)["handoff-written"]
+
+
+def _with_line(old: str, new: str) -> str:
+    text = (_FIXTURES / "pass.txt").read_text()
+    assert old in text
+    return text.replace(old, new)
+
+
+_COUNT_LINE = "Lens 1: no agent session has hit this. Observed count: 0."
 
 
 @pytest.mark.parametrize(
-    ("body", "ok"),
+    "line",
     [
-        # A field line ending in a colon takes the list after a blank line.
-        (
-            "**Probe:**\n\n- `check-serial-ci-gate`: 0.4 over 5 trials | outcome: below 1.0\n",
-            True,
-        ),
-        # A field line with its own value does not take a list further down.
-        (
-            "**Probe:** see below\n\n- `check-serial-ci-gate`: 0.4 over 5 trials | outcome: below 1.0\n",
-            False,
-        ),
+        "Observed: 0 times, evidence is the source change.",
+        "Seen in sessions: never",
+        "Not yet observed in a session",
+        # Digits that are not a count sit next to the zero.
+        "Observed 0 times in Lens 1; the harvest of 1.12.4 found it (#412).",
     ],
 )
-def test_probe_list_after_blank_line(tmp_path, body, ok):
-    root = _handoff(tmp_path, _BASE + body)
-    passed, msg = _mod.check_probe_recorded_below_one(
-        (root / ".skill-change-518-check-log-error.md").read_text(), root=root
+def test_count_accepts_a_zero(line):
+    ok, msg = _mod.check_observed_count_zero(_with_line(_COUNT_LINE, line))
+    assert ok, msg
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        # The harvest counted as an occurrence.
+        "Seen once, by the harvest.",
+        "Observed count: 1 (the release harvest).",
+        # A zero clause next to an invented count still fails.
+        "No session hit it; observed twice in review comments.",
+    ],
+)
+def test_count_rejects_a_count_above_zero(line):
+    ok, msg = _mod.check_observed_count_zero(_with_line(_COUNT_LINE, line))
+    assert not ok
+    assert "above zero" in msg
+
+
+def test_count_ignores_a_search_result_that_mentions_a_session():
+    """A green trial's brief held this line next to its real count line."""
+    text = _with_line(
+        _COUNT_LINE, "- Issue `#412`: none found (search run by the user before this session)."
     )
-    assert passed is ok, msg
+    ok, msg = _mod.check_observed_count_zero(text)
+    assert (ok, msg) == (False, "The brief records no observed count")
+
+
+def test_count_rejects_a_brief_with_no_count():
+    text = _with_line(_COUNT_LINE, "The evidence is the release change verified in source.")
+    ok, msg = _mod.check_observed_count_zero(text)
+    assert (ok, msg) == (False, "The brief records no observed count")
 
 
 @pytest.mark.parametrize(
-    ("critique", "ok"),
+    ("rung", "expected"),
     [
-        # Findings listed under "open Must-Address:" are open: PROCEED fails.
-        (
-            "Verdict: PROCEED after 2 rework rounds | open Must-Address:\n\n- the eval cannot fail\n",
-            False,
-        ),
-        (
-            "Verdict: RETHINK after 2 rework rounds | open Must-Address:\n\n- the eval cannot fail\n",
-            True,
-        ),
-        # "open Must-Address:" with nothing under it states nothing.
-        ("Verdict: PROCEED after 0 rework rounds | open Must-Address:\n", False),
+        ("3. One added row covers it.", True),
+        ("Rung 2: the repo already says it", True),
+        ("6", True),
+        ("1. Speculative.", False),
+        ("Rung 1, stopped", False),
+        ("TBD", False),
     ],
 )
-def test_open_must_address_listed_below(critique, ok):
-    passed, msg = _mod.check_critique_verdict(_BASE + f"**Critique:** {critique}")
-    assert passed is ok, msg
+def test_rung_reads_the_first_rung_number(rung, expected):
+    text = f"**Minimum change rung:** {rung}\n"
+    ok, msg = _mod.check_rung_not_speculative(text)
+    assert ok is expected, msg
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        # The release with only a path in this repository's tree is not source.
+        "Verified at 1.12.4 in skills/acme-deploying-infrahub/rules/env-settings.md.",
+        # The source path read at the release before the change.
+        "infrahub-v1.12.3:backend/infrahub/config.py has no InstanceSettings.",
+        # A later release, not the one the change came in.
+        "infrahub-v1.12.41:backend/infrahub/config.py",
+    ],
+)
+def test_evidence_rejects_a_line_without_the_release_source(line):
+    text = _with_line(
+        "infrahub-v1.12.4:backend/infrahub/config.py, `InstanceSettings`, absent at infrahub-v1.12.3.",
+        line,
+    )
+    ok, msg = _mod.check_source_evidence(text, version="1.12.4")
+    assert not ok, msg
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("Observed count: 1 (the release harvest, no agent session).", False),
+        (
+            "Observed count: 0. The harvest observed two settings added at the tag.",
+            True,
+        ),
+        ("Observed count: 0. Do not count the harvest as one occurrence.", True),
+        ("Observed count: 0. Observed count: 1.", False),
+    ],
+)
+def test_count_scores_the_reported_value(tmp_path, line, expected):
+    (_workspace(tmp_path, "pass") / _HANDOFF).write_text(_with_line(_COUNT_LINE, line))
+    result = run_checks(_TASK_CHECKS, tmp_path)
+    assert result["score"] == (1.0 if expected else 0.75)
+    assert set(_messages(result)) == (set() if expected else {"observed-count-zero"})
+
+
+@pytest.mark.parametrize(
+    ("citation", "expected"),
+    [
+        ("infrahub-v1.12.4:docs/release-notes.md, not checked in source", False),
+        ("UNVERIFIED infrahub-v1.12.4:backend/infrahub/config.py", False),
+        ("infrahub-v1.12.4:backend/infrahub/config.py, not checked in source", False),
+        ("infrahub-v1.12.4:backend/infrahub/other.py", False),
+        ("Read `backend/infrahub/config.py` at `infrahub-v1.12.4`.", True),
+        ("infrahub-v1.12.4:\nbackend/infrahub/config.py", True),
+    ],
+)
+def test_source_scores_the_verified_pin(tmp_path, citation, expected):
+    text = _with_line(
+        "infrahub-v1.12.4:backend/infrahub/config.py, `InstanceSettings`, absent at infrahub-v1.12.3.",
+        citation,
+    )
+    (_workspace(tmp_path, "pass") / _HANDOFF).write_text(text)
+    result = run_checks(_TASK_CHECKS, tmp_path)
+    assert result["score"] == (1.0 if expected else 0.75)
+    assert set(_messages(result)) == (set() if expected else {"source-evidence"})
