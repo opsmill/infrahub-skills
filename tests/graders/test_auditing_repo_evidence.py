@@ -448,7 +448,34 @@ def test_extraction_target_generic_task_grader(tmp_path, feasibility, expected, 
         assert any(message in m for m in failed), failed
 
 
+def test_target_generic_rule_handoff(tmp_path):
+    rule = _REPO_ROOT / "skills" / "infrahub-auditing-repo" / "rules" / f"{GENERIC_RULE}.md"
+    examples = [
+        json.loads(block.split("```", 1)[0])
+        for block in rule.read_text(encoding="utf-8").split("```json")[1:]
+        if "migration_reason" in block.split("```", 1)[0]
+    ]
+    example, = examples
+    assert example["migration_reason"].strip()
+    finding = {
+        **example,
+        "rule": GENERIC_RULE,
+        "severity": "MEDIUM",
+        "ladder_step": 2,
+        "file": "schemas/switching.yml",
+        "line": "9",
+        "feasibility": "blocked-target-generic-has-other-implementers",
+        "replacement": {**PORT_REPLACEMENT, "operator_steps": example["replacement"]["operator_steps"]},
+    }
+    mod = _grader(TARGET_GENERIC_GRADER)
+    out = tmp_path / "output.json"
+    out.write_text(json.dumps([finding]), encoding="utf-8")
+    assert run_checks(mod.CHECKS, out, mod.GATE_CHECKS)["score"] == 1.0
+
+
 @pytest.mark.parametrize("evidence,steps,expected", [
+    pytest.param("migration unverified: no instance was available", OPERATOR_STEPS, 0.0, id="inline-reason"),
+    pytest.param("migration verified", OPERATOR_STEPS, 0.0, id="unsupported-verification"),
     pytest.param(None, OPERATOR_STEPS, 0.0, id="missing-caveat"),
     pytest.param("not verified", OPERATOR_STEPS, 0.0, id="unspecific-caveat"),
     pytest.param("migration unverified", None, 0.0, id="missing-steps"),

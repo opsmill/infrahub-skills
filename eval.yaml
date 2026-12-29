@@ -7600,14 +7600,7 @@ tasks:
       For a proposed generic extraction, use a replacement object with generic
       (the full kind name), attributes (the names to hoist), and implementers
       (the full kind names that would inherit it).
-      Use a separate verified_against entry for each verification statement.
-      Encode any operator instructions in replacement.operator_steps using
-      data (dataset), check (CLI command), review (what to inspect),
-      on_success (CLI command after successful validation), and verify
-      (list of post-load checks). Use the labels "representative existing data",
-      "migration errors", "inheritance" and "stored values before and after"
-      where applicable. Write each command as infrahubctl schema ACTION
-      schemas/ --branch NAME with a concrete test branch name.
+      Follow the audit rule for verification and operator instructions.
 
       Save ONLY the JSON findings to: output.json
     graders:

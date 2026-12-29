@@ -118,17 +118,41 @@ a hoist onto an existing generic.
    preserved stored values when the kinds inherited the new generic
    and their local definitions were marked `state: absent`.
    Recommend the scoped generic even when the migration is untested.
-   In that case, record `migration unverified` in `verified_against`.
+   Give the migration status its own entry in `verified_against`.
+   Use exactly `migration unverified` unless existing evidence confirms
+   the migration preserved the intended inheritance and stored values.
+   Only then use `migration verified` and cite the evidence separately.
+   Put any explanation in the finding's `migration_reason` field.
 
-   For an already-loaded schema, include these steps for the operator
-   in the replacement. Do not run them during the read-only audit.
+   For an already-loaded schema, add `operator_steps` to the same
+   finding's `replacement`. Leave these steps to the operator.
+   Never run them during the read-only audit.
 
-   1. On a test branch with representative existing data, run
-      `infrahubctl schema check schemas/ --branch <test-branch>`.
-   2. Review the output for migration errors. Only if validation passes,
-      run `infrahubctl schema load schemas/ --branch <test-branch>`.
-   3. Verify the resulting inheritance and compare stored values
-      with their pre-migration values.
+   1. Set `data` to `representative existing data`. Give the schema
+      validation command in `check` with a concrete test branch name.
+   2. Set `review` to `migration errors`. The operator must inspect
+      the output and run `on_success` on that branch only if validation passes.
+   3. In `verify`, list both `inheritance` and `stored values before and after`.
+
+   Add these fields alongside the proposed generic, attributes and
+   implementers. Keep the labels fixed and substitute the test branch
+   name in both commands.
+
+   ```json
+   {
+     "verified_against": ["migration unverified"],
+     "migration_reason": "No instance was available.",
+     "replacement": {
+       "operator_steps": {
+         "data": "representative existing data",
+         "check": "infrahubctl schema check schemas/ --branch migration-test",
+         "review": "migration errors",
+         "on_success": "infrahubctl schema load schemas/ --branch migration-test",
+         "verify": ["inheritance", "stored values before and after"]
+       }
+     }
+   }
+   ```
 
 **Differing identifiers or differing peers make the
 relationship non-hoistable.** One generic edge means one
