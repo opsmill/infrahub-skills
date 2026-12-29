@@ -2279,3 +2279,10 @@ def test_activation_requires_complete_rows(tmp_path, field):
     ok, message = _update_matches(tmp_path, initial + "load objects/activate.yml" + short)
     assert not ok
     assert f"device-role-leaf requires {fields[0]}" in message
+
+
+def test_update_requires_declared_generator_action(tmp_path):
+    body = _pass_fixture_with("kind: CoreGeneratorAction", "kind: CoreGroupAction")
+    ok, message = _update_matches(tmp_path, body)
+    assert not ok
+    assert "declare a CoreGeneratorAction for generate_fabric" in message

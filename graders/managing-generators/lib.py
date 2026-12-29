@@ -3334,6 +3334,7 @@ def check_generator_update_matches(output: dict, **_: Any) -> tuple[bool, str]:
         return False, (
             f"no active {_NODE_TRIGGER_KIND} on {_UPDATE_NODE_KIND} updated runs a "
             f"{_GENERATOR_ACTION_KIND} for {_UPDATE_GENERATOR}"
+            + (f". Explicitly declare a {_GENERATOR_ACTION_KIND} for {_UPDATE_GENERATOR}" if not generator_actions else "")
             + (f"; rules not counted: {', '.join(skipped)}" if skipped else "")
         )
 

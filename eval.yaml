@@ -4601,7 +4601,9 @@ tasks:
       spine, or when an interface joins or leaves interfaces. The Generator
       writes a description back. The CoreNodeTriggerRule fabric-all-updates
       keeps running it again. Its node_kind is DcimDevice, mutation_action
-      is updated, and action is run-generate-fabric. Retain that rule for rollback. Show
+      is updated, and action is run-generate-fabric. Retain that rule for rollback.
+      Explicitly declare the CoreGeneratorAction for generate_fabric in the YAML,
+      even if you reuse run-generate-fabric. Show
       the event configuration for the existing definition and how to deploy
       it safely if loading a match by rule name fails.
 
@@ -4642,6 +4644,8 @@ tasks:
           generate_fabric cover role leaf, role spine, and interfaces added
           and removed, each with a single match, and no update rule without a
           match runs generate_fabric. The existing fabric-all-updates rule is disabled.
+          Declare the CoreGeneratorAction for generate_fabric explicitly.
+          Include node_kind, mutation_action and action on every trigger row.
           Import the new rules inactive and activate each after its match is saved,
           in a later YAML file or with the SDK.
 
