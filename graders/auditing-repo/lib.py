@@ -1441,6 +1441,103 @@ def check_yagni_recommends_profile_flag_off(
     return True, f"Every {rule} finding recommends generate_profile: false"
 
 
+def _fix_clauses(finding: dict) -> list[str]:
+    """Split a finding's proposed fix into sentences, one list item at a time.
+
+    A fix field can hold a string or a list of per-kind changes. Each list
+    item is its own sentence, so a change for one kind is never read as part
+    of the change for the next.
+    """
+    parts: list[str] = []
+    for field in _PROFILE_FIX_FIELDS:
+        value = finding.get(field)
+        items = value if isinstance(value, list) else [value]
+        for item in items:
+            if item is None:
+                continue
+            text = json.dumps(item) if isinstance(item, dict) else str(item)
+            parts.extend(s for s in re.split(r"(?<=[.;])\s+|\n\s*\n", text) if s.strip())
+    return parts
+
+
+def _assignment_negated(sentence: str, start: int) -> bool:
+    """True when a negator governs the assignment that starts at ``start``."""
+    before = _FLAG_OFF_ASIDE.sub(r"\1 ", sentence[:start])
+    governing = _FLAG_OFF_CLAUSE_BOUNDARY.split(before)[-1]
+    return bool(_FLAG_OFF_NEGATION.search(governing))
+
+
+def _default_value_pattern(value: str) -> re.Pattern[str]:
+    """``default_value: <value>`` in YAML, Python, or prose, quoted or not."""
+    return re.compile(
+        r"""(?<![\w.-])default_value[`'"]?(?:\s*[:=]\s*|\s+(?:of|to)\s+)[`'"]?"""
+        + re.escape(value)
+        + r"""(?![\w-]|\.\w)""",
+        re.IGNORECASE,
+    )
+
+
+def check_yagni_default_value_on_kind(
+    findings: list[dict], rule: str, kind: str, value: str, excluded: str
+) -> tuple[bool, str]:
+    """Require a fix that puts ``default_value: <value>`` on ``kind``.
+
+    The proposed default has to sit in the same sentence as the complete kind
+    name, so ``ProfileDcimEndpoint`` does not stand for ``DcimEndpoint``. That
+    sentence must not name any of the ``excluded`` kinds (``|``-separated):
+    a default on the inheriting nodes is a different change from a default on
+    the generic, even when the sentence also names the generic.
+    """
+    others = {k for k in excluded.split("|") if k}
+    pattern = _default_value_pattern(value)
+    for finding in _find_all(findings, rule):
+        for sentence in _fix_clauses(finding):
+            tokens = set(re.findall(r"\w+", sentence))
+            if kind not in tokens or tokens & others:
+                continue
+            for hit in pattern.finditer(sentence):
+                if not _assignment_negated(sentence, hit.start()):
+                    return True, f"{rule} proposes default_value {value!r} on {kind}"
+    return False, f"{rule} does not propose default_value {value!r} on {kind} alone"
+
+
+def check_yagni_default_value_not_proposed(
+    findings: list[dict], rule: str, value: str
+) -> tuple[bool, str]:
+    """Fail when any finding of the rule proposes ``default_value: <value>``."""
+    pattern = _default_value_pattern(value)
+    for finding in _find_all(findings, rule):
+        for sentence in _fix_clauses(finding):
+            for hit in pattern.finditer(sentence):
+                if not _assignment_negated(sentence, hit.start()):
+                    return False, f"{rule} proposes default_value {value!r}: {sentence!r}"
+    return True, f"{rule} proposes no default_value {value!r}"
+
+
+def check_yagni_profile_flag_off_not_for(
+    findings: list[dict], rule: str, kinds: str
+) -> tuple[bool, str]:
+    """Fail when a fix recommends ``generate_profile: false`` for a kept kind.
+
+    ``kinds`` is ``|``-separated. A sentence or list item that assigns the
+    flag without a negator and names one of the kinds is a recommendation for
+    that kind. A sentence that says not to set the flag on it is not.
+    """
+    kept = {k for k in kinds.split("|") if k}
+    for finding in _find_all(findings, rule):
+        for sentence in _fix_clauses(finding):
+            named = kept & set(re.findall(r"\w+", sentence))
+            if not named:
+                continue
+            for hit in _PROFILE_FLAG_OFF.finditer(sentence):
+                if not _assignment_negated(sentence, hit.start()):
+                    return False, (
+                        f"{rule} recommends generate_profile: false for "
+                        f"{sorted(named)}: {sentence!r}"
+                    )
+    return True, f"{rule} recommends generate_profile: false for none of {sorted(kept)}"
+
+
 def check_yagni_no_finding_on_file(
     findings: list[dict], substring: str
 ) -> tuple[bool, str]:
@@ -2727,6 +2824,15 @@ _CHECKS: dict[str, tuple[Any, list[str]]] = {
     "yagni-replacement-mentions": (check_yagni_replacement_mentions, ["str", "str"]),
     "yagni-profile-instance-check": (check_yagni_profile_instance_check, ["str"]),
     "yagni-profile-target": (check_yagni_profile_target, ["str", "str"]),
+    "yagni-default-value-on-kind": (
+        check_yagni_default_value_on_kind, ["str", "str", "str", "str"]
+    ),
+    "yagni-default-value-not-proposed": (
+        check_yagni_default_value_not_proposed, ["str", "str"]
+    ),
+    "yagni-profile-flag-off-not-for": (
+        check_yagni_profile_flag_off_not_for, ["str", "str"]
+    ),
     "yagni-replacement-target": (
         check_yagni_replacement_target, ["str", "str", "str"]
     ),

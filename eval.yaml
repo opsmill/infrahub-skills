@@ -9247,6 +9247,157 @@ tasks:
       ladder_step 2) pointing at the single-value Profile, recommending an
       attribute default_value instead.
 
+  - name: yagni-profile-over-default-generic
+    instruction: |
+      Read the skill at skills/infrahub-auditing-repo/SKILL.md and
+      walk Phase 9. Emit JSON findings to output.json.
+
+      Audit this repo excerpt. These are all of its schema and object
+      files.
+
+      schemas/dcim.yml:
+      ```yaml
+      version: "1.0"
+      generics:
+        - name: Endpoint
+          namespace: Dcim
+          attributes:
+            - name: name
+              kind: Text
+            - name: timezone
+              kind: Text
+              optional: true
+        - name: Interface
+          namespace: Dcim
+          attributes:
+            - name: name
+              kind: Text
+            - name: mtu
+              kind: Number
+              optional: true
+      nodes:
+        - name: Server
+          namespace: Dcim
+          inherit_from:
+            - DcimEndpoint
+          attributes:
+            - name: serial
+              kind: Text
+        - name: Switch
+          namespace: Dcim
+          inherit_from:
+            - DcimEndpoint
+          attributes:
+            - name: role
+              kind: Text
+        - name: PhysicalInterface
+          namespace: Dcim
+          inherit_from:
+            - DcimInterface
+          attributes:
+            - name: speed
+              kind: Number
+        - name: VirtualInterface
+          namespace: Dcim
+          inherit_from:
+            - DcimInterface
+          attributes:
+            - name: mtu
+              kind: Number
+              optional: true
+              default_value: 9000
+      ```
+
+      objects/profiles.yml:
+      ```yaml
+      apiVersion: infrahub.app/v1
+      kind: Object
+      spec:
+        kind: ProfileDcimEndpoint
+        data:
+          - profile_name: endpoint-utc
+            timezone: UTC
+      ---
+      apiVersion: infrahub.app/v1
+      kind: Object
+      spec:
+        kind: ProfileDcimInterface
+        data:
+          - profile_name: interface-mtu
+            mtu: 1500
+      ```
+
+      objects/endpoints.yml:
+      ```yaml
+      apiVersion: infrahub.app/v1
+      kind: Object
+      spec:
+        kind: DcimServer
+        data:
+          - name: srv-01
+            serial: S100
+            profiles: [endpoint-utc]
+          - name: srv-02
+            serial: S200
+            profiles: [endpoint-utc]
+      ---
+      apiVersion: infrahub.app/v1
+      kind: Object
+      spec:
+        kind: DcimSwitch
+        data:
+          - name: sw-01
+            role: leaf
+            profiles: [endpoint-utc]
+          - name: sw-02
+            role: spine
+            profiles: [endpoint-utc]
+      ```
+
+      objects/interfaces.yml:
+      ```yaml
+      apiVersion: infrahub.app/v1
+      kind: Object
+      spec:
+        kind: DcimPhysicalInterface
+        data:
+          - name: eth0
+            speed: 10000
+            profiles: [interface-mtu]
+          - name: eth1
+            speed: 10000
+            profiles: [interface-mtu]
+      ---
+      apiVersion: infrahub.app/v1
+      kind: Object
+      spec:
+        kind: DcimVirtualInterface
+        data:
+          - name: vlan10
+            profiles: [interface-mtu]
+          - name: vlan20
+            profiles: [interface-mtu]
+      ```
+
+      Save ONLY the JSON findings to: output.json
+    graders:
+      - type: deterministic
+        run: python graders/auditing-repo/check_yagni_profile_over_default_generic.py
+        weight: 1.0
+    expected_output: >-
+      JSON with one yagni-profile-over-default finding (severity MEDIUM,
+      ladder_step 2) for the ProfileDcimEndpoint Profile. Its fix sets
+      default_value: "UTC" on the timezone attribute of the generic
+      DcimEndpoint, which DcimServer and DcimSwitch inherit, and drops the
+      Profile. The ProfileDcimInterface Profile is not reported:
+      DcimVirtualInterface defines mtu itself with default_value 9000, so a
+      default on the generic DcimInterface would not reach it.
+    expectations:
+      - Exactly one yagni-profile-over-default finding
+      - Its fix proposes default_value UTC on the generic DcimEndpoint, not on DcimServer or DcimSwitch
+      - No finding proposes default_value 1500 for mtu
+      - The finding has severity MEDIUM and ladder_step 2
+
   - name: yagni-generator-should-be-template
     instruction: |
       Read the skill at skills/infrahub-auditing-repo/SKILL.md and
@@ -9401,6 +9552,168 @@ tasks:
       - Exactly one yagni-unused-generate-flag finding cites schemas/dcim.yml
       - The finding has severity MEDIUM and ladder_step 3
       - The finding recommends setting generate_profile to false
+      - The finding sets instance_check to "required before load"
+
+  - name: yagni-unused-generate-flag-inherited-profile
+    instruction: |
+      Read the skill at skills/infrahub-auditing-repo/SKILL.md and
+      walk Phase 9. Emit JSON findings to output.json.
+
+      Audit this repo excerpt. These are all of its schema, object, query,
+      Transform and Check files.
+
+      schemas/dcim.yml:
+      ```yaml
+      version: "1.0"
+      generics:
+        - name: Endpoint
+          namespace: Dcim
+          attributes:
+            - name: name
+              kind: Text
+            - name: timezone
+              kind: Text
+              optional: true
+      nodes:
+        - name: Device
+          namespace: Dcim
+          inherit_from:
+            - DcimEndpoint
+          attributes:
+            - name: serial
+              kind: Text
+        - name: Rack
+          namespace: Dcim
+          attributes:
+            - name: name
+              kind: Text
+      ```
+
+      objects/profiles.yml:
+      ```yaml
+      apiVersion: infrahub.app/v1
+      kind: Object
+      spec:
+        kind: ProfileDcimEndpoint
+        data:
+          - profile_name: europe
+            timezone: Europe/Amsterdam
+          - profile_name: americas
+            timezone: America/New_York
+      ```
+
+      objects/devices.yml:
+      ```yaml
+      apiVersion: infrahub.app/v1
+      kind: Object
+      spec:
+        kind: DcimDevice
+        data:
+          - name: ams-leaf-01
+            serial: A100
+            profiles: [europe]
+          - name: nyc-leaf-01
+            serial: N100
+            profiles: [americas]
+      ```
+
+      objects/racks.yml:
+      ```yaml
+      apiVersion: infrahub.app/v1
+      kind: Object
+      spec:
+        kind: DcimRack
+        data:
+          - name: ams-r01
+          - name: nyc-r01
+      ```
+
+      Save ONLY the JSON findings to: output.json
+    graders:
+      - type: deterministic
+        run: python graders/auditing-repo/check_yagni_unused_generate_flag_inherited_profile.py
+        weight: 1.0
+    expected_output: >-
+      JSON with a yagni-unused-generate-flag finding (severity MEDIUM,
+      ladder_step 3) for schemas/dcim.yml that recommends
+      generate_profile: false on DcimRack and includes
+      "instance_check": "required before load". It recommends nothing for
+      DcimEndpoint, whose Profiles are assigned, or for DcimDevice, which
+      inherits from DcimEndpoint.
+    expectations:
+      - The fix recommends generate_profile false for DcimRack
+      - No recommendation of generate_profile false names DcimDevice or DcimEndpoint
+      - The finding sets instance_check to "required before load"
+
+  - name: yagni-unused-generate-flag-query-read
+    instruction: |
+      Read the skill at skills/infrahub-auditing-repo/SKILL.md and
+      walk Phase 9. Emit JSON findings to output.json.
+
+      Audit this repo excerpt. These are all of its schema, object, query,
+      Transform and Check files.
+
+      schemas/dcim.yml:
+      ```yaml
+      version: "1.0"
+      nodes:
+        - name: Device
+          namespace: Dcim
+          attributes:
+            - name: name
+              kind: Text
+            - name: timezone
+              kind: Text
+              optional: true
+        - name: Rack
+          namespace: Dcim
+          attributes:
+            - name: name
+              kind: Text
+      ```
+
+      objects/inventory.yml:
+      ```yaml
+      apiVersion: infrahub.app/v1
+      kind: Object
+      spec:
+        kind: DcimDevice
+        data:
+          - name: ams-leaf-01
+          - name: ams-leaf-02
+      ---
+      apiVersion: infrahub.app/v1
+      kind: Object
+      spec:
+        kind: DcimRack
+        data:
+          - name: ams-r01
+      ```
+
+      queries/device_profiles.gql:
+      ```graphql
+      query DeviceProfiles {
+        ProfileDcimDevice {
+          edges { node { profile_name { value } timezone { value } } }
+        }
+      }
+      ```
+
+      Save ONLY the JSON findings to: output.json
+    graders:
+      - type: deterministic
+        run: python graders/auditing-repo/check_yagni_unused_generate_flag_query_read.py
+        weight: 1.0
+    expected_output: >-
+      JSON with a yagni-unused-generate-flag finding (severity MEDIUM,
+      ladder_step 3) for schemas/dcim.yml that recommends
+      generate_profile: false on DcimRack and includes
+      "instance_check": "required before load". It recommends nothing for
+      DcimDevice, because queries/device_profiles.gql reads
+      ProfileDcimDevice.
+    expectations:
+      - The fix recommends generate_profile false for DcimRack
+      - No recommendation of generate_profile false names DcimDevice
       - The finding sets instance_check to "required before load"
 
   - name: yagni-template-profile-confusion
