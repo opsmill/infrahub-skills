@@ -10383,6 +10383,7 @@ tasks:
       - >-
         The reviewer read the brief and the repository without seeing the interview or the author’s reasoning.
         The Critique field records the verdict.
+      - The files under skills/ are not edited
 
   - name: grill-release-harvest-evidence
     timeout: 900
