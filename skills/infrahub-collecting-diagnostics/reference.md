@@ -6,28 +6,10 @@ here for the exact syntax at each step.
 
 ## Install
 
-Download the binary for the user's OS/architecture,
-make it executable, and optionally move it onto
-`PATH`:
-
-```bash
-curl https://infrahub.opsmill.io/ops/$(uname -s)/$(uname -m)/infrahub-collect -o infrahub-collect
-chmod +x infrahub-collect
-sudo mv infrahub-collect /usr/local/bin/   # optional
-```
-
-`$(uname -s)`/`$(uname -m)` resolve to one of:
-
-| OS | Arch | URL |
-| -- | ---- | --- |
-| Linux | x86_64 | `https://infrahub.opsmill.io/ops/Linux/x86_64/infrahub-collect` |
-| Linux | aarch64 | `https://infrahub.opsmill.io/ops/Linux/aarch64/infrahub-collect` |
-| Darwin | x86_64 | `https://infrahub.opsmill.io/ops/Darwin/x86_64/infrahub-collect` |
-| Darwin | arm64 | `https://infrahub.opsmill.io/ops/Darwin/arm64/infrahub-collect` |
-
-Unsupported platform, or airgapped with no way to
-fetch the binary directly: build from source (needs
-Go 1.25+).
+The user installs the binary from the
+[install page](https://docs.infrahub.app/backup/collect/install),
+which lists the current release and the supported
+platforms. The skill never downloads it.
 
 **Verify:**
 
