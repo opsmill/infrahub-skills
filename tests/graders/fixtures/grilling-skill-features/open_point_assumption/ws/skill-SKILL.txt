@@ -1,0 +1,27 @@
+---
+name: acme-managing-checks
+description: >-
+  Writes and fixes the Infrahub checks of the ACME infrastructure
+  repository. TRIGGER when: someone asks to create, register, modify, or
+  debug a check in the ACME repository.
+---
+
+# Managing ACME checks
+
+## Workflow
+
+1. Write the GraphQL query the check reads.
+2. Write the check class. Read
+   [rules/patterns-error-collection.md](./rules/patterns-error-collection.md).
+3. Register the check in `.infrahub.yml`. Read
+   [rules/registration-query-name.md](./rules/registration-query-name.md).
+4. Run the check against a branch. Read
+   [rules/testing-commands.md](./rules/testing-commands.md).
+
+## Rule Categories
+
+| Priority | Category | Prefix | Description |
+| -------- | -------- | ------ | ----------- |
+| HIGH | Registration | `registration-` | `check_definitions` entries in `.infrahub.yml` |
+| MEDIUM | Patterns | `patterns-` | How a check collects and reports errors |
+| LOW | Testing | `testing-` | Commands that run a check locally |

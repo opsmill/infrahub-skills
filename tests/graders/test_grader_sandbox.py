@@ -20,6 +20,8 @@ trial, and the empty trial returned before the path was read.
 """
 
 import json
+import os
+import runpy
 import shlex
 import shutil
 import subprocess
@@ -71,6 +73,15 @@ def test_grader_runs_in_sandbox(sandbox: Path, task: str, run: str) -> None:
     An empty trial is the one input every grader must handle, so it is the
     cheapest way to reach each script's `__main__` without a fixture per task.
     """
+    if task == "generator-output-source-lineage":
+        grader = runpy.run_path(str(sandbox / "graders" / "managing-generators" / "lib.py"))
+        try:
+            grader["_require_teardown_runner"]()
+        except SystemExit as exc:
+            if "CI" in os.environ:
+                pytest.fail(str(exc))
+            pytest.skip(str(exc))
+
     argv = shlex.split(run)
     assert argv[0] == "python", f"{task}: unexpected interpreter in {run!r}"
     result = subprocess.run(
@@ -80,6 +91,14 @@ def test_grader_runs_in_sandbox(sandbox: Path, task: str, run: str) -> None:
         text=True,
         timeout=60,
     )
+    if (
+        task == "check-shared-module-stock-image"
+        and result.returncode == 1
+        and result.stderr.startswith("Shared import sandbox probe failed.")
+    ):
+        if "CI" in os.environ:
+            pytest.fail(result.stderr.strip())
+        pytest.skip(result.stderr.strip())
     assert result.returncode == 0, (
         f"{task}: `{run}` exited {result.returncode}\n"
         f"stderr:\n{result.stderr[-2000:]}"

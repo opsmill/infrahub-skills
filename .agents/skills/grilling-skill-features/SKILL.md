@@ -76,9 +76,29 @@ someone is already building does not need an interview.
 One question at a time, in your own message, never batched into a list the
 user answers all at once. Never answer a question on the user's behalf to
 save a round trip: a design produced that way ends up being yours, not
-theirs. Prefer multiple choice over an open prompt, so the user can answer
+theirs. An open point that does not change the design is the one exception,
+below. Prefer multiple choice over an open prompt, so the user can answer
 in a word. Stop the moment a lens rules the idea out, and say plainly which
 rung of the minimum change ladder ended the interview and why.
+
+### Open points that do not change the design
+
+Some lenses leave a value open that does not change the design: a value
+inside the shape the other lenses already fixed, such as the `impact` of a
+new rule, the `ladder_step` of a new audit rule, or a category prefix that
+sibling rules of the same kind already use. Do not stop or ask for such a
+value. Take it from the closest existing rule (the same skill, the same
+category prefix, the same kind of mistake) and record it under the brief's
+`Assumptions` heading: the open point, the value, and the rule you took it
+from. Do not list it again as an open question or a decision for the
+owner. The approval gate shows every assumption, so the user still approves
+or overturns it, and that is why recording one is not answering on their
+behalf.
+
+A point that changes the design is still a question: the target skill, a
+rule against a new skill, the rule file, what the grader asserts or whether
+it can, the scope, and the Lens 1 evidence. So is a value that no existing
+rule shows, because there is nothing to take it from.
 
 ## Lens 1: Who hits this and when
 
@@ -149,8 +169,11 @@ vocabulary instead of substance.
 
 ## Lens 6: What eval prompt exercises it
 
-Describe a realistic user request that would naturally produce the
-scenario. Not a meta-prompt that asks the model to "follow the rule", and
+For a `script` change, skip the probe. Record `Probe: n/a (script)` and
+name the failing pytest and its cases in the test plan. Go to Lens 7.
+
+For `guidance`, describe a realistic request that would naturally produce
+the scenario. Not a meta-prompt that asks the model to "follow the rule", and
 not one that dictates the output schema back to it. Put the antipattern
 conditions in the prompt itself, so the model is tempted into the wrong
 shape rather than hoped to stumble into it on its own.
@@ -162,6 +185,46 @@ that works on exactly one prompt looks identical to one that generalizes.
 The full prompt rules are in
 [`../../../dev/guides/adding-a-rule.md`](../../../dev/guides/adding-a-rule.md)
 § "Add an Eval Task".
+
+Then probe the prompt: run it on the unchanged skill before anyone approves
+the brief. `test-driving-skill-changes` runs the red run only after
+approval, and a brief whose eval already scores 1.0 there is dropped at
+build.
+
+1. Add a temporary task to `eval.yaml` in the working tree: the planned
+   prompt with its `Read the skill at` line kept, and an `llm_rubric`
+   grader whose rubric is the Lens 4 assertion and the Lens 5 near miss. No
+   deterministic grader exists yet. Set `provider` explicitly to a judge
+   supported by the installed version and configured locally. If none is
+   available, stop and report the blocker. Ask for the full artifact in the
+   final answer as well as the saved file. The judge sees command output
+   and the final answer but cannot inspect the saved file directly.
+2. Run `skillgrade --eval=<temporary task> --trials=5`. Discard a trial on
+   any judge error, even if it reports a zero. Also discard trials that
+   read a grader or rubric, or whose output names `prompts/quality.md`.
+   Fix the cause and rerun until you have five valid trials. Average only
+   those trials. See
+   [Prove the task discriminates](../../../dev/guides/running-evals.md).
+3. Remove the temporary task. Never commit it or its rubric.
+4. Read the mean score:
+   - Below 1.0: go on to Lens 7.
+   - At 1.0, rework and probe again or stop at rung 2 if the skill
+     already covers the case. Never select that prompt as a scored task.
+   - If the rule is independently verified and harder prompts would
+     reveal the answer, request provisional approval under
+     [When no task can score the rule](../../../dev/guidelines/rule-equals-test.md#when-no-task-can-score-the-rule).
+     For each claim, save the exact prompts and individual rubric scores
+     in `Probe`, including the harder scenarios and why further changes
+     would give away the answer. A single perfect score is insufficient.
+     The test stage decides the exception once the check exists.
+     Repeat the probe if the assertion changes.
+
+Reuse a prior probe only for the same prompt, assertion and unchanged
+skill, with five valid trials under the same conditions. Record
+the result in the brief's `Probe` field: the mean score, the number of
+trials, and the outcome. When you probed more than one prompt, give one
+entry per prompt with its task name. Name the task you keep in
+`Eval task` only for scored guidance.
 
 ## Lens 7: What does it contradict
 
@@ -201,11 +264,15 @@ needs a new file. Record the rung the idea stops at.
 4. Confirm `.skill-change-*.md` is covered by `.gitignore`. It is a working
    file for this pipeline, not a repository artifact.
 
-The `Test plan` section must name the eval task, the grader check and the
-artifact it parses, and all four fixtures (compliant, compliant variant,
-violating, and violating near miss), because `test-driving-skill-changes`
-writes them from exactly this section and nothing else. A brief that skips
-any of the four hands the next stage nothing to build.
+For scripts, mark `Eval task` and `Grader` as `n/a (<reason>)` and plan
+pytest cases. For provisional guidance, mark only `Eval task`
+as `n/a (<reason>)`. For all guidance, name the check and the artifact
+it parses in `Grader`. Sketch all four fixtures in `Test plan` (compliant,
+compliant variant, violating, and violating near miss). Include the
+task name for scored guidance.
+
+Write the `Probe` field from Lens 6 into the brief. The `Critique` field
+comes from the next step.
 
 The `Docs impact` field records what the new behavior leaves stale. New
 guidance changes what a skill does, and the pages describing that skill go on
@@ -218,9 +285,49 @@ the router's pair table if one applies. "The registration surfaces" is not an
 answer. `none` is a complete answer for a change to an existing skill; a
 blank field is not.
 
+The `Assumptions` section lists every open point you settled from an existing
+rule, as § "Open points that do not change the design" says, or `none`.
+
+## Critique
+
+Before the Approval gate, have the brief critiqued by a reviewer that did not
+write it. The author of a brief is the one least likely to find its
+mistakes.
+
+- Give the reviewer a clean context: a subagent that gets only the path of
+  `.skill-change-<key>.md` and the repository, not the interview or your
+  reasoning. Where the harness offers no subagent tool, the reviewer is the
+  same agent in a fresh session that reads only the brief and the
+  repository.
+- The reviewer reads the brief through two lenses:
+  - Agent outcome: does the change fix what the agent gets wrong, and can
+    the eval show it.
+  - Guidance: wording, structure, conflicts with other rules, and the
+    ground truth.
+- The reviewer tags each finding `Must-Address`, `Recommendation` or
+  `Question`, and ends with one verdict line: `Verdict: PROCEED`,
+  `Verdict: PROCEED WITH UPDATES` or `Verdict: RETHINK`. A missing verdict
+  line counts as `RETHINK`.
+
+A `Must-Address` finding sends the brief back to you: rework it and run the
+critique again, at most 2 times. If rework changes the prompt or assertion,
+repeat Lens 6. Run a fresh probe for any changed prompt or assertion
+unless the change is a script. Update `Probe` before the next critique.
+If any `Must-Address` finding remains after two rounds, record `RETHINK`,
+list the open findings and stop without asking for approval.
+
+Record the result in the brief's `Critique` field: the last verdict, the
+number of rework rounds, and the open `Must-Address` findings, or `none`.
+
 ## Approval gate
 
-Show the brief in full, then stop and wait for an explicit yes. Do not
+Check the brief against the [feature evidence](../skill-pipeline-common/handoff-format.md#feature-evidence) table.
+
+Show the brief in full, including `Assumptions`, `Probe` and `Critique`, then stop
+and wait for an explicit yes. The approver can overturn assumptions here.
+Ask for approval only with a valid probe
+below 1.0, a script, or a documented provisional case from Lens 6. A missing verdict,
+`RETHINK` or any open `Must-Address` blocks approval in either case. Do not
 read silence, a follow-up question, or a related comment as approval, and
 do not carry on into test-driving or implementation on an implied
 approval.
@@ -234,6 +341,8 @@ approval.
 | Accepting an idea no grader can parse | The rule ships advisory and stays silently unenforced |
 | Proposing a new skill when a rule would do | Pays every registration surface for a concern one file could hold |
 | Naming no violating near miss | The eventual check grades vocabulary, not the rule |
+| Asking for approval with a prompt that scored 1.0 on the probe | The red run scores 1.0 after approval and the brief is dropped at build |
+| Critiquing the brief in the session that wrote it | The reviewer shares the author's assumptions and finds what the author already checked |
 | Writing rule text here instead of in the brief | `test-driving-skill-changes` and `implementing-skill-changes` read the brief, not this transcript |
 
 ## Boundaries

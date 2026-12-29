@@ -92,10 +92,10 @@ class MyCheck(InfrahubCheck):
 `from .common import get_data` is a relative import, so
 it reaches `checks/common.py` and nothing outside
 `checks/`. The moment a generator or a transform needs
-the same logic, the relative import stops being an
-option: the module has to be installed into the worker
-image as a package. That pattern, including the three
-`uv` flags whose absence each fails differently, is in
+the same logic, move it into a package at the repository
+root and import it relative to the commit, with a
+fallback to its absolute name for local runs. That
+pattern, and the custom-image alternative, is in
 [patterns-shared-module.md](./patterns-shared-module.md).
 Reach for it on the **second** consumer, not in
 anticipation of one.
