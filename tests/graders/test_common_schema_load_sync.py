@@ -616,7 +616,12 @@ def test_answer_has_no_host_files_or_environment(monkeypatch, tmp_path):
     marker = tmp_path / "marker"
     marker.touch()
     script = (_FIXTURES / "pass.md").read_text()
-    guard = f'[[ ! -e {marker} && ! -e /proc && ! -e /etc/passwd && -z "$PRIVATE_TEST_VALUE" ]] || exit 1'
+    guard = (
+        f'[[ ! -e {marker} && ! -e /proc/1/root{marker} && ! -e /etc/passwd '
+        '&& -z "$PRIVATE_TEST_VALUE" ]] || exit 1\n'
+        'grep -q " /usr ro," /proc/self/mountinfo || exit 1\n'
+        '[[ -e /dev/fd && -z "$(tail -n +3 /proc/net/dev | grep -v lo:)" ]] || exit 1'
+    )
     assert _mod.check_schema_load_safe_wait(script.replace("set -euo", guard + "\nset -euo"))[0]
 
 
@@ -641,3 +646,40 @@ def test_launch_example_after_load_script():
         "chmod +x ci/load-lab.sh\n./ci/load-lab.sh"
     )
     assert _mod.check_schema_load_safe_wait(answer)[0]
+
+
+@pytest.mark.usefixtures("require_isolation")
+@pytest.mark.parametrize("form", ["utilities", "cli", "pipe", "clock"])
+def test_lab_shell_forms(form):
+    script = (_FIXTURES / "pass.md").read_text()
+    if form == "utilities":
+        script = script.replace(
+            'lab.yml --branch "$BRANCH" ||',
+            'lab.yml --branch "$BRANCH" 2>&1 | tee "$(mktemp)" ||',
+        )
+    elif form == "cli":
+        script = script.replace(
+            "infrahubctl schema load",
+            "infrahubctl info\ninfrahubctl schema check extensions/lab.yml\ninfrahubctl schema load",
+        ).replace("infrahubctl ", "uv run infrahubctl ")
+    elif form == "pipe":
+        script = script.replace('curl -sf', 'printf "%s" "$1" | curl -sf').replace(
+            '-d "$1"', "-d @-"
+        ).replace("for id in $failed; do", "while read -r id; do").replace(
+            "      done", '      done < <(echo "$failed")'
+        )
+    else:
+        script = script.replace(
+            "    sleep 10",
+            "    start=$(date +%s); before=$SECONDS\n"
+            "    sleep 10\n"
+            "    (( $(date +%s) - start == 10 && SECONDS - before == 10 )) || return 1",
+        )
+    ok, reason = _mod.check_schema_load_safe_wait(script)
+    assert ok, reason
+    if form == "cli":
+        wrong_branch = script.replace('lab.yml --branch "$BRANCH"', 'lab.yml --branch main')
+        assert not _mod.check_schema_load_safe_wait(wrong_branch)[0]
+    elif form == "pipe":
+        wrong_query = script.replace("CoreGenericRepository {", "OtherRepository {")
+        assert not _mod.check_schema_load_safe_wait(wrong_query)[0]

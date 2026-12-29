@@ -7,7 +7,6 @@ import os
 import re
 import subprocess
 import tempfile
-from functools import lru_cache
 from pathlib import Path
 
 
@@ -15,41 +14,11 @@ class IsolationUnavailable(RuntimeError):
     """The grader could not start its sandbox. Do not assign a score."""
 
 
-_PROGRAMS = (
-    "bash",
-    "jq",
-    "grep",
-    "cut",
-    "cat",
-    "sed",
-    "awk",
-    "tr",
-    "sort",
-    "head",
-    "tail",
-    "seq",
-    "date",
-)
 _SHA = "a" * 40
 _REPO = "repo-42"
 _OTHER = "repo-17"
 _ADDRESS = "https://lab.invalid"
 _BRANCH = "lab-extension"
-
-
-@lru_cache(maxsize=1)
-def _mounts() -> list[str]:
-    """Expose only fixed system executables and their dynamic libraries."""
-    files = {f"/usr/bin/{name}" for name in _PROGRAMS}
-    for path in sorted(files):
-        deps = subprocess.check_output(
-            ["/usr/bin/ldd", path],
-            env={"LC_ALL": "C"},
-            stderr=subprocess.STDOUT,
-            text=True,
-        )
-        files.update(re.findall(r"(/\S+) \(", deps))
-    return [arg for path in sorted(files) for arg in ("--ro-bind", path, path)]
 
 
 def _command(root: Path) -> list[str]:
@@ -90,13 +59,22 @@ def _command(root: Path) -> list[str]:
         "--setenv",
         "EXPECTED_COMMIT",
         _SHA,
-        *_mounts(),
+        "--ro-bind",
+        "/usr",
+        "/usr",
         "--symlink",
         "usr/bin",
         "/bin",
-        "--dev-bind",
-        "/dev/null",
-        "/dev/null",
+        "--symlink",
+        "usr/lib",
+        "/lib",
+        "--symlink",
+        "usr/lib64",
+        "/lib64",
+        "--proc",
+        "/proc",
+        "--dev",
+        "/dev",
         "--ro-bind",
         str(root),
         "/job",
@@ -130,6 +108,21 @@ cat /tmp/events
 _STUB = r"""#!/bin/bash
 set -eu
 name=${0##*/}
+if [[ $name == uv ]]; then
+    [[ ${1:-} == run ]] || exit 1
+    shift
+    exec "$@"
+elif [[ $name == curl ]]; then
+    args=("$@")
+    for i in "${!args[@]}"; do
+        if [[ ${args[i]} == @- ]]; then
+            args[i]=$(cat)
+        fi
+    done
+    set -- "${args[@]}"
+elif [[ ${2:-} != load ]]; then
+    exit 0
+fi
 printf '%s\0' "$name" "$#" "$@" >> /tmp/events
 if [[ $name == infrahubctl ]]; then
     if [[ $1 == schema ]]; then
@@ -156,6 +149,20 @@ else
         cat "/job/$phase-next"
     fi
 fi
+"""
+
+
+_CLOCK = r"""
+unset SECONDS
+SECONDS=0
+sleep() { SECONDS=$((SECONDS + $1)); }
+date() {
+    if [[ $* == +%s ]]; then
+        echo $((1700000000 + SECONDS))
+    else
+        command date "$@"
+    fi
+}
 """
 
 
@@ -303,14 +310,14 @@ def grade_waits(script: str) -> tuple[bool, str]:
             root = Path(tmp)
             command = _command(root)
             (root / "bin").mkdir()
-            for name in ("curl", "infrahubctl"):
+            for name in ("curl", "infrahubctl", "uv"):
                 stub = root / "bin" / name
                 stub.write_text(_STUB)
                 stub.chmod(0o755)
             (root / "run").write_text(_RUN)
             (root / "answer").write_text(
                 "echo $$ > /tmp/answer-pid\n"
-                "sleep() { SECONDS=$((SECONDS + 60)); }\n" + script
+                + _CLOCK + script
             )
             for first, second, stop in (
                 ("ready", "ready", ""),
