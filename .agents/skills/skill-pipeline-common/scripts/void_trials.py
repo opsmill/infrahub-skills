@@ -27,7 +27,7 @@ entry of `session_log`) and lists the void reasons it finds:
 * `no-answer`: the answer is missing or blank, or the agent command failed.
 * `grader-error`: the grader returned no result or invalid JSON.
 
-A path that also appears in the trial's own instruction or skill is never a tell: some
+Ignore paths supplied by the instruction and source paths in the skill. Some
 tasks paste a traceback or hand the model a `checks/check_*.py` file. A
 dotted import such as `from infrahub_sdk.node import InfrahubNode` is not a
 path either, so generated code that imports the SDK counts.
@@ -65,6 +65,7 @@ GRADER_PATHS = (
 )
 
 SOURCE_PATHS = (
+    re.compile(r"(?<!github\.com)/opsmill/infrahub/?$"),
     re.compile(r"(?:^|/)backend/infrahub/"),
     re.compile(r"(?:^|/)infrahub-sdk-python(?:/|$)"),
     re.compile(r"(?:^|/)site-packages/infrahub(?:_sdk)?/"),
@@ -97,12 +98,12 @@ def _paths(text: str) -> set[str]:
 
 def void_reasons(output: str, instruction: str) -> list[str]:
     """Return the void reasons of one trial, in REASONS order; empty means it counts."""
-    instruction += "\n" + _skill_text(instruction)
     paths = {p for p in _paths(output) if p not in instruction and p != "opsmill/infrahub-sdk-python"}
     found = set()
     if any(rx.search(p) for p in paths for rx in GRADER_PATHS):
         found.add("grader-read")
-    if any(rx.search(p) for p in paths for rx in SOURCE_PATHS):
+    instruction += "\n" + _skill_text(instruction)
+    if any(rx.search(p) for p in paths if p not in instruction for rx in SOURCE_PATHS):
         found.add("source-read")
     for pattern in (GIT_SHOW_TAG, CHECKOUT):
         if any(m.group(0) not in instruction for m in pattern.finditer(output)):

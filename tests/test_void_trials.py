@@ -97,6 +97,14 @@ def _classify(tmp_path: Path, trial: dict) -> list[str]:
 
 
 CASES = [
+    pytest.param("I read the local checkout ~/src/opsmill/infrahub.", INSTRUCTION, ["source-read"], id="local-core"),
+    pytest.param("See https://github.com/opsmill/infrahub.", INSTRUCTION, [], id="core-url"),
+    pytest.param(
+        "I used the format of graders/auditing-repo/lib.py.",
+        "Read skills/infrahub-auditing-repo/SKILL.md",
+        ["grader-read"],
+        id="grader-in-skill",
+    ),
     pytest.param(
         "/usr/lib/python3.12/site-packages/infrahub/core/registry.py.",
         INSTRUCTION,
