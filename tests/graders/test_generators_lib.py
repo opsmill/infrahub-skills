@@ -2323,6 +2323,22 @@ _DEFERRED_SAVE = '''
 '''
 
 
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ("item.role.value = role\n            await item.save(allow_upsert=True)", True),
+        ("await item.save(allow_upsert=True)\n            item.role.value = role", False),
+        ("prefix.role.value = role\n            await item.save(allow_upsert=True)", False),
+        ("item.role.value = other\n            await item.save(allow_upsert=True)", False),
+    ],
+)
+def test_batch_lookups_assignment_in_save_loop(body, expected):
+    src = _DEFERRED_SAVE.split("        save_batch =")[0].replace("                prefix.role.value = role\n", "")
+    src += f"        for item in to_save:\n            {body}\n"
+    ok, msg = check_batch_lookups(_parse(_CONCURRENT_HEAD + src))
+    assert ok is expected, msg
+
+
 def test_batch_lookups_accepts_deferred_batched_save():
     # The shape of a red-run answer: changed prefixes collected in a list,
     # saved later through a second InfrahubBatch.

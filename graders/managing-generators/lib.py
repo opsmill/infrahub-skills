@@ -4469,7 +4469,7 @@ class _BatchFlow:
             out.append((call, isinstance(upsert, ast.Constant) and upsert.value is True))
         return out
 
-    def save_sites(self, call: ast.Call) -> list[ast.AST]:
+    def save_sites(self, call: ast.Call) -> list[tuple[ast.Call, ast.For | ast.AsyncFor | None]]:
         """Where the decision to save is made.
 
         A save of an item of a list the code filled earlier is decided where
@@ -4482,8 +4482,8 @@ class _BatchFlow:
             task = get_kwarg(call, "task") or (call.args[0] if call.args else None)
             target = task.value if isinstance(task, ast.Attribute) else None
         if not isinstance(target, ast.Name):
-            return [call]
-        lists: set[str] = set()
+            return [(call, None)]
+        lists: dict[str, ast.For | ast.AsyncFor | None] = {}
         for loop in ast.walk(fn):
             if not isinstance(loop, (ast.For, ast.AsyncFor, *_COMPREHENSIONS)) or call not in ast.walk(loop):
                 continue
@@ -4494,19 +4494,19 @@ class _BatchFlow:
                     and isinstance(node.iter, ast.Name)
                     and "PREFIXES" in self.tag(node.iter, fn)
                 ):
-                    lists.add(node.iter.id)
+                    lists[node.iter.id] = loop if isinstance(loop, (ast.For, ast.AsyncFor)) else None
         if not lists:
-            return [call]
+            return [(call, None)]
         appends = [
-            c for c in self.calls()
+            (c, lists[c.func.value.id]) for c in self.calls()
             if isinstance(c.func, ast.Attribute)
             and c.func.attr in ("append", "add")
             and isinstance(c.func.value, ast.Name)
-            and c.func.value.id in lists
+            and self.owner[id(c)] is fn and c.func.value.id in lists
             and c.args
             and "PREFIX" in self.tag(c.args[0], self.owner[id(c)])
         ]
-        return appends or [call]
+        return appends or [(call, None)]
 
     def allocation_task(self, call: ast.Call) -> ast.Call | None:
         """``call`` when it allocates, directly or as a ``batch.add(task=...)``."""
@@ -4651,12 +4651,14 @@ def _partition(
     return ast.dump(gen.iter), ast.dump(test[1]), test[2]
 
 
-def _role_paths(flow: _BatchFlow, fn: ast.AST, save: ast.AST) -> list[ast.AST] | None:
+def _role_paths(
+    flow: _BatchFlow, fn: ast.AST, site: ast.Call, save: ast.Call, loop: ast.For | ast.AsyncFor | None,
+) -> list[ast.AST] | None:
     """Match the changed path to its save and return statements run for unchanged prefixes."""
     for block in flow.statement_lists(fn):
         for idx, stmt in enumerate(block):
             before, after = block[:idx], block[idx + 1:]
-            if isinstance(stmt, ast.For) and isinstance(stmt.target, ast.Name) and _contains(stmt.body, save):
+            if isinstance(stmt, ast.For) and isinstance(stmt.target, ast.Name) and _contains(stmt.body, site):
                 part = _partition(flow, fn, stmt.iter, before)
                 if not part or not part[2]:
                     continue
@@ -4686,7 +4688,7 @@ def _role_paths(flow: _BatchFlow, fn: ast.AST, save: ast.AST) -> list[ast.AST] |
                     changed, unchanged = stmt.orelse, stmt.body
                     if _ends_branch(stmt.body):
                         changed = changed + after
-                if not _contains(changed, save):
+                if not _contains(changed, site):
                     continue
                 # IDs collected unconditionally also include unchanged outputs.
                 common = before if _ends_branch(unchanged) else before + after
@@ -4695,8 +4697,17 @@ def _role_paths(flow: _BatchFlow, fn: ast.AST, save: ast.AST) -> list[ast.AST] |
                 continue
             writes = [
                 s for s in changed
-                if (s.lineno, s.col_offset) < (save.lineno, save.col_offset) and _writes_role(s, prefix)
+                if (s.lineno, s.col_offset) < (site.lineno, site.col_offset) and _writes_role(s, prefix)
             ]
+            # A deferred save can set the role on the collected item just before saving it.
+            if loop is not None and isinstance(loop.target, ast.Name):
+                if not site.args or ast.dump(site.args[0]) != ast.dump(prefix) or site.lineno >= loop.lineno:
+                    continue
+                item = ast.Name(id=loop.target.id, ctx=ast.Load())
+                writes.extend(
+                    s for s in loop.body
+                    if (s.lineno, s.col_offset) < (save.lineno, save.col_offset) and _writes_role(s, item)
+                )
             if writes and ast.dump(writes[-1].value) == wanted:
                 return unchanged
     return None
@@ -4839,10 +4850,10 @@ def check_batch_lookups_use_returned_nodes(
     for call, upsert in saves:
         if not upsert:
             problems.append("saves the prefix without allow_upsert=True")
-    sites = [site for call, _ in saves for site in flow.save_sites(call)]
-    for save in sites:
+    sites = [(call, site, loop) for call, _ in saves for site, loop in flow.save_sites(call)]
+    for save, site, loop in sites:
         fn = flow.owner[id(save)]
-        unchanged = _role_paths(flow, fn, save)
+        unchanged = _role_paths(flow, fn, site, save, loop)
         if unchanged is None:
             problems.append(
                 "saves the prefix without first comparing its role and assigning the desired value only on change"
