@@ -576,7 +576,11 @@ The default verdict is `clear (unverified)`.
   output shape duplicates an existing generic.
 - `yagni-generator-query-shape-too-broad` (step 4, LOW) —
   the trigger group in the data query, focal-exclude
-  loops, or `>2` top-level kind sections. Frequently
+  loops, `>2` top-level kind sections, or a query that
+  fetches every candidate's nested details while the
+  Python picks one winner on its keys (fetch all, then
+  pick; cite the query and the Python selection in
+  `sites`). Frequently
   co-occurs with `yagni-missing-inverse-forces-python-filter`;
   re-check both together.
 - `yagni-imperative-allocation-vs-resource-pool` (step 2, MEDIUM) —
@@ -665,7 +669,7 @@ ones that apply to it:
 
 | Field | Type | Carried by |
 | ----- | ---- | ---------- |
-| `sites` | list of `path` or `path:line` | Any finding proposing a removal or rename. Every live reference site, from a repo-wide search; a file nothing registers, includes or imports is dead code, not a site ([Check 3](rules/audit-cites-all-reference-sites.md)). `file` locates the finding; `sites` is the set to change |
+| `sites` | list of `path` or `path:line` | Any finding proposing a removal or rename, and a fetch-all-then-pick query-shape finding, which lists the query and the Python selection site. Every live reference site, from a repo-wide search; a file nothing registers, includes or imports is dead code, not a site ([Check 3](rules/audit-cites-all-reference-sites.md)). `file` locates the finding; `sites` is the set to change |
 | `verified_against` | string | Any finding whose claim rests on something it had to go and check. Names the artifact introspected and its version for a proposed filter, schema field or config key, and records an incomplete or unrun reference sweep for `sites`. States plainly when verification was not possible; an in-repo analogy is not verification |
 | `feasibility` | verdict token | Any generic-extraction finding. Defaults to `clear (unverified)`; see the rule's feasibility gate for the full verdict list |
 
