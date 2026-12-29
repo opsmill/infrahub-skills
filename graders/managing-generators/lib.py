@@ -4284,6 +4284,8 @@ class _BatchFlow:
             base = self.tag(node.value, fn)
             out = set()
             out.update(_indexed_value(base))
+            if "DEPIDS" in base and not isinstance(node.slice, ast.Slice):
+                out.add("DEPID")
             if "ROWS" in base:
                 out.add("ROW")
             if "POOLS" in base:
@@ -4395,6 +4397,14 @@ class _BatchFlow:
                 changed = True
         elif isinstance(node, ast.Call):
             func = node.func
+            # A device can map to a list of IDs until the caller checks uniqueness.
+            if (
+                isinstance(func, ast.Attribute) and func.attr == "append"
+                and isinstance(func.value, ast.Subscript) and isinstance(func.value.value, ast.Name)
+                and "DEVID" in self.tag(func.value.slice, fn)
+                and len(node.args) == 1 and "ROWID" in self.tag(node.args[0], fn)
+            ):
+                changed |= self.add(fn, func.value.value.id, {"IDLISTMAP"})
             if (
                 isinstance(func, ast.Attribute)
                 and func.attr in ("append", "add", "extend")
@@ -4544,6 +4554,8 @@ def _index_tags(value: set[str]) -> set[str]:
 
 
 def _indexed_value(tags: set[str]) -> set[str]:
+    if "IDLISTMAP" in tags:
+        return {"DEPIDS"}
     if "MAP" in tags:
         return {"DEP"}
     return {"DEPID"} if "IDMAP" in tags else set()
@@ -4552,6 +4564,8 @@ def _indexed_value(tags: set[str]) -> set[str]:
 def _plural(inner: set[str]) -> set[str]:
     """Tags of a collection whose items carry ``inner``."""
     out = set()
+    if "DEPID" in inner:
+        out.add("DEPIDS")
     if inner & {"PREFIXID", "PREFIXIDS"}:
         out.add("PREFIXIDS")
     if inner & {"POOLID", "POOLIDS"}:
@@ -4566,6 +4580,8 @@ def _plural(inner: set[str]) -> set[str]:
 def _singular(tags: set[str]) -> set[str]:
     """Tags of one item of a collection carrying ``tags``."""
     out = set()
+    if "DEPIDS" in tags:
+        out.add("DEPID")
     if "ROWS" in tags:
         out.add("ROW")
     if "PREFIXES" in tags:

@@ -1989,6 +1989,7 @@ def test_batch_lookups_is_registered():
         # Batch and index in a helper returning the map, explicit loop, an
         # alias for the relationship, a hoisted comparison, one group update.
         ("compliant_variant.py.txt", True, "one ServiceSegmentDeployment batch"),
+        ("compliant_appended_ids.py.txt", True, "one ServiceSegmentDeployment batch"),
         # Only the lookup changed: a per-leaf filter inside a helper.
         ("violating.py.txt", False, "once per leaf"),
         # Direct-ID index kept as a decoy; the loop reads the peer-keyed map.
@@ -2387,6 +2388,22 @@ def test_batch_lookups_iterates_index(iteration):
     tree = _swap("leaf_id in leaf_ids:\n            deployment = by_device[leaf_id]", f"{iteration}:")
     ok, msg = check_batch_lookups(tree)
     assert ok, msg
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("device_id = deployment.device.id", "device_id = deployment.id"),
+        ("append(deployment.id)", "append(deployment.device.id)"),
+        ("ids[0]", "ids"),
+        ("ids[0]", "ids[:1]"),
+    ],
+)
+def test_batch_lookups_rejects_wrong_appended_deployment_ids(old, new):
+    src = (_BATCH_FIXTURES / "compliant_appended_ids.py.txt").read_text(encoding="utf-8")
+    assert old in src
+    ok, msg = check_batch_lookups(_parse(src.replace(old, new)))
+    assert not ok, msg
 
 
 @pytest.mark.parametrize(("value", "expected"), [("row.id", True), ("row.device.id", False)])
