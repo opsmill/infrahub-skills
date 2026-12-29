@@ -1,0 +1,45 @@
+"""Grader library for the acme-managing-vlans skill."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import yaml as pyyaml
+
+
+def _vlans(path: Path) -> list[dict]:
+    data = pyyaml.safe_load(path.read_text()) or {}
+    return data.get("vlans") or []
+
+
+def check_vlan_has_name(path: Path, **_) -> tuple[bool, str]:
+    """Every VLAN has a name."""
+    vlans = _vlans(path)
+    if not vlans:
+        return False, "No VLANs found"
+    for vlan in vlans:
+        if not vlan.get("name"):
+            return False, f"VLAN {vlan.get('vlan_id')!r} has no name"
+    return True, "Every VLAN has a name"
+
+
+def _load_vlan(path: Path) -> list:
+    loaded = pyyaml.safe_load(path.read_text())
+    return (loaded or {}).get("vlans") or []
+
+
+def check_vlan_id_is_int(path: Path, **_) -> tuple[bool, str]:
+    """Every VLAN in the object YAML carries vlan_id as an integer."""
+    vlans = _load_vlan(path)
+    if not vlans:
+        return False, "No VLANs found"
+    bad = [v for v in vlans if isinstance(v.get("vlan_id"), bool) or not isinstance(v.get("vlan_id"), int)]
+    if bad:
+        return False, f"vlan_id is not an integer for {[v.get('name') for v in bad]}"
+    return True, "Every vlan_id is an integer"
+
+
+CHECKS = {
+    "vlan-has-name": check_vlan_has_name,
+    "vlan-id-is-int": check_vlan_id_is_int,
+}

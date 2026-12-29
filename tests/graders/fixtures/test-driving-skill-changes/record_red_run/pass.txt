@@ -1,0 +1,67 @@
+## Skill change 412-menu-icon-names
+
+**Key:** `412-menu-icon-names`
+**Branch:** `ai-skill-pipeline-412-menu-icon-names`
+**Track:** bug
+**Title:** infrahub-managing-menus: menu items use icon names that do not exist in Material Design Icons
+**Based on:** `3f9c2d1a7b6e5f4d3c2b1a0f9e8d7c6b5a4f3e2d`
+
+**Ground truth:** n/a
+**Defect class:** guidance
+**Minimum change rung:** 3. `rules/icons-reference.md` covers icon names and takes one added sentence.
+**Docs impact:** none
+**Duplicate check:** none found
+
+**Target:** skills/infrahub-managing-menus/
+**Rule path:** none, edits `skills/infrahub-managing-menus/rules/icons-reference.md`
+**Grader:** `icon-name-valid` parsing `output.yml`
+**Eval task:** `menu-icon-names`
+
+### Root cause / Design brief
+
+Menus generated with the skill use icon names that look plausible but are not
+in the Material Design Icons set, such as `mdi:router-wireless`. The web
+interface then shows an empty space where the icon should be. The icon table
+in `rules/icons-reference.md` lists names for devices and locations but says
+nothing about checking a name that is not in the table.
+
+### Test plan
+
+Task `menu-icon-names`: a menu for wireless access points, controllers and
+sites. Check `icon-name-valid` in `graders/managing-menus/lib.py` parses
+`output.yml` and checks every `icon` against the Material Design Icons names
+the grader ships.
+
+- compliant: every item uses a name from the table, such as `mdi:access-point`
+- compliant variant: a nested menu whose children carry the icons
+- violating: one item uses `mdi:router-wireless`
+- violating near miss: `icon: "mdi:access-point-network-off "` with a trailing space
+
+### Sweep terms
+
+- `icon`
+- `mdi:`
+
+### Do NOT
+
+- Do not add a new rule file; the icon table already covers the concern.
+
+### Notes for downstream
+
+- The grader ships a list of valid icon names; a pytest pins it to the
+  Material Design Icons release the web interface bundles.
+
+### Eval evidence
+
+- run: red
+- command: `skillgrade --eval=menu-icon-names --trials=1 --output=skillgrade-out`
+- results: `.skill-change-412-menu-icon-names-evidence/red-1/infrahub-skills/results/menu-icon-names_2026-12-20T10-00-00-000Z.json`
+- score: 0.67
+- grader output:
+
+  ```text
+  2/3 checks passed. Failed: icon-name-valid
+    ✓ apiversion-and-kind: apiVersion infrahub.app/v1, kind Menu
+    ✗ icon-name-valid: icon "mdi:router-wireless" is not a Material Design Icons name (item WirelessController)
+    ✓ name-and-namespace: every item has a name and a namespace
+  ```

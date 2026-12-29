@@ -19,7 +19,8 @@ and not invoked directly.
 
 Both files exist because more than one stage needs the same fact. The handoff
 format is written by the two entrances and read by the two stages after them;
-the ground truth ladder is run by both entrances. Four copies of either would
+the ground truth ladder is run by both entrances, and by the rule content
+reviewer in `implementing-skill-changes`. Four copies of either would
 drift, which is what
 [`../../../dev/guidelines/minimum-change.md`](../../../dev/guidelines/minimum-change.md)
 rung 2 is about.
@@ -41,4 +42,4 @@ rung 2 is about.
 | File | Written by | Read by |
 | --- | --- | --- |
 | `handoff-format.md` | `analyzing-skill-bugs`, `grilling-skill-features` | `test-driving-skill-changes`, `implementing-skill-changes` |
-| `ground-truth.md` | nobody, it is a procedure | both entrance stages |
+| `ground-truth.md` | nobody, it is a procedure | both entrance stages, and the rule content reviewer of `implementing-skill-changes` |

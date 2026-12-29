@@ -1,0 +1,51 @@
+## Skill change 418-targets-names-group
+
+**Key:** `418-targets-names-group`
+**Branch:** `ai-skill-pipeline-418-targets-names-group`
+**Track:** feature
+**Title:** A targeted check's `targets` names a group, not a node kind
+**Based on:** `2b3c2b5`
+
+**Ground truth:** verified by the user against Infrahub source
+**Defect class:** guidance
+**Minimum change rung:** 6. A new rule file in the `registration-` category.
+**Docs impact:** none
+**Duplicate check:** none found
+
+**Target:** skills/acme-managing-checks/
+**Rule path:** skills/acme-managing-checks/rules/registration-targets.md
+**Grader:** `targets-names-group` parsing `.infrahub.yml`
+**Eval task:** `register-targeted-check-group`
+
+### Root cause / Design brief
+
+Lens 1: observed twice, in two sessions this month. The agent wrote the node
+kind `DcimDevice` in `targets`, so the check never ran.
+
+Add `registration-targets.md`: `targets` names a `CoreStandardGroup`, never a
+node kind.
+
+### Assumptions
+
+- **Open point:** impact of the new rule
+  - Value: HIGH
+  - Source: `registration-query-name.md`
+
+### Test plan
+
+- compliant: `targets: edge_routers`
+- compliant variant: the group defined in a separate object file
+- violating: `targets: DcimDevice`
+- violating near miss: the group name on the entry of a different check
+
+### Sweep terms
+
+- `targets`
+
+### Do NOT
+
+- Do not edit `registration-query-name.md`.
+
+### Notes for downstream
+
+none

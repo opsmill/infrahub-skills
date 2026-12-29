@@ -2542,6 +2542,459 @@ def check_generic_membership_consumers_noted(
     return True, f"comments name affected consumers: {hits}"
 
 
+# ---------------------------------------------------------------------------
+# Hoisting node attributes onto a generic (migration-hoist-attributes-to-generic)
+# ---------------------------------------------------------------------------
+
+# The hoist-attributes-to-generic task moves these three attributes from
+# DcimSwitch, DcimRouter and DcimFirewall onto the existing DcimDevice
+# generic. The node kinds are read from the answer's schema; the attribute
+# names fall back to whatever the answer put on the generic when it renamed
+# them (the rename route of the rule).
+_HOIST_GENERIC = "DcimDevice"
+_HOIST_ATTRS = frozenset({"serial_number", "asset_tag", "os_version"})
+_ALL_KINDS = "*"
+_KIND_LIKE = re.compile(r"[A-Z][A-Za-z0-9]+")
+_SCHEMA_FETCH_METHODS = frozenset({"get", "fetch", "all"})
+
+
+def _hoist_targets(schema: dict) -> tuple[set[str], set[str], set[str]]:
+    """Inheriting nodes, moved attributes and all generic attributes."""
+    generic_attrs: set[str] = set()
+    nodes: set[str] = set()
+    for section, entity in _entities(schema):
+        kind = f"{entity.get('namespace', '')}{entity.get('name', '')}"
+        if section == "generics" and kind == _HOIST_GENERIC:
+            generic_attrs = {
+                str(a.get("name")) for a in entity.get("attributes") or []
+                if isinstance(a, dict) and a.get("name")
+            }
+        if section == "nodes" and _HOIST_GENERIC in (entity.get("inherit_from") or []):
+            nodes.add(kind)
+    moved = generic_attrs - {"name"}
+    return nodes, moved, generic_attrs
+
+
+class _SchemaFlow:
+    """A small dataflow over one Python script, for the hoist check.
+
+    It answers two questions about an expression: which strings it may hold
+    (`values`), and which schema kinds it was fetched from a running instance
+    for (`fetched`). A name resolves to its latest binding before the use in
+    the same function or comprehension scope, then to the enclosing scope,
+    so two loops that reuse `attr` for different schemas stay apart.
+
+    Known gaps: attribute stores (`self.x = ...`) and class scopes are not followed. A script that reaches
+    the schema only through one of those scores as not having read it.
+    """
+
+    def __init__(self, tree: ast.AST) -> None:
+        self.tree = tree
+        self.parent: dict[ast.AST, ast.AST] = {}
+        for node in ast.walk(tree):
+            for child in ast.iter_child_nodes(node):
+                self.parent[child] = node
+        self.funcs: dict[str, ast.AST] = {}
+        self.bindings: dict[tuple[int, str], list[tuple[tuple[int, int], str, Any]]] = {}
+        self.calls: dict[str, list[tuple[ast.Call, ast.AST]]] = {}
+        self._visiting: set[tuple[int, str]] = set()
+        self.active_calls: dict[ast.AST, ast.Call] = {}
+        self._collect()
+
+    # -- scopes and bindings ------------------------------------------------
+
+    def scope_of(self, node: ast.AST) -> ast.AST:
+        cur = self.parent.get(node)
+        while cur is not None:
+            if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda,
+                                ast.ListComp, ast.SetComp, ast.DictComp,
+                                ast.GeneratorExp, ast.Module)):
+                return cur
+            cur = self.parent.get(cur)
+        return self.tree
+
+    def _bind(self, scope: ast.AST, target: ast.AST, pos: tuple[int, int],
+              how: str, src: Any) -> None:
+        for name in ast.walk(target):
+            if isinstance(name, ast.Name):
+                self.bindings.setdefault((id(scope), name.id), []).append((pos, how, src))
+
+    @staticmethod
+    def _end(node: ast.AST) -> tuple[int, int]:
+        return (getattr(node, "end_lineno", 0) or 0, getattr(node, "end_col_offset", 0) or 0)
+
+    def _collect(self) -> None:
+        for node in ast.walk(self.tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                self.funcs[node.name] = node
+                args = node.args
+                params = [*args.posonlyargs, *args.args, *args.kwonlyargs]
+                for index, arg in enumerate(params):
+                    self.bindings.setdefault((id(node), arg.arg), []).append(
+                        ((0, 0), "param", (node, index, arg.arg))
+                    )
+            elif isinstance(node, ast.Assign):
+                if isinstance(self.parent.get(node), ast.ExceptHandler) and (
+                    isinstance(node.value, ast.Constant) and node.value.value is None
+                ):
+                    continue
+                scope = self.scope_of(node)
+                for target in node.targets:
+                    self._bind(scope, target, self._end(node), "expr", node.value)
+            elif isinstance(node, (ast.AnnAssign, ast.AugAssign)) and node.value is not None:
+                self._bind(self.scope_of(node), node.target, self._end(node), "expr", node.value)
+            elif isinstance(node, ast.NamedExpr):
+                self._bind(self.scope_of(node), node.target, self._end(node), "expr", node.value)
+            elif isinstance(node, (ast.For, ast.AsyncFor)):
+                self._bind(self.scope_of(node), node.target, self._end(node.target),
+                           "iter", node.iter)
+            elif isinstance(node, ast.comprehension):
+                # Comprehension targets live in the comprehension's own scope.
+                comp = self.parent.get(node)
+                self._bind(comp, node.target, (0, 0), "iter", node.iter)
+            elif isinstance(node, ast.withitem) and node.optional_vars is not None:
+                self._bind(self.scope_of(node.context_expr), node.optional_vars,
+                           self._end(node.optional_vars), "expr", node.context_expr)
+            elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                  and node.func.attr == "append" and isinstance(node.func.value, ast.Name) and node.args):
+                self._bind(self.scope_of(node), node.func.value, self._end(node), "append", node.args[0])
+            elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+                self.calls.setdefault(node.func.id, []).append((node, self.scope_of(node)))
+
+    def _lookup(self, name: str, scope: ast.AST, pos: tuple[int, int]) -> list[tuple[str, Any]]:
+        while True:
+            entries = self.bindings.get((id(scope), name))
+            if entries:
+                before = [e for e in entries if e[0] <= pos]
+                if before:
+                    latest = max((p for p, how, _ in before if how != "append"), default=(0, 0))
+                    return [(how, src) for p, how, src in before if p >= latest]
+                return [(how, src) for _p, how, src in entries]
+            if scope is self.tree:
+                return []
+            outer = self.scope_of(scope)
+            # A function body runs after the module is set up, so every
+            # module-level binding is visible to it.
+            if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+                pos = (10**9, 0)
+            scope = outer
+
+    # -- evaluation ---------------------------------------------------------
+
+    def _resolve(self, name: ast.Name, what: str) -> set[str]:
+        key = (id(name), what)
+        if key in self._visiting:
+            return set()
+        self._visiting.add(key)
+        try:
+            out: set[str] = set()
+            pos = (name.lineno, name.col_offset)
+            for how, src in self._lookup(name.id, self.scope_of(name), pos):
+                if how == "param":
+                    func, index, pname = src
+                    for call, _scope in self.calls.get(func.name, []):
+                        if self.active_calls.get(func, call) is not call:
+                            continue
+                        arg = None
+                        if index < len(call.args):
+                            arg = call.args[index]
+                        for kw in call.keywords:
+                            if kw.arg == pname:
+                                arg = kw.value
+                        if arg is not None:
+                            out |= self.eval(arg, what)
+                else:
+                    out |= self.eval(src, what)
+            return out
+        finally:
+            self._visiting.discard(key)
+
+    def _children(self, node: ast.AST, what: str) -> set[str]:
+        out: set[str] = set()
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.expr):
+                out |= self.eval(child, what)
+        return out
+
+    def eval(self, node: ast.AST, what: str) -> set[str]:
+        """`what` is "values" (strings held) or "fetched" (schema kinds)."""
+        if isinstance(node, ast.Name):
+            return self._resolve(node, what)
+        if what == "values":
+            if isinstance(node, ast.Constant):
+                return {node.value} if isinstance(node.value, str) else set()
+            if isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
+                return set()
+            if isinstance(node, ast.Call):
+                # tuple(...), sorted(...), str.format(...): the strings inside.
+                out = set()
+                for arg in [*node.args, *(k.value for k in node.keywords)]:
+                    out |= self.eval(arg, what)
+                if isinstance(node.func, ast.Attribute):
+                    out |= self.eval(node.func.value, what)
+                return out
+            if isinstance(node, ast.Attribute):
+                return set()
+            return self._children(node, what)
+        # what == "fetched"
+        if isinstance(node, ast.Call):
+            fetched = self._fetch_kinds(node)
+            if fetched is not None:
+                return fetched
+            if isinstance(node.func, ast.Name) and node.func.id in self.funcs:
+                func = self.funcs[node.func.id]
+                out: set[str] = set()
+                if func in self.active_calls:
+                    return out
+                self.active_calls[func] = node
+                try:
+                    for sub in ast.walk(func):
+                        if isinstance(sub, ast.Return) and sub.value is not None and self.scope_of(sub) is func:
+                            out |= self.eval(sub.value, what)
+                finally:
+                    del self.active_calls[func]
+                return out
+            out = set()
+            if isinstance(node.func, ast.Attribute):
+                base = self.eval(node.func.value, what)
+                if node.func.attr == "get" and node.args and _ALL_KINDS in base:
+                    narrowed = self._kinds(self.eval(node.args[0], "values"))
+                    if narrowed:
+                        return narrowed
+                out |= base
+            for arg in [*node.args, *(k.value for k in node.keywords)]:
+                out |= self.eval(arg, what)
+            return out
+        if isinstance(node, ast.Subscript):
+            base = self.eval(node.value, what)
+            if _ALL_KINDS in base:
+                narrowed = self._kinds(self.eval(node.slice, "values"))
+                if narrowed:
+                    return narrowed
+            return base
+        if isinstance(node, ast.Attribute):
+            return self.eval(node.value, what)
+        if isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp)):
+            return self.eval(node.elt, what)
+        if isinstance(node, ast.DictComp):
+            return self.eval(node.value, what)
+        if isinstance(node, ast.Constant):
+            return set()
+        return self._children(node, what)
+
+    @staticmethod
+    def _kinds(values: set[str]) -> set[str]:
+        return {v for v in values if _KIND_LIKE.fullmatch(v)}
+
+    @staticmethod
+    def _attr_chain(func: ast.AST) -> list[str]:
+        chain: list[str] = []
+        while isinstance(func, ast.Attribute):
+            chain.append(func.attr)
+            func = func.value
+        if isinstance(func, ast.Name):
+            chain.append(func.id)
+        return list(reversed(chain))
+
+    def _fetch_kinds(self, call: ast.Call) -> set[str] | None:
+        """Kinds a call fetches from the instance's schema API, or None."""
+        chain = self._attr_chain(call.func)
+        args = [*call.args, *(k.value for k in call.keywords)]
+        is_sdk = (isinstance(call.func, ast.Attribute) and isinstance(call.func.value, ast.Attribute)
+                  and chain[-2] == "schema"
+                  and chain[-1] in _SCHEMA_FETCH_METHODS)
+        values: set[str] = set()
+        if not is_sdk:
+            args = call.args[:1] + [kw.value for kw in call.keywords if kw.arg == "url"]
+        for arg in args:
+            values |= self.eval(arg, "values")
+        for value in tuple(values):
+            match = re.search(r"/api/schema/([A-Z][A-Za-z0-9]+)(?:[/?#]|$)", value)
+            if match:
+                values.add(match[1])
+        is_http = any("/api/schema" in v for v in values)
+        if not (is_sdk or is_http):
+            return None
+        if is_sdk and chain[-1] == "all":
+            return {_ALL_KINDS}
+        return self._kinds(values) or {_ALL_KINDS}
+
+    def fetches(self) -> list[ast.Call]:
+        return [n for n in ast.walk(self.tree)
+                if isinstance(n, ast.Call) and self._fetch_kinds(n) is not None]
+
+    def inherited_reads(self) -> list[ast.AST]:
+        """The objects whose `inherited` property the code reads."""
+        objs: list[ast.AST] = []
+        for node in ast.walk(self.tree):
+            if isinstance(node, ast.Attribute) and node.attr == "inherited":
+                objs.append(node.value)
+            elif isinstance(node, ast.Subscript) and _is_str(node.slice, "inherited"):
+                objs.append(node.value)
+            elif isinstance(node, ast.Call):
+                args = node.args
+                if isinstance(node.func, ast.Attribute) and node.func.attr == "get" \
+                        and args and _is_str(args[0], "inherited"):
+                    objs.append(node.func.value)
+                elif isinstance(node.func, ast.Name) and node.func.id == "getattr" \
+                        and len(args) >= 2 and _is_str(args[1], "inherited"):
+                    objs.append(args[0])
+        return objs
+
+
+def _is_str(node: ast.AST, value: str) -> bool:
+    return isinstance(node, ast.Constant) and node.value == value
+
+
+def _code_strings(tree: ast.AST) -> set[str]:
+    """String constants of the code, leaving out docstrings and bare strings."""
+    bare = {
+        id(n.value) for n in ast.walk(tree)
+        if isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant)
+    }
+    return {
+        n.value for n in ast.walk(tree)
+        if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in bare
+    }
+
+
+def check_hoist_inherited_flag_checked(
+    schema: dict, *, sources: dict[str, str] | None = None, **_: Any
+) -> tuple[bool, str]:
+    """The post-load script reads `inherited` on the moved node attributes.
+
+    On an instance that already holds the node schema, attributes moved onto
+    a generic stay local to each node (`inherited: false`). Checking that the
+    nodes list the generic in `inherit_from`, or that the attributes and
+    their values are still there, passes on exactly that outcome. Only the
+    `inherited` property of each moved attribute, read from the node schemas
+    the running instance returns, tells the two outcomes apart.
+    """
+    src = (sources or {}).get("py", "")
+    if not src.strip():
+        return False, "no post-load script produced (output.py)"
+    try:
+        tree = ast.parse(src)
+    except SyntaxError as exc:
+        return False, f"output.py does not parse: {exc.msg}"
+    nodes, moved, generic_names = _hoist_targets(schema)
+    missing = {"DcimSwitch", "DcimRouter", "DcimFirewall"} - nodes
+    if missing:
+        return False, f"{sorted(missing)} must inherit {_HOIST_GENERIC}"
+    if len(moved) < len(_HOIST_ATTRS):
+        return False, f"move all three attributes onto {_HOIST_GENERIC}"
+
+    for section, entity in _entities(schema):
+        kind = f"{entity.get('namespace', '')}{entity.get('name', '')}"
+        if section == "generics" and kind == _HOIST_GENERIC:
+            for attr in entity.get("attributes") or []:
+                if isinstance(attr, dict) and str(attr.get("name")) in moved - _HOIST_ATTRS:
+                    if attr.get("optional") is not True or attr.get("state") == "absent":
+                        return False, f"add {attr['name']} as optional in the first load"
+        if section != "nodes" or _HOIST_GENERIC not in (entity.get("inherit_from") or []):
+            continue
+        for attr in entity.get("attributes") or []:
+            if isinstance(attr, dict) and str(attr.get("name")) in _HOIST_ATTRS and attr.get("state") == "absent":
+                return False, f"defer removal of {attr['name']} until after copying the data"
+            if isinstance(attr, dict) and str(attr.get("name")) in generic_names:
+                return False, f"{entity.get('name')} also declares {_HOIST_GENERIC}.{attr['name']}"
+
+    flow = _SchemaFlow(tree)
+    if not flow.fetches():
+        return False, (
+            "the script never fetches a schema from the running instance "
+            "(client.schema.get/fetch/all, or GET /api/schema/<kind>)"
+        )
+    reads = flow.inherited_reads()
+    if not reads:
+        return False, (
+            "the script never reads the `inherited` property of the moved "
+            "attributes, so it cannot tell a node-local copy from an inherited one"
+        )
+    reached: set[str] = set()
+    for obj in reads:
+        reached |= flow.eval(obj, "fetched")
+    strings = _code_strings(tree)
+    covered = reached & nodes
+    if _ALL_KINDS in reached:
+        covered |= nodes & strings
+    missing_nodes = nodes - covered
+    if missing_nodes:
+        on = sorted(reached - {_ALL_KINDS}) or ["no fetched node schema"]
+        return False, (
+            f"the script reads `inherited` on {on}, not on the node schemas "
+            f"{sorted(missing_nodes)} the attributes were moved from"
+        )
+    missing_attrs = moved - strings
+    if missing_attrs:
+        return False, (
+            f"the script does not name the moved attributes {sorted(missing_attrs)}, "
+            "so it does not check them"
+        )
+    return True, (
+        f"the script reads `inherited` on {sorted(moved)} of {sorted(nodes)} "
+        "from the running instance"
+    )
+
+
+_HOIST_INSTANCE = re.compile(
+    r"\b(existing|already[\s-]+(?:loaded|deployed|running|holds)|production|prod|upgraded"
+    r"|live\s+instance|running\s+instance|loaded\s+instance)\b",
+    re.IGNORECASE,
+)
+_HOIST_LOCAL = re.compile(
+    r"inherited\s*[:=]\s*false"
+    r"|\b(?:stays?|remains?|kept|keeps?|left)\s+(?:as\s+)?(?:node[\s-]+)?local\b"
+    r"|\bnode[\s-]+local\b"
+    r"|\b(?:its|their|own)\s+(?:own\s+)?(?:local\s+)?cop(?:y|ies)\b"
+    r"|\blocal\s+cop(?:y|ies)\b"
+    r"|\b(?:not|never|isn't|aren't|won't\s+be|will\s+not\s+be|do\s+not\s+become"
+    r"|don't\s+become)\s+inherited\b",
+    re.IGNORECASE,
+)
+
+
+_HOIST_REBUILD = re.compile(r"\b(?:rebuild(?:ing)?|rebuilt|from scratch)\b", re.I)
+_HOIST_INHERITED = re.compile(
+    r"\binherited\s*[:=]\s*true\b|\b(?:is|are|be|now|becomes?|gets? the)\s+inherited\b"
+    r"|\b(?:nodes?|they|production)\s+inherits?\b",
+    re.I,
+)
+
+
+def check_hoist_local_copy_noted(
+    schema: dict, *, raw_text: str = "", **_: Any
+) -> tuple[bool, str]:
+    """Match the chosen approach and its outcome in the same comment block."""
+    runs = _comment_runs(raw_text)
+    if not runs:
+        return False, "the schema carries no comments for the team loading it"
+    nodes, moved, _generic_names = _hoist_targets(schema)
+    renamed = bool(moved - _HOIST_ATTRS)
+    subjects = {_HOIST_GENERIC, *nodes, *moved}
+    kind_inherits = [re.compile(rf"\b{re.escape(kind)}\s+inherits?\b", re.I) for kind in nodes]
+    for run in runs:
+        run = " ".join(line.lstrip(" #\t") for line in run.splitlines())
+        if not any(re.search(rf"\b{re.escape(s)}\b", run) for s in subjects):
+            continue
+        positive = re.sub(r"\b(?:instead of|rather than|no longer)\b[^.;!?]*", "", run, flags=re.I)
+        if not _HOIST_INSTANCE.search(run):
+            continue
+        for sentence in re.split(r"[.!?;]\s+", positive):
+            rebuild = _HOIST_REBUILD.search(sentence)
+            # A local copy can persist until a future rebuild.
+            if not renamed and _HOIST_LOCAL.search(sentence[:rebuild.start()] if rebuild else sentence):
+                return True, "the comment explains that the loaded nodes keep local copies"
+            if renamed or rebuild:
+                if renamed and any(re.search(rf"\b{attr}\b", sentence) for attr in _HOIST_ATTRS - moved):
+                    if not any(re.search(rf"\b{re.escape(attr)}\b", sentence) for attr in moved):
+                        continue
+                inherited = _HOIST_INHERITED.search(sentence) or any(p.search(sentence) for p in kind_inherits)
+                if inherited and not _HOIST_LOCAL.search(sentence):
+                    return True, "the comment explains how the nodes inherit the fields"
+    return False, "explain the chosen approach and its inheritance outcome on production"
+
+
 def implicit_identifier(kind: str, peer: str) -> str:
     """Reproduce the identifier Infrahub derives when none is declared.
 
@@ -2624,6 +3077,271 @@ def check_many_max_count_valid(schema: dict, **_: Any) -> tuple[bool, str]:
     return True, "no cardinality-many relationship carries max_count 1"
 
 
+# ---------------------------------------------------------------------------
+# schema-constraints
+#
+# The schema-constraints task asks for three constraints Infrahub enforces on
+# save: a bus link whose peer must share the Input's Console (common_parent),
+# a per-item pattern on a List attribute (parameters.regex), and reserved
+# numbers on a Number attribute (parameters.excluded_values). Each is read
+# from the parsed schema with in-file inheritance resolved, and each is
+# probed the way the server applies it.
+# ---------------------------------------------------------------------------
+
+_SC_INPUT = "StudioInput"
+_SC_BUS = "StudioBus"
+_SC_CONSOLE = "StudioConsole"
+_SC_LINK = "bus"
+_SC_CODES = "patch_codes"
+_SC_CHANNEL = "channel"
+_SC_MIN, _SC_MAX = 1, 64
+_SC_EXCLUDED = {7, 20, 21, 22, 23, 24}
+
+# Accepted and rejected patch codes. Each item is matched with ``re.match``,
+# as the server does, so a pattern without an end anchor accepts "P07extra".
+_SC_CODES_ACCEPT = ("P00", "P07", "P99")
+_SC_CODES_REJECT = ("", "P7", "P007", "XP07", "P07extra", "p07", "P\u0660\u0667")
+
+# The excluded_values grammar: unsigned ASCII integers and inclusive
+# hyphenated ranges, comma-separated, no spaces.
+_SC_EXCLUDED_GRAMMAR = re.compile(r"[0-9]+(?:-[0-9]+)?(?:,[0-9]+(?:-[0-9]+)?)*", re.ASCII)
+
+# Compare inherited definitions before the normal resolution helpers merge
+# them. A local override cannot reconcile two disagreeing generics.
+_SC_REL_DEFAULTS = {
+    "peer": None, "kind": "Generic", "identifier": None, "cardinality": "many",
+    "min_count": 0, "max_count": 0, "common_parent": None, "optional": True,
+    "on_delete": "no-action",
+}
+_SC_ATTR_DEFAULTS = {"kind": None, "parameters": None, "optional": False}
+
+
+def _sc_member(
+    schema: dict, entity: dict, group: str, name: str
+) -> tuple[dict | None, str | None]:
+    """Resolve a field, rejecting disagreements hidden by the order of inherit_from."""
+    generics = _generics_by_kind(schema)
+    defaults = _SC_REL_DEFAULTS if group == "relationships" else _SC_ATTR_DEFAULTS
+    first = None
+    for parent_kind in entity.get("inherit_from") or []:
+        parent = generics.get(parent_kind, {})
+        for member in parent.get(group) or []:
+            if not isinstance(member, dict) or member.get("name") != name:
+                continue
+            if first is None:
+                first_kind, first = parent_kind, member
+                continue
+            for key, default in defaults.items():
+                if first.get(key, default) != member.get(key, default):
+                    return None, (
+                        f"{_full_kind(entity)}.{name} is inherited from {first_kind} and "
+                        f"{parent_kind} with different {key!r}"
+                    )
+    if group == "relationships":
+        _, members = _resolved_members(schema, entity)
+    else:
+        members = _resolved_attributes(schema, entity)
+    return members.get(name), None
+
+
+def _sc_node(schema: dict, kind: str) -> dict | None:
+    for node in _all_nodes(schema):
+        if isinstance(node, dict) and _full_kind(node) == kind:
+            return node
+    return None
+
+
+def _common_parent_problems(
+    schema: dict, source: str, peer: str, owner: str, link_name: str
+) -> list[str]:
+    """Check that the link names the same required Parent on both concrete kinds."""
+    nodes = {k: _sc_node(schema, k) for k in (source, peer, owner)}
+    missing = [k for k, n in nodes.items() if n is None]
+    if missing:
+        return [f"node {k} is not defined" for k in missing]
+    link, error = _sc_member(schema, nodes[source], "relationships", link_name)
+    if error:
+        return [error]
+    path = f"{source}.{link_name}"
+    if link is None:
+        return [f"{path} does not exist"]
+    if link.get("peer") != peer:
+        return [f"{path} has peer {link.get('peer')!r}, expected {peer!r}"]
+    name = link.get("common_parent")
+    if not isinstance(name, str) or not name.strip():
+        return [f"{path} needs a nonempty common_parent relationship name"]
+
+    problems = []
+    identifier = link.get("identifier")
+    if identifier:
+        _, reverse_links = _resolved_members(schema, nodes[peer])
+        for reverse_name, reverse in reverse_links.items():
+            if reverse.get("peer") != source or reverse.get("identifier") != identifier:
+                continue
+            if reverse.get("common_parent") != name:
+                problems.append(f"{peer}.{reverse_name} needs common_parent {name!r} to match {path}")
+
+    expected = {"kind": "Parent", "peer": owner, "cardinality": "one", "optional": False}
+    for kind in (source, peer):
+        rel, error = _sc_member(schema, nodes[kind], "relationships", name)
+        ref = f"{path}.common_parent {name!r}: {kind}.{name}"
+        if error:
+            problems.append(error)
+        elif rel is None:
+            problems.append(f"{ref} does not exist")
+        else:
+            for key, wanted in expected.items():
+                value = rel.get(key, _SC_REL_DEFAULTS[key])
+                if value != wanted or (key == "optional" and value is not False):
+                    problems.append(f"{ref} has {key} {value!r}, expected {wanted!r}")
+                    break
+    return problems
+
+
+def _sc_parameters(
+    schema: dict, entity: dict, attr_name: str, kind_wanted: str
+) -> tuple[dict | None, str | None]:
+    path = f"{_SC_INPUT}.{attr_name}"
+    attr, error = _sc_member(schema, entity, "attributes", attr_name)
+    if error:
+        return None, error
+    if attr is None:
+        return None, f"{path} does not exist"
+    if attr.get("kind") != kind_wanted:
+        return None, f"{path} has kind {attr.get('kind')!r}, expected {kind_wanted!r}"
+    params = attr.get("parameters")
+    if not isinstance(params, dict):
+        return None, f"{path} has no parameters"
+    return params, None
+
+
+def _sc_regex_problem(schema: dict, entity: dict) -> str | None:
+    params, error = _sc_parameters(schema, entity, _SC_CODES, "List")
+    if error:
+        return error
+    path = f"{_SC_INPUT}.{_SC_CODES}.parameters.regex"
+    pattern = params.get("regex")
+    if not isinstance(pattern, str) or not pattern:
+        return f"{path} is not set"
+    try:
+        compiled = re.compile(pattern)
+    except (re.error, OverflowError, RecursionError) as exc:
+        return f"{path} {pattern!r} does not compile: {exc}"
+    wrong_reject = [s for s in _SC_CODES_ACCEPT if not compiled.match(s)]
+    wrong_accept = [s for s in _SC_CODES_REJECT if compiled.match(s)]
+    if wrong_reject or wrong_accept:
+        parts = []
+        if wrong_reject:
+            parts.append(f"rejects valid {wrong_reject}")
+        if wrong_accept:
+            parts.append(f"accepts invalid {wrong_accept}")
+        return f"{path} {pattern!r} " + " and ".join(parts)
+    return None
+
+
+def _sc_excluded_problem(schema: dict, entity: dict) -> str | None:
+    params, error = _sc_parameters(schema, entity, _SC_CHANNEL, "Number")
+    if error:
+        return error
+    path = f"{_SC_INPUT}.{_SC_CHANNEL}.parameters"
+    for key, wanted in (("min_value", _SC_MIN), ("max_value", _SC_MAX)):
+        value = params.get(key)
+        if type(value) is not int or value != wanted:
+            return f"{path}.{key} is {value!r}, expected {wanted}"
+    raw = params.get("excluded_values")
+    if not isinstance(raw, str):
+        return f"{path}.excluded_values is {raw!r}, expected a string"
+    if not _SC_EXCLUDED_GRAMMAR.fullmatch(raw):
+        return (
+            f"{path}.excluded_values {raw!r} is not comma-separated integers "
+            "and start-end ranges without spaces"
+        )
+    singles: list[int] = []
+    ranges: list[tuple[int, int]] = []
+    for item in raw.split(","):
+        if "-" in item:
+            start, end = (int(x) for x in item.split("-"))
+            ranges.append((start, end))
+        else:
+            singles.append(int(item))
+    for i, (start_1, end_1) in enumerate(ranges):
+        if start_1 > end_1:
+            return f"{path}.excluded_values {raw!r} has descending range {start_1}-{end_1}"
+        for start_2, end_2 in ranges[i + 1:]:
+            if not (end_1 < start_2 or start_1 > end_2):
+                return (
+                    f"{path}.excluded_values {raw!r} has overlapping ranges "
+                    f"{start_1}-{end_1} and {start_2}-{end_2}"
+                )
+    excluded = {
+        n for n in range(_SC_MIN, _SC_MAX + 1)
+        if n in singles or any(s <= n <= e for s, e in ranges)
+    }
+    if excluded != _SC_EXCLUDED:
+        extra = sorted(excluded - _SC_EXCLUDED)
+        missing = sorted(_SC_EXCLUDED - excluded)
+        return (
+            f"{path}.excluded_values {raw!r} excludes {sorted(excluded)} within "
+            f"{_SC_MIN}-{_SC_MAX}; extra {extra}, missing {missing}"
+        )
+    return None
+
+
+def _sc_view_problems(schema: dict, node: dict) -> list[str]:
+    generics = _generics_by_kind(schema)
+    problems = []
+    for kind, attr, attr_kind in (
+        ("StudioRoutable", _SC_CODES, "List"),
+        ("StudioMetered", _SC_CHANNEL, "Number"),
+    ):
+        view = generics.get(kind)
+        if not view or kind not in (node.get("inherit_from") or []):
+            problems.append(f"{_SC_INPUT} must inherit from a defined {kind}")
+            continue
+        _, links = _resolved_members(schema, view)
+        if links.get(_SC_LINK, {}).get("peer") != _SC_BUS:
+            problems.append(f"{kind}.bus must link to {_SC_BUS}")
+        if _resolved_attributes(schema, view).get(attr, {}).get("kind") != attr_kind:
+            problems.append(f"{kind}.{attr} must be a {attr_kind}")
+    for child in (node, _sc_node(schema, _SC_BUS)):
+        _, relationships = _resolved_members(schema, child)
+        parents = [name for name, rel in relationships.items() if rel.get("kind") == "Parent"]
+        if len(parents) != 1:
+            problems.append(f"{_full_kind(child)} needs exactly one Parent, found {parents}")
+    return problems
+
+
+def check_schema_constraints(schema: dict, **_: Any) -> tuple[bool, str]:
+    """The Input's bus link, patch codes and channel carry schema constraints.
+
+    - ``StudioInput.bus`` sets ``common_parent`` to a relationship that is a
+      required, single Parent to StudioConsole on both StudioInput and
+      StudioBus, because the server reads that one name on both ends.
+    - ``StudioInput.patch_codes`` (List) has ``parameters.regex`` that
+      ``re.match`` applies to each item: P plus two ASCII digits, nothing
+      after.
+    - ``StudioInput.channel`` (Number) has bounds 1 and 64 and
+      ``parameters.excluded_values`` that parses as the server parses it and
+      excludes exactly 7 and 20-24 within the bounds.
+    """
+    if not isinstance(schema, dict):
+        return False, "Expected a schema mapping"
+    problems = _common_parent_problems(schema, _SC_INPUT, _SC_BUS, _SC_CONSOLE, _SC_LINK)
+    entity = _sc_node(schema, _SC_INPUT)
+    if entity is not None:
+        for problem in (_sc_regex_problem(schema, entity), _sc_excluded_problem(schema, entity)):
+            if problem:
+                problems.append(problem)
+    if not problems and entity is not None:
+        problems.extend(_sc_view_problems(schema, entity))
+    if problems:
+        return False, "; ".join(problems)
+    return True, (
+        f"{_SC_INPUT}.{_SC_LINK} has common_parent on a shared Console Parent; "
+        f"{_SC_CODES} regex and {_SC_CHANNEL} excluded_values hold"
+    )
+
+
 CHECKS: dict[str, Any] = {
     "uniqueness-scopes-by-relationship": check_uniqueness_constraint_scopes_by_relationship,
     "uniqueness-no-optional-attr": check_uniqueness_no_optional_attr,
@@ -2678,8 +3396,11 @@ CHECKS: dict[str, Any] = {
     "records-subset-rationale": check_records_subset_rationale,
     "generic-implementer-set-pinned": check_generic_implementer_set_pinned,
     "generic-membership-consumers-noted": check_generic_membership_consumers_noted,
+    "hoist-inherited-flag-checked": check_hoist_inherited_flag_checked,
+    "hoist-local-copy-noted": check_hoist_local_copy_noted,
     "identifier-unique-per-direction": check_identifier_unique_per_direction,
     "many-max-count-valid": check_many_max_count_valid,
+    "schema-constraints": check_schema_constraints,
 }
 
 
