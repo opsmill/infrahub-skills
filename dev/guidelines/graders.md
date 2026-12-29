@@ -322,9 +322,11 @@ passed, against a 0.8 threshold. With five or more
 checks, the rule's own check can fail and the task still
 passes. Keep a new task at four checks or fewer, or gate
 it on its core check so its failure zeroes the score.
-Only two libraries support a gate today: `neighbours=`
-in `graders/designing-models/lib.py` and `gate_checks=`
-in `graders/auditing-repo/lib.py`.
+`graders/designing-models/lib.py` uses `neighbours=` and
+`graders/auditing-repo/lib.py` uses `gate_checks=`.
+Both default to an empty tuple. In
+`graders/managing-schemas/lib.py`, `gate_checks=` defaults
+to `GATE_CHECKS`, which includes `hierarchy-write-cases`.
 
 For `infrahub-auditing-repo` `yagni-*` rules, wire the
 shared parameterized grader from `eval.yaml`

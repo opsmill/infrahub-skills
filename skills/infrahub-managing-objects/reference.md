@@ -48,7 +48,7 @@ data:
   - name: spine-01           # plain scalar — no metadata
     role:                    # mapping form — value + metadata
       value: leaf
-      source: netbox-sync     # Account or Repository (lineage)
+      source: netbox-sync     # any LineageSource node (lineage)
       owner: network-team     # Group, Account, or Repository
       is_protected: true      # only owner (+admins) can edit this attribute
     status: active           # stays editable by anyone
@@ -57,14 +57,14 @@ data:
 | Metadata key | Type | Meaning |
 | --- | --- | --- |
 | `value` | the attribute value | Required when using the mapping form |
-| `source` | node reference (`Account`, `Repository`) | Lineage only — **no** access-control effect |
+| `source` | node reference (any kind that inherits `LineageSource`, such as `Account` or `Repository`) | Lineage only — **no** access-control effect |
 | `owner` | node reference (`Group`, `Account`, `Repository`) | Responsible party; enforces edits only with `is_protected` |
 | `is_protected` | boolean | `true` locks the attribute to its owner (+admins) |
 
 `source` and `owner` reference an existing node the same
 way any relationship is referenced (by `id` or HFID);
-the referenced `Account`/`Repository`/`Group` must
-already exist when the value loads.
+the referenced node must already exist when the value
+loads.
 
 **`source` does not restrict who can edit a value** —
 only `owner` + `is_protected: true` does. To lock synced

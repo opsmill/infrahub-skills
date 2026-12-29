@@ -787,7 +787,7 @@ spec:
       # role: imported AND locked to the owning team
       role:
         value: leaf
-        source: netbox-sync       # lineage: an Account/Repository
+        source: netbox-sync       # lineage: any LineageSource node
         owner: network-team       # a Group/Account/Repository
         is_protected: true        # only network-team (+admins) edit this
       # status: provenance recorded, but left editable
@@ -805,7 +805,8 @@ spec:
 - `source` is **lineage only** — recording it does
   not stop anyone from editing the value. Locking
   requires `owner` + `is_protected: true`.
-- `source` accepts an `Account` or `Repository`;
+- `source` accepts any node whose kind inherits
+  `LineageSource`, such as an `Account` or `Repository`.
   `owner` accepts a `Group`, `Account`, or
   `Repository`. Reference the node by `id` or HFID; it
   must already exist when the value loads.

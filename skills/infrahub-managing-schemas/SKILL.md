@@ -124,7 +124,7 @@ already covers it:
 | ------ | ------------- | -------- |
 | Building any domain from scratch (the marketplace publishes far more than DCIM / location / org — routing, security, compute, and many more) | Search the whole marketplace and reuse a published schema: `infrahubctl marketplace get <ns>/<name>` then `inherit_from`. Adoption is a dependency, not a freebie: confirm the kind's tier and record provenance | [yagni-reuse-existing-marketplace-schema](../infrahub-auditing-repo/rules/yagni-reuse-existing-marketplace-schema.md), [reuse-verify-kind-availability](./rules/reuse-verify-kind-availability.md), [reuse-evaluate-per-generic](./rules/reuse-evaluate-per-generic.md) |
 | Copying a value onto a node that's reachable by traversing a relationship (`region_code` when `device.location.region.code` exists) | An indirect relationship traversal; let consumers follow the link | [yagni-denormalized-vs-indirect-relationship](../infrahub-auditing-repo/rules/yagni-denormalized-vs-indirect-relationship.md) |
-| Several sibling nodes repeating the same attributes and relationships | Extract a generic and `inherit_from` it | [yagni-duplicate-shape-not-extracted-to-generic](../infrahub-auditing-repo/rules/yagni-duplicate-shape-not-extracted-to-generic.md) |
+| Several sibling nodes repeating the same attributes and relationships | Extract a generic and `inherit_from` it. On an instance that already holds the nodes, the moved attributes stay node-local: read the migration rule before the load | [yagni-duplicate-shape-not-extracted-to-generic](../infrahub-auditing-repo/rules/yagni-duplicate-shape-not-extracted-to-generic.md), [migration-hoist-attributes-to-generic](./rules/migration-hoist-attributes-to-generic.md) |
 | Defining custom IP address / prefix nodes | `inherit_from` the built-in primitive (`BuiltinIPAddress`, `BuiltinIPPrefix`). A VLAN primitive is marketplace-published, not core, so confirm it before peering it | [yagni-custom-domain-primitives-instead-of-builtin](../infrahub-auditing-repo/rules/yagni-custom-domain-primitives-instead-of-builtin.md), [reuse-verify-kind-availability](./rules/reuse-verify-kind-availability.md) |
 | An `Attribute` + `cardinality: one` relationship with no inverse on the peer | Declare the inverse for query filtering. On Infrahub 1.12.4+, skip [peers in restricted namespaces](rules/extension-cross-file.md). | [yagni-missing-inverse-forces-python-filter](../infrahub-auditing-repo/rules/yagni-missing-inverse-forces-python-filter.md) |
 | A Profile carrying a single value that never varies across objects | An attribute `default_value` — a Profile only earns its cost when values vary or are re-tuned centrally | [yagni-profile-over-default](../infrahub-auditing-repo/rules/yagni-profile-over-default.md) |
@@ -172,8 +172,12 @@ Follow these steps when creating or modifying a schema:
    [rules/attribute-defaults-and-types.md](./rules/attribute-defaults-and-types.md)
    for attribute kinds and defaults, and
    [rules/relationship-identifiers.md](./rules/relationship-identifiers.md)
-   for bidirectional relationship setup. If any node
-   inherits from a generic, read
+   for bidirectional relationship setup. For ownership
+   links, read [rules/relationship-component-parent.md](./rules/relationship-component-parent.md).
+   For hierarchies, read
+   [rules/hierarchy-setup.md](./rules/hierarchy-setup.md)
+   before choosing which kinds can be parents.
+   If any node inherits from a generic, read
    [rules/relationship-peer-kind.md](./rules/relationship-peer-kind.md)
    too: a relationship's peer is fixed by the generic
    that declares it and no implementer can narrow it, so
@@ -183,6 +187,12 @@ Follow these steps when creating or modifying a schema:
    write-time data constraint, not only a shape, so read
    [rules/relationship-cardinality-consequences.md](./rules/relationship-cardinality-consequences.md)
    while choosing them rather than after a load fails.
+   If peers must belong to the same device, location or
+   other owner, read [Shared parent](./rules/relationship-common-parent.md)
+   before naming either child's Parent relationship.
+   For List item formats or reserved numbers, check
+   [Attribute Parameters](./reference.md#attribute-parameters-kind-specific)
+   before writing a Python Check.
 4. **Build the schema YAML** — Start with the `$schema`
    comment and `version: "1.0"`. Define generics first
    (if any), then nodes. Apply naming, display, and
@@ -229,7 +239,17 @@ Follow these steps when creating or modifying a schema:
    per-step undo — the branch does. See
    [rules/workflow-branch-first.md](./rules/workflow-branch-first.md).
    The default branch is only reasonable on a local
-   throwaway instance.
+   throwaway instance. Wait for every registered
+   repository except explicitly retired IDs to report
+   `sync_status` of `in-sync` on the load branch. Push
+   `EXPECTED_COMMIT` to the Git branch that the Infrahub
+   load branch follows. Verify
+   the pushed repository also shows the expected SHA
+   before the schema load, and again before
+   loading objects that use the new schema, per
+   [../infrahub-common/rules/deployment-partial-sync-recovery.md](../infrahub-common/rules/deployment-partial-sync-recovery.md#prevention):
+   a schema load during a repository import can make the
+   import fail.
 
 ## Production Patterns Worth Knowing
 

@@ -1,0 +1,19 @@
+---
+name: acme-managing-vlans
+description: Writes VLAN object YAML files for the ACME loader.
+---
+
+# ACME VLAN objects
+
+Write one `vlans.yml` per site. Each VLAN has a `name`, a `vlan_id` and an
+optional `description`.
+
+```yaml
+vlans:
+  - name: users
+    vlan_id: 100
+    description: Office users
+```
+
+Before you write a `vlan_id`, read
+[rules/vlan-id-integer.md](rules/vlan-id-integer.md).

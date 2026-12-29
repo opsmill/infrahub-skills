@@ -1,0 +1,41 @@
+---
+title: The query field names a query, not a file
+impact: HIGH
+tags: registration, infrahub-yml
+---
+
+## The query field names a query, not a file
+
+Impact: HIGH
+
+In a `check_definitions` entry, `query` holds the `name` of an entry in
+the `queries` list of `.infrahub.yml`, never the path of the `.gql` file.
+
+### Why it matters
+
+A file path in `query` matches no query name. The check never runs, and
+the proposed change shows no check result at all, so nobody notices that
+the check is missing.
+
+### Incorrect
+
+```yaml
+check_definitions:
+  - name: device_hostname
+    file_path: checks/device_hostname.py
+    class_name: DeviceHostnameCheck
+    query: queries/device_hostname.gql
+```
+
+### Correct
+
+```yaml
+queries:
+  - name: device_hostname
+    file_path: queries/device_hostname.gql
+check_definitions:
+  - name: device_hostname
+    file_path: checks/device_hostname.py
+    class_name: DeviceHostnameCheck
+    query: device_hostname
+```
