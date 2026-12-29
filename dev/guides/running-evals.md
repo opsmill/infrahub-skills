@@ -80,6 +80,16 @@ skillgrade preview
 skillgrade preview browser
 ```
 
+skillgrade writes one results JSON per run under
+`$TMPDIR/skillgrade/` unless `--output=DIR` names another
+directory. The skill-change pipeline passes
+`--output=.skill-change-<key>-evidence/<kind>-<n>` so
+each red, green and discrimination run keeps its results
+next to the handoff file, as
+`.agents/skills/skill-pipeline-common/handoff-format.md`
+§ "Eval evidence" describes. The trial directory, with
+the answer file, is deleted after grading either way.
+
 ## eval.yaml Format
 
 A `defaults` block sets the agent, provider, trials,

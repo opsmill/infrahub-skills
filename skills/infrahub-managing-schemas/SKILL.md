@@ -126,7 +126,7 @@ already covers it:
 | Copying a value onto a node that's reachable by traversing a relationship (`region_code` when `device.location.region.code` exists) | An indirect relationship traversal; let consumers follow the link | [yagni-denormalized-vs-indirect-relationship](../infrahub-auditing-repo/rules/yagni-denormalized-vs-indirect-relationship.md) |
 | Several sibling nodes repeating the same attributes and relationships | Extract a generic and `inherit_from` it | [yagni-duplicate-shape-not-extracted-to-generic](../infrahub-auditing-repo/rules/yagni-duplicate-shape-not-extracted-to-generic.md) |
 | Defining custom IP address / prefix nodes | `inherit_from` the built-in primitive (`BuiltinIPAddress`, `BuiltinIPPrefix`). A VLAN primitive is marketplace-published, not core, so confirm it before peering it | [yagni-custom-domain-primitives-instead-of-builtin](../infrahub-auditing-repo/rules/yagni-custom-domain-primitives-instead-of-builtin.md), [reuse-verify-kind-availability](./rules/reuse-verify-kind-availability.md) |
-| An `Attribute` + `cardinality: one` relationship with no inverse on the peer | Declare the matching inverse so consumers filter in the query, not in Python | [yagni-missing-inverse-forces-python-filter](../infrahub-auditing-repo/rules/yagni-missing-inverse-forces-python-filter.md) |
+| An `Attribute` + `cardinality: one` relationship with no inverse on the peer | Declare the inverse for query filtering. On Infrahub 1.12.4+, skip [peers in restricted namespaces](rules/extension-cross-file.md). | [yagni-missing-inverse-forces-python-filter](../infrahub-auditing-repo/rules/yagni-missing-inverse-forces-python-filter.md) |
 | A Profile carrying a single value that never varies across objects | An attribute `default_value` — a Profile only earns its cost when values vary or are re-tuned centrally | [yagni-profile-over-default](../infrahub-auditing-repo/rules/yagni-profile-over-default.md) |
 | Reaching for an Object Template to share live values, or a Profile to clone a node's child components | Match the tool to intent: a Profile shares live values, an Object Template clones structure | [yagni-template-profile-confusion](../infrahub-auditing-repo/rules/yagni-template-profile-confusion.md) |
 | Enabling `generate_profile` / `generate_template` before any Profile or template will use it | Enable the flag when the defaults/cloning workflow actually exists | [yagni-unused-generate-flag](../infrahub-auditing-repo/rules/yagni-unused-generate-flag.md) |
@@ -172,8 +172,9 @@ Follow these steps when creating or modifying a schema:
    [rules/attribute-defaults-and-types.md](./rules/attribute-defaults-and-types.md)
    for attribute kinds and defaults, and
    [rules/relationship-identifiers.md](./rules/relationship-identifiers.md)
-   for bidirectional relationship setup. If any node
-   inherits from a generic, read
+   for bidirectional relationship setup. For ownership
+   links, read [rules/relationship-component-parent.md](./rules/relationship-component-parent.md).
+   If any node inherits from a generic, read
    [rules/relationship-peer-kind.md](./rules/relationship-peer-kind.md)
    too: a relationship's peer is fixed by the generic
    that declares it and no implementer can narrow it, so
@@ -183,6 +184,12 @@ Follow these steps when creating or modifying a schema:
    write-time data constraint, not only a shape, so read
    [rules/relationship-cardinality-consequences.md](./rules/relationship-cardinality-consequences.md)
    while choosing them rather than after a load fails.
+   If peers must belong to the same device, location or
+   other owner, read [Shared parent](./rules/relationship-common-parent.md)
+   before naming either child's Parent relationship.
+   For List item formats or reserved numbers, check
+   [Attribute Parameters](./reference.md#attribute-parameters-kind-specific)
+   before writing a Python Check.
 4. **Build the schema YAML** — Start with the `$schema`
    comment and `version: "1.0"`. Define generics first
    (if any), then nodes. Apply naming, display, and

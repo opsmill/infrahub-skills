@@ -36,9 +36,9 @@ $ARGUMENTS
 You interview. You do not design the rule alone, and you do not implement
 anything here. The one deliverable is a design brief, written so a grader
 could be built against it without asking anything further. An idea with no
-observed failure is not something this repo needs a rule for yet: say so
-and stop at rung 1 of the minimum change ladder. That is a successful
-outcome, not an incomplete one.
+evidence of a failure (Lens 1 names what counts) is not something this repo
+needs a rule for yet: say so and stop at rung 1 of the minimum change
+ladder. That is a successful outcome, not an incomplete one.
 
 ## Tool usage
 
@@ -76,18 +76,49 @@ someone is already building does not need an interview.
 One question at a time, in your own message, never batched into a list the
 user answers all at once. Never answer a question on the user's behalf to
 save a round trip: a design produced that way ends up being yours, not
-theirs. Prefer multiple choice over an open prompt, so the user can answer
+theirs. An open point that does not change the design is the one exception,
+below. Prefer multiple choice over an open prompt, so the user can answer
 in a word. Stop the moment a lens rules the idea out, and say plainly which
 rung of the minimum change ladder ended the interview and why.
+
+### Open points that do not change the design
+
+Some lenses leave a value open that does not change the design: a value
+inside the shape the other lenses already fixed, such as the `impact` of a
+new rule, the `ladder_step` of a new audit rule, or a category prefix that
+sibling rules of the same kind already use. Do not stop or ask for such a
+value. Take it from the closest existing rule (the same skill, the same
+category prefix, the same kind of mistake) and record it under the brief's
+`Assumptions` heading: the open point, the value, and the rule you took it
+from. Do not list it again as an open question or a decision for the
+owner. The approval gate shows every assumption, so the user still approves
+or overturns it, and that is why recording one is not answering on their
+behalf.
+
+A point that changes the design is still a question: the target skill, a
+rule against a new skill, the rule file, what the grader asserts or whether
+it can, the scope, and the Lens 1 evidence. So is a value that no existing
+rule shows, because there is nothing to take it from.
 
 ## Lens 1: Who hits this and when
 
 Name what an agent does wrong today, in concrete terms, and how that was
 observed: a real session, a review comment, a pattern seen more than once.
-An idea with no observed failure is speculative and stops at rung 1 of the
-ladder. Skip it, and say so in one line.
 
-Then ask how many times, not just whether. One occurrence can be model
+If no agent has hit the problem, check whether the guidance conflicts
+with behavior verified in Infrahub, infrahub-sdk, or MCP server source
+at a final release tag. A gap in coverage counts too. The behavior can
+be unchanged across releases. For example, a harvest may find a warning
+missing from a skill even though both releases behave the same way.
+
+Use the source citation from `harvesting-release-notes` when available.
+A release note alone or a finding marked `UNVERIFIED` does not qualify.
+For a verified gap with no observed failure, write `Observed count: 0`,
+cite the source as `<tag>:<path>` in the brief, and go on to Lens 2.
+Without either an observed failure or a verified gap, stop at rung 1
+and say why in one line.
+
+For an observed failure, ask how often it happened. One occurrence can be model
 variance rather than a gap in the guidance, and a rule written from a single
 anomaly encodes that session instead of an invariant. A single occurrence
 does not disqualify the idea, but it argues for an advisory rule, or for
@@ -207,9 +238,14 @@ the router's pair table if one applies. "The registration surfaces" is not an
 answer. `none` is a complete answer for a change to an existing skill; a
 blank field is not.
 
+The `Assumptions` section lists every open point you settled from an existing
+rule, as § "Open points that do not change the design" says, or `none`.
+
 ## Approval gate
 
-Show the brief in full, then stop and wait for an explicit yes. Do not
+Show the brief in full, `Assumptions` included, then stop and wait for an
+explicit yes. The approver overturns an assumption here, before the
+failing test is built on it. Do not
 read silence, a follow-up question, or a related comment as approval, and
 do not carry on into test-driving or implementation on an implied
 approval.
