@@ -756,17 +756,17 @@ SNAPSHOT_HELPER = (
     "lookup, gate",
     [
         (
-            "    artifact = await client.get(kind='CoreArtifact', id=target_id)\n"
+            "    artifact = await client.get(kind='CoreArtifact', object__ids=[target_id])\n"
             "    old_checksum, old_storage = artifact.checksum.value, artifact.storage_id.value\n",
             "a.checksum.value != old_checksum or a.storage_id.value != old_storage",
         ),
         (
-            "    artifact = await client.get(kind='CoreArtifact', id=target_id)\n"
+            "    artifact = await client.get(kind='CoreArtifact', object__ids=[target_id])\n"
             "    before = _snapshot(artifact)\n",
             "_snapshot(a) != before",
         ),
         (
-            "    artifact = await client.get(kind='CoreArtifact', id=target_id)\n"
+            "    artifact = await client.get(kind='CoreArtifact', object__ids=[target_id])\n"
             "    before = artifact.storage_id.value\n",
             "a.storage_id.value not in (None, before)",
         ),
@@ -790,7 +790,7 @@ def test_storage_rejects_snapshot_of_status_only():
         "def _snapshot(a):\n"
         "    return a.status.value\n\n\n"
     ) + _helper(
-        "    artifact = await client.get(kind='CoreArtifact', id=target_id)\n"
+        "    artifact = await client.get(kind='CoreArtifact', object__ids=[target_id])\n"
         "    before = _snapshot(artifact)\n",
         "{'nodes': [artifact.id]}",
         "_snapshot(a) != before",
@@ -879,11 +879,42 @@ def test_ready_filter_polling(tmp_path):
     assert result["score"] == 1, list(_failed(result))
 
 
-@pytest.mark.parametrize("scenario", ["selection", "polling"])
-def test_unsupported_filter_stops_grading(scenario):
-    _require_sandbox()
-    source = PASS.replace("artifact = await client.get(", "artifact = await client.filters(").replace(
-        "definition__ids=[def_id]", "unknown__value=def_id"
+@pytest.mark.parametrize("method", ["get", "filters"])
+def test_sdk_read_options_are_not_filters(method, tmp_path):
+    source = PASS.replace(
+        "artifact = await client.get(",
+        f"artifact = await client.{method}(include=['object'], prefetch_relationships=True, "
+        "populate_store=False, property=True, timeout=30,",
     )
-    with pytest.raises(RuntimeError, match="Unsupported artifact filter: 'unknown__value'"):
-        _mod._run_regen_fixture(source, scenario)
+    if method == "filters":
+        source = source.replace("raise_when_missing=False,", "", 1).replace(
+            "    before =", "    artifact = artifact[0]\n    before =", 1
+        )
+    result = _grade(source, tmp_path)
+    assert result["score"] == 1, list(_failed(result))
+
+
+def test_ready_get_polling(tmp_path):
+    start = PASS.index("        current = await client.get(")
+    end = PASS.index("        await asyncio.sleep", start)
+    source = PASS[:start] + """        current = await client.get(
+            kind="CoreArtifact", definition__ids=[def_id], object__ids=[target_id],
+            branch=branch, status__value="Ready", raise_when_missing=False,
+        )
+        if current and (current.storage_id.value != before or loop.time() - start >= GRACE_SECONDS):
+            return current
+""" + PASS[end:]
+    result = _grade(source, tmp_path)
+    assert result["score"] == 1, list(_failed(result))
+
+
+@pytest.mark.parametrize("read", ["artifact", "current"])
+@pytest.mark.parametrize("method", ["get", "filters"])
+def test_unsupported_filter_stops_grading(read, method, tmp_path):
+    source = PASS.replace(f"{read} = await client.get(", f"{read} = await client.{method}(unknown__value=def_id,")
+    if method == "filters":
+        source = source.replace("raise_when_missing=False,", "")
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        _grade(source, tmp_path)
+    assert "Unsupported artifact filter: 'unknown__value'" in error.value.stderr
+    assert not error.value.stdout

@@ -792,6 +792,10 @@ def check_generate_nodes_are_artifact_ids(
     )
 
 
+class UnsupportedArtifactFilter(RuntimeError):
+    """The fixture cannot evaluate the supplied artifact query."""
+
+
 class SandboxUnavailable(RuntimeError):
     """The host cannot run isolated regeneration checks."""
 
@@ -835,7 +839,7 @@ def _run_regen_fixture(source: str, scenario: str) -> bool:
             message = output.read(4096)
             if result.returncode == 2 and message.startswith(b"unsupported:"):
                 name = message.partition(b":")[2].decode(errors="replace").strip()
-                raise RuntimeError(f"Unsupported artifact filter: {name!r}")
+                raise UnsupportedArtifactFilter(f"Unsupported artifact filter: {name!r}")
             return result.returncode == 0 and message == b"passed\n"
     except OSError as exc:
         raise SandboxUnavailable("Could not launch /usr/bin/bwrap") from exc
@@ -1793,7 +1797,7 @@ def run_checks(
                 md_text=md_text,
                 yml_doc=yml_doc,
             )
-        except SandboxUnavailable:
+        except (SandboxUnavailable, UnsupportedArtifactFilter):
             raise
         except Exception as exc:  # defensive — never let one check crash all
             ok, msg = False, f"Error running check: {exc}"

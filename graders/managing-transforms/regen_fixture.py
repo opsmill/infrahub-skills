@@ -18,7 +18,7 @@ class UnsupportedFilter(Exception):
 
 def matches(artifact, filters):
     for key in filters:
-        if key not in {"branch", "raise_when_missing", "object__ids", "definition__ids", "id", "status__value"}:
+        if key not in {"object__ids", "definition__ids", "id", "status__value"}:
             raise UnsupportedFilter(key)
     return (
         artifact.object.id in filters.get("object__ids", [artifact.object.id])
@@ -63,7 +63,7 @@ class Client:
         self.original.checksum.value = "digest-updated"
         return response()
 
-    async def get(self, kind, **kwargs):
+    def _poll_artifact(self):
         if self.posted is None:
             return self.original
         self.reads += 1
@@ -75,9 +75,20 @@ class Client:
             self.current.status.value = "Error"
         return self.current
 
-    async def filters(self, kind, **kwargs):
-        artifact = await self.get(kind, **kwargs)
-        return [artifact] if matches(artifact, kwargs) else []
+    def _artifacts(self, kind):
+        return [self._poll_artifact()]
+
+    async def filters(
+        self, kind, at=None, branch=None, timeout=None, populate_store=True, offset=None, limit=None,
+        include=None, exclude=None, fragment=False, prefetch_relationships=False, partial_match=False,
+        property=False, parallel=False, order=None, include_metadata=False, query_name=None, priority=None,
+        only=None, **filters,
+    ):
+        return [artifact for artifact in self._artifacts(kind) if matches(artifact, filters)]
+
+    async def get(self, kind, raise_when_missing=True, **kwargs):
+        artifacts = await self.filters(kind, **kwargs)
+        return artifacts[0] if len(artifacts) == 1 else None
 
 
 def run(helper, client, target="device", branch="main"):
@@ -106,20 +117,19 @@ class DeviceClient(Client):
             artifact.object.id = artifact.object.peer.id = device
             self.artifacts.append(artifact)
 
-    async def filters(self, kind, **kwargs):
+    def _artifacts(self, kind):
         if kind != "CoreArtifact":
             raise ValueError(kind)
         if self.requests:
             raise PollStarted
-        return [art for art in self.artifacts if matches(art, kwargs)]
+        return self.artifacts
 
     async def get(self, kind, **kwargs):
         if kind == "CoreArtifactDefinition":
             return SimpleNamespace(generate=self.generate)
         if kind == "InfraDevice":
             return SimpleNamespace(id=kwargs["id"])
-        matches = await self.filters(kind, **kwargs)
-        return matches[0] if len(matches) == 1 else None
+        return await super().get(kind, **kwargs)
 
     async def generate(self, nodes=None):
         self.requests.append(list(nodes or []))
