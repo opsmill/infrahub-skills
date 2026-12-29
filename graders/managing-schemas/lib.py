@@ -2840,7 +2840,6 @@ _HOIST_LOCAL = re.compile(
 )
 
 
-_HOIST_RENAME = re.compile(r"\b(?:renam(?:e|ed|ing)|new (?:attribute )?names?|new fields?)\b", re.I)
 _HOIST_REBUILD = re.compile(r"\b(?:rebuild(?:ing)?|rebuilt|from scratch)\b", re.I)
 _HOIST_INHERITED = re.compile(
     r"\binherited\s*[:=]\s*true\b|\b(?:is|are|be|now|becomes?|gets? the)\s+inherited\b"
@@ -2856,8 +2855,10 @@ def check_hoist_local_copy_noted(
     runs = _comment_runs(raw_text)
     if not runs:
         return False, "the schema carries no comments for the team loading it"
-    _nodes, moved, _generic_names = _hoist_targets(schema)
-    subjects = {_HOIST_GENERIC, *_HOIST_ATTRS, *moved}
+    nodes, moved, _generic_names = _hoist_targets(schema)
+    renamed = bool(moved - _HOIST_ATTRS)
+    subjects = {_HOIST_GENERIC, *nodes, *moved}
+    kind_inherits = [re.compile(rf"\b{re.escape(kind)}\s+inherits?\b", re.I) for kind in nodes]
     for run in runs:
         run = " ".join(line.lstrip(" #\t") for line in run.splitlines())
         if not any(re.search(rf"\b{re.escape(s)}\b", run) for s in subjects):
@@ -2865,15 +2866,18 @@ def check_hoist_local_copy_noted(
         positive = re.sub(r"\b(?:instead of|rather than|no longer)\b[^.;!?]*", "", run, flags=re.I)
         if not _HOIST_INSTANCE.search(run):
             continue
-        renamed = bool(moved - _HOIST_ATTRS)
-        if renamed and not _HOIST_RENAME.search(positive):
-            continue
         for sentence in re.split(r"[.!?;]\s+", positive):
-            if renamed or _HOIST_REBUILD.search(sentence):
-                if _HOIST_INHERITED.search(sentence) and not _HOIST_LOCAL.search(sentence):
-                    return True, "the comment explains how the nodes inherit the fields"
-            elif _HOIST_LOCAL.search(sentence):
+            rebuild = _HOIST_REBUILD.search(sentence)
+            # A local copy can persist until a future rebuild.
+            if not renamed and _HOIST_LOCAL.search(sentence[:rebuild.start()] if rebuild else sentence):
                 return True, "the comment explains that the loaded nodes keep local copies"
+            if renamed or rebuild:
+                if renamed and any(re.search(rf"\b{attr}\b", sentence) for attr in _HOIST_ATTRS - moved):
+                    if not any(re.search(rf"\b{re.escape(attr)}\b", sentence) for attr in moved):
+                        continue
+                inherited = _HOIST_INHERITED.search(sentence) or any(p.search(sentence) for p in kind_inherits)
+                if inherited and not _HOIST_LOCAL.search(sentence):
+                    return True, "the comment explains how the nodes inherit the fields"
     return False, "explain the chosen approach and its inheritance outcome on production"
 
 

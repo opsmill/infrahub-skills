@@ -303,7 +303,14 @@ def test_unsafe_rename_first_load_fails(mistake):
     ("pass-variant", "Rename serial on production. The nodes inherit it from DcimDevice.", True),
     ("pass-variant", "On production the renamed serial field stays node-local.", False),
     ("pass-variant", "On production same-name fields on DcimDevice would stay node-local.", False),
-    ("pass-variant", "On production serial is inherited from DcimDevice.", False),
+    ("pass-variant", "On production serial is inherited from DcimDevice.", True),
+    ("pass-variant", "On production serial_number is inherited from DcimDevice.", False),
+    ("pass-variant", "On production DcimDevice inherits the new attributes.", False),
+    ("pass", "On production DcimSwitch inherits serial_number.", False),
+    ("pass", "On production each node keeps its own copy of serial_number "
+             "(inherited: false) until the instance is rebuilt.", True),
+    ("pass-variant", "On production, DcimSwitch, DcimRouter and DcimFirewall inherit "
+                     "the three new attributes, because no node declares those names.", True),
 ])
 def test_comment_explains_chosen_outcome(fixture, comment, expected):
     schema = yaml.safe_load((_FIXTURES / fixture / "output.yml").read_text())
