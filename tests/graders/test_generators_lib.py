@@ -1972,6 +1972,14 @@ _LINEAGE_GRADER_PATH = (
 )
 
 
+@pytest.fixture(scope="module")
+def teardown_runner():
+    try:
+        _mod._require_teardown_runner()
+    except SystemExit as exc:
+        pytest.skip(str(exc))
+
+
 @pytest.mark.parametrize(
     ("fixture", "passes", "message"),
     [
@@ -1981,6 +1989,7 @@ _LINEAGE_GRADER_PATH = (
         ("violating_near_miss", False, "create-sets-attribute-source"),
     ],
 )
+@pytest.mark.usefixtures("teardown_runner")
 def test_output_source_lineage_four_fixtures(fixture, passes, message, tmp_path):
     shutil.copy(_LINEAGE_FIXTURES / f"{fixture}.md.txt", tmp_path / "output.md")
     result = subprocess.run(
@@ -1997,6 +2006,7 @@ def test_output_source_lineage_four_fixtures(fixture, passes, message, tmp_path)
     assert (verdict["score"] == 1.0) is passes, verdict["details"]
 
 
+@pytest.mark.usefixtures("teardown_runner")
 def test_output_source_lineage_near_miss_fails_only_on_create():
     """The near miss carries every token; only the source placement is wrong."""
     output = _mod.load_output(_LINEAGE_FIXTURES / "violating_near_miss.md.txt")
@@ -2008,6 +2018,7 @@ def test_output_source_lineage_near_miss_fails_only_on_create():
     assert "no-description-marker" not in msg
 
 
+@pytest.mark.usefixtures("teardown_runner")
 def test_output_source_lineage_rejects_inherit_on_output_kind(tmp_path):
     """LineageSource on the output kind, not on the design kind, does not count."""
     body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text(encoding="utf-8")
@@ -2022,6 +2033,7 @@ def test_output_source_lineage_rejects_inherit_on_output_kind(tmp_path):
     assert msg.startswith("design-kind-inherits-lineage-source:")
 
 
+@pytest.mark.usefixtures("teardown_runner")
 def test_output_source_lineage_skips_wrong_labelled_fence(tmp_path):
     """A fence labelled `# WRONG` showing the old marker does not fail the answer."""
     body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text(encoding="utf-8")
@@ -2037,6 +2049,7 @@ def test_output_source_lineage_skips_wrong_labelled_fence(tmp_path):
     assert ok is True, msg
 
 
+@pytest.mark.usefixtures("teardown_runner")
 def test_output_source_lineage_requires_source_dot_id_chain(tmp_path):
     """A comparison on `<attr>.id` without `.source` does not count."""
     body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text(encoding="utf-8")
@@ -2054,6 +2067,7 @@ def _lineage_check(tmp_path, body: str):
     return _mod.check_output_source_lineage(_mod.load_output(path))
 
 
+@pytest.mark.usefixtures("teardown_runner")
 def test_output_source_lineage_accepts_string_source_and_alias(tmp_path):
     """infrahub-sdk 1.25.0 NodeProperty takes the ID as a string; a helper may alias the source."""
     body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text(encoding="utf-8")
@@ -2079,6 +2093,7 @@ def test_output_source_lineage_accepts_string_source_and_alias(tmp_path):
         ("node.name.id == office_id", ""),
     ],
 )
+@pytest.mark.usefixtures("teardown_runner")
 def test_output_source_lineage_rejects_non_attribute_source_reads(tmp_path, compare, binding):
     """A node-level `source`, an alias of the attribute itself, or `<attr>.id` is not a source read."""
     body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text(encoding="utf-8")
@@ -2092,6 +2107,7 @@ def test_output_source_lineage_rejects_non_attribute_source_reads(tmp_path, comp
 
 
 @pytest.mark.parametrize("value", ["None", "[office_id]", "42"])
+@pytest.mark.usefixtures("teardown_runner")
 def test_output_source_lineage_rejects_source_that_names_no_node(tmp_path, value):
     body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text(encoding="utf-8")
     body = body.replace('"source": {"id": office_id}', f'"source": {value}')
@@ -2100,6 +2116,7 @@ def test_output_source_lineage_rejects_source_that_names_no_node(tmp_path, value
     assert msg.startswith("create-sets-attribute-source:")
 
 
+@pytest.mark.usefixtures("teardown_runner")
 def test_output_source_lineage_follows_subscript_assignment(tmp_path):
     """`data["name"] = {...}` after `data = {...}` adds the attribute mapping."""
     body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text(encoding="utf-8")
@@ -2117,6 +2134,7 @@ def test_output_source_lineage_follows_subscript_assignment(tmp_path):
     assert ok is True, msg
 
 
+@pytest.mark.usefixtures("teardown_runner")
 def test_output_source_lineage_subscript_source_at_top_level_fails(tmp_path):
     """`data["source"] = {...}` is a field named source, not an attribute's source."""
     body = (_LINEAGE_FIXTURES / "violating_near_miss.md.txt").read_text(encoding="utf-8")
@@ -2143,6 +2161,7 @@ def test_output_source_lineage_subscript_source_at_top_level_fails(tmp_path):
         ("nodes:", "extensions:\n  nodes:", "design-kind-inherits-lineage-source"),
     ],
 )
+@pytest.mark.usefixtures("teardown_runner")
 def test_lineage_independent_failures(tmp_path, old, new, reason):
     body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text(encoding="utf-8")
     if old == "nodes:":
@@ -2165,6 +2184,7 @@ def test_lineage_independent_failures(tmp_path, old, new, reason):
         ("await client.delete", "await node.save()\n                await client.delete", "save"),
     ],
 )
+@pytest.mark.usefixtures("teardown_runner")
 def test_lineage_teardown_and_output_kinds(tmp_path, old, new, reason):
     body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text(encoding="utf-8")
     ok, message = _lineage_check(tmp_path, body.replace(old, new, 1))
@@ -2172,6 +2192,7 @@ def test_lineage_teardown_and_output_kinds(tmp_path, old, new, reason):
 
 
 @pytest.mark.parametrize("variant", ["description", "helper", "local_id"])
+@pytest.mark.usefixtures("teardown_runner")
 def test_lineage_valid_alternatives(tmp_path, variant):
     body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text(encoding="utf-8")
     if variant == "description":
@@ -2193,6 +2214,7 @@ def test_lineage_valid_alternatives(tmp_path, variant):
 
 
 @pytest.mark.parametrize("field", ["name__source__id", "name__owner__id"])
+@pytest.mark.usefixtures("teardown_runner")
 def test_lineage_filter_by_attribute_source(tmp_path, field):
     body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text(encoding="utf-8")
     body = body.replace("property=True", f"{field}=office_id").replace(
@@ -2254,6 +2276,7 @@ async def teardown_office(client, office_id):
         ),
     ],
 )
+@pytest.mark.usefixtures("teardown_runner")
 def test_lineage_lookup_kinds(lookup, passes, tmp_path):
     body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text(encoding="utf-8")
     path = tmp_path / "answer.md"
@@ -2270,6 +2293,7 @@ def test_lineage_lookup_kinds(lookup, passes, tmp_path):
     "False",
     "True",
 ])
+@pytest.mark.usefixtures("teardown_runner")
 def test_lineage_requires_exact_deletions(tmp_path, condition):
     body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text(encoding="utf-8")
     ok, message = _lineage_check(tmp_path, body.replace(
@@ -2278,6 +2302,7 @@ def test_lineage_requires_exact_deletions(tmp_path, condition):
     assert not ok and "wrong deleted IDs" in message
 
 
+@pytest.mark.usefixtures("teardown_runner")
 def test_lineage_runner_isolation(tmp_path, monkeypatch):
     canary = tmp_path / "host"
     canary.write_text("host", encoding="utf-8")
@@ -2294,6 +2319,7 @@ def test_lineage_runner_isolation(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("operation", ["socket.socket()", "os.fork()"])
+@pytest.mark.usefixtures("teardown_runner")
 def test_lineage_runner_denies_network_and_processes(operation):
     source = f"async def teardown_office(client, office_id):\n    import socket, os\n    {operation}"
     assert "terminated" in _mod._check_teardown(ast.parse(source))
@@ -2305,4 +2331,16 @@ def test_lineage_no_fallback_without_bubblewrap(monkeypatch):
         raise FileNotFoundError
 
     monkeypatch.setattr(subprocess, "run", missing)
-    assert "unavailable" in _mod._check_teardown(ast.parse("pass"))
+    _mod._require_teardown_runner.cache_clear()
+    with pytest.raises(SystemExit, match="/usr/bin/bwrap"):
+        _mod.check_output_source_lineage({})
+
+
+def test_lineage_reports_missing_sandbox_library(monkeypatch):
+    def missing(command, **kwargs):
+        return subprocess.CompletedProcess(command, 1, stderr=b"bwrap: missing libseccomp.so.2")
+
+    monkeypatch.setattr(subprocess, "run", missing)
+    _mod._require_teardown_runner.cache_clear()
+    with pytest.raises(SystemExit, match="missing libseccomp"):
+        _mod.check_output_source_lineage({})

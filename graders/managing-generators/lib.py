@@ -51,6 +51,7 @@ import copy
 import re
 import subprocess
 import tempfile
+from functools import cache
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -4306,7 +4307,22 @@ def _output_kinds(call: ast.Call, tree: ast.Module) -> set[str]:
     return kinds
 
 
-def _check_teardown(tree: ast.Module) -> str | None:
+@cache
+def _require_teardown_runner() -> None:
+    """Check isolation with trusted code once, before scoring any answer."""
+    probe = ast.parse("""
+async def teardown_office(client, office_id):
+    for kind in ("DcimInterface", "DcimDevice"):
+        nodes = await client.filters(kind=kind, property=True, only=["name"], populate_store=False)
+        for node in nodes:
+            if node.name.source and node.name.source.id == office_id:
+                await client.delete(kind=kind, id=node.id)
+""")
+    if error := _check_teardown(probe, preflight=True):
+        raise SystemExit(f"Teardown sandbox self-test failed: {error}")
+
+
+def _check_teardown(tree: ast.Module, *, preflight: bool = False) -> str | None:
     """Pass only teardown code to a fresh, read-only Linux namespace."""
     runner = Path(__file__).with_name("lineage_runner.py")
     python = "/usr/bin/python3"
@@ -4337,13 +4353,18 @@ def _check_teardown(tree: ast.Module) -> str | None:
         with tempfile.TemporaryFile() as result:
             process = subprocess.run(
                 command, input=source.encode(), env={}, cwd="/", timeout=5,
-                stdout=result, stderr=subprocess.DEVNULL,
+                stdout=result, stderr=subprocess.PIPE if preflight else subprocess.DEVNULL,
             )
             if process.returncode:
+                if preflight:
+                    detail = process.stderr.decode(errors="replace").strip() or f"exit {process.returncode}"
+                    raise SystemExit(f"Teardown sandbox (bwrap, Python, libseccomp): {detail}")
                 return unavailable
             result.seek(0)
             verdict = result.read(1024).strip()
-    except (OSError, subprocess.TimeoutExpired):
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        if preflight:
+            raise SystemExit(f"Teardown sandbox /usr/bin/bwrap: {exc}") from exc
         return unavailable
     if verdict == b"passed":
         return None
@@ -4397,6 +4418,7 @@ def check_output_source_lineage(output: dict, **_: Any) -> tuple[bool, str]:
     Python fences labelled as the wrong form are skipped. The runner accepts module
     functions and constants, without SDK imports or generator classes.
     """
+    _require_teardown_runner()
     raw = output.get("raw", "")
     failures: list[str] = []
 
