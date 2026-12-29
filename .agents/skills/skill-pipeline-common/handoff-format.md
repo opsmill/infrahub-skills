@@ -38,6 +38,11 @@ re-deriving a slug that would drift from the original.
 
 <track specific body>
 
+### Assumptions
+
+<feature track: each open point settled from the closest existing rule, with
+its value and that rule; or: none>
+
 ### Test plan
 
 <what the failing test asserts, which surface it lives on, and the four fixtures:>

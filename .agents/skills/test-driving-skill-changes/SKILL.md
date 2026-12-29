@@ -239,6 +239,12 @@ stop with no way out: re-running this stage took the same reuse path and still
 did not stamp it. The `grep -q` guard keeps a second run from appending it
 twice.
 
+When the handoff's `Assumptions` section is not `none`, the pull request body
+lists every assumption, so reviewers see each value the brief took from an
+existing rule rather than from the user. On the create path, put the list
+after the paragraph. On the reuse path, check the body for it, and add it
+above the marker when it is missing.
+
 Without `OPEN_PR`, push the branch and report its name.
 
 ## Hard gate
