@@ -27,7 +27,7 @@ re-deriving a slug that would drift from the original.
 **Defect class:** guidance | grader | script
 **Minimum change rung:** <1-6, and one line saying why it stopped there>
 **Docs impact:** <surfaces this change leaves stale, or: none>
-**Duplicate check:** <each matching PR with the user's choice and reason, or: none found>
+**Duplicate check:** <each matching PR with the overlapping files and why they are allowed, or the user's choice and reason, or: none found>
 
 **Target:** skills/<skill>/ | graders/<skill>/ | scripts/
 **Rule path:** `skills/<skill>/rules/<category>-<concern>.md` (or: none, edits <existing file>)
@@ -166,32 +166,60 @@ search.
 
 It prints one line per open PR, and per merged PR whose merge commit is not
 in `HEAD` yet, that closes the issue, names `#<issue>` in its title or body,
-or changes a file under a target. The last column says what matched:
-`issue`, `files`, or both. Closed, unmerged PRs are left out. The search
-reads every PR, not the newest page, and the full file list of large PRs;
-the script's docstring states exactly what it checks.
+or changes a file under a target. The `matched:` column says what matched:
+`issue`, `files`, `files (shared only)`, or `issue` with a file reason. On a
+file match, the `files:` column lists the PR's files under the targets.
+`files (shared only)` means each of those files is `eval.yaml`,
+`tests/test_eval_wiring.py`, or a file under `evaluations/` or `changelog/`,
+which nearly every change edits. Closed, unmerged PRs are left out. The
+search reads every PR, not the newest page, and the full file list of large
+PRs; the script's docstring states exactly what it checks.
 
 No output and exit status 0: record `Duplicate check: none found` and
 continue.
 
 `SEARCH FAILED`, or any other non-zero exit status (from `uv`, for
-example): nothing was searched. Report the error and stop. A shallow
-checkout also fails here; run `git fetch --unshallow` and search again.
-Never record `none found` for a search that did not run, because the next
-stage cannot tell the two apart.
+example): nothing was searched. Report the error and stop. The script has
+already run a call that failed with a GitHub server error (HTTP 5xx) once
+more, so do not run the search again by hand. A shallow checkout also fails
+here; run `git fetch --unshallow` and search again. Never record `none
+found` for a search that did not run, because the next stage cannot tell
+the two apart.
 
-Exit status 0 with output on stdout: list each PR with its number, title,
-branch, state, and what matched, from the last column, then stop and ask
-the user to choose one of:
+Exit status 0 with output on stdout: sort the matches in two.
+
+Continue on `ai-skill-pipeline-<key>` without asking when every match is one
+of these:
+
+- `matched: files (shared only)`;
+- `matched: files`, where each file in the `files:` column is a file this
+  change does not edit, one of the files the script labels shared, or a
+  file that passes the comparison below.
+
+Rule and reference files always stop the stage when both changes edit them.
+For every other file both changes edit, skip files the script labels shared
+and read the PR diff for the rest. This includes graders, tests, scripts,
+`audit-procedure.md`, `SKILL.md` and pages under `docs/docs/skills-reference/`.
+Continue if the changes edit different functions or sections. Stop and ask
+if they edit the same function or section.
+
+Record one line per match in `Duplicate check`: its number, the files that
+overlap, and why the overlap is allowed.
+
+Stop and ask the user when any match names the issue (`issue` in the
+`matched:` column), or edits the same rule file, the same reference file,
+or the same function or section of a file compared above. List each such
+PR with its number, title, branch, state, the `matched:` column and the
+overlapping files, and ask the user to choose one of:
 
 - stop the pipeline here;
 - continue on that PR's branch instead of `ai-skill-pipeline-<key>`;
 - continue on a new branch, with a one-line reason the PR does not duplicate
   this change.
 
-Do not choose for them. A file match is often a PR doing different work in
-the same files, and only the user can tell overlap from duplication. A PR
-merged into a side branch that later reached the default branch as one
-squashed commit is also listed as merged and not in `HEAD`, on every run,
-because its own merge commit never lands there; its changes may already be
-in `HEAD`. Record each PR and the choice in `Duplicate check`.
+Do not choose for them on these matches. Only the user can tell a PR doing
+the same work from one that overlaps with it. A PR merged into a side branch
+that later reached the default branch as one squashed commit is also listed
+as merged and not in `HEAD`, on every run, because its own merge commit
+never lands there; its changes may already be in `HEAD`. Record each PR and
+the choice in `Duplicate check`.
