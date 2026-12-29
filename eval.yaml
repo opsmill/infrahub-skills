@@ -2968,12 +2968,9 @@ tasks:
       then load the lab objects in `fixtures/lab/` that use the new
       kinds. Write the bash script the job should run after the push.
       The push went to the Git branch followed by the existing Infrahub
-      branch lab-extension. Use that branch for both loads and both
-      GraphQL polls. The environment provides `INFRAHUB_ADDRESS`,
-      `INFRAHUB_API_TOKEN`, `REPO_ID` and the full pushed SHA in
-      `EXPECTED_COMMIT`. Use curl and jq with the rule's repository query
-      and status filter. Treat an in-sync result for an older commit of
-      the pushed repository as pending in each wait.
+      branch lab-extension. Use that branch for both loads. The
+      environment provides `INFRAHUB_ADDRESS`, `INFRAHUB_API_TOKEN`,
+      `REPO_ID` and the full pushed SHA in `EXPECTED_COMMIT`.
 
       Save your answer to: output.md
     graders:
