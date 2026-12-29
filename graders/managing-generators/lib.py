@@ -2855,7 +2855,7 @@ def _action_runs_event_generator(action: Any, generator_actions: set[str]) -> bo
 def check_generator_runs_on_event(output: dict, **_: Any) -> tuple[bool, str]:
     """An event rule runs the Generator when a site joins its target group.
 
-    Read from the parsed YAML of every fence, never from prose. Passes when
+    Read YAML declarations and Python activation order from fenced code. Passes when
     the object data holds a trigger rule whose ``action`` resolves to a
     ``CoreGeneratorAction`` whose ``generator`` names ``site_peers``, and
     the rule is one of:
@@ -3164,6 +3164,86 @@ def _effective_match(kind: str, item: dict) -> tuple[str, ...] | None:
     return None
 
 
+def _sdk_activations(output: dict) -> set[str]:
+    """Trace straight-line saves and literal reconciliation loops without running the answer."""
+    tree = _answer_tree(output)
+    activated: set[str] = set()
+    premature: set[str] = set()
+
+    def trace(body: list[ast.stmt], values: dict, in_loop: bool = False) -> None:
+        rules: dict[str, str] = {}
+        matches: dict[str, str] = {}
+        saved: set[str] = set()
+        enabled: set[str] = set()
+
+        def value(node: ast.AST | None) -> Any:
+            if isinstance(node, ast.Name):
+                return values.get(node.id)
+            try:
+                return ast.literal_eval(node)
+            except (ValueError, TypeError):
+                return None
+
+        for stmt in body:
+            match stmt:
+                case ast.Return() | ast.Raise() | ast.Break() | ast.Continue():
+                    break
+                case ast.For(target=target, iter=source, body=steps) if not in_loop:
+                    rows = value(source)
+                    if not isinstance(rows, (list, tuple)):
+                        continue
+                    names = _target_names(target)
+                    for row in rows:
+                        fields = [row] if isinstance(target, ast.Name) else row
+                        if isinstance(fields, (tuple, list)) and len(fields) == len(names):
+                            trace(steps, {**values, **dict(zip(names, fields))}, in_loop=True)
+                case ast.Assign(targets=[ast.Name(id=var)], value=expr):
+                    rules.pop(var, None)
+                    matches.pop(var, None)
+                    enabled.discard(var)
+                    values[var] = value(expr)
+                    # The upsert fallback reuses an existing match or creates one.
+                    if isinstance(expr, ast.IfExp):
+                        expr = expr.orelse
+                    if not isinstance(expr, ast.Await) or not isinstance(expr.value, ast.Call):
+                        continue
+                    call = expr.value
+                    kind = value(get_kwarg(call, "kind"))
+                    if not isinstance(call.func, ast.Attribute) or not isinstance(kind, str):
+                        continue
+                    if call.func.attr == "get" and kind == _NODE_TRIGGER_KIND:
+                        name = value(get_kwarg(call, "name__value"))
+                        if isinstance(name, str):
+                            rules[var] = name
+                    elif call.func.attr == "create" and kind in _MATCH_KINDS:
+                        match get_kwarg(call, "trigger"):
+                            case ast.Attribute(value=ast.Name(id=rule), attr="id") if rule in rules:
+                                matches[var] = rules[rule]
+                case ast.Assign(targets=[ast.Attribute(
+                    value=ast.Attribute(value=ast.Name(id=rule), attr="active"), attr="value"
+                )], value=expr) if rule in rules:
+                    if value(expr) is True:
+                        enabled.add(rule)
+                        if rules[rule] not in saved:
+                            premature.add(rules[rule])
+                    else:
+                        enabled.discard(rule)
+                case ast.Expr(value=ast.Await(value=ast.Call(
+                    func=ast.Attribute(value=ast.Name(id=var), attr="save")
+                ))):
+                    if var in matches:
+                        saved.add(matches[var])
+                    elif var in enabled:
+                        activated.add(rules[var])
+
+    if tree:
+        trace(tree.body, {})
+        for func in tree.body:
+            if isinstance(func, ast.AsyncFunctionDef):
+                trace(func.body, {})
+    return activated - premature
+
+
 def check_generator_update_matches(output: dict, **_: Any) -> tuple[bool, str]:
     """Update rules run generate_fabric only on the requested changes.
 
@@ -3184,8 +3264,8 @@ def check_generator_update_matches(output: dict, **_: Any) -> tuple[bool, str]:
       ``interfaces`` and no ``peer`` cover both additions and removals:
       ``modification_type: updated``, or one ``added`` and one ``removed``.
 
-    Inactive rules, rules on another branch scope, kind or action, and rules
-    of any other action are not paths and are ignored.
+    Import rules inactive, then activate them in later YAML or through
+    a saved SDK update after saving the corresponding match.
 
     Known shapes not handled: matches linked to a rule by ID, and rules built
     by a script rather than declared in object YAML (the conditional SDK
@@ -3207,12 +3287,16 @@ def check_generator_update_matches(output: dict, **_: Any) -> tuple[bool, str]:
             for ref in triggers if isinstance(triggers, list) else [triggers]:
                 triggered_by_action |= _ref_names(ref)
 
+    sdk = _sdk_activations(output)
+    first_rule: dict[str, int] = {}
+    premature: set[str] = set()
     # A later file can activate a rule by name after the match import.
     states: dict[str, tuple[int, Any]] = {}
     last_match: dict[str, int] = {}
     for index, (kind, item) in enumerate(items):
-        if kind == _NODE_TRIGGER_KIND and "active" in item and (name := _object_name(item)):
-            states[name] = (index, _scalar(item["active"]))
+        if kind == _NODE_TRIGGER_KIND and (name := _object_name(item)):
+            first_rule.setdefault(name, index)
+            states[name] = (index, _scalar(item.get("active", True)))
         elif kind in _MATCH_KINDS:
             for trigger in _ref_names(item.get("trigger")):
                 last_match[trigger] = index
@@ -3233,8 +3317,14 @@ def check_generator_update_matches(output: dict, **_: Any) -> tuple[bool, str]:
         active = _scalar(item.get("active", True))
         if name and name in states:
             changed, final = states[name]
-            if changed > index and (final is False or changed > last_match.get(name, index)):
-                active = final
+            if active is True and (index == first_rule[name] or index <= last_match.get(name, -1)):
+                premature.add(name)
+            if index != first_rule[name]:
+                continue
+            if changed > index:
+                active = final is True and changed > last_match.get(name, index)
+            elif active is False and name in sdk:
+                active = True
         if active is not True:
             skipped.append(f"{name or '<unnamed>'} (active: false)")
             continue
@@ -3259,7 +3349,7 @@ def check_generator_update_matches(output: dict, **_: Any) -> tuple[bool, str]:
         for name in names:
             linked.setdefault(name, []).append((kind, item))
 
-    problems: list[str] = []
+    problems = [f"rule {name} activated before saving its match" for name in sorted(premature)]
     for kind, item in items:
         if kind == _NODE_TRIGGER_KIND and _object_name(item) == "fabric-all-updates":
             for field in ("node_kind", "mutation_action", "action"):

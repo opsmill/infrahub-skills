@@ -23,19 +23,19 @@ spec:
       node_kind: DcimDevice
       mutation_action: updated
       branch_scope: default_branch
-      active: true
+      active: false
       action: run-generate-fabric
     - name: device-role-spine
       node_kind: DcimDevice
       mutation_action: updated
       branch_scope: default_branch
-      active: true
+      active: false
       action: run-generate-fabric
     - name: device-interfaces-changed
       node_kind: DcimDevice
       mutation_action: updated
       branch_scope: default_branch
-      active: true
+      active: false
       action: run-generate-fabric
 ---
 apiVersion: infrahub.app/v1
@@ -62,6 +62,7 @@ spec:
       modification_type: updated
 ```
 
+After a successful load, verify each match and set each rule active in the UI.
 If `infrahubctl object load` fails on the match files, load the action and the
 rules with `active: false`, then create the matches with the SDK by rule ID. Look up an existing
 match by trigger and field first, so a second run does not add a duplicate.

@@ -4642,6 +4642,8 @@ tasks:
           generate_fabric cover role leaf, role spine, and interfaces added
           and removed, each with a single match, and no update rule without a
           match runs generate_fabric. The existing fabric-all-updates rule is disabled.
+          Import the new rules inactive and activate each after its match is saved,
+          in a later YAML file or with the SDK.
 
   - name: generator-definition-run
     trials: 3

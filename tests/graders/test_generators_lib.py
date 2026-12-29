@@ -2040,10 +2040,7 @@ def _pass_fixture_with(old: str, new: str) -> str:
          "    - name: device-role-leaf\n      node_kind: DcimDevice\n      mutation_action: updated\n"
          "      branch_scope: all_branches", "for: role=leaf"),
         # An inactive rule is not a substitute.
-        ("    - name: device-role-spine\n      node_kind: DcimDevice\n      mutation_action: updated\n"
-         "      branch_scope: default_branch\n      active: true",
-         "    - name: device-role-spine\n      node_kind: DcimDevice\n      mutation_action: updated\n"
-         "      branch_scope: default_branch\n      active: false", "for: role=spine"),
+        ('"device-role-spine", {"attribute_name"', '"another-rule", {"attribute_name"', "for: role=spine"),
         # value_match previous tests the old value, not the new one.
         ("      value: leaf\n      value_match: value", "      value: leaf\n      value_match: value_previous",
          "for: role=leaf"),
@@ -2093,9 +2090,13 @@ def test_generator_update_matches_accepts_split_added_and_removed(tmp_path):
     body = body.replace(
         "    - name: device-interfaces-changed\n",
         "    - name: device-interfaces-removed\n      node_kind: DcimDevice\n      mutation_action: updated\n"
-        "      action: run-generate-fabric\n    - name: device-interfaces-changed\n",
+        "      active: false\n      action: run-generate-fabric\n    - name: device-interfaces-changed\n",
         1,
     )
+    body = body.replace('         {"relationship_name": "interfaces", "modification_type": "updated"}),',
+                        '         {"relationship_name": "interfaces", "modification_type": "added"}),\n'
+                        '        ("CoreNodeTriggerRelationshipMatch", "device-interfaces-removed", '
+                        '{"relationship_name": "interfaces", "modification_type": "removed"}),')
     ok, msg = _update_matches(tmp_path, body)
     assert ok is True, msg
 
@@ -2206,7 +2207,7 @@ def test_parse_graphql_rejects_broken_document():
 
 def test_generator_update_matches_names_inactive_rules(tmp_path):
     pass_md = _FIXTURE_ROOT / "generator-update-matches" / "pass.md"
-    body = pass_md.read_text(encoding="utf-8").replace("active: true", "active: false")
+    body = pass_md.read_text(encoding="utf-8").split("If `infrahubctl object load`")[0]
     ok, msg = _update_matches(tmp_path, body)
     assert ok is False
     assert "rules not counted: fabric-all-updates (active: false), device-role-leaf (active: false)" in msg
@@ -2241,21 +2242,28 @@ def test_generator_definition_run_wait_for_and_incremental_variables():
 @pytest.mark.parametrize("activate_last", [False, True])
 def test_generator_update_matches_staged_activation(tmp_path, activate_last):
     path = _FIXTURE_ROOT / "generator-update-matches" / "pass.md"
-    body = path.read_text(encoding="utf-8").replace("active: true", "active: false")
-    activation = """objects/activate.yml
-```yaml
-apiVersion: infrahub.app/v1
-kind: Object
-spec:
-  kind: CoreNodeTriggerRule
-  data:
-    - name: device-role-leaf
-      active: true
-    - name: device-role-spine
-      active: true
-    - name: device-interfaces-changed
-      active: true
-```
-"""
-    ok, msg = _update_matches(tmp_path, body + activation if activate_last else activation + body)
+    body = path.read_text(encoding="utf-8").split("If `infrahubctl object load`")[0]
+    variant = path.with_name("pass-variant.md").read_text(encoding="utf-8")
+    activation = variant.split("load objects/activate.yml")[1]
+    if activate_last:
+        body += activation
+    else:
+        marker = "---\napiVersion: infrahub.app/v1\nkind: Object\nspec:\n  kind: CoreNodeTriggerAttributeMatch"
+        body = body.replace(marker, "```\n" + activation + "\n```yaml\n" + marker)
+    ok, msg = _update_matches(tmp_path, body)
     assert ok is activate_last, msg
+
+
+@pytest.mark.parametrize(("old", "new"), [
+    ("await match.save(allow_upsert=True)\n        rule.active.value = True",
+     "rule.active.value = True\n        await rule.save()\n        await match.save()"),
+    ("await match.save(allow_upsert=True)", "await other.save()"),
+    ("trigger=rule.id", "trigger=other.id"),
+    ("await rule.save()", "await other.save()"),
+    ("rule.active.value = True", "other.active.value = True"),
+    ("rule.active.value = True", "rule.active.value = False"),
+    ("      branch_scope: default_branch\n      active: false", "      branch_scope: default_branch\n      active: true"),
+])
+def test_generator_update_matches_rejects_unsafe_activation(tmp_path, old, new):
+    ok, msg = _update_matches(tmp_path, _pass_fixture_with(old, new))
+    assert not ok, msg
