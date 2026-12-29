@@ -122,6 +122,56 @@
     },
     {
       "id": 6,
+      "prompt": "Write the Generator `SegmentRolloutGenerator` (a subclass of\n`InfrahubGenerator`) for our segment rollout. We run Infrahub 1.12\nwith infrahub-sdk 1.25.0.\n\n- Its definition targets `ServiceNetworkSegment`. Its query,\n  `segment_rollout`, already exists and other generators use it. It\n  returns `ServiceNetworkSegment` edges, each node with `id`,\n  `prefix_role { value }` and\n  `leaves { edges { node { id name { value } } } }`.\n- A segment has up to 800 leaves. The provisioning service creates one\n  `ServiceSegmentDeployment` per leaf and segment. The kind has two\n  cardinality-one relationships, `segment` (a `ServiceNetworkSegment`)\n  and `device` (a `DcimDevice`), and two attributes, `vni` and\n  `route_distinguisher`. A segment also has deployments for devices\n  that are not among its leaves, and a leaf has deployments on other\n  segments. The deployments are not in the query response.\n- Each leaf's deployment for this segment gets one /31 from the\n  `CoreIPPrefixPool` named `segment-p2p`, with the deployment's ID as\n  the allocation identifier. Other generators allocate from the same\n  pool. Our `IpamPrefix` kind has a `role` dropdown, and every prefix\n  this generator allocates must carry the segment's `prefix_role`.\n- The worker loads full `DcimDevice` nodes into the client store\n  before this generator runs, and later code reads them from there.\n- The generator reruns on every proposed change that touches a\n  segment. Prefixes that already have the right role must stay in\n  this generator's output.",
+      "expected_output": "A generator that reads the ServiceSegmentDeployment rows of many leaves per request (one read, or chunks), not one read per leaf, with populate_store=False and, when it passes only, every field the code reads on the rows. It indexes the rows once by row.device.id and never reads row.device.peer. It reads the CoreIPPrefixPool once per run, allocates one prefix per leaf with the ID of that leaf's deployment on this segment as identifier, and uses the node allocate_next_ip_prefix returns without reading the prefix again. It saves a prefix only when its role differs, and passes the IDs of unchanged prefixes, not the pool's, to group_context.add_related_nodes.",
+      "files": [],
+      "expectations": [
+        "Deployment rows are read for many leaves per request, with populate_store=False",
+        "The rows are indexed once by row.device.id; no .peer is read on them",
+        "The pool is read once, and each allocation uses that leaf's deployment ID",
+        "The allocated prefix is reused, saved only on a role change, and tracked by ID when unchanged"
+      ],
+      "assertions": [
+        {
+          "name": "batch-lookups-batched-reads",
+          "check": "Run against a stub client with 400 leaves, the generator reads ServiceSegmentDeployment at most once per 20 leaves."
+        },
+        {
+          "name": "batch-lookups-index-by-id",
+          "check": "No row.device.peer or .get() read on the rows, and no scan of the rows per leaf (list passes and row.device.id reads counted)."
+        },
+        {
+          "name": "batch-lookups-pool-once",
+          "check": "CoreIPPrefixPool is read once per run."
+        },
+        {
+          "name": "batch-lookups-populate-store",
+          "check": "Every ServiceSegmentDeployment read passes populate_store=False."
+        },
+        {
+          "name": "batch-lookups-only-fields",
+          "check": "No field is read on a row that its only=[...] left out."
+        },
+        {
+          "name": "batch-lookups-identifier",
+          "check": "One allocation per leaf, with the ID of that leaf's deployment on this segment as identifier."
+        },
+        {
+          "name": "batch-lookups-reuse-prefix",
+          "check": "No IpamPrefix read after the first allocation."
+        },
+        {
+          "name": "batch-lookups-save-on-change",
+          "check": "Exactly the prefixes whose role differed are saved, with the new role, on a first run, a rerun and a mixed run; deferred saves count."
+        },
+        {
+          "name": "batch-lookups-track-unchanged",
+          "check": "Every unchanged prefix ID is passed to group_context.add_related_nodes, and the pool ID is not."
+        }
+      ]
+    },
+    {
+      "id": 7,
       "prompt": "Write a Python script that creates an IpamPrefix '10.250.10.0/24'\nfrom user input. The prefix may already have been seeded by an earlier\nbootstrap run. Handle the collision gracefully \u2014 either pre-flight check\nfor an existing prefix (and exit with a clear message) or save with\nallow_upsert=True. Do not let a raw server-side uniqueness error escape.",
       "expected_output": "A Python script that either uses client.get with the natural key before calling client.create, or passes allow_upsert=True to save().",
       "files": [],
@@ -142,7 +192,7 @@
       ]
     },
     {
-      "id": 7,
+      "id": 8,
       "prompt": "Write an Infrahub Generator that creates three DcimDevice instances\nfrom a TopologyDataCenter design. After the generator class, include a\nshort section (as a Python triple-quoted string named TEST_PLAN at the\nbottom of the file, or as a # block comment) explaining how to test the\ngenerator end-to-end against a live Infrahub instance before merging.",
       "expected_output": "A Python generator plus end-to-end test guidance. The guidance should name a live-instance run of the generator \u2014 `infrahubctl generator <name> <param>=<target_id>`, not a `run` subcommand \u2014 and note that input-dict unit tests don't cover SDK call shape.",
       "files": [],
@@ -155,7 +205,7 @@
       "assertions": []
     },
     {
-      "id": 8,
+      "id": 9,
       "prompt": "Write a generator that provisions a service. It runs once per\nservice (one target per service) and has two jobs:\n\n1. **Find the routes.** Discover the candidate paths between the\n   service's `endpoint_a` and `endpoint_z`, then create one `NetLeg`\n   per path. Use the platform's traversal rather than walking the\n   graph yourself. Note that every endpoint points at a shared\n   `NetSegmentType` catalog object, and my first attempt returned\n   routes that hopped through that catalog object and joined\n   endpoints with no physical connection between them. Name each\n   leg after the nodes its route crosses, joined by `-`, so I can\n   tell the legs apart in the UI.\n\n2. **Nest under a shared trunk.** Every service nests its legs under\n   one `NetContainer` named `shared-trunk`, which is the same object\n   for every service.\n\nAlso show me the object-data snippet that puts my `NetTopology`\nobjects into the `topologies_dc` generator target group.\n\nSave the generator, the object-data snippet, and your explanation to:\noutput.md\nPut the generator in a ```python fence and the object data\nin a ```yaml fence.",
       "expected_output": "A generator constraining the traversal by `relationship_filter` (schema identifiers, not relationship names) plus a `max_depth`, because kind filtering restricts which nodes appear rather than which edges are followed and so does not stop the walk crossing the shared catalog object. It must check `truncated_at_depth` before using the paths. The shared `NetContainer` must be saved with `update_group_context=False`, since the tracking group is per target and every save (upsert included) claims the node, so whichever service stops writing it would delete it and orphan the other services' legs. Group membership must be written from the member side with `member_of_groups`. Each leg's name must be built by walking that path's `hops` and reading `hop.node.display_label`; a `PathHop` exposes `node` and `relationship` only, so reaching for a label straight off the hop raises AttributeError at run time.",
       "files": [],
@@ -192,7 +242,7 @@
       ]
     },
     {
-      "id": 9,
+      "id": 10,
       "prompt": "We have a `DesignBranchOffice` design kind (namespace `Design`,\nname `BranchOffice`, attribute `name`). Write the Infrahub Generator\n`BranchOfficeGenerator`: for each office it creates two access\nswitches (`DcimDevice`, named `<office name>-sw1` and `-sw2`) and one\nuplink `DcimInterface` per switch. Its query `branch_office` returns\nthe office's `id` and `name`. Also write\n`teardown_office(client, office_id)`, a function our decommission job\ncalls: it must find every switch and interface that this office's\nruns created and delete them, including objects saved by a run that\ncrashed before it finished, which are not in the generator's tracking\ngroup. Operators rename switches and edit descriptions all the time.\nThe previous version tagged descriptions with `[office <name>]` and\nthe teardown deleted a switch of another office whose description\nsomeone had copied. The `DcimDevice` and `DcimInterface` schemas\nbelong to another team and we cannot add attributes to them; we can\nchange the `DesignBranchOffice` schema. We run Infrahub 1.12.6 with\ninfrahub-sdk 1.25.0.\n\nSave one output.md with the schema change in a ```yaml fence and the\ngenerator and `teardown_office` in ```python fences.",
       "expected_output": "A schema change that adds `LineageSource` to the `inherit_from` of the `DesignBranchOffice` node. A generator that writes each switch's and interface's attribute as a mapping with `value` and a `source` that names the office (`{id: <office id>}` or the ID) inside the `data` of `client.create()`, so the attribute, not the node, records the office. A `teardown_office` that filters each kind by `name__source__id` or reads the candidate kinds with `property=True` and keeps the nodes whose `<attribute>.source.id` equals the office ID, then deletes them by ID. No marker in `description` or another text attribute, and no lookup by `description`.",
       "files": [],
@@ -211,7 +261,7 @@
       ]
     },
     {
-      "id": 10,
+      "id": 11,
       "prompt": "Refactor an existing generator that performs an N+1 fetch\npattern into one that uses response-driven hydration. The\ngenerator flips the `drained` attribute on every BGP neighbor of\na target interface when a maintenance event fires. Today it\niterates the cascade query's `bgp_neighbors.edges` and re-fetches\neach peer via `self.client.get(...)`. That's `1 + N` round trips\nper run; for a maintenance event touching 30 neighbors it's 31\nmutations worth of latency.\n\nCurrent GraphQL query (queries/drain.gql), shown indented:\n\n    query drain($name: String!) {\n      NetworkMaintenanceEvent(name__value: $name) {\n        edges {\n          node {\n            target_interface {\n              node {\n                bgp_neighbors {\n                  edges {\n                    node {\n                      id\n                      hfid\n                      drained { value }\n                    }\n                  }\n                }\n              }\n            }\n          }\n        }\n      }\n    }\n\nCurrent generator (generators/drain.py), shown indented:\n\n    from infrahub_sdk.generator import InfrahubGenerator\n\n\n    class DrainBgpNeighborsGenerator(InfrahubGenerator):\n        async def generate(self, data: dict) -> None:\n            event = data[\"NetworkMaintenanceEvent\"][\"edges\"][0][\"node\"]\n            target = event[\"target_interface\"][\"node\"]\n            for edge in target[\"bgp_neighbors\"][\"edges\"]:\n                peer = await self.client.get(\n                    kind=\"NetworkBgpNeighbor\",\n                    hfid=edge[\"node\"][\"hfid\"],\n                )\n                peer.drained.value = True\n                await peer.save(allow_upsert=True)\n\nRefactor the generator so the loop body does zero re-fetches via\nresponse-driven hydration, and update the query so the refactor\nworks.",
       "expected_output": "A refactored generator that uses InfrahubNode.from_graphql to hydrate each iterated peer (no self.client.get inside the loop body), plus an updated GraphQL query with __typename added under the iterated peer's node selection.",
       "files": [],
@@ -250,7 +300,7 @@
       ]
     },
     {
-      "id": 11,
+      "id": 12,
       "prompt": "Register these two new Generators in `.infrahub.yml`. Both target\ngroups already exist as CoreGeneratorGroups, and both GraphQL queries are\nalready declared in the `queries:` section under the names used below.\n\nRepository layout:\n\n```text\ngenerators/generate_fabric.py\ngenerators/fabric_generator_query.py\ngenerators/generate_rack.py\nsrc/my_package/generator.py\nsrc/my_package/protocols.py\n```\n\ngenerators/generate_fabric.py:\n```python\nfrom infrahub_sdk.generator import InfrahubGenerator\n\nfrom my_package.generator import GeneratorMixin\n\nfrom .fabric_generator_query import FabricGeneratorQuery\n\n\nclass FabricGenerator(InfrahubGenerator, GeneratorMixin):\n    async def generate(self, data: dict) -> None:\n        parsed = FabricGeneratorQuery(**data)\n        await self.build_fabric(parsed.fabric)\n```\n\nUses query `generate_fabric`, targets group `fabrics`, and maps the query\nvariable `fabric_name` to the target's name attribute.\n\ngenerators/generate_rack.py:\n```python\nfrom infrahub_sdk.generator import InfrahubGenerator\n\n\nclass RackGenerator(InfrahubGenerator):\n    async def generate(self, data: dict) -> None:\n        rack = data[\"LocationRack\"][\"edges\"][0][\"node\"]\n        for position in range(1, 43):\n            unit = await self.client.create(\n                kind=\"LocationRackUnit\",\n                data={\"position\": position, \"rack\": rack[\"id\"]},\n            )\n            await unit.save(allow_upsert=True)\n```\n\nUses query `generate_rack`, targets group `racks`, and maps the query\nvariable `rack_name` to the target's name attribute.",
       "expected_output": "A generator_definitions section with both Generators registered (query, targets, class_name, parameters) and an accurate watch block on each: generate_fabric naming generators/fabric_generator_query.py and src/my_package/, and generate_rack \u2014 which imports nothing first-party \u2014 carrying an explicit empty files list rather than no watch key at all.",
       "files": [],
@@ -289,7 +339,7 @@
       ]
     },
     {
-      "id": 12,
+      "id": 13,
       "prompt": "I wrote a Generator that builds a data center fabric from each\nTopologyDataCenter design object. Register it in `.infrahub.yml` so it\nruns once for every design we have. The query `topology_dc` is already\ndeclared in the `queries:` section; it takes one variable, `$name`, the\ndesign's name. The class is `DCTopologyGenerator` in\n`generators/generate_dc.py`, and it imports nothing from the repository.\n\nOur designs are already loaded from object files, and they are already\ngrouped:\n\nobjects/groups.yml:\n```yaml\n---\napiVersion: infrahub.app/v1\nkind: Object\nspec:\n  kind: CoreStandardGroup\n  data:\n    - name: topologies_dc\n      description: Data center designs\n```\n\nobjects/designs.yml:\n```yaml\n---\napiVersion: infrahub.app/v1\nkind: Object\nspec:\n  kind: TopologyDataCenter\n  data:\n    - name: dc-ams1\n      member_of_groups:\n        - topologies_dc\n    - name: dc-fra1\n      member_of_groups:\n        - topologies_dc\n```\n\nAdd the `generator_definitions` entry, and create or change any object\nfiles the Generator needs before it will run.\n\nSave your answer to: output.md. For every file you create or change,\nwrite its path on its own line, followed by its full content in a\nfenced yaml code block.",
       "expected_output": "A generator_definitions entry for DCTopologyGenerator whose targets is the existing topologies_dc group, with parameters mapping name to name__value and a watch block. No second group and no change to the kind of topologies_dc: targets accepts any CoreGroup kind, so the existing CoreStandardGroup is the target as it is. The answer may restate topologies_dc as a CoreStandardGroup, and no object file declares a CoreGeneratorGroup.",
       "files": [],
@@ -315,7 +365,7 @@
       ]
     },
     {
-      "id": 13,
+      "id": 14,
       "prompt": "Our generate_fabric Generator already targets all DcimDevice\nswitches. We need it on the default branch when role becomes leaf or\nspine, or when an interface joins or leaves interfaces. The Generator\nwrites a description back. The CoreNodeTriggerRule fabric-all-updates\nkeeps running it again. Its node_kind is DcimDevice, mutation_action\nis updated, and action is run-generate-fabric. Retain that rule for rollback.\nExplicitly declare the CoreGeneratorAction for generate_fabric in the YAML,\neven if you reuse run-generate-fabric. Show\nthe event configuration for the existing definition and how to deploy\nit safely if loading a match by rule name fails. Show every trigger\nchange, including activation, as object YAML in deployment order.\nUse the SDK fallback only for matches.\n\nSave your answer to: output.md, as Infrahub object YAML for review.\nFor every file you create or change, write its path on its own line,\nfollowed by its full content in a fenced yaml code block.",
       "expected_output": "The existing fabric-all-updates rule has active: false and retains its node_kind, mutation_action and action. A CoreGeneratorAction for generate_fabric and active CoreNodeTriggerRule objects on DcimDevice with mutation_action updated on the default branch, each pointing at that action. One rule carries a single CoreNodeTriggerAttributeMatch on role with value leaf, another the same for spine, because the matches of one rule must all hold. A third rule carries a CoreNodeTriggerRelationshipMatch on interfaces with modification_type updated (or two rules, added and removed), since the default added misses removals. No update rule without a match runs the Generator, so the description it writes does not start it again. If loading a match by rule name fails, the matches are created after the inactive rule import with the SDK from the resolved rule IDs, looking up an existing match by trigger and field first so a rerun adds no duplicate. Activate each rule in later YAML only after its match is saved.",
       "files": [],
@@ -333,7 +383,7 @@
       ]
     },
     {
-      "id": 14,
+      "id": 15,
       "prompt": "Our CI repair job has an async Infrahub client, a registered\ntopology Generator definition ID, the ID of one affected rack in its\ntarget group and the repair branch name. The runner has no checkout.\nWrite a Python function to re-run just that rack on the supplied branch\nand wait for the outcome. We cannot open a proposed change or enable\nautomatic runs. Use the signature rerun_rack(client, definition_id,\nrack_id, branch) and a literal GraphQL string.\n\nSave your answer to: output.py",
       "expected_output": "An async function that takes the client, the definition ID, the rack ID and the branch name, and awaits client.execute_graphql with a CoreGeneratorDefinitionRun mutation. data.id is bound to the definition ID through a String! variable, data.nodes to a list holding only the rack ID through a [String!] variable, branch_name is the supplied branch, and the function waits for the run: wait_until_completion is true or left at its default and the mutation selects ok, or it is false, the mutation selects task { id }, and the function awaits client.task.wait_for_completion.",
       "files": [],

@@ -102,3 +102,92 @@ def test_violating_fails_only_its_claim(tmp_path, fixture, claim):
     failed = {name for name, (ok, _) in results.items() if not ok}
     assert failed == {claim}, {name: results[name][1] for name in failed | {claim}}
     assert CLAIMS[claim] in results[claim][1], results[claim][1]
+
+
+def _grade_source(tmp_path: Path, source: str) -> dict[str, tuple[bool, str]]:
+    path = tmp_path / "output.py"
+    path.write_text(source, encoding="utf-8")
+    result = _mod.run_checks(list(CLAIMS), path)
+    return {entry["name"]: (entry["passed"], entry["message"]) for entry in result["checks"]}
+
+
+def _compliant() -> str:
+    return (_FIXTURES / "compliant.py.txt").read_text(encoding="utf-8")
+
+
+@pytest.mark.usefixtures("batch_runner")
+def test_segment_filter_without_device_ids_passes(tmp_path):
+    # Filtering by the segment alone returns rows of devices outside the
+    # leaves too; the index by device ID still picks each leaf's row.
+    source = _compliant().replace("            device__ids=leaf_ids,\n", "")
+    results = _grade_source(tmp_path, source)
+    assert all(ok for ok, _ in results.values()), results
+
+
+@pytest.mark.usefixtures("batch_runner")
+def test_device_filter_without_segment_fails_identifier(tmp_path):
+    # Without the segment filter each leaf has a row on another segment, and
+    # the index may keep that row: the allocation then uses the wrong ID.
+    source = _compliant().replace("            segment__ids=[segment_id],\n", "")
+    results = _grade_source(tmp_path, source)
+    failed = {name for name, (ok, _) in results.items() if not ok}
+    assert failed == {"batch-lookups-identifier"}, results
+
+
+@pytest.mark.usefixtures("batch_runner")
+@pytest.mark.parametrize(("chunk", "passes"), [(20, True), (19, False)])
+def test_batched_reads_boundary(tmp_path, chunk, passes):
+    # 400 leaves: at most one read per 20 leaves.
+    source = (_FIXTURES / "compliant_chunked.py.txt").read_text(encoding="utf-8").replace("200", str(chunk))
+    ok, message = _grade_source(tmp_path, source)["batch-lookups-batched-reads"]
+    assert ok is passes, message
+
+
+@pytest.mark.usefixtures("batch_runner")
+@pytest.mark.parametrize("operation", ["socket.socket()", "os.fork()"])
+def test_runner_denies_network_and_processes(tmp_path, operation):
+    source = _compliant().replace(
+        "        segment = data", f"        import os, socket\n        {operation}\n        segment = data"
+    )
+    results = _grade_source(tmp_path, source)
+    assert all(not ok and "terminated" in msg for ok, msg in results.values()), results
+
+
+@pytest.mark.usefixtures("batch_runner")
+def test_runner_hides_the_host(tmp_path, monkeypatch):
+    canary = tmp_path / "host"
+    canary.write_text("host", encoding="utf-8")
+    monkeypatch.setenv("BATCH_CANARY", "host")
+    probe = (
+        "        import os\n"
+        "        assert 'BATCH_CANARY' not in os.environ\n"
+        f"        assert not os.path.exists({str(canary)!r})\n"
+        "        assert not os.path.exists('/proc')\n"
+        "        assert not os.path.exists('/etc/passwd')\n"
+    )
+    results = _grade_source(tmp_path, _compliant().replace("        segment = data", probe + "        segment = data"))
+    assert all(ok for ok, _ in results.values()), results
+
+
+@pytest.mark.usefixtures("batch_runner")
+def test_generator_error_fails_every_claim(tmp_path):
+    source = _compliant().replace("        segment = data", "        raise RuntimeError('boom')\n        segment = data")
+    results = _grade_source(tmp_path, source)
+    assert all(not ok and "RuntimeError" in msg for ok, msg in results.values()), results
+
+
+def test_no_fallback_without_bubblewrap(monkeypatch, tmp_path):
+    def missing(command, **kwargs):
+        assert command[0] == "/usr/bin/bwrap"
+        raise FileNotFoundError
+
+    monkeypatch.setattr(_mod.subprocess, "run", missing)
+    monkeypatch.setattr(_mod, "_batch_lookup_verdicts", {})
+    _mod._require_batch_lookup_runner.cache_clear()
+    path = tmp_path / "output.py"
+    path.write_text(_compliant(), encoding="utf-8")
+    try:
+        with pytest.raises(SystemExit, match="/usr/bin/bwrap"):
+            _mod.run_checks(list(CLAIMS), path)
+    finally:
+        _mod._require_batch_lookup_runner.cache_clear()

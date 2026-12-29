@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import ast
 import copy
+import json
 import re
 import subprocess
 import sys
@@ -5141,16 +5142,49 @@ async def teardown_office(client, office_id):
         raise SystemExit(f"Teardown sandbox self-test failed: {error}")
 
 
-def _check_teardown(tree: ast.Module, *, preflight: bool = False) -> str | None:
-    """Pass only teardown code to a fresh, read-only Linux namespace."""
-    runner = Path(__file__).with_name("lineage_runner.py")
+def _isolated_source(tree: ast.Module, *, keep: tuple[str, ...] = ()) -> str:
+    """The module-level code a runner may execute.
+
+    Keeps imports of standard library modules and of the top-level packages
+    in ``keep`` (which the runner stubs), plus definitions and assignments.
+    Everything else at module level, such as a ``__main__`` block, is dropped.
+    """
+    allowed = sys.stdlib_module_names | set(keep)
+    body: list[ast.stmt] = []
+    for node in tree.body:
+        if isinstance(node, ast.Import):
+            names = [a for a in node.names if a.name.split(".")[0] in allowed]
+            if names:
+                body.append(ast.Import(names=names))
+        elif isinstance(node, ast.ImportFrom):
+            if not node.level and node.module and node.module.split(".")[0] in allowed:
+                body.append(node)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Assign, ast.AnnAssign)):
+            body.append(node)
+        elif keep and isinstance(node, ast.ClassDef):
+            body.append(node)
+    return ast.unparse(ast.Module(body=body, type_ignores=[]))
+
+
+def _run_isolated(
+    runner_name: str, source: str, *, what: str, preflight: bool, timeout: int = 5, limit: int = 1024,
+) -> bytes | None:
+    """Run ``source`` through a runner in a fresh, read-only Linux namespace.
+
+    The runner reads the source on stdin and prints its verdict. Returns the
+    verdict, or None when the runner did not finish. On ``preflight``, a
+    runner that cannot start raises ``SystemExit``, so grading stops without
+    a score.
+    """
+    here = Path(__file__).parent
     python = "/usr/bin/python3"
     stdlib = "/usr/lib/" + Path(python).resolve().name
     command = [
         "/usr/bin/bwrap", "--unshare-all", "--unshare-user", "--disable-userns",
         "--die-with-parent", "--new-session", "--clearenv", "--cap-drop", "ALL",
         "--ro-bind", python, "/python", "--ro-bind", stdlib, stdlib,
-        "--ro-bind", str(runner), "/runner.py",
+        "--ro-bind", str(here / runner_name), "/runner.py",
+        "--ro-bind", str(here / "sandbox_lockdown.py"), "/sandbox_lockdown.py",
         "--symlink", "lib/x86_64-linux-gnu", "/lib64",
     ]
     for library in (
@@ -5160,37 +5194,32 @@ def _check_teardown(tree: ast.Module, *, preflight: bool = False) -> str | None:
         path = "/lib/x86_64-linux-gnu/" + library
         command.extend(["--ro-bind", path, path])
     command.extend(["--remount-ro", "/", "--", "/python", "-ISB", "/runner.py"])
-
-    # Keep standard library imports for module constants and teardown helpers.
-    body = []
-    for node in tree.body:
-        if isinstance(node, ast.Import):
-            names = [a for a in node.names if a.name.split(".")[0] in sys.stdlib_module_names]
-            if names:
-                body.append(ast.Import(names=names))
-        elif isinstance(node, ast.ImportFrom):
-            if not node.level and node.module and node.module.split(".")[0] in sys.stdlib_module_names:
-                body.append(node)
-        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Assign, ast.AnnAssign)):
-            body.append(node)
-    source = ast.unparse(ast.Module(body=body, type_ignores=[]))
-    unavailable = "isolated teardown runner unavailable or terminated"
     try:
         with tempfile.TemporaryFile() as result:
             process = subprocess.run(
-                command, input=source.encode(), env={}, cwd="/", timeout=5,
+                command, input=source.encode(), env={}, cwd="/", timeout=timeout,
                 stdout=result, stderr=subprocess.PIPE if preflight else subprocess.DEVNULL,
             )
             if process.returncode:
                 if preflight:
                     detail = process.stderr.decode(errors="replace").strip() or f"exit {process.returncode}"
-                    raise SystemExit(f"Teardown sandbox (bwrap, Python, libseccomp): {detail}")
-                return unavailable
+                    raise SystemExit(f"{what} (bwrap, Python, libseccomp): {detail}")
+                return None
             result.seek(0)
-            verdict = result.read(1024).strip()
+            return result.read(limit).strip()
     except (OSError, subprocess.TimeoutExpired) as exc:
         if preflight:
-            raise SystemExit(f"Teardown sandbox /usr/bin/bwrap: {exc}") from exc
+            raise SystemExit(f"{what} /usr/bin/bwrap: {exc}") from exc
+        return None
+
+
+def _check_teardown(tree: ast.Module, *, preflight: bool = False) -> str | None:
+    """Pass only teardown code to a fresh, read-only Linux namespace."""
+    # Keep standard library imports for module constants and teardown helpers.
+    source = _isolated_source(tree)
+    unavailable = "isolated teardown runner unavailable or terminated"
+    verdict = _run_isolated("lineage_runner.py", source, what="Teardown sandbox", preflight=preflight)
+    if verdict is None:
         return unavailable
     if verdict == b"passed":
         return None
@@ -5334,6 +5363,117 @@ def check_output_source_lineage(output: dict, **_: Any) -> tuple[bool, str]:
     )
 
 
+# ---------------------------------------------------------------------------
+# Batch lookups outside the query response (patterns-hydration.md, #352)
+# ---------------------------------------------------------------------------
+
+_BATCH_LOOKUP_CLAIMS = (
+    "batched-reads", "index-by-id", "pool-once", "populate-store", "only-fields",
+    "identifier", "reuse-prefix", "save-on-change", "track-unchanged",
+)
+
+_BATCH_LOOKUP_PROBE = """
+from infrahub_sdk.generator import InfrahubGenerator
+
+
+class SegmentRolloutGenerator(InfrahubGenerator):
+    async def generate(self, data):
+        segment = data["ServiceNetworkSegment"]["edges"][0]["node"]
+        role = segment["prefix_role"]["value"]
+        leaf_ids = [edge["node"]["id"] for edge in segment["leaves"]["edges"]]
+        rows = await self.client.filters(
+            kind="ServiceSegmentDeployment", device__ids=leaf_ids, segment__ids=[segment["id"]],
+            only=["device"], populate_store=False,
+        )
+        by_device = {row.device.id: row for row in rows}
+        pool = await self.client.get(kind="CoreIPPrefixPool", name__value="segment-p2p")
+        for leaf_id in leaf_ids:
+            prefix = await self.client.allocate_next_ip_prefix(
+                resource_pool=pool, identifier=by_device[leaf_id].id, prefix_length=31
+            )
+            if prefix.role.value != role:
+                prefix.role.value = role
+                await prefix.save(allow_upsert=True)
+            else:
+                await self.client.group_context.add_related_nodes(ids=[prefix.id])
+"""
+
+_batch_lookup_verdicts: dict[str, dict[str, tuple[bool, str]]] = {}
+
+
+def _batch_lookup_verdict(source: str) -> dict[str, tuple[bool, str]]:
+    """Run one generator module in the batch lookup runner, once per source.
+
+    The runner executes the answer only inside Bubblewrap, with the
+    lock-down of ``sandbox_lockdown.py``, against a stub client; see
+    ``batch_lookup_runner.py`` for the scenarios and what each claim
+    measures. A runner that does not finish fails every claim.
+    """
+    if source not in _batch_lookup_verdicts:
+        unavailable = {c: (False, "isolated batch lookup runner unavailable or terminated")
+                       for c in _BATCH_LOOKUP_CLAIMS}
+        verdict = _run_isolated(
+            "batch_lookup_runner.py", source, what="Batch lookup sandbox",
+            preflight=source == _BATCH_LOOKUP_PROBE, timeout=20, limit=16384,
+        )
+        try:
+            parsed = json.loads(verdict) if verdict else None
+            result = {c: (bool(parsed[c][0]), str(parsed[c][1])) for c in _BATCH_LOOKUP_CLAIMS}
+        except (ValueError, TypeError, KeyError, IndexError):
+            result = unavailable
+        _batch_lookup_verdicts[source] = result
+    return _batch_lookup_verdicts[source]
+
+
+@cache
+def _require_batch_lookup_runner() -> None:
+    """Check isolation with a known correct generator once, before scoring."""
+    failed = {c: m for c, (ok, m) in _batch_lookup_verdict(_BATCH_LOOKUP_PROBE).items() if not ok}
+    if failed:
+        _batch_lookup_verdicts.pop(_BATCH_LOOKUP_PROBE, None)
+        raise SystemExit(f"Batch lookup sandbox self-test failed: {failed}")
+
+
+def _batch_lookup_check(claim: str):
+    def check(tree: ast.Module | None, raw_text: str = "", **_: Any) -> tuple[bool, str]:
+        _require_batch_lookup_runner()
+        if tree is None:
+            return False, "output.py does not parse as Python"
+        return _batch_lookup_verdict(_isolated_source(tree, keep=("infrahub_sdk",)))[claim]
+
+    check.__name__ = "check_batch_lookups_" + claim.replace("-", "_")
+    check.__doc__ = (
+        f"Claim ``{claim}`` of patterns-hydration.md § \"Lookups outside the response\", "
+        "measured by running the generator against a stub client."
+    )
+    return check
+
+
+# One assertion per claim, all served by one run of the answer:
+#
+# * batched-reads: ServiceSegmentDeployment reads stay at or below one per 20
+#   leaves (chunks pass, one read per leaf fails).
+# * index-by-id: no ``row.device.peer`` / ``.get()``, and no scan of the rows
+#   per leaf (list passes and ``row.device.id`` reads are counted).
+# * pool-once: one CoreIPPrefixPool read per run.
+# * populate-store: every deployment read passes ``populate_store=False``.
+# * only-fields: no field read on a row that its ``only=[...]`` left out.
+# * identifier: one allocation per leaf, with that leaf's deployment ID on
+#   this segment.
+# * reuse-prefix: no IpamPrefix read after the first allocation.
+# * save-on-change: exactly the prefixes whose role differed are saved with
+#   the new role; deferred saves (a list, ``create_batch``) count.
+# * track-unchanged: every unchanged prefix ID reaches
+#   ``group_context.add_related_nodes``, and the pool ID does not.
+#
+# Requirements: those of ``generator-output-source-lineage`` (x86-64 Linux,
+# user namespaces, /usr/bin/bwrap, /usr/bin/python3, libseccomp.so.2).
+# Known shapes it does not score: a generator that is not an
+# InfrahubGenerator subclass, and imports of project modules other than
+# ``infrahub_sdk`` (they are dropped, so a name they define is missing).
+BATCH_LOOKUP_CHECKS = {f"batch-lookups-{claim}": _batch_lookup_check(claim) for claim in _BATCH_LOOKUP_CLAIMS}
+
+
 CHECKS: dict[str, Any] = {
     "traversal-uses-relationship-filter": check_traversal_uses_relationship_filter,
     "traversal-enumerates-and-checks-truncation": check_traversal_enumerates_and_checks_truncation,
@@ -5380,6 +5520,8 @@ CHECKS: dict[str, Any] = {
     "gen-watch-declares-shared-package": check_gen_watch_declares_shared_package,
     "gen-watch-no-third-party": check_gen_watch_no_third_party,
     "gen-watch-empty-for-self-contained": check_gen_watch_empty_for_self_contained,
+    # batch lookups, run in Bubblewrap (output.py)
+    **BATCH_LOOKUP_CHECKS,
 }
 
 
