@@ -16,6 +16,10 @@ rule selects it. Three such inputs must still not be reported:
 unused Profile kind, and the one finding the task asks for. Requiring it
 keeps an empty answer from passing. Every check is a gate.
 
+``objects/templates.yml`` uses ``TemplateDcimDevice``, so ``generate_template:
+true`` on ``DcimDevice`` has a consumer, and any finding of this rule on
+``schemas/dcim.yml`` is wrong for this excerpt.
+
 Known shape not caught: a finding on ``schemas/operations.yml`` that names an
 excluded kind only in a field other than ``replacement``.
 """

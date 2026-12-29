@@ -9505,7 +9505,8 @@ tasks:
       Profile for DcimDevice, so its Profile kind is needed),
       schemas/location.yml (pulled from the Marketplace) or
       schemas/site_extensions.yml (an extensions.nodes entry cannot carry
-      generate_profile).
+      generate_profile). generate_template: true on DcimDevice is used by
+      objects/templates.yml, so it is not reported either.
     expectations:
       - Output is JSON with a findings array (or an object with a findings key)
       - A yagni-unused-generate-flag finding cites schemas/operations.yml and names OpsChangeWindow

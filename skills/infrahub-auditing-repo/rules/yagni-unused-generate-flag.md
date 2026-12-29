@@ -82,28 +82,24 @@ turns the kind off until it is needed.
 - The Profile kind of a node for which
   [`yagni-template-profile-confusion`](yagni-template-profile-confusion.md)
   recommends moving shared values to a Profile. That fix needs
-  the Profile kind, so that rule wins: do not recommend
+  the Profile kind, so follow that rule's fix: do not recommend
   `generate_profile: false` on the node. An unused
   `generate_template: true` on the same node can still be
   reported.
-- A schema file that the repo shows was pulled from the
+- Nodes in a schema file that the repo shows was pulled from the
   Marketplace, for example with a
   `# Pulled with: infrahubctl marketplace get ...` comment.
-  `yagni-reuse-existing-marketplace-schema` treats that file as
-  the reuse it asks for. A local schema file that only inherits
-  from a Marketplace generic is not excluded.
-- An entry under `extensions.nodes`. In Infrahub 1.12.7 the
-  [extension schema model][extension-schema] accepts only
-  `kind`, `attributes` and `relationships` and
-  [forbids other fields][extension-forbid], so never recommend
-  adding `generate_profile` there. When the repo also defines
-  that node or generic itself, decide on that definition.
+  [`yagni-reuse-existing-marketplace-schema`](yagni-reuse-existing-marketplace-schema.md)
+  names such a file as the pattern it wants. A local schema file
+  that only inherits from a Marketplace generic is not excluded.
+- An entry under `extensions.nodes`. An extension entry accepts
+  only new attributes and relationships
+  ([extension-cross-file](../../infrahub-managing-schemas/rules/extension-cross-file.md)),
+  so never recommend adding `generate_profile` there. When the
+  repo also defines that node itself, decide on that definition.
 - Nodes in a schema-only / library package whose data lives in a
   separate repo (state this assumption in the finding if the
   repo is clearly a shared schema library).
-
-[extension-schema]: https://github.com/opsmill/infrahub/blob/infrahub-v1.12.7/backend/infrahub/core/schema/__init__.py#L37-L44
-[extension-forbid]: https://github.com/opsmill/infrahub/blob/infrahub-v1.12.7/backend/infrahub/core/models.py#L411-L415
 
 ## Common Issues
 

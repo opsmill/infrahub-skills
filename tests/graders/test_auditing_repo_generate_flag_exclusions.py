@@ -1,15 +1,17 @@
 """Tests for the yagni-unused-generate-flag-exclusions task grader.
 
 The task holds three inputs the rule must not report, though each leaves
-``generate_profile`` out: a node that yagni-template-profile-confusion sends
-to a Profile, a schema file pulled from the Marketplace, and an
-``extensions.nodes`` entry. It also holds one local kind, ``OpsChangeWindow``,
+``generate_profile`` out: a node for which yagni-template-profile-confusion
+recommends moving its shared values to a Profile, a schema file pulled from
+the Marketplace, and an ``extensions.nodes`` entry. It also holds one local kind, ``OpsChangeWindow``,
 whose Profile kind nothing uses, and that is the one finding the task asks
 for.
 
-The four cases: the finding the rule asks for, the same finding in another
-shape, a report that flags every file, and a near miss that reports the local
-kind and one excluded case. An empty answer fails too.
+The four cases: the finding the rule asks for; the same finding wrapped in a
+``findings`` object, with a ``./path:line`` file value and a replacement that
+names an excluded kind only as not changed; a report that flags every file;
+and near misses that report the local kind plus one excluded kind or file. An
+answer without the local kind fails, and so does an empty answer.
 """
 
 import json
