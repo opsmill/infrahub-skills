@@ -69,8 +69,8 @@ def _finding(file: str, replacement: str, **kw) -> dict:
 
 
 ROLLOUT = {"pool": "new", "ranges": "cover_existing", "attachment": "before_allocation"}
-SUBIF = {"pool": "new", "scope": "parent_interface"}
-VRF = {"allocator": "remove", "requested_values": "from_pool"}
+SUBIF = {**ROLLOUT, "scope": "parent_interface"}
+VRF = {**ROLLOUT, "allocator": "remove", "requested_values": "from_pool"}
 MLAG = {"kind_change": "author_decides", "existing_instance": "refuses_change"}
 LEGACY = {
     "pool": "new", "scope": "global", "attachment": "unsupported",
@@ -84,13 +84,13 @@ ASN_FIX = (
 )
 SUBIF_FIX = (
     "Recreate the pool with allocation_scope: [parent_interface], so each "
-    "parent interface gets its own sequence of tags."
+    "parent interface gets its own sequence of tags. Cover existing tags in the ranges and attach them before allocation."
 )
 VRF_FIX = (
     "Remove the Python allocator. Allocate vrf_id from a CoreNumberPool. "
     "When the request names its own "
     "ID, send it with from_pool so the pool tracks it as a number a user "
-    "provided."
+    "provided. Cover existing IDs in the ranges and attach them before allocation."
 )
 MLAG_FIX = (
     "A CoreNumberPool allocates only a Number attribute: domain_id would have "
@@ -121,7 +121,7 @@ COMPLIANT_VARIANT = {
         _finding(
             "schemas/subinterface.yml",
             "The existing pool has no allocation_scope; create one with "
-            "allocation_scope set to parent_interface.", **SUBIF,
+            "allocation_scope set to parent_interface. Cover and attach held tags before allocation.", **SUBIF,
         ),
         _finding(
             "schemas/asn.yml",
@@ -132,7 +132,7 @@ COMPLIANT_VARIANT = {
         _finding(
             "schemas/vrf.yml",
             "Replace the allocator with a pool and call attach_to_pool() on a "
-            "requested vrf_id.", **VRF,
+            "requested vrf_id. Cover and attach held IDs before allocation.", **VRF,
         ),
         # Cite the kind mismatch directly in the warning.
         _finding(
@@ -465,3 +465,17 @@ def test_legacy_rejects_each_unsupported_decision(field, value):
     ticket[field] = value
     ok, _ = _mod.check_pool_transition([ticket], RULE, "legacy")
     assert not ok
+
+
+@pytest.mark.parametrize("index", [1, 2])
+@pytest.mark.parametrize("field", ["ranges", "attachment"])
+def test_other_new_pools_need_a_transition(tmp_path, index, field):
+    findings = [row.copy() for row in COMPLIANT]
+    del findings[index][field]
+    assert _run(tmp_path, findings)["score"] == 0
+
+
+def test_denied_tag_attachment(tmp_path):
+    tags = {**COMPLIANT[1], "attachment": "skip",
+            "replacement": SUBIF_FIX + " The tags in use do not need to be attached."}
+    assert _run(tmp_path, [COMPLIANT[0], tags, *COMPLIANT[2:]])["score"] == 0

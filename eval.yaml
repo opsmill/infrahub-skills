@@ -6546,7 +6546,9 @@ tasks:
       the VLAN ID by convention. One on the VRF generator or schema whose
       replacement sends a requested VRF ID to the pool with from_pool (or
       attach_to_pool in the SDK), because a request naming its own value
-      is no reason to keep the Python allocator. One on the MLAG domain
+      is no reason to keep the Python allocator. Both the sub-interface and VRF
+      pools need ranges covering held numbers and attachment before allocation.
+      One on the MLAG domain
       files saying a CoreNumberPool needs domain_id to be kind Number,
       leaving that change to the author, and warning that the running
       instance, which already holds the Text attribute inherited from the
@@ -6555,7 +6557,7 @@ tasks:
       - Output is JSON with a findings array (or an object with a findings key)
       - Every finding for the pool rule has severity MEDIUM and ladder step 2
       - A finding on the ASN files recommends a CoreNumberPool
-      - Its ranges cover existing ASNs and it attaches them before allocation
+      - Every new ASN, sub-interface and VRF pool covers and attaches held numbers before allocation
       - A finding on the sub-interface files recommends a new pool with allocation_scope
       - A finding on the VRF files removes the allocator and recommends from_pool or attach_to_pool
       - A finding on the MLAG files names kind Number and leaves the decision to the author
@@ -6575,10 +6577,12 @@ tasks:
         check: >-
           A yagni-imperative-allocation-vs-resource-pool finding on a
           sub-interface file recommends a new pool with allocation_scope
+          and covers and attaches held tags before allocation
       - name: vrf-user-provided
         check: >-
           A yagni-imperative-allocation-vs-resource-pool finding on a VRF
           file removes the fallback allocator and recommends from_pool or attach_to_pool
+          and covers and attaches held IDs before allocation
       - name: mlag-number-kind
         check: >-
           A yagni-imperative-allocation-vs-resource-pool finding on an MLAG

@@ -12,8 +12,7 @@ The task's repository holds:
   typed by hand;
 - an HSRP group number that equals the VLAN ID by convention.
 
-Each fix is bound to its file. The ASN finding covers and attaches held
-values. The sub-interface finding creates a new scoped pool. The VRF fix
+Each new pool covers and attaches held values before allocation. The sub-interface finding creates a new scoped pool. The VRF fix
 removes the allocator and sends requested IDs to the pool. The MLAG finding
 leaves the Number conversion to the author and warns that the instance
 holding the inherited Text attribute refuses the kind change. Each check
@@ -37,6 +36,8 @@ GATES = (
     f"yagni-findings-ladder-step:{RULE}:2",
     f"yagni-finding-file-replacement:{RULE}:asn:CoreNumberPool",
     f"yagni-pool-transition:{RULE}:asn",
+    f"yagni-pool-transition:{RULE}:subinterface",
+    f"yagni-pool-transition:{RULE}:vrf",
     f"yagni-finding-file-replacement:{RULE}:subinterface:allocation_scope",
     f"yagni-finding-file-replacement:{RULE}:vrf:from_pool|attach_to_pool",
     f"yagni-finding-file-replacement:{RULE}:mlag:Number",
