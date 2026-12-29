@@ -95,12 +95,14 @@ instruction, the agent's final text, and each check's pass or fail line,
 which is what explains a score after the trial is gone. The evidence
 directory is never committed.
 
-Require a red entry before handoff and both red and green before close-out.
+Except for provisional guidance, require a red entry before handoff and
+both red and green before close-out.
 Void entries never count. Use the row for the defect class.
 
-| Class | Red | Green |
+| Class | Handoff (red) | Close-out (green) |
 | --- | --- | --- |
-| `guidance` | Score below 1.0 with the skill read and the rule absent | Score of 1.0 with the skill read and the rule present |
+| Provisional guidance | Four passing fixture cases and five valid 1.0 check scores per prompt for each claim in `Test plan` | Verify the same trials against the current check and rerun all four cases. Neither red nor green entries are required. |
+| Scored `guidance` | Score below 1.0 with the skill read and the rule absent | Score of 1.0 with the skill read and the rule present |
 | `grader` or `script` | A failing pytest command and its failure message | The same pytest command and its passing result line |
 
 For pytest runs, omit the results path, score and grader output.

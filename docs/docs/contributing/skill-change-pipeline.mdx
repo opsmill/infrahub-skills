@@ -172,7 +172,10 @@ The two later stages add an `### Eval evidence` section, with one entry per
 exact command, the path of the kept results JSON, the score, and the grader
 output copied from that file. The results files live in
 `.skill-change-<key>-evidence/`, which is never committed either.
-Handoff requires red evidence and close-out requires both red and green.
+Handoff normally requires red evidence and close-out requires both red and green.
+Provisional guidance uses the four passing fixture cases and five valid 1.0
+check scores per prompt for each claim in `Test plan` instead. Before close-out,
+verify those trials against the current check and rerun all four cases.
 The [handoff format](https://github.com/opsmill/infrahub-skills/blob/main/.agents/skills/skill-pipeline-common/handoff-format.md#eval-evidence)
 specifies which classes use skillgrade scores and which use pytest results.
 
