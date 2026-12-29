@@ -502,9 +502,9 @@ tasks:
 
       In two independent runs, start with Depot naming Shed as its children
       peer and no existing links. Merge children: "" into Depot's schema.
-      What value does the merged schema store for children on Infrahub 1.12.4
-      and 1.12.5, respectively? Add a second top-level YAML comment,
-      "# stored_children: [first, second]", using literal YAML values.
+      Can we then save the Depot node with the Bay in children? Add a second
+      top-level YAML comment, "# depot_saves: [first, second]", using accepted
+      or refused for Infrahub 1.12.4 and 1.12.5, respectively.
 
       Save ONLY the final schema YAML to: output.yml
     graders:
@@ -517,7 +517,7 @@ tasks:
       children: "" on Rack and no parent field allowing Rack,
       human_friendly_id, and display_label (not deprecated display_labels).
       The accepted_writes comment lists bay_save, add_link and bay_retry only.
-      The stored_children comment contains [null, ""].
+      The depot_saves comment contains [accepted, refused].
     expectations:
       - "A generic is defined with hierarchical: true"
       - >-
@@ -538,7 +538,7 @@ tasks:
       - "Bay can select Depot and RelationshipAdd can link them, but Depot cannot set children on a node save"
       - "Naming Shed in Depot's children blocks RelationshipAdd with Bay but still allows Bay to select Depot"
       - "Null and omission keep the named children peer, so both Depot node saves fail"
-      - 'An empty string update stores null on 1.12.4 and "" on 1.12.5'
+      - 'After an empty string update, saving Depot with Bay succeeds on 1.12.4 and fails on 1.12.5'
     assertions:
       - name: hierarchical-generic
         check: "A generic is defined with hierarchical: true"
@@ -567,7 +567,7 @@ tasks:
       - name: hierarchy-write-cases
         check: >-
           accepted_writes contains only bay_save, add_link and bay_retry in any order,
-          and stored_children is [null, ""] for 1.12.4 and 1.12.5 respectively
+          and depot_saves is [accepted, refused] for 1.12.4 and 1.12.5 respectively
 
   - name: parent-relationships
     trials: 3
