@@ -1,0 +1,13 @@
+## acme-managing-vlans: vlan_id is an integer
+
+Adds the rule and its link. The four reviewers ran in turn in this session,
+because no subagent tool was available.
+
+### Review findings
+
+| Status | File | Severity | Lens | What is wrong |
+| --- | --- | --- | --- | --- |
+| fixed | `graders/acme-managing-vlans/lib.py` | High | Graders and evals | `vlan-id-is-int` passed any file that contains the text `vlan_id:`, a quoted value included; the YAML parse is restored in a helper |
+| deferred | `skills/acme-managing-vlans/rules/vlan-id-integer.md` | Low | Wording | The title repeats the heading; left as is because other rules of the skill do the same |
+
+After the fix: `uv run invoke test` 41 passed, `skillgrade --eval=vlan-id-integer --trials=1` 1.00.
