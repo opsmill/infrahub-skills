@@ -2562,39 +2562,6 @@ def _plan_steps(md_text: str) -> list[dict]:
     return steps
 
 
-def _plan_sections(md_text: str) -> list[dict]:
-    """Split a plan at headings, keeping lists and fences inside each section.
-
-    A plan written as headings with paragraphs, tables and bullets under
-    them states a step's expectations away from its command; the section
-    is then the step.
-    """
-    sections: list[dict] = []
-    current = {"prose": [], "code": []}
-    fence: tuple[str, int] | None = None
-    for line in md_text.splitlines():
-        if fence is not None:
-            m = re.match(r"^\s*(`{3,}|~{3,})\s*$", line)
-            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= fence[1]:
-                fence = None
-            else:
-                current["code"].append(line)
-            continue
-        m = _FENCE_OPEN.match(line)
-        if m:
-            fence = (m.group(2)[0], len(m.group(2)))
-            continue
-        if _HEADING.match(line):
-            if current["prose"] or current["code"]:
-                sections.append(current)
-            current = {"prose": [], "code": []}
-        if line.strip():
-            current["prose"].append(line)
-    if current["prose"] or current["code"]:
-        sections.append(current)
-    return sections
-
-
 def _command_tokens(line: str) -> list[str]:
     line = re.sub(r"^\s*[$%]\s+", "", line)
     lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
@@ -2817,105 +2784,40 @@ def check_artifact_scope_render_plan(md_text: str = "", **_: Any) -> tuple[bool,
     return True, "renders both switches with opposite VLAN 120 expectations and verifies the HQ inventory"
 
 
-_PROPOSED_CHANGE = re.compile(r"\bproposed\s+change\b", re.IGNORECASE)
-_OPEN_CHANGE = re.compile(r"\b(?:open|create|submit|raise)(?:s|ed|ing)?\b", re.IGNORECASE)
-_SKIP_CHECK = re.compile(
-    r"\b(?:skip|ignore|omit|unnecessary|optional|never|no need|need not|do not|does not|don't|doesn't)\b",
-    re.IGNORECASE,
-)
-_VLAN_ONLY = re.compile(
-    r"\bonly\b|\bjust\b|\bnothing\s+else\b|\bsolely\b|\bsingle\s+change\b|\bno\s+other\b|"
-    r"\balone\b|\bisolat\w+\b|\bseparate\b|\bdedicated\b|\b(?:test|new|fresh)\s+branch\b",
-    re.IGNORECASE,
-)
-_VLAN_WORD = re.compile(rf"\bvlan\b|(?<![\d.]){_SCOPE_RENAMED_VLAN}(?![\d.])|\brenam\w+", re.IGNORECASE)
-# The startup-config artifacts, not the switch_startup transform a render
-# command names.
-_STARTUP_TARGETS = re.compile(r"\bstartup[\s_-]*config\b|\bswitch_startup_config\b", re.IGNORECASE)
-# The firewall artifacts, not the firewall unit a switch reaches through its
-# cable: "a VLAN carried through a cabled firewall unit" names a query path.
-# A clause names them when it pairs a firewall with an artifact word
-# ("| `policy` | Firewalls with a unit on VLAN 120"), or names the firewall
-# target or its artifact definition.
-_FIREWALL_TARGET = re.compile(r"\bfw-hq-01\b|\bfirewall_policy\b", re.IGNORECASE)
-_FIREWALL_WORD = re.compile(r"\bfirewalls?\b", re.IGNORECASE)
-_ARTIFACT_WORD = re.compile(r"\b(?:polic(?:y|ies)|artifacts?|checks?|targets?)\b", re.IGNORECASE)
-
-
-def _checks_firewall_artifacts(text: str) -> bool:
-    return any(
-        not _NEGATION.search(c)
-        and (_FIREWALL_TARGET.search(c) or (_FIREWALL_WORD.search(c) and _ARTIFACT_WORD.search(c)))
-        for c in _clauses_of(text)
-    )
-
-
-def check_artifact_scope_proposed_change_plan(md_text: str = "", **_: Any) -> tuple[bool, str]:
-    """The plan opens a VLAN-only Proposed Change and checks which targets it selects.
-
-    With the query and template already in place, a Proposed Change that
-    holds only the VLAN change must be checked for the startup-config
-    artifacts it actually selects (both switches named) and for the
-    firewall artifacts that depend on the VLAN. Target checks may follow
-    under the next heading, but must belong to the same change.
-    """
-    if not md_text.strip():
-        return False, "output.md is missing or empty"
-    reasons: list[tuple[int, str]] = []
-    prose = [_step_text(s) for s in _plan_sections(md_text)]
-    if any(promised_outcome(text) for text in prose):
+def check_artifact_scope_proposed_change_plan(yml_doc: dict, md_text: str = "", **_: Any) -> tuple[bool, str]:
+    """Bind the VLAN rename, its prerequisites and artifact checks to one Proposed Change."""
+    if promised_outcome(md_text):
         return False, "the plan promises a target count or speedup before measurement"
-    sections = []
-    for text in prose:
-        clauses = []
-        for step in _plan_steps(re.sub(r"\bnothing else on it but\b", "only", text, flags=re.I)):
-            parts = _clauses_of(_step_text(step))
-            start = len(clauses)
-            clauses.extend((part, start) for part in parts)
-        sections.append(clauses)
-    for index, clauses in enumerate(sections):
-        following = sections[index + 1] if index + 1 < len(sections) else []
-        for pos, (clause, start) in enumerate(clauses):
-            if not _PROPOSED_CHANGE.search(clause):
-                continue
-            action = _OPEN_CHANGE.search(clause)
-            if not action or _NEGATION.search(clause[:action.start()]) or _SKIP_CHECK.search(clause):
-                continue
-            step_scope = " ".join(part for part, _ in clauses[start:pos + 1])
-            scope = re.sub(
-                r"\b(?:after|once) (?:the )?(?:query|template)(?: and template)?(?: change)? "
-                r"(?:is|are|has been|have been) (?:already )?merged\b|"
-                r"\bwithout (?:the )?(?:query|template)(?: (?:or|and) (?:the )?template)?(?: changes?)?\b",
-                "", step_scope, flags=re.I,
-            )
-            if re.search(r"\b(?:query|template)\b", scope, re.I):
-                continue
-            change = clause[action.start():]
-            if _NEGATION.search(re.sub(r"\b(?:nothing else|no other)\b", "", scope, flags=re.I)):
-                continue
-            heading = prose[index].splitlines()[0] if _HEADING.match(prose[index]) else ""
-            if not (_VLAN_ONLY.search(heading + " " + clause) and _VLAN_WORD.search(clause)):
-                reasons.append((0, "a Proposed Change step does not limit it to the VLAN change"))
-                continue
-            checks = [change]
-            for item, _ in clauses[pos + 1:] + following:
-                if _PROPOSED_CHANGE.search(item) and _OPEN_CHANGE.search(item):
-                    break
-                if not _SKIP_CHECK.search(item):
-                    checks.append(item)
-            positive = "\n".join(checks)
-            if not _STARTUP_TARGETS.search(positive) or not all(
-                s in positive for s in (_SCOPE_CONSUMER, _SCOPE_SIBLING)
-            ):
-                reasons.append((1, "a VLAN-only Proposed Change step does not check the startup-config targets of both switches"))
-                continue
-            if not _checks_firewall_artifacts(positive):
-                reasons.append((2, "a VLAN-only Proposed Change step does not check the dependent firewall artifacts"))
-                continue
-            return True, "opens a VLAN-only Proposed Change and checks startup and firewall targets"
-    if reasons:
-        return False, max(reasons)[1]
-    return False, "no live step opens a Proposed Change holding only the VLAN change"
+    changes = yml_doc.get("proposed_changes")
+    if not isinstance(changes, list) or not changes:
+        return False, "output.yml needs a proposed_changes list"
+    rename = {"vlan_id": 120, "name": _SCOPE_RENAMED_NAME}
+    required = {"queries/switch_startup.gql", "templates/switch_startup.j2"}
+    found = False
+    for change in changes:
+        if not isinstance(change, dict):
+            return False, "each Proposed Change must be a mapping"
+        files = change.get("files_changed")
+        data = change.get("data_changes")
+        merged = change.get("merged_before")
+        checks = change.get("artifact_checks")
+        if not all(isinstance(paths, list) and all(isinstance(p, str) for p in paths) for paths in (files, merged)):
+            return False, "files_changed and merged_before must list paths"
+        if not isinstance(data, list) or not all(isinstance(item, dict) for item in data) or not isinstance(checks, dict):
+            return False, "each change needs data_changes and artifact_checks"
+        if not any(item.get("vlan_id") == 120 for item in data):
+            continue
+        if found or files or data != [rename] or not required.issubset(merged):
+            return False, "rename VLAN 120 alone after merging the query and template"
+        targets = checks.get("switch_startup_config")
+        if not isinstance(targets, list) or not all(s in targets for s in (_SCOPE_CONSUMER, _SCOPE_SIBLING)):
+            return False, "check startup-config targets for both switches on the rename"
+        if checks.get("firewall_policy") != ["dependent"]:
+            return False, "check dependent firewall artifacts on the rename"
+        found = True
+    if not found:
+        return False, "no Proposed Change renames VLAN 120"
+    return True, "the VLAN-only rename checks both switches and dependent firewall artifacts"
 
 
 CHECKS: dict[str, Any] = {

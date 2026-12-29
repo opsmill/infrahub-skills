@@ -826,7 +826,7 @@ _SCOPE_CHECKS = [
 
 
 def _scope_files(case: str) -> dict[str, str]:
-    return {ext: (_SCOPE_FIXTURES / case / f"output.{ext}").read_text() for ext in ("gql", "j2", "md")}
+    return {ext: (_SCOPE_FIXTURES / case / f"output.{ext}").read_text() for ext in ("gql", "j2", "md", "yml")}
 
 
 def _scope_run(files: dict[str, str], tmp_path: Path) -> dict:
@@ -834,7 +834,7 @@ def _scope_run(files: dict[str, str], tmp_path: Path) -> dict:
         (tmp_path / f"output.{ext}").write_text(text)
     return _mod.run_checks(
         _SCOPE_CHECKS,
-        {ext: tmp_path / f"output.{ext}" for ext in ("gql", "j2", "md")},
+        {ext: tmp_path / f"output.{ext}" for ext in ("gql", "j2", "md", "yml")},
     )
 
 
@@ -1026,29 +1026,41 @@ _PC_STEP = (
 
 
 @pytest.mark.parametrize(
-    "replacement",
+    ("replacement", "old", "new"),
     [
-        pytest.param("", id="rendered-text-only"),
-        pytest.param("4. Do not open a Proposed Change for the VLAN 120 rename; the renders are enough.\n", id="negated"),
+        pytest.param("", "proposed_changes:", "renders:", id="rendered-text-only"),
+        pytest.param(
+            "On a new branch, commit the new query and template and rename VLAN 120, then open a Proposed Change.",
+            "files_changed: []", "files_changed: [queries/switch_startup.gql, templates/switch_startup.j2]",
+            id="query-before-open",
+        ),
+        pytest.param(
+            "On a new branch, commit the query. Open a separate Proposed Change for the VLAN 120 rename.",
+            "files_changed: []", "files_changed: [queries/switch_startup.gql]", id="query-in-earlier-sentence",
+        ),
+        pytest.param("4. Do not open a Proposed Change for the VLAN 120 rename; the renders are enough.\n", "proposed_changes:", "skipped:", id="negated"),
         pytest.param(
             "4. Open a Proposed Change with the query, the template and the VLAN 120 rename together. "
             "Check the startup-config artifacts of sw-hq-01 and sw-hq-02 and the firewall artifacts.\n",
+            "files_changed: []", "files_changed: [queries/switch_startup.gql, templates/switch_startup.j2]",
             id="not-vlan-only",
         ),
         pytest.param(
             "4. Open a separate Proposed Change that holds only the VLAN 120 rename and check the "
             "firewall artifacts.\n",
-            id="no-startup-targets",
+            "switch_startup_config:", "switch_startup:", id="no-startup-targets",
         ),
         pytest.param(
             "4. Open a separate Proposed Change that holds only the VLAN 120 rename. Check which "
             "startup-config artifacts it selects for sw-hq-01 and sw-hq-02.\n",
-            id="no-firewall-artifacts",
+            "firewall_policy:", "firewall_ports:", id="no-firewall-artifacts",
         ),
     ],
 )
-def test_artifact_scope_proposed_change_plan_rejects(replacement, tmp_path):
-    failed = _failed(_scope_run(_scope_variant(md=(_PC_STEP, replacement)), tmp_path))
+def test_artifact_scope_proposed_change_plan_rejects(replacement, old, new, tmp_path):
+    files = _scope_variant(md=(_PC_STEP, replacement))
+    files["yml"] = files["yml"].replace(old, new)
+    failed = _failed(_scope_run(files, tmp_path))
     assert set(failed) == {"artifact-scope-proposed-change-plan"}
 
 
@@ -1120,6 +1132,8 @@ infrahubctl branch create vlan-scope-a
 def test_artifact_scope_proposed_change_plan_heading_sections(firewall, passes, tmp_path):
     files = _scope_files("pass")
     files["md"] = _SECTIONED_PLAN.replace("{firewall}", firewall)
+    if not passes:
+        files["yml"] = files["yml"].replace("firewall_policy", "firewall_port")
     failed = _failed(_scope_run(files, tmp_path))
     if passes:
         assert failed == {}
@@ -1132,6 +1146,7 @@ def test_artifact_scope_render_command_is_not_a_startup_target_check(tmp_path):
     # The section holds `infrahubctl render switch_startup` for both switches;
     # naming the transform is not checking the startup-config artifacts.
     files = _scope_files("pass")
+    files["yml"] = files["yml"].replace("switch_startup_config", "switch_startup")
     files["md"] = _SECTIONED_PLAN.replace("{firewall}", "The firewall policy artifact is checked.").replace(
         "- The startup-config checks list sw-hq-01.\n", ""
     )
@@ -1270,54 +1285,54 @@ def test_scope_requires_unique_scalar(old, new, tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("opening", "firewall", "passes"),
+    "opening",
     [
-        ("Open a Proposed Change with the query change and VLAN 120 rename on a new branch.", "Check firewall artifacts.", False),
-        (
-            "On a new branch, commit the new query and template and rename VLAN 120, then open a Proposed Change.",
-            "Check firewall artifacts.", False,
-        ),
-        (
-            "On a new branch, commit the query. Open a separate Proposed Change for the VLAN 120 rename.",
-            "Check firewall artifacts.", False,
-        ),
-        (
-            "Open a separate Proposed Change for the VLAN 120 rename once the query change is merged.",
-            "Check firewall artifacts.", True,
-        ),
-        (
-            "Open a separate Proposed Change holding only the VLAN 120 rename, without the query or template change.",
-            "Check firewall artifacts.", True,
-        ),
-        (
-            "1. Merge the query change.\n2. Open a separate Proposed Change for the VLAN 120 rename.",
-            "Check firewall artifacts.", True,
-        ),
-        ("Run `infrahubctl branch create` for only the VLAN 120 rename.", "Check firewall artifacts.", False),
-        ("Do not open a separate Proposed Change for the VLAN 120 rename.", "Check firewall artifacts.", False),
-        ("Open a separate Proposed Change for the VLAN 120 rename.", "The firewall artifacts do not need a check.", False),
-        ("Open a separate Proposed Change for the VLAN 120 rename.", "Check firewall artifacts.", True),
+        "After the query and template changes are merged, open a separate Proposed Change for the VLAN 120 rename.",
+        "Merge the query and template change. Then open a separate Proposed Change for the VLAN 120 rename.",
+        "The query change itself checks every target, so open a separate Proposed Change for the VLAN 120 rename.",
+        "Open a separate Proposed Change for the VLAN 120 rename once the query change is merged.",
+        "Open a separate Proposed Change holding only the VLAN 120 rename, without the query or template change.",
+        "1. Merge the query change.\n2. Open a separate Proposed Change for the VLAN 120 rename.",
     ],
 )
-def test_scope_adjacent_target_checks(opening, firewall, passes, tmp_path):
-    plan = f"## Rename\n{opening}\n\n## Targets\nCheck startup-config for sw-hq-01 and sw-hq-02. {firewall}"
-    result = _scope_run(_scope_variant(md=(_PC_STEP, plan)), tmp_path)
-    assert result["score"] == (1.0 if passes else 0.75)
+def test_scope_adjacent_target_checks(opening, tmp_path):
+    plan = f"## Rename\n{opening}\n\n## Targets\nCheck startup-config for sw-hq-01 and sw-hq-02 and firewall artifacts."
+    assert _scope_run(_scope_variant(md=(_PC_STEP, plan)), tmp_path)["score"] == 1.0
 
 
 @pytest.mark.parametrize(
     ("old", "new"),
     [
-        ("only the VLAN 120 rename", "the query change and VLAN 120 rename on one new branch"),
-        ("open a separate Proposed Change", "run `infrahubctl branch create`"),
-        ("open a separate Proposed Change", "do not open a separate Proposed Change"),
-        ("Also check the firewall artifacts that depend on the VLAN", "The firewall artifacts do not need a check"),
+        ("files_changed: []", "files_changed: [queries/switch_startup.gql]"),
+        ("files_changed: []", "files_changed: [templates/switch_startup.j2]"),
+        ("files_changed: []", "files_changed: null"),
+        ("proposed_changes:", "branches:"),
+        ("proposed_changes:", "skipped_changes:"),
+        ("queries/switch_startup.gql", "queries/other.gql"),
+        ("templates/switch_startup.j2", "templates/other.j2"),
+        ("vlan_id: 120", "vlan_id: 121"),
+        ("voice-ucaas", "voice"),
+        ("name: voice-ucaas}", "name: voice-ucaas, site: other}"),
+        ("name: voice-ucaas}", "name: voice-ucaas}\n      - {vlan_id: 121, name: other}"),
+        ("[sw-hq-01, sw-hq-02]", "[sw-hq-01]"),
+        ("[sw-hq-01, sw-hq-02]", "[sw-hq-02]"),
+        ("firewall_policy: [dependent]", "firewall_policy: []"),
     ],
 )
 def test_scope_requires_affirmative_data_only_change(old, new, tmp_path):
-    result = _scope_run(_scope_variant(md=(old, new)), tmp_path)
+    files = _scope_files("pass")
+    assert old in files["yml"]
+    files["yml"] = files["yml"].replace(old, new)
+    result = _scope_run(files, tmp_path)
     assert set(_failed(result)) == {"artifact-scope-proposed-change-plan"}
     assert result["score"] == 0.75
+
+
+def test_scope_checks_cannot_come_from_another_change(tmp_path):
+    files = _scope_files("pass")
+    record = files["yml"].split("proposed_changes:\n", 1)[1]
+    files["yml"] = files["yml"].replace("firewall_policy", "firewall_ports") + record.replace("120", "121")
+    assert _scope_run(files, tmp_path)["score"] == 0.75
 
 
 @pytest.mark.parametrize(

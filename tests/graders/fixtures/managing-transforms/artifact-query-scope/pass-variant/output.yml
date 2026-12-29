@@ -1,0 +1,13 @@
+---
+proposed_changes:
+  - files_changed: [queries/switch_startup.gql, templates/switch_startup.j2]
+    data_changes: []
+    merged_before: []
+    artifact_checks: {}
+  - files_changed: []
+    data_changes:
+      - {vlan_id: 120, name: voice-ucaas}
+    merged_before: [queries/switch_startup.gql, templates/switch_startup.j2]
+    artifact_checks:
+      switch_startup_config: [sw-hq-01, sw-hq-02]
+      firewall_policy: [dependent]

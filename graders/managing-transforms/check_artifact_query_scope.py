@@ -30,7 +30,7 @@ if __name__ == "__main__":
         json.dumps(
             run_checks(
                 CHECKS,
-                {"gql": Path("output.gql"), "j2": Path("output.j2"), "md": Path("output.md")},
+                {"gql": Path("output.gql"), "j2": Path("output.j2"), "md": Path("output.md"), "yml": Path("output.yml")},
             )
         )
     )
