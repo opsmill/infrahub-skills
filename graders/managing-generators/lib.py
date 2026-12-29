@@ -3164,84 +3164,25 @@ def _effective_match(kind: str, item: dict) -> tuple[str, ...] | None:
     return None
 
 
-def _sdk_activations(output: dict) -> set[str]:
-    """Trace straight-line saves and literal reconciliation loops without running the answer."""
-    tree = _answer_tree(output)
-    activated: set[str] = set()
-    premature: set[str] = set()
+def _sdk_activations(output: dict, loaded: set[str]) -> tuple[set[str], set[str]]:
+    """Bound the syntax simulator's runtime even for deeply nested loops."""
+    import json
+    import subprocess
+    import sys
 
-    def trace(body: list[ast.stmt], values: dict, in_loop: bool = False) -> None:
-        rules: dict[str, str] = {}
-        matches: dict[str, str] = {}
-        saved: set[str] = set()
-        enabled: set[str] = set()
-
-        def value(node: ast.AST | None) -> Any:
-            if isinstance(node, ast.Name):
-                return values.get(node.id)
-            try:
-                return ast.literal_eval(node)
-            except (ValueError, TypeError):
-                return None
-
-        for stmt in body:
-            match stmt:
-                case ast.Return() | ast.Raise() | ast.Break() | ast.Continue():
-                    break
-                case ast.For(target=target, iter=source, body=steps) if not in_loop:
-                    rows = value(source)
-                    if not isinstance(rows, (list, tuple)):
-                        continue
-                    names = _target_names(target)
-                    for row in rows:
-                        fields = [row] if isinstance(target, ast.Name) else row
-                        if isinstance(fields, (tuple, list)) and len(fields) == len(names):
-                            trace(steps, {**values, **dict(zip(names, fields))}, in_loop=True)
-                case ast.Assign(targets=[ast.Name(id=var)], value=expr):
-                    rules.pop(var, None)
-                    matches.pop(var, None)
-                    enabled.discard(var)
-                    values[var] = value(expr)
-                    # The upsert fallback reuses an existing match or creates one.
-                    if isinstance(expr, ast.IfExp):
-                        expr = expr.orelse
-                    if not isinstance(expr, ast.Await) or not isinstance(expr.value, ast.Call):
-                        continue
-                    call = expr.value
-                    kind = value(get_kwarg(call, "kind"))
-                    if not isinstance(call.func, ast.Attribute) or not isinstance(kind, str):
-                        continue
-                    if call.func.attr == "get" and kind == _NODE_TRIGGER_KIND:
-                        name = value(get_kwarg(call, "name__value"))
-                        if isinstance(name, str):
-                            rules[var] = name
-                    elif call.func.attr == "create" and kind in _MATCH_KINDS:
-                        match get_kwarg(call, "trigger"):
-                            case ast.Attribute(value=ast.Name(id=rule), attr="id") if rule in rules:
-                                matches[var] = rules[rule]
-                case ast.Assign(targets=[ast.Attribute(
-                    value=ast.Attribute(value=ast.Name(id=rule), attr="active"), attr="value"
-                )], value=expr) if rule in rules:
-                    if value(expr) is True:
-                        enabled.add(rule)
-                        if rules[rule] not in saved:
-                            premature.add(rules[rule])
-                    else:
-                        enabled.discard(rule)
-                case ast.Expr(value=ast.Await(value=ast.Call(
-                    func=ast.Attribute(value=ast.Name(id=var), attr="save")
-                ))):
-                    if var in matches:
-                        saved.add(matches[var])
-                    elif var in enabled:
-                        activated.add(rules[var])
-
-    if tree:
-        trace(tree.body, {})
-        for func in tree.body:
-            if isinstance(func, ast.AsyncFunctionDef):
-                trace(func.body, {})
-    return activated - premature
+    source = output.get("python_all") or output.get("python")
+    if not source:
+        return set(), set()
+    try:
+        result = subprocess.run(
+            [sys.executable, "-I", "-S", str(Path(__file__).with_name("activation.py"))],
+            input=json.dumps([source, sorted(loaded), _MATCH_KINDS]),
+            text=True, capture_output=True, timeout=2, check=True,
+        )
+        active, early = json.loads(result.stdout)
+        return set(active), set(early)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return set(), set()
 
 
 def check_generator_update_matches(output: dict, **_: Any) -> tuple[bool, str]:
@@ -3287,19 +3228,22 @@ def check_generator_update_matches(output: dict, **_: Any) -> tuple[bool, str]:
             for ref in triggers if isinstance(triggers, list) else [triggers]:
                 triggered_by_action |= _ref_names(ref)
 
-    sdk = _sdk_activations(output)
+    loaded: set[str] = set()
     first_rule: dict[str, int] = {}
-    premature: set[str] = set()
     # A later file can activate a rule by name after the match import.
     states: dict[str, tuple[int, Any]] = {}
     last_match: dict[str, int] = {}
     for index, (kind, item) in enumerate(items):
         if kind == _NODE_TRIGGER_KIND and (name := _object_name(item)):
             first_rule.setdefault(name, index)
+            if any(k in _MATCH_KINDS for k, _ in _inline_items(item.get("matches"))):
+                loaded.add(name)
             states[name] = (index, _scalar(item.get("active", True)))
         elif kind in _MATCH_KINDS:
             for trigger in _ref_names(item.get("trigger")):
                 last_match[trigger] = index
+
+    sdk, premature = _sdk_activations(output, loaded | set(last_match))
 
     rules: list[tuple[str, dict]] = []
     skipped: list[str] = []

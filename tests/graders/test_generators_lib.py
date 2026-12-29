@@ -2286,3 +2286,35 @@ def test_update_requires_declared_generator_action(tmp_path):
     ok, message = _update_matches(tmp_path, body)
     assert not ok
     assert "declare a CoreGeneratorAction for generate_fabric" in message
+
+
+@pytest.mark.parametrize("mode", ["separate", "yaml", "conditional", "early", "early_then_safe"])
+def test_sdk_match_order(tmp_path, mode):
+    activate = """        rule.active.value = True
+        await rule.save()"""
+    second_loop = """    for kind, rule_name, fields in wanted:
+        rule = await client.get(kind="CoreNodeTriggerRule", name__value=rule_name, branch=branch)
+""" + activate
+    if mode == "conditional":
+        body = _pass_fixture_with(
+            "match = existing[0] if existing else await client.create",
+            "if existing:\n            match = existing[0]\n        else:\n            match = await client.create",
+        )
+    else:
+        body = _pass_fixture_with(activate, second_loop)
+        start = body.index("    for kind, rule_name")
+        end = body.index(second_loop, start)
+        if mode == "yaml":
+            body = body[:start] + body[end:]
+        elif mode.startswith("early"):
+            body = body[:start] + second_loop + "\n" + body[start:end] + (body[end:] if mode == "early_then_safe" else "```")
+    ok, message = _update_matches(tmp_path, body)
+    assert ok == (mode in {"separate", "yaml", "conditional"}), message
+
+
+def test_sdk_activate_collected_rules(tmp_path):
+    body = _pass_fixture_with("    wanted = [", "    ready = []\n    wanted = [")
+    body = body.replace("        rule.active.value = True",
+                        "        ready.append(rule)\n    for rule in ready:\n        rule.active.value = True")
+    ok, message = _update_matches(tmp_path, body)
+    assert ok, message
