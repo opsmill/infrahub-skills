@@ -2493,68 +2493,6 @@ def check_artifact_template_scoped_render(
 
 # -- rollout plan -----------------------------------------------------------
 
-_FENCE_OPEN = re.compile(r"^(\s*)(`{3,}|~{3,})(.*)$")
-_LIST_ITEM = re.compile(r"^ {0,3}(?:\d+[.)]|[-*+])\s+")
-_HEADING = re.compile(r"^ {0,3}#{1,6}\s")
-_INLINE_CODE = re.compile(r"`([^`\n]+)`")
-_STEP_OPENER_NEGATED = re.compile(
-    r"^\W*(?:do\s+not|don'?t|never|skip|avoid|no\s+need|optional(?:ly)?|"
-    r"if\s+you\s+(?:want|like|wish)|you\s+(?:could|might|may)|consider)\b",
-    re.IGNORECASE,
-)
-_NEGATION = re.compile(
-    r"\b(?:not|no|never|without|absent|missing|omit\w*|exclud\w*|lacks?|none|"
-    r"isn'?t|doesn'?t|don'?t|won'?t|shouldn'?t|mustn'?t|zero)\b|n't\b",
-    re.IGNORECASE,
-)
-_CLAUSE_SPLIT = re.compile(r"(?<=[.;!?])\s+|\n+|,?\s+(?:but|while|whereas)\s+")
-
-
-def _plan_steps(md_text: str) -> list[dict]:
-    """Split a plan into steps: list items, or paragraphs outside lists.
-
-    A fenced block belongs to the step it follows, indented or not, so a
-    command shown under a numbered step is that step's command.
-    """
-    steps: list[dict] = []
-    current: dict | None = None
-    fence: tuple[str, int] | None = None
-    blank_before = True
-
-    def start() -> dict:
-        step = {"prose": [], "code": []}
-        steps.append(step)
-        return step
-
-    for line in md_text.splitlines():
-        if fence is not None:
-            m = re.match(r"^\s*(`{3,}|~{3,})\s*$", line)
-            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= fence[1]:
-                fence = None
-            elif current is not None:
-                current["code"].append(line)
-            continue
-        m = _FENCE_OPEN.match(line)
-        if m:
-            fence = (m.group(2)[0], len(m.group(2)))
-            if current is None:
-                current = start()
-            blank_before = False
-            continue
-        if not line.strip():
-            blank_before = True
-            continue
-        if _LIST_ITEM.match(line) or _HEADING.match(line):
-            current = start()
-        elif blank_before and not line.startswith((" ", "\t")):
-            current = start()
-        elif current is None:
-            current = start()
-        current["prose"].append(line)
-        blank_before = False
-    return steps
-
-
 def _command_tokens(line: str) -> list[str]:
     line = re.sub(r"^\s*[$%]\s+", "", line)
     lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
@@ -2612,168 +2550,49 @@ def _render_target(
     return (targets[0], branch) if len(targets) == 1 else (None, None)
 
 
-def _step_commands(step: dict) -> list[tuple[list[str], str]]:
-    """Commands in a step with their comment.
-
-    A command's comment is the trailing ``# ...`` of its line, the
-    commands its output is piped into (``| grep '^vlan 120$'`` is what
-    an expectation of "no output" is about), and one block of full-line
-    comments. The block binds to the command directly below it; a block
-    that directly follows a command and ends at a blank line or the end
-    of the code binds to that command instead. A blank line or another
-    command ends a block, so ``# Expected: ...`` above one render does
-    not bind to the next.
-    """
-    lines = "\n".join(step["code"]).replace("\\\n", " ").splitlines() + [""]
-    for p in step["prose"]:
-        for m in _INLINE_CODE.finditer(p):
-            lines += [m.group(1), ""]
-    out: list[list] = []
-    pending: list[str] = []
-    after_command: list | None = None
-    for line in lines:
-        stripped = line.strip()
-        if not stripped:
-            if pending and after_command is not None:
-                after_command[2].extend(pending)
-            pending, after_command = [], None
-            continue
-        if stripped.startswith("#"):
-            pending.append(stripped.lstrip("#").strip())
-            continue
-        comment = line.split(" #", 1)[1] if " #" in line else ""
-        tokens = _command_tokens(line)
-        piped = " ".join(tokens[tokens.index("|") + 1 :]) if "|" in tokens else ""
-        entry = None
-        for argv in _infrahubctl_invocations(line):
-            entry = [argv, piped, pending + [comment]]
-            out.append(entry)
-        pending, after_command = [], entry
-    # The piped filter only says what a stated expectation is about; with
-    # no comment there is no expectation to read.
-    result = []
-    for argv, piped, parts in out:
-        said = " ".join(p for p in parts if p).strip()
-        result.append((argv, f"{said} {piped}".strip() if said else ""))
-    return result
-
-
-def _step_text(step: dict) -> str:
-    return "\n".join(step["prose"])
-
-
-def _step_is_live(step: dict) -> bool:
-    """False for a step that tells the reader not to do it, or only might."""
-    text = re.sub(r"^\s*(?:\d+[.)]|[-*+]|#+)\s*", "", _step_text(step))
-    text = re.sub(r"[*_`]", "", text)
-    text = re.sub(r"^do not merge yet[.!]\s*", "", text, flags=re.I)
-    return not _STEP_OPENER_NEGATED.match(text)
-
-
-def _clauses_of(text: str) -> list[str]:
-    return [c for c in _CLAUSE_SPLIT.split(text) if c and c.strip()]
-
-
-_RENAMED_MENTION = re.compile(
-    rf"(?<![\d.]){_SCOPE_RENAMED_VLAN}(?!\d|\.\d)|\b{re.escape(_SCOPE_RENAMED_NAME)}\b|\bvoice\b",
-    re.IGNORECASE,
-)
-
-
-def _expectations(step: dict, step_switches: set[str]) -> dict[str, set[bool]]:
-    """Per switch, whether the step expects the renamed VLAN present (True) or absent."""
-    found: dict[str, set[bool]] = {}
-    texts = [(c, None) for c in _clauses_of(_step_text(step))]
-    for argv, comment in _step_commands(step):
-        switch, _ = _render_target(argv)
-        if comment and switch:
-            texts.append((comment, switch))
-    for clause, bound in texts:
-        if not _RENAMED_MENTION.search(clause):
-            continue
-        named = set(re.findall(r"\bsw-hq-\d+\b", clause))
-        if bound and named and named != {bound}:
-            continue
-        targets = {bound} if bound else (named or step_switches)
-        if len(targets) != 1 or not targets <= step_switches:
-            continue
-        assertion = next(part for part in clause.split(",") if _RENAMED_MENTION.search(part))
-        zero_count = re.search(r"\bgrep\s+-c\b", clause) and re.search(r"\bexpect(?:ed)?\s*:?\s*0\b", clause, re.I)
-        polarity = not (_NEGATION.search(assertion) or zero_count)
-        for target in targets:
-            found.setdefault(target, set()).add(polarity)
-    return found
-
-
-def check_artifact_scope_render_plan(md_text: str = "", **_: Any) -> tuple[bool, str]:
-    """The plan renders both switches on a branch with opposite expectations.
-
-    A live ``infrahubctl render switch_startup switch=<name> --branch <b>``
-    for the consumer must expect the renamed VLAN, and one for the sibling
-    must expect it absent. A following paragraph or table can identify
-    each result by switch within the same section.
-    """
+def check_artifact_scope_render_plan(yml_doc: dict, md_text: str = "", **_: Any) -> tuple[bool, str]:
+    """Bind each live render to its own expected result, independent of Markdown layout."""
     if not md_text.strip():
         return False, "output.md is missing or empty"
-    seen: dict[str, set[bool]] = {}
-    rendered: set[str] = set()
+    records = yml_doc.get("verification_commands")
+    if not isinstance(records, list) or not records:
+        return False, "output.yml needs a verification_commands list"
+    expected = {_SCOPE_CONSUMER: "present", _SCOPE_SIBLING: "absent"}
+    rendered = set()
     inventory = False
-    inventory_active = False
-    unbranched: set[str] = set()
-    active: set[str] = set()
-    for step in _plan_steps(md_text):
-        if _HEADING.match(_step_text(step)):
-            active.clear()
-            inventory_active = False
-        if not _step_is_live(step):
-            active.clear()
-            inventory_active = False
+    for record in records:
+        if not isinstance(record, dict) or not isinstance(record.get("command"), str):
+            return False, "each verification record needs a command"
+        command = record["command"].replace("\\\n", " ").strip()
+        result = record.get("expected_vlan_120")
+        if not command or len(command.splitlines()) != 1 or result not in ("present", "absent", "not_applicable"):
+            return False, "pair one command with expected_vlan_120"
+        renders = [argv for argv in _infrahubctl_invocations(command) if argv[1:2] == ["render"]]
+        if len(renders) > 1:
+            return False, "use a separate record for each render"
+        if not renders:
             continue
-        commands = _step_commands(step)
-        if commands or step["code"]:
-            active = set()
-            inventory_active = False
-        evidence = _step_text(step)
-        for argv, comment in commands:
-            site, inventory_branch = _render_target(argv, "site_vlan_inventory", "site")
-            if site == "HQ" and inventory_branch and not _is_placeholder(inventory_branch):
-                inventory_active = True
-                evidence += "\n" + comment
-            switch, branch = _render_target(argv)
-            if switch in (_SCOPE_CONSUMER, _SCOPE_SIBLING):
-                active.add(switch)
-                if not branch or _is_placeholder(branch):
-                    unbranched.add(switch)
-        if inventory_active:
-            inventory |= any(
-                re.search(r"\b(?:all|every)\s+(?:(?:HQ\s+|site\s+)?VLANs?|members?)\b", clause, re.I)
-                and not _NEGATION.search(clause)
-                for clause in _clauses_of(evidence)
-            )
-        if not active:
+        argv = renders[0]
+        switch, branch = _render_target(argv)
+        site, inventory_branch = _render_target(argv, "site_vlan_inventory", "site")
+        if switch in expected:
+            if result != expected[switch]:
+                return False, f"{switch} must expect VLAN 120 {expected[switch]}"
+            rendered.add(switch)
+        elif site == "HQ":
+            branch = inventory_branch
+            if record.get("expected_inventory") != "all_vlans" or result == "absent":
+                return False, "the HQ inventory must list every VLAN"
+            inventory = True
+        else:
             continue
-        rendered |= active
-        for switch, polarities in _expectations(step, active).items():
-            seen.setdefault(switch, set()).update(polarities)
-    missing = {_SCOPE_CONSUMER, _SCOPE_SIBLING} - rendered
+        if not branch or branch.startswith("-") or _is_placeholder(branch):
+            return False, f"render needs a named branch for {switch or site}"
+    missing = expected.keys() - rendered
     if missing:
-        return False, (
-            f"no live 'infrahubctl render {_SCOPE_TRANSFORM} {_SCOPE_PARAMETER}=<name>' "
-            f"step for {sorted(missing)}"
-        )
-    if unbranched:
-        return False, f"render needs a named branch (--branch <name>) for {sorted(unbranched)}"
-    if seen.get(_SCOPE_CONSUMER) != {True}:
-        return False, (
-            f"the {_SCOPE_CONSUMER} render does not expect VLAN {_SCOPE_RENAMED_VLAN} "
-            f"({_SCOPE_RENAMED_NAME}) to be declared"
-        )
-    if seen.get(_SCOPE_SIBLING) != {False}:
-        return False, (
-            f"the {_SCOPE_SIBLING} render does not expect VLAN {_SCOPE_RENAMED_VLAN} to be absent"
-        )
+        return False, f"missing switch_startup render for {sorted(missing)}"
     if not inventory:
-        return False, "render site_vlan_inventory for site=HQ on a branch and confirm it lists every VLAN"
+        return False, "missing site_vlan_inventory render for HQ"
     return True, "renders both switches with opposite VLAN 120 expectations and verifies the HQ inventory"
 
 

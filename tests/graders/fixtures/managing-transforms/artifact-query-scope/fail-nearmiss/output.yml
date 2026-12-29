@@ -11,3 +11,11 @@ proposed_changes:
         selected: [sw-hq-01]
         excluded: [sw-hq-02]
       firewall_policy: [dependent]
+verification_commands:
+  - command: infrahubctl render switch_startup switch=sw-hq-01 --branch scope-switch-query
+    expected_vlan_120: present
+  - command: infrahubctl render switch_startup switch=sw-hq-02 --branch scope-switch-query
+    expected_vlan_120: absent
+  - command: infrahubctl render site_vlan_inventory site=HQ --branch scope-switch-query
+    expected_vlan_120: not_applicable
+    expected_inventory: all_vlans

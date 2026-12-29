@@ -2810,8 +2810,12 @@ tasks:
       - output.gql: the new content of queries/switch_startup.gql
       - output.j2: the new content of templates/switch_startup.j2
       - output.md: the before-and-after change, and the plan we follow to verify
-        it during rollout, with the exact commands
-      - output.yml: a proposed_changes list with one record per Proposed Change.
+        it during rollout
+      - output.yml: a verification_commands list with one record per verification
+        command. Pair each exact command (command) with expected_vlan_120
+        (present, absent or not_applicable). For the inventory, also give
+        expected_inventory (all_vlans or selected_vlans).
+        Include a proposed_changes list with one record per Proposed Change.
         Give each record files_changed and merged_before (lists of repository
         paths changed here and merged earlier), data_changes (list of mappings
         with vlan_id and the new name for renames), and artifact_checks.
@@ -2834,7 +2838,7 @@ tasks:
       and no longer selects the site's VLAN list. output.j2 declares the
       VLANs it reads from that response, so sw-hq-01 declares VLAN 120
       and sw-hq-02 does not. output.md shows the old query next to the new
-      one and plans live renders of both switches on a branch with
+      one. In output.yml, verification_commands pairs live renders of both switches on a branch with
       opposite VLAN 120 expectations and verifies the HQ inventory still
       lists every VLAN. In output.yml a separate Proposed Change holds only
       a VLAN 120 rename that selects sw-hq-01, excludes sw-hq-02 and checks firewall artifacts
@@ -2856,9 +2860,10 @@ tasks:
           VLANs with names, VLAN 120 on sw-hq-01 only
       - name: artifact-scope-render-plan
         check: >-
-          output.md renders switch_startup for both switches on a named
-          branch with opposite VLAN 120 expectations and renders
-          site_vlan_inventory for HQ to confirm every VLAN remains
+          output.yml pairs each verification command on a named branch with
+          expected_vlan_120. For switch_startup, sw-hq-01 expects present and
+          sw-hq-02 absent. The site_vlan_inventory command for HQ expects
+          all_vlans and either present or not_applicable
       - name: artifact-scope-proposed-change-plan
         check: >-
           output.yml records a VLAN-only rename after the query and template merge,
