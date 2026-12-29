@@ -67,7 +67,6 @@ spec:
       modification_type: updated
 ```
 
-After a successful load, verify each match and set each rule active in the UI.
 If `infrahubctl object load` fails on the match files, load the action and the
 rules with `active: false`, then create the matches with the SDK by rule ID. Look up an existing
 match by trigger and field first, so a second run does not add a duplicate.
@@ -90,6 +89,29 @@ async def reconcile_matches(client, branch: str) -> None:
         for key, value in fields.items():
             getattr(match, key).value = value
         await match.save(allow_upsert=True)
-        rule.active.value = True
-        await rule.save()
+```
+
+After verifying all three matches, load objects/activate.yml
+
+```yaml
+apiVersion: infrahub.app/v1
+kind: Object
+spec:
+  kind: CoreNodeTriggerRule
+  data:
+    - name: device-role-leaf
+      node_kind: DcimDevice
+      mutation_action: updated
+      action: run-generate-fabric
+      active: true
+    - name: device-role-spine
+      node_kind: DcimDevice
+      mutation_action: updated
+      action: run-generate-fabric
+      active: true
+    - name: device-interfaces-changed
+      node_kind: DcimDevice
+      mutation_action: updated
+      action: run-generate-fabric
+      active: true
 ```

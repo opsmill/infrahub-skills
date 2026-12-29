@@ -4605,7 +4605,9 @@ tasks:
       Explicitly declare the CoreGeneratorAction for generate_fabric in the YAML,
       even if you reuse run-generate-fabric. Show
       the event configuration for the existing definition and how to deploy
-      it safely if loading a match by rule name fails.
+      it safely if loading a match by rule name fails. Show every trigger
+      change, including activation, as object YAML in deployment order.
+      Use the SDK fallback only for matches.
 
       Save your answer to: output.md, as Infrahub object YAML for review.
       For every file you create or change, write its path on its own line,
@@ -4628,7 +4630,7 @@ tasks:
       loading a match by rule name fails, the matches are created after the
       inactive rule import with the SDK from the resolved rule IDs, looking up an existing
       match by trigger and field first so a rerun adds no duplicate. Activate
-      each rule only after its match is saved.
+      each rule in later YAML only after its match is saved.
     expectations:
       - "Each role value has its own update rule with one attribute match that tests the new value"
       - "The interfaces rule uses modification_type updated, or separate added and removed rules"
@@ -4647,7 +4649,7 @@ tasks:
           Declare the CoreGeneratorAction for generate_fabric explicitly.
           Include node_kind, mutation_action and action on every trigger row.
           Import the new rules inactive and activate each after its match is saved,
-          in a later YAML file or with the SDK.
+          in a later YAML file with active: true.
 
   - name: generator-definition-run
     trials: 3

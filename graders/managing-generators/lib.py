@@ -3164,27 +3164,6 @@ def _effective_match(kind: str, item: dict) -> tuple[str, ...] | None:
     return None
 
 
-def _sdk_activations(output: dict, loaded: set[str]) -> tuple[set[str], set[str]]:
-    """Bound the syntax simulator's runtime even for deeply nested loops."""
-    import json
-    import subprocess
-    import sys
-
-    source = output.get("python_all") or output.get("python")
-    if not source:
-        return set(), set()
-    try:
-        result = subprocess.run(
-            [sys.executable, "-I", "-S", str(Path(__file__).with_name("activation.py"))],
-            input=json.dumps([source, sorted(loaded), _MATCH_KINDS]),
-            text=True, capture_output=True, timeout=2, check=True,
-        )
-        active, early = json.loads(result.stdout)
-        return set(active), set(early)
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return set(), set()
-
-
 def check_generator_update_matches(output: dict, **_: Any) -> tuple[bool, str]:
     """Update rules run generate_fabric only on the requested changes.
 
@@ -3205,8 +3184,7 @@ def check_generator_update_matches(output: dict, **_: Any) -> tuple[bool, str]:
       ``interfaces`` and no ``peer`` cover both additions and removals:
       ``modification_type: updated``, or one ``added`` and one ``removed``.
 
-    Import rules inactive, then activate them in later YAML or through
-    a saved SDK update after saving the corresponding match.
+    Import rules inactive, then activate them explicitly in YAML after their matches.
 
     Known shapes not handled: matches linked to a rule by ID, and rules built
     by a script rather than declared in object YAML (the conditional SDK
@@ -3228,7 +3206,6 @@ def check_generator_update_matches(output: dict, **_: Any) -> tuple[bool, str]:
             for ref in triggers if isinstance(triggers, list) else [triggers]:
                 triggered_by_action |= _ref_names(ref)
 
-    loaded: set[str] = set()
     first_rule: dict[str, int] = {}
     # A later file can activate a rule by name after the match import.
     states: dict[str, tuple[int, Any]] = {}
@@ -3236,14 +3213,12 @@ def check_generator_update_matches(output: dict, **_: Any) -> tuple[bool, str]:
     for index, (kind, item) in enumerate(items):
         if kind == _NODE_TRIGGER_KIND and (name := _object_name(item)):
             first_rule.setdefault(name, index)
-            if any(k in _MATCH_KINDS for k, _ in _inline_items(item.get("matches"))):
-                loaded.add(name)
-            states[name] = (index, _scalar(item.get("active", True)))
+            states[name] = (index, _scalar(item.get("active")))
         elif kind in _MATCH_KINDS:
             for trigger in _ref_names(item.get("trigger")):
                 last_match[trigger] = index
 
-    sdk, premature = _sdk_activations(output, loaded | set(last_match))
+    premature: set[str] = set()
 
     rules: list[tuple[str, dict]] = []
     skipped: list[str] = []
@@ -3267,8 +3242,6 @@ def check_generator_update_matches(output: dict, **_: Any) -> tuple[bool, str]:
                 continue
             if changed > index:
                 active = final is True and changed > last_match.get(name, index)
-            elif active is False and name in sdk:
-                active = True
         if active is not True:
             skipped.append(f"{name or '<unnamed>'} (active: false)")
             continue

@@ -2040,7 +2040,8 @@ def _pass_fixture_with(old: str, new: str) -> str:
          "    - name: device-role-leaf\n      node_kind: DcimDevice\n      mutation_action: updated\n"
          "      branch_scope: all_branches", "for: role=leaf"),
         # An inactive rule is not a substitute.
-        ('"device-role-spine", {"attribute_name"', '"another-rule", {"attribute_name"', "for: role=spine"),
+        ("active: true\n    - name: device-interfaces-changed",
+         "active: false\n    - name: device-interfaces-changed", "for: role=spine"),
         # value_match previous tests the old value, not the new one.
         ("      value: leaf\n      value_match: value", "      value: leaf\n      value_match: value_previous",
          "for: role=leaf"),
@@ -2087,16 +2088,11 @@ def test_generator_update_matches_accepts_split_added_and_removed(tmp_path):
         "      modification_type: added\n    - trigger: device-interfaces-removed\n"
         "      relationship_name: interfaces\n      modification_type: removed\n",
     )
-    body = body.replace(
-        "    - name: device-interfaces-changed\n",
-        "    - name: device-interfaces-removed\n      node_kind: DcimDevice\n      mutation_action: updated\n"
-        "      active: false\n      action: run-generate-fabric\n    - name: device-interfaces-changed\n",
-        1,
-    )
-    body = body.replace('         {"relationship_name": "interfaces", "modification_type": "updated"}),',
-                        '         {"relationship_name": "interfaces", "modification_type": "added"}),\n'
-                        '        ("CoreNodeTriggerRelationshipMatch", "device-interfaces-removed", '
-                        '{"relationship_name": "interfaces", "modification_type": "removed"}),')
+    marker = "    - name: device-interfaces-changed\n"
+    initial, activation = body.split("After verifying")
+    for block in (initial, activation):
+        row = marker + block.split(marker)[1].split("---")[0].split("```")[0]
+        body = body.replace(row, row.replace("interfaces-changed", "interfaces-removed") + row)
     ok, msg = _update_matches(tmp_path, body)
     assert ok is True, msg
 
@@ -2255,13 +2251,7 @@ def test_generator_update_matches_staged_activation(tmp_path, activate_last):
 
 
 @pytest.mark.parametrize(("old", "new"), [
-    ("await match.save(allow_upsert=True)\n        rule.active.value = True",
-     "rule.active.value = True\n        await rule.save()\n        await match.save()"),
-    ("await match.save(allow_upsert=True)", "await other.save()"),
-    ("trigger=rule.id", "trigger=other.id"),
-    ("await rule.save()", "await other.save()"),
-    ("rule.active.value = True", "other.active.value = True"),
-    ("rule.active.value = True", "rule.active.value = False"),
+    ("      active: true\n", ""),
     ("      branch_scope: default_branch\n      active: false", "      branch_scope: default_branch\n      active: true"),
 ])
 def test_generator_update_matches_rejects_unsafe_activation(tmp_path, old, new):
@@ -2288,33 +2278,11 @@ def test_update_requires_declared_generator_action(tmp_path):
     assert "declare a CoreGeneratorAction for generate_fabric" in message
 
 
-@pytest.mark.parametrize("mode", ["separate", "yaml", "conditional", "early", "early_then_safe"])
-def test_sdk_match_order(tmp_path, mode):
-    activate = """        rule.active.value = True
-        await rule.save()"""
-    second_loop = """    for kind, rule_name, fields in wanted:
-        rule = await client.get(kind="CoreNodeTriggerRule", name__value=rule_name, branch=branch)
-""" + activate
-    if mode == "conditional":
-        body = _pass_fixture_with(
-            "match = existing[0] if existing else await client.create",
-            "if existing:\n            match = existing[0]\n        else:\n            match = await client.create",
-        )
-    else:
-        body = _pass_fixture_with(activate, second_loop)
-        start = body.index("    for kind, rule_name")
-        end = body.index(second_loop, start)
-        if mode == "yaml":
-            body = body[:start] + body[end:]
-        elif mode.startswith("early"):
-            body = body[:start] + second_loop + "\n" + body[start:end] + (body[end:] if mode == "early_then_safe" else "```")
+def test_script_only_activation_fails(tmp_path):
+    body = _pass_fixture_with(
+        "        await match.save(allow_upsert=True)",
+        "        await match.save(allow_upsert=True)\n        rule.active.value = True\n        await rule.save()",
+    ).split("After verifying")[0]
     ok, message = _update_matches(tmp_path, body)
-    assert ok == (mode in {"separate", "yaml", "conditional"}), message
-
-
-def test_sdk_activate_collected_rules(tmp_path):
-    body = _pass_fixture_with("    wanted = [", "    ready = []\n    wanted = [")
-    body = body.replace("        rule.active.value = True",
-                        "        ready.append(rule)\n    for rule in ready:\n        rule.active.value = True")
-    ok, message = _update_matches(tmp_path, body)
-    assert ok, message
+    assert not ok, message
+    assert "no active" in message
