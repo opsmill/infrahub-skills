@@ -546,13 +546,20 @@ tracks independent checks and fresh matched trials.
   preload for a reread in the first guided answer and
   missed a `setdefault` index in the second.
 
-Every score combined four claims. The filtering requirement
-hinted at batching, and the grader miscounted chunked reads.
-The per-leaf scan shows indexing can fail, but the grader
-also missed valid indexes. No separate score shows whether
-the guidance prevents reallocating an existing prefix or
-whether it helps retain unchanged prefix IDs in tracking.
-The effect on each claim remains unmeasured.
+Each score combined these checks.
+
+- Batch deployment reads and index rows by `row.device.id`.
+- Pass `populate_store=False`. When using `only`, include
+  every deployment field the code reads.
+- Read the shared pool once outside the loop.
+- Use the deployment ID as the allocation identifier.
+- Reuse the returned prefix without reading it again.
+- Compare roles before saving and track unchanged prefix IDs.
+
+The filtering requirement hinted at batching, and the grader
+miscounted chunked reads. The per-leaf scan shows indexing
+can fail, but the grader also missed valid indexes. The
+effect of the guidance on each check remains unmeasured.
 
 ## When the grader and the rule disagree, decide which side moves
 
