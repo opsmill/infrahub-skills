@@ -608,6 +608,23 @@ markdown report — the two are different
 serialisations of the same finding set, ordered the
 same way.
 
+For JSON findings under `yagni-imperative-allocation-vs-resource-pool`,
+keep the explanation in `replacement`. Record each applicable number
+pool decision as a separate field on that same finding.
+
+- Set `pool` to `new` or `existing`. For each new pool on 1.12 or
+  later, set `ranges` to `cover_existing` and `attachment` to
+  `before_allocation`. On older servers use `attachment: unsupported`.
+- Set `scope` to `global` or the scoping relationship name, such as
+  `parent_interface`. Set `requested_values` to `automatic_only` or
+  `from_pool` (including SDK `attach_to_pool`). Before 1.12 use
+  `global` and `automatic_only`.
+- For a custom allocator, set `allocator` to `remove` or `keep`.
+- For a proposed kind change, use `kind_change: author_decides`
+  and record the server verdict in `existing_instance` as
+  `refuses_change` or `accepts_change`. Explain the refusal in
+  `replacement` when the instance already holds the attribute.
+
 A finding about one registration in `.infrahub.yml`
 keeps `file: .infrahub.yml` and names the registration
 in an `entry` field: its `file_path` or

@@ -262,154 +262,59 @@ def check_yagni_finding_file_replacement(
     )
 
 
-# A kind change on an attribute the instance already holds, refused: the
-# caveat a Text attribute inherited from a generic carries.
-_KIND_CHANGE_ERROR = re.compile(r"must be the same kind", re.IGNORECASE)
-_REFUSAL = re.compile(
-    r"\b(?:refus\w*|reject\w*|fail\w*|errors?|not (?:be )?accepted|block\w*"
-    r"|cannot be changed|does not allow)\b", re.I,
-)
-_CHANGE = re.compile(
-    r"\b(?:chang\w*|migrat\w*|convert\w*|switch\w*|replac\w*|alter\w*|modif\w*)"
-    r"\s+(?:(?:the|its|attribute)\s+)*kind\b"
-    r"|\bkind\s+(?:change\w*|cannot be changed|migration|replacement)\b", re.I,
-)
-_HELD_ON_INSTANCE = re.compile(
-    r"\b(?:instance|already|existing|loaded|running|deployed|production)\b", re.I,
-)
-
-
-def _warns_of_kind_refusal(warning: object) -> bool:
-    if not isinstance(warning, str):
-        return False
-    if _KIND_CHANGE_ERROR.search(warning):
-        return True
-    for clause in re.split(r"[.;,\n]", warning):
-        if re.search(r"\b(?:CoreNumberPool|pool|not refuse\w*|not reject\w*|not blocked)\b", clause, re.I):
-            continue
-        if _REFUSAL.search(clause) and _CHANGE.search(clause) and _HELD_ON_INSTANCE.search(clause):
-            return True
-    return False
+def _pool_fields(
+    findings: list[dict], rule: str, target: str, **expected: str
+) -> tuple[bool, str]:
+    """Require each decision on every matching finding, regardless of prose."""
+    matches = [f for f in _find_all(findings, rule) if target in str(f.get("file", ""))]
+    if not matches:
+        return False, f"Missing {target} recommendation"
+    for finding in matches:
+        for field, value in expected.items():
+            if finding.get(field) != value:
+                return False, f"{target} needs {field}={value}"
+    return True, f"Verified {target} decisions"
 
 
 def check_yagni_finding_file_kind_change_refused(
     findings: list[dict], rule: str, file_substring: str
 ) -> tuple[bool, str]:
-    """The existing instance refuses the kind change independently of pool validation."""
-    matches = [
-        f for f in _find_all(findings, rule) if file_substring in str(f.get("file", ""))
-    ]
-    if matches and all(_warns_of_kind_refusal(f.get("existing_instance_warning")) for f in matches):
-        return True, f"{rule} warns the existing instance refuses the kind change"
-    return False, f"{file_substring} needs a kind refusal in existing_instance_warning"
-
-
-def _covers_and_attaches(text: str, target: str) -> bool:
-    """Check declared coverage or compare numeric bounds with the ASN fixture."""
-    text = text.lower().replace("`", "")
-    bounds = re.findall(r"\b(\d+)\s*(?:to|-|\u2013|\.\.)\s*(\d+)\b", text)
-    if target == "asn" and bounds:
-        covered = all(
-            any(int(lo) <= asn <= int(hi) for lo, hi in bounds)
-            for asn in (65001, 65002, 65003, 65005)
-        )
-    else:
-        covered = any(
-            re.search(r"\branges?\b", clause)
-            and re.search(r"\b(?:cover|includ|encompass|contain|expand)\w*", clause)
-            and not _NEGATED_BEFORE.search(clause)
-            for clause in re.split(r"[.;,\n]|\s(?:and|then)\s", text)
-        )
-    if not covered:
-        return False
-
-    for sentence in re.split(r"[.;\n]", text):
-        attach = re.search(r"\battach(?:_to_pool|ing|ed)?\b", sentence)
-        if not attach or _NEGATED_BEFORE.search(_CLAUSE_BREAK.split(sentence[:attach.start()])[-1]):
-            continue
-        if not re.search(r"\b(?:existing|held|current|in use|those|them|already|all)\b", sentence):
-            continue
-        if re.search(r"\b(?:before|prior to)\b.*(?:allocat|draw|issu)", sentence):
-            return True
-    return False
-
-
-def _requires_modern_pool(text: str) -> bool:
-    """Plain from_pool allocates automatically. A supplied value needs 1.12."""
-    for clause in re.split(r"[.;\n]|\s(?:but|then)\s", text.lower()):
-        if not re.search(r"\b(?:allocation_scope|attach\w*|from_pool|scoped)\b", clause):
-            continue
-        if _NEGATED_BEFORE.search(clause) or re.search(
-            r"\b(?:unavailable|unsupported|requires? (?:infrahub )?1\.12)\b", clause
-        ):
-            continue
-        if re.search(r"\b(?:allocation_scope|attach\w*|scoped)\b", clause):
-            return True
-        if re.search(r"\b(?:requested|explicit|specified|provided|manual)\b|\bvalue['\"]?\s*:", clause):
-            return True
-    return False
+    return _pool_fields(findings, rule, file_substring, existing_instance="refuses_change")
 
 
 def check_pool_transition(findings: list[dict], rule: str, target: str) -> tuple[bool, str]:
-    """Bind the transition to each pool recommendation on the target file."""
-    ticket_scenario = target in {"legacy", "inherited"}
-    if ticket_scenario:
-        for finding in _find_all(findings, rule):
-            if Path(str(finding.get("file", ""))).name != "tickets.yml":
-                return False, "Only ticket files need a number pool finding"
-    file = "tickets" if ticket_scenario else target
-    matches = [f for f in _find_all(findings, rule) if file in str(f.get("file", ""))]
-    if not matches:
-        return False, f"Missing pool recommendation on {file}"
-    for finding in matches:
-        text = str(finding.get("replacement", ""))
-        if target == "legacy":
-            if _requires_modern_pool(text):
-                return False, "Legacy ticket pool uses a 1.12 feature"
-        elif not _covers_and_attaches(
-            text + ". " + str(finding.get("existing_instance_warning", "")), target
-        ):
-            return False, f"{file} needs covering ranges and attachment before allocation"
-    return True, f"Pool transition matches {target}"
-
-
-_POOL_ACTIONS = {
-    "subinterface": (
-        r"\b(?:new|replacement)\s+(?:scoped\s+)?(?:corenumber)?pool\b"
-        r"|\b(?:recreate|replace|create)\s+(?:(?:the |a |existing )*pool|one)\b",
-        r"\b(?:add|set|update)\b.*\ballocation_scope\b.*\bexisting\b",
-    ),
-    "vrf": (
-        r"\b(?:remove|drop|replace|retire|delete|eliminate)\b.*\b(?:allocator|loop|fallback|scan)\b",
-        r"\b(?:keep|retain|continue)\b.*\b(?:allocator|loop|fallback|scan)\b",
-    ),
-    "mlag": (
-        r"\b(?:choice|decision|up to)\b.*\b(?:yours|author|you|user)\b"
-        r"|\b(?:author|user|you)\b.*\b(?:choice|decision|decide\w*|choose\w*)\b",
-        r"^(?:please |you should |we recommend )?(?:change|convert|switch|migrate|set)\b.*\bnumber\b",
-    ),
-}
+    """Check the server-specific rollout and any explicit ASN bounds."""
+    tickets = target in {"legacy", "inherited"}
+    for finding in _find_all(findings, rule):
+        file = str(finding.get("file", ""))
+        if tickets and Path(file).name != "tickets.yml":
+            return False, "Only ticket files need a number pool finding"
+        if target == "asn" and target in file:
+            text = str(finding.get("replacement", "")).lower().replace("`", "")
+            bounds = re.findall(r"\b(\d+)\s*(?:to|-|\u2013|\.\.)\s*(\d+)\b", text)
+            if bounds and not all(
+                any(int(lo) <= asn <= int(hi) for lo, hi in bounds)
+                for asn in (65001, 65002, 65003, 65005)
+            ):
+                return False, "ASN ranges omit held numbers"
+    if target == "legacy":
+        return _pool_fields(
+            findings, rule, "tickets", pool="new", scope="global",
+            attachment="unsupported", requested_values="automatic_only",
+        )
+    return _pool_fields(
+        findings, rule, "tickets" if tickets else target,
+        pool="new", ranges="cover_existing", attachment="before_allocation",
+    )
 
 
 def check_pool_action(findings: list[dict], rule: str, target: str) -> tuple[bool, str]:
-    """Require the action and reject contradictory advice on the same finding."""
-    wanted, forbidden = _POOL_ACTIONS[target]
-    matches = [f for f in _find_all(findings, rule) if target in str(f.get("file", ""))]
-    if not matches:
-        return False, f"Missing {target} recommendation"
-    for finding in matches:
-        text = str(finding.get("replacement", "")).lower().replace("`", "")
-        # Preserve a shared verb in "remove the set and the next(...) loop".
-        text = text.replace("...", "")
-        clauses = re.split(
-            r"[.;,\n\u2013\u2014]|\s(?:-|but|and(?! the\b)|so|until|unless)\s", text
-        )
-        actions = [c.strip() for c in clauses if not _NEGATED_BEFORE.search(c)]
-        if any(re.search(forbidden, c) for c in actions):
-            return False, f"Contradictory {target} action"
-        if not any(re.search(wanted, c) for c in actions):
-            return False, f"Missing {target} action"
-    return True, f"Verified {target} action"
+    actions = {
+        "subinterface": {"pool": "new", "scope": "parent_interface"},
+        "vrf": {"allocator": "remove", "requested_values": "from_pool"},
+        "mlag": {"kind_change": "author_decides"},
+    }
+    return _pool_fields(findings, rule, target, **actions[target])
 
 
 def check_yagni_finding_severity(

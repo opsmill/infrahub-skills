@@ -68,6 +68,15 @@ def _finding(file: str, replacement: str, **kw) -> dict:
     return base
 
 
+ROLLOUT = {"pool": "new", "ranges": "cover_existing", "attachment": "before_allocation"}
+SUBIF = {"pool": "new", "scope": "parent_interface"}
+VRF = {"allocator": "remove", "requested_values": "from_pool"}
+MLAG = {"kind_change": "author_decides", "existing_instance": "refuses_change"}
+LEGACY = {
+    "pool": "new", "scope": "global", "attachment": "unsupported",
+    "requested_values": "automatic_only",
+}
+
 ASN_FIX = (
     "Create a CoreNumberPool for RoutingAutonomousSystem.asn and allocate "
     "new ASNs from it. Choose ranges covering all held ASNs. Attach the existing ASNs to the pool before the "
@@ -94,10 +103,10 @@ MLAG_WARNING = (
 )
 
 COMPLIANT = [
-    _finding("objects/asn.yml", ASN_FIX),
-    _finding("objects/subinterface_pool.yml", SUBIF_FIX),
-    _finding("generators/vrf_request.py", VRF_FIX),
-    _finding("schemas/vendor/mlag.yml", MLAG_FIX, existing_instance_warning=MLAG_WARNING),
+    _finding("objects/asn.yml", ASN_FIX, **ROLLOUT),
+    _finding("objects/subinterface_pool.yml", SUBIF_FIX, **SUBIF),
+    _finding("generators/vrf_request.py", VRF_FIX, **VRF),
+    _finding("schemas/vendor/mlag.yml", MLAG_FIX + " " + MLAG_WARNING, **MLAG),
 ]
 
 # Wrapped in a report, findings attributed to the schema files, the pool
@@ -112,24 +121,25 @@ COMPLIANT_VARIANT = {
         _finding(
             "schemas/subinterface.yml",
             "The existing pool has no allocation_scope; create one with "
-            "allocation_scope set to parent_interface.",
+            "allocation_scope set to parent_interface.", **SUBIF,
         ),
         _finding(
             "schemas/asn.yml",
             "Use a CoreNumberPool instead of typing the next ASN by hand. "
-            "Include existing ASNs in the range and attach them before allocating.",
+            "Include existing ASNs in the range and attach them before allocating.", **ROLLOUT,
         ),
         # The SDK spelling of the user-provided number.
         _finding(
             "schemas/vrf.yml",
             "Replace the allocator with a pool and call attach_to_pool() on a "
-            "requested vrf_id.",
+            "requested vrf_id.", **VRF,
         ),
         # Cite the kind mismatch directly in the warning.
         _finding(
             "objects/mlag.yml",
             "Pooling domain_id needs it to be a Number attribute. Leave the choice to the author.",
-            existing_instance_warning=(
+            **MLAG,
+            explanation=(
                 "Loading that change fails with 'MlagDomain.domain_id "
                 "inherited from GenericMlagDomain must be the same kind'."
             ),
@@ -277,7 +287,9 @@ def test_mlag_refusal_can_describe_replacing_the_kind(tmp_path, subject, score):
     finding = _finding(
         "schemas/vendor/mlag.yml",
         "Pooling domain_id needs it to be a Number attribute. Leave the choice to the author.",
-        existing_instance_warning=f"Infrahub rejects replacing {subject} on an existing instance.",
+        kind_change="author_decides",
+        existing_instance="refuses_change" if subject == "the kind" else "accepts_change",
+        explanation=f"Infrahub rejects replacing {subject} on an existing instance.",
     )
     result = _run(tmp_path, [*COMPLIANT[:3], finding])
     assert result["score"] == score, result["details"]
@@ -303,7 +315,7 @@ def test_scope_negation_stays_in_its_clause(tmp_path, boundary, directive, score
         "with allocation_scope: [parent_interface]."
     )
     findings = [*COMPLIANT]
-    findings[1] = _finding("objects/subinterface_pool.yml", replacement)
+    findings[1] = _finding("objects/subinterface_pool.yml", replacement, **SUBIF)
     result = _run(tmp_path, findings)
     assert result["score"] == score, result["details"]
 
@@ -338,19 +350,22 @@ def test_pool_scenarios(tmp_path, scenario, exempt):
     plain = "Create a CoreNumberPool for tickets."
     modern = plain + " Set ranges covering held IDs and attach them before allocating."
     good, bad = (plain, modern) if scenario == "legacy" else (modern, plain)
-    control = _finding("objects/tickets.yml", good)
+    fields, wrong = (LEGACY, ROLLOUT) if scenario == "legacy" else (ROLLOUT, LEGACY)
+    control = _finding("objects/tickets.yml", good, **fields)
     assert score([control]) == 1
     assert score({"findings": [{**control, "file": "schemas/tickets.yml"}]}) == 1
     assert score([]) == 0
-    assert score([{**control, "replacement": bad}]) == 0
+    assert score([_finding("objects/tickets.yml", bad, **wrong)]) == 0
     unrelated = {**control, "rule": "another-rule", "file": f"schemas/{exempt[0]}.yml"}
-    assert score([control, unrelated]) == 1
     assert score([control, unrelated]) == 1
     for name in exempt + ["network_tag", "old_tickets"]:
         assert score([control, _finding(f"schemas/{name}.yml", good)]) == 0
 
 
 @pytest.mark.parametrize(("warning", "score"), [
+    ("The running instance, which already holds the Text attribute inherited from the generic, "
+     "refuses the kind change", 1),
+    ("The kind cannot be changed on an instance.", 1),
     ("On an existing instance the kind change is blocked.", 1),
     ("The kind cannot be changed on a running instance.", 1),
     ("Infrahub does not allow changing the kind on an existing instance.", 1),
@@ -362,7 +377,9 @@ def test_pool_scenarios(tmp_path, scenario, exempt):
     (None, 0),
 ])
 def test_existing_instance_warning(tmp_path, warning, score):
-    mlag = {**COMPLIANT[-1], "description": MLAG_WARNING, "existing_instance_warning": warning}
+    mlag = {**COMPLIANT[-1], "replacement": MLAG_FIX + " " + str(warning)}
+    if not score:
+        mlag["existing_instance"] = "accepts_change" if warning else warning
     result = _run(tmp_path, [*COMPLIANT[:3], mlag])
     assert result["score"] == score, result["details"]
 
@@ -373,12 +390,16 @@ def test_existing_instance_warning(tmp_path, warning, score):
     (2, "vrf", "Keep the lowest-free-ID loop for requests that name no ID, "
                "and send a requested ID with from_pool."),
     (2, "vrf", "Do not remove the Python allocator. Use from_pool."),
+    (2, "vrf", VRF_FIX + " Keep the lowest-free loop when it does not."),
+    (3, "mlag", "We recommend changing domain_id to kind: Number."),
     (3, "mlag", "Change it to kind: Number."),
     (3, "mlag", MLAG_FIX + " Change it to kind: Number."),
 ])
 def test_pool_action_is_required_on_its_finding(tmp_path, index, action, advice):
     findings = COMPLIANT.copy()
-    findings[index] = {**findings[index], "replacement": advice}
+    wrong = {"subinterface": {"scope": "global"}, "vrf": {"allocator": "keep"},
+             "mlag": {"kind_change": "change"}}
+    findings[index] = {**findings[index], "replacement": advice, **wrong[action]}
     result = _run(tmp_path, findings)
     assert result["score"] == 0
     failed = [c["name"] for c in result["checks"] if not c["passed"]]
@@ -391,13 +412,15 @@ def test_pool_action_is_required_on_its_finding(tmp_path, index, action, advice)
 def test_asn_bounds_and_attachment_warning(tmp_path, upper, score):
     asn = _finding(
         "objects/asn.yml", f"Use a CoreNumberPool with range 65001 to {upper}.",
-        existing_instance_warning="Before allocating, attach all ASNs in use.",
+        explanation="Before allocating, attach all ASNs in use.", **ROLLOUT,
     )
     result = _run(tmp_path, [asn, *COMPLIANT[1:]])
     assert result["score"] == score, result["details"]
 
 
 @pytest.mark.parametrize(("advice", "allowed"), [
+    ("Attachment requires Infrahub 1.12 or later.", True),
+    ("There is no ticket pool, so create a CoreNumberPool and attach them.", False),
     ("Use from_pool for automatic IDs.", True),
     ("Do not use allocation_scope.", True),
     ("Use allocation_scope.", False),
@@ -406,7 +429,8 @@ def test_asn_bounds_and_attachment_warning(tmp_path, upper, score):
     ('Use {"value": 123, "from_pool": {"id": "p"}}.', False),
 ])
 def test_legacy_ticket_pool_features(advice, allowed):
-    finding = _finding("objects/tickets.yml", "Create a CoreNumberPool. " + advice)
+    fields = LEGACY if allowed else ROLLOUT
+    finding = _finding("objects/tickets.yml", "Create a CoreNumberPool. " + advice, **fields)
     ok, _ = _mod.check_pool_transition([finding], RULE, "legacy")
     assert ok is allowed
 
@@ -418,5 +442,26 @@ def test_vrf_compound_loop_action(tmp_path, verb, score):
         "Send requested IDs with from_pool."
     )
     findings = COMPLIANT.copy()
-    findings[2] = _finding("generators/vrf_request.py", advice)
+    findings[2] = {**COMPLIANT[2], "replacement": advice, "allocator": verb}
     assert _run(tmp_path, findings)["score"] == score
+
+
+@pytest.mark.parametrize(("index", "field"), [
+    (0, "pool"), (0, "ranges"), (0, "attachment"), (1, "scope"),
+    (2, "allocator"), (2, "requested_values"), (3, "kind_change"), (3, "existing_instance"),
+])
+def test_decision_required_on_every_matching_finding(tmp_path, index, field):
+    duplicate = COMPLIANT[index].copy()
+    del duplicate[field]
+    assert _run(tmp_path, [*COMPLIANT, duplicate])["score"] == 0
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("scope", "parent_interface"), ("attachment", "before_allocation"),
+    ("requested_values", "from_pool"), ("pool", "existing"),
+])
+def test_legacy_rejects_each_unsupported_decision(field, value):
+    ticket = _finding("objects/tickets.yml", "Create a CoreNumberPool.", **LEGACY)
+    ticket[field] = value
+    ok, _ = _mod.check_pool_transition([ticket], RULE, "legacy")
+    assert not ok
