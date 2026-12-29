@@ -2200,3 +2200,53 @@ def test_lineage_filter_by_attribute_source(tmp_path, field):
     )
     ok, message = _lineage_check(tmp_path, body)
     assert ok is (field == "name__source__id"), message
+
+
+@pytest.mark.parametrize(
+    ("lookup", "passes"),
+    [
+        (
+            """async def _outputs_of(client, kind, office_id):
+    nodes = await client.filters(kind=kind, property=True)
+    return [n for n in nodes if n.name.source and n.name.source.id == office_id]
+
+async def teardown_office(client, office_id):
+    interfaces = await _outputs_of(client, "DcimInterface", office_id)
+    devices = await _outputs_of(client, kind="DcimDevice", office_id=office_id)
+    for node in interfaces + devices:
+        await client.delete(kind=node.get_kind(), id=node.id)
+""",
+            True,
+        ),
+        (
+            """OUTPUT_KINDS = ("DcimInterface", "DcimDevice")
+
+async def teardown_office(client, office_id):
+    for kind in OUTPUT_KINDS:
+        nodes = await client.filters(kind=kind, name__source__id=office_id)
+        for node in nodes:
+            await client.delete(kind=kind, id=node.id)
+""",
+            True,
+        ),
+        (
+            """OUTPUT_KINDS = ["DcimInterface"]
+
+async def teardown_office(client, office_id):
+    for kind in OUTPUT_KINDS:
+        nodes = await client.filters(kind=kind, name__source__id=office_id)
+        for node in nodes:
+            await client.delete(kind=kind, id=node.id)
+""",
+            False,
+        ),
+    ],
+)
+def test_lineage_lookup_kinds(lookup, passes, tmp_path):
+    body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text(encoding="utf-8")
+    path = tmp_path / "answer.md"
+    path.write_text(body.split("async def teardown_office")[0] + lookup + "```", encoding="utf-8")
+    ok, msg = _mod.check_output_source_lineage(_mod.load_output(path))
+    assert ok is passes, msg
+    if not passes:
+        assert "missing property=True lookup for DcimDevice" in msg

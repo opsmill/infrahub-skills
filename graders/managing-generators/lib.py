@@ -4222,29 +4222,28 @@ def _create_calls(tree: ast.Module) -> list[ast.Call]:
     ]
 
 
-def _bound_creates(tree: ast.Module) -> Iterator[ast.Call]:
-    """Substitute each local wrapper call's arguments into its create call."""
-    for create in _create_calls(tree):
-        yield create
-        for fn in ast.walk(tree):
-            if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) or create not in ast.walk(fn):
+def _bound_calls(tree: ast.Module, target: ast.Call) -> Iterator[ast.Call]:
+    """Substitute each local wrapper call's arguments into the target call."""
+    yield target
+    for fn in ast.walk(tree):
+        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) or target not in ast.walk(fn):
+            continue
+        params = [arg.arg for arg in fn.args.posonlyargs + fn.args.args if arg.arg != "self"]
+        for call in _iter_calls(tree):
+            func = call.func
+            name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
+            if name != fn.name:
                 continue
-            params = [arg.arg for arg in fn.args.posonlyargs + fn.args.args if arg.arg != "self"]
-            for call in _iter_calls(tree):
-                func = call.func
-                name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
-                if name != fn.name:
-                    continue
-                bindings = dict(zip(params, call.args, strict=False))
-                bindings.update({kw.arg: kw.value for kw in call.keywords if kw.arg})
-                bound = copy.deepcopy(create)
-                for index, value in enumerate(bound.args):
-                    if isinstance(value, ast.Name):
-                        bound.args[index] = bindings.get(value.id, value)
-                for kw in bound.keywords:
-                    if isinstance(kw.value, ast.Name):
-                        kw.value = bindings.get(kw.value.id, kw.value)
-                yield bound
+            bindings = dict(zip(params, call.args, strict=False))
+            bindings.update({kw.arg: kw.value for kw in call.keywords if kw.arg})
+            bound = copy.deepcopy(target)
+            for index, value in enumerate(bound.args):
+                if isinstance(value, ast.Name):
+                    bound.args[index] = bindings.get(value.id, value)
+            for kw in bound.keywords:
+                if isinstance(kw.value, ast.Name):
+                    kw.value = bindings.get(kw.value.id, kw.value)
+            yield bound
 
 
 def _create_data_entries(call: ast.Call, tree: ast.Module) -> list[tuple[str | None, ast.AST]]:
@@ -4361,13 +4360,17 @@ def _ends_in_source_id(node: ast.AST, tree: ast.Module, readers: frozenset[str] 
 
 
 def _output_kinds(call: ast.Call, tree: ast.Module) -> set[str]:
-    kind = _kind_of_call(call)
+    kinds = {kind for bound in _bound_calls(tree, call) if (kind := _kind_of_call(bound))}
     for loop in ast.walk(tree):
-        if (isinstance(loop, ast.For) and isinstance(loop.target, ast.Name)
-                and loop.target.id == kind and isinstance(loop.iter, (ast.Tuple, ast.List, ast.Set))
-                and call in ast.walk(loop)):
-            return {v.value for v in loop.iter.elts if isinstance(v, ast.Constant) and isinstance(v.value, str)}
-    return {kind} if kind else set()
+        if not (isinstance(loop, ast.For) and isinstance(loop.target, ast.Name)
+                and loop.target.id in kinds and call in ast.walk(loop)):
+            continue
+        values: ast.AST | None = loop.iter
+        if isinstance(values, ast.Name):
+            values = _bound_value(values.id, tree, (values.lineno, values.col_offset))
+        if isinstance(values, (ast.Tuple, ast.List, ast.Set)):
+            kinds.update(v.value for v in values.elts if isinstance(v, ast.Constant) and isinstance(v.value, str))
+    return kinds
 
 
 def _saves_property_node(tree: ast.Module, lookups: list[ast.Call]) -> bool:
@@ -4456,7 +4459,7 @@ def check_output_source_lineage(output: dict, **_: Any) -> tuple[bool, str]:
         ]
         return False, "; ".join(failures)
 
-    creates = list(_bound_creates(tree))
+    creates = [bound for call in _create_calls(tree) for bound in _bound_calls(tree, call)]
     required = {"DcimDevice", "DcimInterface"}
     sourced = set()
     for call in creates:
