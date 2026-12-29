@@ -352,7 +352,12 @@ def _requires_modern_pool(text: str) -> bool:
 
 def check_pool_transition(findings: list[dict], rule: str, target: str) -> tuple[bool, str]:
     """Bind the transition to each pool recommendation on the target file."""
-    file = "tickets" if target in {"legacy", "inherited"} else target
+    ticket_scenario = target in {"legacy", "inherited"}
+    if ticket_scenario:
+        for finding in _find_all(findings, rule):
+            if Path(str(finding.get("file", ""))).name != "tickets.yml":
+                return False, "Only ticket files need a number pool finding"
+    file = "tickets" if ticket_scenario else target
     matches = [f for f in _find_all(findings, rule) if file in str(f.get("file", ""))]
     if not matches:
         return False, f"Missing pool recommendation on {file}"

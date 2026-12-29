@@ -343,7 +343,10 @@ def test_pool_scenarios(tmp_path, scenario, exempt):
     assert score({"findings": [{**control, "file": "schemas/tickets.yml"}]}) == 1
     assert score([]) == 0
     assert score([{**control, "replacement": bad}]) == 0
-    for name in exempt:
+    unrelated = {**control, "rule": "another-rule", "file": f"schemas/{exempt[0]}.yml"}
+    assert score([control, unrelated]) == 1
+    assert score([control, unrelated]) == 1
+    for name in exempt + ["network_tag", "old_tickets"]:
         assert score([control, _finding(f"schemas/{name}.yml", good)]) == 0
 
 
