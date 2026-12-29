@@ -1,26 +1,20 @@
-"""Start a candidate answer in Bubblewrap, and report a failed start one way.
+"""Launch a candidate answer in Bubblewrap, and report a failed start one way.
 
-Four graders run a candidate in Bubblewrap: the shared module commit grader
-(managing-checks), the teardown grader (managing-generators), the
-schema-load sync grader (common) and the single-target regeneration grader
-(managing-transforms). This module holds what they share:
+The graders that run a candidate answer in Bubblewrap, and what each one
+keeps for itself, are listed in dev/guides/running-evals.md § "Grader
+sandbox requirements". This module holds what they share:
 
 * the isolation options of the ``bwrap`` command (``command``);
-* the start of the process, with a time limit the caller sets (``run``);
-* the startup check, its exception and its message (``require_start``,
-  ``SandboxUnavailable``);
+* launching the process, with a time limit the caller sets (``run``);
+* the exception for a failed start and its message (``SandboxUnavailable``,
+  ``unavailable``), and a startup check that raises it (``require_start``);
 * the pytest helper that skips locally and fails in CI (``require_in_tests``).
-
-Each grader keeps its own mounts, environment variables, resource limits,
-system call filter, known correct answer and scoring. A failed start raises
-``SandboxUnavailable`` before any score; after the startup check passes, a
-candidate that fails or is stopped is the grader's to score.
 
 The skill graders load this file by path under the module name
 ``bwrap_sandbox``, and ``graders/common/`` imports it by that name, so every
 grader in one process shares one ``SandboxUnavailable`` class. The module
-imports nothing outside the standard library: it runs in a skillgrade trial,
-which has no pytest.
+imports nothing outside the standard library, because it runs in a
+skillgrade trial, which has no pytest.
 """
 
 from __future__ import annotations
@@ -62,8 +56,9 @@ class Result(NamedTuple):
 def command(
     options: Sequence[str], argv: Sequence[str], *, prefix: Sequence[str] = ()
 ) -> list[str]:
-    """``prefix`` (a resource limiter), then bwrap, the shared isolation, the
-    caller's mounts and environment, a read-only root, and the program."""
+    """Build the command: ``prefix`` (a resource limiter), bwrap, the shared
+    isolation, the caller's mounts and environment, a read-only root, and
+    the program."""
     return [*prefix, BWRAP, *ISOLATION, *options, "--remount-ro", "/", "--", *argv]
 
 
@@ -120,7 +115,7 @@ def require_start(
     input: bytes | None = None,
     what: str = "Bubblewrap startup",
 ) -> Result:
-    """Run a known correct answer and raise ``SandboxUnavailable`` unless
+    """Run the caller's startup probe and raise ``SandboxUnavailable`` unless
     ``accept`` passes its result."""
     try:
         result = run(cmd, timeout=timeout, input=input)
@@ -134,8 +129,8 @@ def require_start(
 def require_in_tests(startup: Callable[[], object]) -> None:
     """Run ``startup``; on ``SandboxUnavailable`` skip the test, or fail it in CI.
 
-    CI installs Bubblewrap, so there a failed start is a defect in a runner,
-    not a missing host requirement.
+    CI installs Bubblewrap, so there a failed start is a defect in a grader's
+    runner or the CI host, not a missing local requirement.
     """
     import pytest
 

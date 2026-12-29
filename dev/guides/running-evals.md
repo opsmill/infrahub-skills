@@ -24,34 +24,39 @@ npm i -g skillgrade
 
 Four graders run the candidate answer in Bubblewrap:
 `check-shared-module-stock-image`, `generator-output-source-lineage`,
-`common-schema-load-waits-for-sync` and
+`common-schema-load-waits-for-sync`, and
 `transform-artifact-regen-one-target`. They and their pytest cases need:
 
 - x86-64 Linux with unprivileged user namespaces enabled and Debian-style
   library paths (`/lib/x86_64-linux-gnu`)
-- Bubblewrap at `/usr/bin/bwrap`, and `libseccomp2`
-- system Python 3 at `/usr/bin/python3` for the managing-checks and
-  managing-generators runners
+- Bubblewrap at `/usr/bin/bwrap`
+- system Python 3 at `/usr/bin/python3` and `libseccomp2` for the
+  managing-checks and managing-generators runners
 - Bash and jq for the schema-load sync scenarios
 - a standalone Python runtime installed by uv for the regeneration runner
 
 On Ubuntu, run `sudo apt-get install bubblewrap jq libseccomp2`.
 
-`graders/common/bwrap_sandbox.py` holds the shared isolation options, the
-start of the process and the startup check. Each grader keeps its own
-mounts, environment variables, resource limits and known correct answer.
-Before it scores, each grader runs a startup check: the managing-checks
-and managing-generators graders run a known correct answer, the
-regeneration grader starts its interpreter, and the schema-load sync
-runner prints a `started` line before the answer runs. If the check
-fails, the grader raises `SandboxUnavailable` with the error Bubblewrap
-printed, and the answer gets no score. After the
-startup check passes, a candidate that fails, times out or is stopped
-is scored as a failed check.
+`graders/common/bwrap_sandbox.py` builds the shared isolation options of
+the `bwrap` command, launches the `bwrap` process, and defines
+`SandboxUnavailable`. Each grader keeps its own mounts, environment
+variables, resource limits, and startup check:
+
+- the managing-checks and managing-generators graders run a known correct
+  answer
+- the regeneration grader starts its interpreter
+- the schema-load sync runner prints a `started` line before the candidate
+  answer runs
+
+When the startup check fails, or the `bwrap` process cannot be launched,
+the grader raises `SandboxUnavailable` with the error Bubblewrap printed
+(or the launch error), and the candidate answer gets no score. After the
+startup check passes, a candidate answer that fails, times out, or is
+stopped is scored as a failed check.
 
 Tests that need the sandbox call `bwrap_sandbox.require_in_tests`. They
-skip when the sandbox cannot start and `CI` is not set, and fail with the
-startup message when `CI` is set, because CI installs the requirements.
+skip when the sandbox cannot start and `CI` is not set. When `CI` is set,
+they fail with the startup message, because CI installs the requirements.
 
 ## Syncing eval.yaml → evaluations/*.json
 

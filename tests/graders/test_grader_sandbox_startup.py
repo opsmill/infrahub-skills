@@ -133,7 +133,7 @@ def _assert_shared_failure(exc: BaseException, expected: str) -> None:
 @pytest.mark.usefixtures("fresh_graders")
 @pytest.mark.parametrize("grader", sorted(_GRADER_STARTS))
 def test_bwrap_start_failure_reports_the_bwrap_error(grader, tmp_path, monkeypatch):
-    """The issue's reproduction: Bubblewrap exits 1 and prints why."""
+    """Issue #353's reproduction: Bubblewrap exits 1 and prints why."""
     monkeypatch.setattr(subprocess, "run", _broken_bwrap)
     with pytest.raises(BaseException) as raised:
         _GRADER_STARTS[grader](tmp_path, monkeypatch)
