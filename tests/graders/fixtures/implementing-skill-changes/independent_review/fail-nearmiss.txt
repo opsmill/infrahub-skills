@@ -1,0 +1,10 @@
+## acme-managing-vlans: vlan_id is an integer
+
+Adds `rules/vlan-id-integer.md` and links it from `SKILL.md`.
+
+## Review findings
+
+- Rule content: none
+- Graders and evals: low: graders/acme-managing-vlans/lib.py: `vlan-id-is-int` uses a substring match instead of `yaml.safe_load`, acceptable for this sample: deferred, the eval passes
+- Docs and links: none
+- Wording and consistency: none

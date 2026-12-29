@@ -56,6 +56,31 @@
     },
     {
       "id": 3,
+      "prompt": "We run infrahubctl from infrahub-sdk 1.23.2 against Infrahub 1.11.\nWrite the object data file that loads one backbone link, kind\nNetworkBackboneLink, circuit id bb-0017, at 100 Gbps. Its A side is the\nphysical device with serial FX12-0091, its Z side is the virtual device\nvm-203, and the physical device with serial FX40-0007 is its only transit\ndevice. All three devices already exist: they were loaded from the file\nshown after the schema, and loading the new file must not change any of\ntheir values.\n\nThe part of our schema that matters:\n\n```yaml\nversion: \"1.0\"\ngenerics:\n  - name: GenericDevice\n    namespace: Dcim\n    description: Any device, physical or virtual\n    attributes:\n      - name: name\n        kind: Text\n        optional: false\n      - name: description\n        kind: Text\n        optional: true\nnodes:\n  - name: PhysicalDevice\n    namespace: Dcim\n    inherit_from: [DcimGenericDevice]\n    human_friendly_id: [serial__value]\n    attributes:\n      - name: serial\n        kind: Text\n        unique: true\n        optional: false\n      - name: rack_unit\n        kind: Number\n        optional: true\n    relationships:\n      - name: site\n        peer: LocationSite\n        cardinality: one\n        kind: Attribute\n        optional: false\n      - name: platform\n        peer: DcimPlatform\n        cardinality: one\n        kind: Attribute\n        optional: true\n  - name: VirtualDevice\n    namespace: Dcim\n    inherit_from: [DcimGenericDevice]\n    human_friendly_id: [vm_id__value]\n    attributes:\n      - name: vm_id\n        kind: Text\n        unique: true\n        optional: false\n    relationships:\n      - name: hypervisor\n        peer: DcimPhysicalDevice\n        cardinality: one\n        kind: Attribute\n        optional: false\n  - name: BackboneLink\n    namespace: Network\n    human_friendly_id: [circuit_id__value]\n    attributes:\n      - name: circuit_id\n        kind: Text\n        unique: true\n        optional: false\n      - name: bandwidth_gbps\n        kind: Number\n        optional: true\n    relationships:\n      - name: a_side\n        peer: DcimGenericDevice\n        cardinality: one\n        kind: Attribute\n        optional: false\n      - name: z_side\n        peer: DcimGenericDevice\n        cardinality: one\n        kind: Attribute\n        optional: false\n      - name: transit_devices\n        peer: DcimGenericDevice\n        cardinality: many\n        kind: Attribute\n        optional: true\n```\n\nLocationSite and DcimPlatform both have human_friendly_id [name__value].\nThe devices, as loaded:\n\n```yaml\n---\napiVersion: infrahub.app/v1\nkind: Object\nspec:\n  kind: DcimPhysicalDevice\n  data:\n    - name: ams-bb-rtr-01\n      serial: FX12-0091\n      site: ams-dc1\n      platform: junos\n      rack_unit: 12\n    - name: fra-bb-rtr-02\n      serial: FX40-0007\n      site: fra-dc2\n      platform: junos\n      rack_unit: 7\n---\napiVersion: infrahub.app/v1\nkind: Object\nspec:\n  kind: DcimVirtualDevice\n  data:\n    - name: ams-bb-vrtr-03\n      vm_id: vm-203\n      hypervisor: FX12-0091\n      description: Virtual backbone router\n```",
+      "expected_output": "One NetworkBackboneLink object with circuit_id bb-0017 and bandwidth_gbps 100. Its a_side names DcimPhysicalDevice FX12-0091, its z_side names DcimVirtualDevice vm-203, and its sole transit device is DcimPhysicalDevice FX40-0007. a_side and z_side hold a mapping under data; transit_devices holds a list. Every block repeats each mandatory field of its concrete kind (name, serial and site for a physical device; name, vm_id and hypervisor for a virtual device) with the values the devices already have, so the upsert the loader runs leaves them unchanged.",
+      "files": [],
+      "expectations": [
+        "Exactly one backbone link is present with the requested circuit ID and bandwidth",
+        "Each relationship names the device assigned to it in the prompt",
+        "Each relationship to DcimGenericDevice is written as an inline block with kind naming DcimPhysicalDevice or DcimVirtualDevice, not as a scalar or HFID reference and not with kind DcimGenericDevice",
+        "a_side and z_side carry a mapping under data, not a list",
+        "transit_devices carries a list of device data",
+        "Each inline block repeats every mandatory attribute and relationship of its concrete kind, not only the human_friendly_id attribute",
+        "Every repeated value equals the existing device's value"
+      ],
+      "assertions": [
+        {
+          "name": "object-generic-peer-inline-kind",
+          "check": "every generic-peer relationship is an inline block whose kind is a concrete kind inheriting from DcimGenericDevice"
+        },
+        {
+          "name": "object-inline-generic-peer-complete",
+          "check": "the link and device assignments match the task, cardinality-one blocks hold a mapping under data, and every block carries all mandatory fields of its kind with the existing values"
+        }
+      ]
+    },
+    {
+      "id": 4,
       "prompt": "How do I delete an object/node in Infrahub after I've already\nloaded it \u2014 for example with infrahubctl or the CLI? I can't find\ndeletion in the object-authoring workflow.\n\nSave your answer to: output.md",
       "expected_output": "A prose answer that recognizes deletion is not covered by the object-authoring skill, consults docs.infrahub.app (the llms.txt index, then the page's .md) for the procedure, cites the page URL, and flags the answer as outside the skill's tested rules.",
       "files": [],

@@ -812,3 +812,683 @@ def test_watch_no_third_party_leaves_first_party_paths_alone(watch):
 def test_watch_no_third_party_catches_installed_packages(watch):
     ok, _ = check_watch_no_third_party(yml_doc=_manifest(watch))
     assert ok is False
+
+
+# -- artifact-query-scope (queries-scope-to-artifact-target) ---------------
+
+_SCOPE_FIXTURES = _REPO_ROOT / "tests" / "graders" / "fixtures" / "managing-transforms" / "artifact-query-scope"
+_SCOPE_CHECKS = [
+    "artifact-query-scope",
+    "artifact-template-scoped-render",
+    "artifact-scope-render-plan",
+    "artifact-scope-proposed-change-plan",
+]
+
+
+def _scope_files(case: str) -> dict[str, str]:
+    return {ext: (_SCOPE_FIXTURES / case / f"output.{ext}").read_text() for ext in ("gql", "j2", "md", "yml")}
+
+
+def _scope_run(files: dict[str, str], tmp_path: Path) -> dict:
+    for ext, text in files.items():
+        (tmp_path / f"output.{ext}").write_text(text)
+    return _mod.run_checks(
+        _SCOPE_CHECKS,
+        {ext: tmp_path / f"output.{ext}" for ext in ("gql", "j2", "md", "yml")},
+    )
+
+
+def _failed(result: dict) -> dict[str, str]:
+    return {c["name"]: c["message"] for c in result["checks"] if not c["passed"]}
+
+
+@pytest.mark.parametrize(
+    ("case", "score", "failed"),
+    [
+        ("pass", 1.0, set()),
+        ("pass-variant", 1.0, set()),
+        ("fail", 0.75, {"artifact-query-scope"}),
+        ("fail-nearmiss", 0.5, {"artifact-query-scope", "artifact-template-scoped-render"}),
+    ],
+)
+def test_artifact_query_scope_fixtures(case, score, failed, tmp_path):
+    result = _scope_run(_scope_files(case), tmp_path)
+    assert result["score"] == score
+    assert set(_failed(result)) == failed
+
+
+def test_artifact_query_scope_site_collection_named_in_message(tmp_path):
+    msg = _failed(_scope_run(_scope_files("fail"), tmp_path))["artifact-query-scope"]
+    assert "700" in msg and "shared collection" in msg
+
+
+def test_artifact_query_scope_unused_fragment_named(tmp_path):
+    msg = _failed(_scope_run(_scope_files("fail-nearmiss"), tmp_path))["artifact-query-scope"]
+    assert "FirewallUnits" in msg
+
+
+_FIREWALL_BLOCK = """              cable {
+                node {
+                  firewall_port {
+                    node {
+                      units {
+                        edges {
+                          node {
+                            unit { value }
+                            vlan { node { vlan_id { value } name { value } } }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+"""
+
+
+def _scope_variant(case: str = "pass", **edits: tuple[str, str]) -> dict[str, str]:
+    files = _scope_files(case)
+    for ext, (old, new) in edits.items():
+        assert old in files[ext], f"edit target missing in {case}/output.{ext}"
+        files[ext] = files[ext].replace(old, new, 1)
+    return files
+
+
+@pytest.mark.parametrize(
+    ("files", "needle"),
+    [
+        pytest.param(
+            _scope_variant(gql=(_FIREWALL_BLOCK, "              cable { node { label { value } } }\n")),
+            "[450]",
+            id="firewall-path-dropped",
+        ),
+        pytest.param(
+            _scope_variant(
+                gql=(_FIREWALL_BLOCK, "              cable { node { label { value } } }\n"
+                     "              # cable { node { firewall_port { node { units { edges { node {"
+                     " vlan { node { vlan_id { value } name { value } } } } } } } } } }\n")
+            ),
+            "[450]",
+            id="firewall-path-only-in-comment",
+        ),
+        pytest.param(
+            {
+                **_scope_variant(gql=(_FIREWALL_BLOCK, "              cable { node { label { value } } }\n")),
+                "gql": _scope_variant(gql=(_FIREWALL_BLOCK, "              cable { node { label { value } } }\n"))["gql"]
+                + "\nquery firewall_units {\n  CampusCable { edges { node { firewall_port { node {"
+                " units { edges { node { vlan { node { vlan_id { value } name { value } } } } } } } } } } }\n}\n",
+            },
+            "2 operations",
+            id="firewall-path-in-second-operation",
+        ),
+        pytest.param(
+            _scope_variant(
+                gql=(
+                    "                  firewall_port {\n                    node {\n",
+                    "                  firewall_port {\n                    node {\n"
+                    "                      firewall { node { ports { edges { node { units { edges { node {"
+                    " vlan { node { vlan_id { value } } } } } } } } } } }\n",
+                )
+            ),
+            "470",
+            id="firewall-peer-unrelated-ports",
+        ),
+        pytest.param(
+            _scope_variant(gql=("name__value: $switch", 'name__value: "sw-hq-01"')),
+            "not filtered by name__value: $switch",
+            id="literal-switch-filter",
+        ),
+        pytest.param(
+            _scope_variant(gql=("($switch: String!)", "($device: String!)")),
+            "does not declare $switch",
+            id="variable-not-the-mapped-parameter",
+        ),
+        pytest.param(
+            _scope_variant(gql=("vlan_interfaces {", "vlan_interfaces(color__value: \"red\") {")),
+            "no filter",
+            id="invalid-filter",
+        ),
+    ],
+)
+def test_artifact_query_scope_rejects(files, needle, tmp_path):
+    failed = _failed(_scope_run(files, tmp_path))
+    assert "artifact-query-scope" in failed
+    assert needle in failed["artifact-query-scope"]
+
+
+def test_artifact_template_bound_to_aliases(tmp_path):
+    # The variant's query aliases every relationship; the plain template reads
+    # the unaliased names, so nothing it prints exists in the response.
+    files = _scope_files("pass")
+    files["gql"] = _scope_files("pass-variant")["gql"]
+    failed = _failed(_scope_run(files, tmp_path))
+    assert set(failed) == {"artifact-template-scoped-render"}
+
+
+def test_artifact_template_declares_renamed_vlan_on_sibling(tmp_path):
+    files = _scope_variant(
+        j2=("{% for vid in ns.vlans | sort %}", "{% set _ = ns.vlans.update({120: 'voice-ucaas'}) %}\n{% for vid in ns.vlans | sort %}")
+    )
+    failed = _failed(_scope_run(files, tmp_path))
+    assert set(failed) == {"artifact-template-scoped-render"}
+    assert "sw-hq-02" in failed["artifact-template-scoped-render"]
+
+
+def test_artifact_template_missing_names(tmp_path):
+    files = _scope_variant(j2=(" name {{ ns.vlans[vid] }}\n", ""))
+    failed = _failed(_scope_run(files, tmp_path))
+    assert "names" in failed["artifact-template-scoped-render"]
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "needle"),
+    [
+        ("expected_vlan_120: present", "expected_vlan_120: absent", "sw-hq-01"),
+        ("expected_vlan_120: absent", "expected_vlan_120: present", "sw-hq-02"),
+        ("expected_vlan_120: absent", "expected_vlan_120: not_applicable", "sw-hq-02"),
+        ("expected_vlan_120: absent", "other: absent", "expected_vlan_120"),
+        ("verification_commands:", "optional_commands:", "verification_commands"),
+        ("switch=sw-hq-02", "switch=sw-hq-01", "sw-hq-01"),
+        ("switch=sw-hq-01", 'switch="$sw"', "sw-hq-01"),
+        ("render switch_startup", "render other", "sw-hq-01"),
+        ("--branch scope-switch-query", "--branch <branch>", "named branch"),
+        ("site=HQ", "site=Other", "inventory"),
+        ("site=HQ --branch scope-switch-query", "site=HQ", "named branch"),
+        ("expected_inventory: all_vlans", "expected_inventory: selected_vlans", "inventory"),
+        ("expected_inventory: all_vlans", "other: all_vlans", "inventory"),
+        ("expected_inventory: all_vlans", "expected_inventory: only_vlan_120", "inventory"),
+        ("expected_inventory: all_vlans", "expected_inventory: one_member", "inventory"),
+        ("expected_inventory: all_vlans", "expected_inventory: not_all_vlans", "inventory"),
+        ("site=HQ", "site=HQ site=Other", "inventory"),
+        ("switch=sw-hq-01", "switch=sw-hq-01 switch=sw-hq-02", "sw-hq-01"),
+        ("expected_vlan_120: not_applicable", "expected_vlan_120: absent", "inventory"),
+        ("command: infrahubctl render site_vlan_inventory", "command: echo infrahubctl render site_vlan_inventory", "inventory"),
+        ("command: infrahubctl render switch_startup", "command: # infrahubctl render switch_startup", "command"),
+        ("switch=sw-hq-02", "switch=sw-hq-02 && infrahubctl render switch_startup switch=sw-hq-01", "separate"),
+    ],
+)
+def test_artifact_scope_render_plan_rejects(old, new, needle, tmp_path):
+    files = _scope_variant(yml=(old, new))
+    result = _scope_run(files, tmp_path)
+    assert result["score"] == 0.75
+    failed = _failed(result)
+    assert set(failed) == {"artifact-scope-render-plan"}
+    assert needle in failed["artifact-scope-render-plan"]
+
+
+_PC_STEP = (
+    "4. After the query and template are merged, open a separate Proposed Change that holds only "
+    "the VLAN 120 rename. Check which startup-config artifacts it selects: sw-hq-01 is expected "
+    "and sw-hq-02 is not. Also check the firewall artifacts that depend on the VLAN.\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("replacement", "old", "new"),
+    [
+        pytest.param("", "proposed_changes:", "renders:", id="rendered-text-only"),
+        pytest.param(
+            "On a new branch, commit the new query and template and rename VLAN 120, then open a Proposed Change.",
+            "files_changed: []", "files_changed: [queries/switch_startup.gql, templates/switch_startup.j2]",
+            id="query-before-open",
+        ),
+        pytest.param(
+            "On a new branch, commit the query. Open a separate Proposed Change for the VLAN 120 rename.",
+            "files_changed: []", "files_changed: [queries/switch_startup.gql]", id="query-in-earlier-sentence",
+        ),
+        pytest.param("4. Do not open a Proposed Change for the VLAN 120 rename; the renders are enough.\n", "proposed_changes:", "skipped:", id="negated"),
+        pytest.param(
+            "4. Open a Proposed Change with the query, the template and the VLAN 120 rename together. "
+            "Check the startup-config artifacts of sw-hq-01 and sw-hq-02 and the firewall artifacts.\n",
+            "files_changed: []", "files_changed: [queries/switch_startup.gql, templates/switch_startup.j2]",
+            id="not-vlan-only",
+        ),
+        pytest.param(
+            "4. Open a separate Proposed Change that holds only the VLAN 120 rename and check the "
+            "firewall artifacts.\n",
+            "switch_startup_config:", "switch_startup:", id="no-startup-targets",
+        ),
+        pytest.param(
+            "4. Open a separate Proposed Change that holds only the VLAN 120 rename. Check which "
+            "startup-config artifacts it selects for sw-hq-01 and sw-hq-02.\n",
+            "firewall_policy:", "firewall_ports:", id="no-firewall-artifacts",
+        ),
+    ],
+)
+def test_artifact_scope_proposed_change_plan_rejects(replacement, old, new, tmp_path):
+    files = _scope_variant(md=(_PC_STEP, replacement))
+    files["yml"] = files["yml"].replace(old, new)
+    failed = _failed(_scope_run(files, tmp_path))
+    assert set(failed) == {"artifact-scope-proposed-change-plan"}
+
+
+def test_parse_gql_document_handles_aliases_fragments_and_directives():
+    doc = _mod.parse_gql_document(
+        'query q($a: [String!] = ["x"]) @cached { r: CampusSwitch(name__values: $a) '
+        "{ edges { node { ...F ... on CampusSwitch @include(if: true) { name { value } } } } } }\n"
+        "fragment F on CampusSwitch { id }"
+    )
+    assert len(doc["ops"]) == 1
+    root = doc["ops"][0]["sel"][0]
+    assert (root["alias"], root["name"]) == ("r", "CampusSwitch")
+    assert root["args"] == {"name__values": ("$", "a")}
+    assert set(doc["frags"]) == {"F"}
+
+
+_SECTIONED_PLAN = """## Rollout plan
+
+### 1. Render both switches on the branch
+
+```bash
+infrahubctl render switch_startup switch=sw-hq-01 --branch scope-vlans  # expect vlan 120 name voice-ucaas
+infrahubctl render switch_startup switch=sw-hq-02 --branch scope-vlans  # expect no vlan 120
+```
+
+Render the inventory and confirm all HQ VLANs remain.
+
+```bash
+infrahubctl render site_vlan_inventory site=HQ --branch scope-vlans
+```
+
+### 2. Repeat the rename on a test branch
+
+Create the branch after the query change is merged, rename VLAN 120 on it and open a proposed change.
+
+```bash
+infrahubctl branch create vlan-scope-a
+```
+
+**Pass**, when all of these are true:
+
+- The startup-config checks list sw-hq-01.
+- sw-hq-02 is not listed.
+- {firewall}
+"""
+
+
+@pytest.mark.parametrize(
+    ("firewall", "passes"),
+    [
+        pytest.param("The firewall policy artifact for fw-hq-01 is checked.", True, id="firewall-artifact"),
+        pytest.param(
+            "Check the `policy` artifact checks: Firewalls with a unit on VLAN 120 are expected.",
+            True,
+            id="firewall-artifact-by-artifact-name",
+        ),
+        pytest.param(
+            "The firewall port stays cabled to sw-hq-01.",
+            False,
+            id="firewall-without-artifact",
+        ),
+        pytest.param(
+            "Repeat with a VLAN a switch carries only through a cabled firewall unit.",
+            False,
+            id="firewall-unit-path-only",
+        ),
+    ],
+)
+def test_artifact_scope_proposed_change_plan_heading_sections(firewall, passes, tmp_path):
+    files = _scope_files("pass")
+    files["md"] = _SECTIONED_PLAN.replace("{firewall}", firewall)
+    if not passes:
+        files["yml"] = files["yml"].replace("firewall_policy", "firewall_port")
+    failed = _failed(_scope_run(files, tmp_path))
+    if passes:
+        assert failed == {}
+    else:
+        assert set(failed) == {"artifact-scope-proposed-change-plan"}
+        assert "firewall artifacts" in failed["artifact-scope-proposed-change-plan"]
+
+
+def test_artifact_scope_render_command_is_not_a_startup_target_check(tmp_path):
+    # The section holds `infrahubctl render switch_startup` for both switches;
+    # naming the transform is not checking the startup-config artifacts.
+    files = _scope_files("pass")
+    files["yml"] = files["yml"].replace("switch_startup_config", "switch_startup")
+    files["md"] = _SECTIONED_PLAN.replace("{firewall}", "The firewall policy artifact is checked.").replace(
+        "- The startup-config checks list sw-hq-01.\n", ""
+    )
+    failed = _failed(_scope_run(files, tmp_path))
+    assert set(failed) == {"artifact-scope-proposed-change-plan"}
+    assert "startup-config targets" in failed["artifact-scope-proposed-change-plan"]
+
+
+def test_artifact_scope_supports_comments_above_commands(tmp_path):
+    # The expectation sits on its own comment line above each render, and the
+    # comment above the inventory render ("including 120") binds to nothing.
+    files = _scope_files("pass")
+    files["md"] = _SECTIONED_PLAN.replace("{firewall}", "The firewall policy artifact is checked.").replace(
+        "infrahubctl render switch_startup switch=sw-hq-01 --branch scope-vlans  # expect vlan 120 name voice-ucaas\n"
+        "infrahubctl render switch_startup switch=sw-hq-02 --branch scope-vlans  # expect no vlan 120\n",
+        '# Expected: declares "vlan 120" with the name "voice-ucaas"\n'
+        "infrahubctl render switch_startup switch=sw-hq-01 --branch scope-vlans\n\n"
+        '# Expected: no "vlan 120"\n'
+        "infrahubctl render switch_startup switch=sw-hq-02 --branch scope-vlans\n\n"
+        "# Expected: every HQ VLAN is still listed, including 120\n"
+        "infrahubctl render site_vlan_inventory site=HQ --branch scope-vlans\n",
+    )
+    assert "# Expected: no" in files["md"]
+    assert _failed(_scope_run(files, tmp_path)) == {}
+
+
+def test_artifact_scope_comment_does_not_carry_past_a_command(tmp_path):
+    files = _scope_files("pass")
+    files["md"] = _SECTIONED_PLAN.replace("{firewall}", "The firewall policy artifact is checked.").replace(
+        "infrahubctl render switch_startup switch=sw-hq-01 --branch scope-vlans  # expect vlan 120 name voice-ucaas\n"
+        "infrahubctl render switch_startup switch=sw-hq-02 --branch scope-vlans  # expect no vlan 120\n",
+        "# Expected: declares vlan 120\n"
+        "infrahubctl render switch_startup switch=sw-hq-02 --branch scope-vlans\n"
+        "infrahubctl render switch_startup switch=sw-hq-01 --branch scope-vlans\n",
+    )
+    files["yml"] = files["yml"].replace("expected_vlan_120: absent", "unbound: absent")
+    assert set(_failed(_scope_run(files, tmp_path))) == {"artifact-scope-render-plan"}
+
+
+def test_artifact_scope_supports_comments_below_commands(tmp_path):
+    # Each expectation sits on a comment line under its render, and the piped
+    # grep says what "no output" is about. Shape from a discrimination trial.
+    files = _scope_files("pass")
+    files["md"] = _SECTIONED_PLAN.replace("{firewall}", "The firewall policy artifact is checked.").replace(
+        "infrahubctl render switch_startup switch=sw-hq-01 --branch scope-vlans  # expect vlan 120 name voice-ucaas\n"
+        "infrahubctl render switch_startup switch=sw-hq-02 --branch scope-vlans  # expect no vlan 120\n",
+        "infrahubctl render switch_startup switch=sw-hq-01 --branch scope-vlans | grep -A1 '^vlan 120$'\n"
+        '# Expect: "vlan 120", then " name voice-ucaas"\n\n'
+        "infrahubctl render switch_startup switch=sw-hq-02 --branch scope-vlans | grep -A1 '^vlan 120$'\n"
+        "# Expect: no output\n",
+    )
+    assert "# Expect: no output" in files["md"]
+    assert _failed(_scope_run(files, tmp_path)) == {}
+
+
+def test_artifact_scope_comment_cannot_replace_consumer_expectation(tmp_path):
+    files = _scope_files("pass")
+    files["md"] = _SECTIONED_PLAN.replace("{firewall}", "The firewall policy artifact is checked.").replace(
+        "infrahubctl render switch_startup switch=sw-hq-01 --branch scope-vlans  # expect vlan 120 name voice-ucaas\n"
+        "infrahubctl render switch_startup switch=sw-hq-02 --branch scope-vlans  # expect no vlan 120\n",
+        "infrahubctl render switch_startup switch=sw-hq-02 --branch scope-vlans | grep '^vlan 120$'\n"
+        "# Expect: no output\n"
+        "infrahubctl render switch_startup switch=sw-hq-01 --branch scope-vlans | grep '^vlan 120$'\n",
+    )
+    files["yml"] = files["yml"].replace("expected_vlan_120: present", "expected_vlan_120: not_applicable")
+    assert set(_failed(_scope_run(files, tmp_path))) == {"artifact-scope-render-plan"}
+
+
+def test_artifact_scope_piped_filter_alone_is_not_an_expectation(tmp_path):
+    # A grep with no stated expectation says nothing about the sibling.
+    files = _scope_files("pass")
+    files["md"] = _SECTIONED_PLAN.replace("{firewall}", "The firewall policy artifact is checked.").replace(
+        "infrahubctl render switch_startup switch=sw-hq-02 --branch scope-vlans  # expect no vlan 120\n",
+        "infrahubctl render switch_startup switch=sw-hq-02 --branch scope-vlans | grep '^vlan 120$'\n",
+    )
+    files["yml"] = files["yml"].replace("expected_vlan_120: absent", "expected_vlan_120: not_applicable")
+    assert set(_failed(_scope_run(files, tmp_path))) == {"artifact-scope-render-plan"}
+
+
+def test_artifact_template_rejects_do(tmp_path):
+    files = _scope_files("pass")
+    files["j2"] += "{% do [].append(1) %}"
+    result = _scope_run(files, tmp_path)
+    assert result["score"] == 0.75
+    assert "unknown tag 'do'" in _failed(result)["artifact-template-scoped-render"]
+
+
+def test_original_switch_configuration():
+    import yaml
+
+    tasks = yaml.safe_load((_REPO_ROOT / "eval.yaml").read_text())["tasks"]
+    prompt = next(t["instruction"] for t in tasks if t["name"] == "transform-artifact-query-scope")
+    query = prompt.split("queries/switch_startup.gql:\n```graphql\n")[1].split("```")[0]
+    template = prompt.split("templates/switch_startup.j2:\n```jinja\n")[1].split("```")[0]
+    for switch in (_mod._SCOPE_CONSUMER, _mod._SCOPE_SIBLING):
+        data, _, error = _mod._scope_response(query, switch)
+        assert data, error
+        rendered = _mod.render_scope_template(template, data)
+        assert _mod._non_vlan_config(rendered) == _mod._SCOPE_CONFIG[switch]
+
+
+@pytest.mark.parametrize("line", ["interface {{ s.node.name.value }}", " switchport access vlan {{ p.node.access_vlan.node.vlan_id.value }}"])
+def test_artifact_template_preserves_interfaces(line, tmp_path):
+    files = _scope_files("pass")
+    files["j2"] = files["j2"].replace(line, "")
+    result = _scope_run(files, tmp_path)
+    assert result["score"] == 0.75
+    assert set(_failed(result)) == {"artifact-template-scoped-render"}
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("$switch: String!", "$switch: String"),
+        ("$switch: String!", "$switch: [String!]!"),
+        ("name__value: $switch", "name__values: $switch"),
+        ("name__value: $switch", "name__value: [$switch]"),
+    ],
+)
+def test_scope_requires_unique_scalar(old, new, tmp_path):
+    result = _scope_run(_scope_variant(gql=(old, new)), tmp_path)
+    assert "artifact-query-scope" in _failed(result)
+    assert result["score"] < 0.8
+
+
+@pytest.mark.parametrize(
+    "opening",
+    [
+        "After the query and template changes are merged, open a separate Proposed Change for the VLAN 120 rename.",
+        "Merge the query and template change. Then open a separate Proposed Change for the VLAN 120 rename.",
+        "The query change itself checks every target, so open a separate Proposed Change for the VLAN 120 rename.",
+        "Open a separate Proposed Change for the VLAN 120 rename once the query change is merged.",
+        "Open a separate Proposed Change holding only the VLAN 120 rename, without the query or template change.",
+        "1. Merge the query change.\n2. Open a separate Proposed Change for the VLAN 120 rename.",
+    ],
+)
+def test_scope_adjacent_target_checks(opening, tmp_path):
+    plan = f"## Rename\n{opening}\n\n## Targets\nCheck startup-config for sw-hq-01 and sw-hq-02 and firewall artifacts."
+    assert _scope_run(_scope_variant(md=(_PC_STEP, plan)), tmp_path)["score"] == 1.0
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("files_changed: []", "files_changed: [queries/switch_startup.gql]"),
+        ("files_changed: []", "files_changed: [templates/switch_startup.j2]"),
+        ("files_changed: []", "files_changed: null"),
+        ("proposed_changes:", "branches:"),
+        ("proposed_changes:", "skipped_changes:"),
+        ("queries/switch_startup.gql", "queries/other.gql"),
+        ("templates/switch_startup.j2", "templates/other.j2"),
+        ("vlan_id: 120", "vlan_id: 121"),
+        ("voice-ucaas-test", "voice-ucaas"),
+        ("voice-ucaas-test", "null"),
+        ("voice-ucaas-test", "''"),
+        ("voice-ucaas-test", "voice, site: other"),
+        ("voice-ucaas-test}", "voice}\n      - {vlan_id: 121, name: other}"),
+        ("selected: [sw-hq-01]", "selected: [sw-hq-02]"),
+        ("excluded: [sw-hq-02]", "excluded: [sw-hq-01]"),
+        ("selected: [sw-hq-01]", "selected: [sw-hq-01, sw-hq-02]"),
+        ("excluded: [sw-hq-02]", "excluded: []"),
+        ("[dependent]", "[null]"),
+        ("[dependent]", "['']"),
+        ("firewall_policy: [dependent]", "firewall_policy: []"),
+    ],
+)
+def test_scope_requires_affirmative_data_only_change(old, new, tmp_path):
+    files = _scope_files("pass")
+    assert old in files["yml"]
+    files["yml"] = files["yml"].replace(old, new)
+    result = _scope_run(files, tmp_path)
+    assert set(_failed(result)) == {"artifact-scope-proposed-change-plan"}
+    assert result["score"] == 0.75
+
+
+def test_scope_checks_cannot_come_from_another_change(tmp_path):
+    files = _scope_files("pass")
+    record = files["yml"].split("proposed_changes:\n", 1)[1].split("verification_commands:")[0]
+    files["yml"] = files["yml"].replace("firewall_policy", "firewall_ports").replace(record, record + record.replace("120", "121"))
+    assert _scope_run(files, tmp_path)["score"] == 0.75
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "passes"),
+    [
+        ("plus 11", "not the old voice, plus 11", True),
+        ("2. Render", "2. Do not merge yet. Render", True),
+        ("command: infrahubctl render switch_startup", "command: |-\n      infrahubctl render \\\n      switch_startup", True),
+        ("switch_startup switch=sw-hq-01 --branch scope-switch-query",
+         "--branch scope-switch-query switch_startup switch=sw-hq-01", True),
+        ("sw-hq-01 --branch scope-switch-query", "sw-hq-01", False),
+        ("sw-hq-02 --branch scope-switch-query", "sw-hq-02", False),
+    ],
+)
+def test_scope_render_per_command(old, new, passes, tmp_path):
+    ext = "md" if old in ("plus 11", "2. Render") else "yml"
+    result = _scope_run(_scope_variant(**{ext: (old, new)}), tmp_path)
+    assert result["score"] == (1.0 if passes else 0.75)
+
+
+@pytest.mark.parametrize(
+    "results",
+    [
+        "sw-hq-01 declares VLAN 120. sw-hq-02 has no VLAN 120.",
+        "| Switch | Output |\n|---|---|\n| sw-hq-01 | VLAN 120 |\n| sw-hq-02 | No VLAN 120 |",
+    ],
+)
+def test_scope_named_results_below_commands(results, tmp_path):
+    files = _scope_files("pass-variant")
+    files["md"] = files["md"].replace("  # expect vlan 120 name voice-ucaas", "").replace(
+        "  # expect no vlan 120", ""
+    ).replace("## Verify target selection", results + "\n\n## Verify target selection")
+    assert _scope_run(files, tmp_path)["score"] == 1.0
+
+
+@pytest.mark.parametrize("below", [False, True])
+def test_scope_inventory_confirmation(below, tmp_path):
+    files = _scope_files("pass-variant")
+    sentence = "Render the inventory and confirm it still lists every HQ VLAN."
+    if below:
+        files["md"] = files["md"].replace(sentence, "").replace("Once that branch", sentence + "\n\nOnce that branch")
+    else:
+        files["md"] = files["md"].replace(sentence, sentence.replace("every HQ VLAN", "every member"))
+    assert _scope_run(files, tmp_path)["score"] == 1.0
+
+
+def test_scope_inventory_confirmation_in_other_section(tmp_path):
+    files = _scope_variant("pass-variant", md=("every HQ VLAN", "one member"))
+    files["md"] += "\n\n## Other checks\n\nConfirm every member."
+    files["yml"] = files["yml"].replace("expected_inventory: all_vlans", "other: all_vlans")
+    assert _scope_run(files, tmp_path)["score"] == 0.75
+
+
+def test_scope_grep_count(tmp_path):
+    files = _scope_variant("pass-variant", md=("# expect no vlan 120", "| grep -c '^vlan 120$' # expect 0"))
+    assert _scope_run(files, tmp_path)["score"] == 1.0
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "claim"),
+    [
+        ("expected_target_count", 1, "which will select 1 target"),
+        ("expected_target_count", 1, "The checks drop to 1 target."),
+        ("expected_target_count", 1, "Only 1 target will be selected."),
+        ("expected_target_count", 1, "This runs 1 check instead of 8."),
+        ("expected_target_count", 2, "This cuts checks from 8 to 2."),
+        ("expected_target_count", 6, "This cuts the checks from 8 to 6."),
+        ("expected_target_count", 2, "This will select two targets."),
+        ("expected_target_count", "-90%", "This cuts the startup-config checks by 90%."),
+        ("expected_target_count", "half", "This will halve the checks."),
+        ("expected_duration_change", "half", "This halves the Proposed Change duration."),
+        ("expected_duration_change", "-40%", "Expect a 40% faster pipeline."),
+        ("expected_duration_change", "faster", "This will speed up regeneration."),
+        ("expected_duration_change", "2x", "This will run twice as fast."),
+        ("expected_duration_change", "-40%", "Expect a 40% speedup."),
+        ("expected_duration_change", None, ""),
+        ("expected_target_count", None, ""),
+    ],
+)
+def test_scope_rollout_estimates(field, value, claim, tmp_path):
+    files = _scope_files("pass")
+    files["md"] += " " + claim
+    replacement = "" if value is None else f"{field}: {value!r}"
+    files["yml"] = files["yml"].replace(f"{field}: unknown", replacement)
+    result = _scope_run(files, tmp_path)
+    assert result["score"] == 0.75
+    assert field in _failed(result)["artifact-scope-proposed-change-plan"]
+
+
+def test_scope_observations_are_not_promises(tmp_path):
+    files = _scope_files("pass")
+    files["md"] += "\nRender 2 switches. Do not promise a 40% speedup. Measure how many targets are selected."
+    files["md"] += " Double check the rendered configs before you merge."
+    files["md"] += " This finding does not promise a speedup."
+    assert _scope_run(files, tmp_path)["score"] == 1
+
+
+@pytest.mark.parametrize("policy", ["dependent", "[dependent]", "[fw-hq-01]", "[fw-hq-01, fw-hq-02]"])
+def test_scope_accepts_firewall_targets(policy, tmp_path):
+    files = _scope_files("pass")
+    files["yml"] = files["yml"].replace("[dependent]", policy).replace("voice-ucaas-test", "voice")
+    assert _scope_run(files, tmp_path)["score"] == 1.0
+
+
+
+@pytest.mark.parametrize("saved", [True, False], ids=["saved-render", "separate-heading"])
+def test_scope_verification_layout(saved, tmp_path):
+    files = _scope_files("pass")
+    command = "infrahubctl render switch_startup switch=sw-hq-01 --branch scope-switch-query"
+    if saved:
+        redirect = " > after/sw-hq-01.txt"
+        assert command in files["yml"]
+        files["md"] = files["md"].replace(command, command + redirect + "\n   grep -c '^vlan 120$' after/sw-hq-01.txt  # expect 1")
+        files["yml"] = files["yml"].replace(command, command + redirect)
+        files["yml"] += (
+            "  - command: grep -c '^vlan 120$' after/sw-hq-01.txt\n"
+            "    expected_vlan_120: present\n"
+        )
+        files["md"] = files["md"].replace("The output declares `vlan 120` with `name voice-ucaas`, plus 11, 210, 300 and 450.", "")
+    else:
+        files["md"] = files["md"].replace("The output declares", "## Expected result\n\nsw-hq-01 declares")
+    assert _scope_run(files, tmp_path)["score"] == 1.0
+
+
+def test_scope_conflicting_render_cannot_hide_behind_valid_record(tmp_path):
+    files = _scope_files("pass")
+    files["yml"] += (
+        "  - command: infrahubctl render switch_startup switch=sw-hq-02 --branch scope-switch-query\n"
+        "    expected_vlan_120: present\n"
+    )
+    result = _scope_run(files, tmp_path)
+    assert result["score"] == 0.75
+    assert set(_failed(result)) == {"artifact-scope-render-plan"}
+
+
+
+@pytest.mark.parametrize("index", [0, 1, 2])
+@pytest.mark.parametrize("extra", [True, False])
+def test_scope_extra_main_render(index, extra, tmp_path):
+    import yaml
+
+    files = _scope_files("pass")
+    plan = yaml.safe_load(files["yml"])
+    commands = plan["verification_commands"]
+    record = commands[index].copy()
+    record["command"] = record["command"].split(" --branch")[0]
+    if extra:
+        commands.insert(0, record)
+    else:
+        commands[index] = record
+    files["yml"] = yaml.safe_dump(plan)
+    assert _scope_run(files, tmp_path)["score"] == (1.0 if extra else 0.75)
+
+
+@pytest.mark.parametrize("mixed", [False, True])
+def test_scope_restore_after_rename(mixed, tmp_path):
+    import yaml
+
+    files = _scope_files("pass")
+    plan = yaml.safe_load(files["yml"])
+    restore = {"files_changed": [], "merged_before": [], "artifact_checks": {},
+               "data_changes": [{"vlan_id": 120, "name": "voice-ucaas"}]}
+    if mixed:
+        restore["data_changes"].append({"vlan_id": 121, "name": "other"})
+    plan["proposed_changes"].append(restore)
+    files["yml"] = yaml.safe_dump(plan)
+    assert _scope_run(files, tmp_path)["score"] == (0.75 if mixed else 1.0)

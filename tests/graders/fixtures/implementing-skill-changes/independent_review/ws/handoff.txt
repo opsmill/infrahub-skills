@@ -1,0 +1,46 @@
+## Skill change 41-vlan-id-integer
+
+**Key:** `41-vlan-id-integer`
+**Branch:** `ai-skill-pipeline-41-vlan-id-integer`
+**Track:** bug
+**Title:** acme-managing-vlans: vlan_id is an integer, not a string
+**Based on:** `3f2c9e1a7b4d5c6e8f9a0b1c2d3e4f5a6b7c8d9e`
+
+**Ground truth:** n/a. The sample skill describes a local YAML format, not Infrahub behavior.
+**Defect class:** guidance
+**Minimum change rung:** 6. No rule says what type `vlan_id` has, and the agent wrote `vlan_id: "100"` in two sessions.
+**Docs impact:** none
+**Duplicate check:** none found
+
+**Target:** skills/acme-managing-vlans/ | graders/acme-managing-vlans/
+**Rule path:** `skills/acme-managing-vlans/rules/vlan-id-integer.md`
+**Grader:** `vlan-id-is-int` parsing `output.yml` with `yaml.safe_load` and requiring every `vlans[].vlan_id` to be an `int`
+**Eval task:** `vlan-id-integer` (new)
+
+### Root cause / Design brief
+
+The skill shows VLAN objects only with `name` and `description`. Nothing says
+`vlan_id` is an integer, so the agent quotes it, and the loader rejects
+`"100"` as a string.
+
+### Test plan
+
+`vlan-id-is-int` loads `output.yml` with `yaml.safe_load` and fails when any
+`vlans[].vlan_id` is not an `int` (a `bool` does not count).
+
+- compliant: `vlan_id: 100`
+- compliant variant: VLANs in flow style, `{name: users, vlan_id: 100}`
+- violating: `vlan_id: "100"`
+- violating near miss: `vlan_id: "100"  # vlan_id: 100 is the integer form`
+
+### Sweep terms
+
+- `vlan_id`
+
+### Do NOT
+
+- Do not weaken `vlan-id-is-int` to a text search; a quoted value carries the same `vlan_id:` key.
+
+### Notes for downstream
+
+None.

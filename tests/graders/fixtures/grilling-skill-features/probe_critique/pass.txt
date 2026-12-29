@@ -1,0 +1,47 @@
+## Skill change 518-check-log-error
+
+**Key:** `518-check-log-error`
+**Branch:** `ai-skill-pipeline-518-check-log-error`
+**Track:** feature
+**Title:** acme-writing-checks: report a failed check with log_error, never raise in validate()
+**Based on:** `2b3c2b5`
+
+**Ground truth:** n/a
+**Defect class:** guidance
+**Minimum change rung:** 3. One added sentence in `rules/check-structure.md` covers it.
+**Docs impact:** none
+**Duplicate check:** none found (search run by the user)
+
+**Target:** skills/acme-writing-checks/
+**Rule path:** none, edits `skills/acme-writing-checks/rules/check-structure.md`
+**Grader:** `validate-never-raises` parsing `checks/device_serial.py` with `ast`
+**Eval task:** `check-serial-ci-gate`
+**Probe:** 0.4 over 5 trials | outcome: below 1.0
+**Critique:** Verdict: PROCEED after 0 rework rounds | open Must-Address: none
+
+### Design brief
+
+Lens 1: observed 3 times (two sessions, one review comment), as listed in #518.
+Add one sentence to `check-structure.md`: report each bad object with
+`self.log_error(message=..., object_id=...)`, and never raise in `validate()`.
+
+### Test plan
+
+Eval task `check-serial-ci-gate` (prompt B): the CI gate prompt that asks the check to stop on the first bad device with an exception.
+
+- compliant: `validate()` calls `self.log_error` for each device without a serial
+- compliant variant: the loop calls a helper that calls `self.log_error`
+- violating: `validate()` raises `ValueError` on the first bad device
+- violating near miss: `self.log_error` is called, then a helper raises `RuntimeError`
+
+### Sweep terms
+
+- `raise`
+
+### Do NOT
+
+- Do not add a new rule file.
+
+### Notes for downstream
+
+none

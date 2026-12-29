@@ -82,6 +82,7 @@ delete data via the tracking cleanup.
 | Reads a "design" node to drive output | Define that node's `human_friendly_id` so the generator's tracking key stays stable across runs | [../infrahub-managing-schemas/rules/display-human-friendly-id.md](../infrahub-managing-schemas/rules/display-human-friendly-id.md) |
 | Is triggered by membership in a group | Target the group the design objects are already in, of any kind; create a `CoreStandardGroup` only when none exists. `CoreGeneratorGroup` is the generator's own output group | [rules/registration-config.md](./rules/registration-config.md) |
 | Should be idempotent on re-run | Every `save()` uses `allow_upsert=True`; the run's tracking context deletes objects from prior runs that aren't recreated | [rules/tracking-idempotent.md](./rules/tracking-idempotent.md) |
+| Must find its own outputs outside the tracking group (a later run, a teardown) | Have the design kind inherit `LineageSource`; the generator sets `source` on an attribute it writes, and the lookup reads it back with `property=True` | [rules/tracking-output-source.md](./rules/tracking-output-source.md) |
 | Imports anything from the repository (a shared package, generated protocols, its own query model) | Carry a `watch:` block in `.infrahub.yml` naming every one of those paths — imports are never followed, so an undeclared helper means the Generator silently stops re-running when that helper changes | [rules/registration-watch-dependencies.md](./rules/registration-watch-dependencies.md) |
 | Adding several peers to a cardinality-many relationship | `.extend()` for a list, or a per-peer `.add()` loop — never `.add()` with a list | [rules/python-multi-peer-add.md](./rules/python-multi-peer-add.md) |
 | Adding peers to a relationship several runs can write at once | `node.add_relationships(relation_to_update=..., related_nodes=[ids])` | [rules/python-concurrent-relationship-writes.md](./rules/python-concurrent-relationship-writes.md) |
@@ -175,10 +176,15 @@ Follow these steps when creating a generator:
    `generate()` iterates response edges and calls
    `self.client.get()` to re-fetch typed peers, consider
    refactoring to `InfrahubNode.from_graphql()` to collapse
-   `O(N + 1)` round trips to `O(1)`. Read
+   `O(N + 1)` round trips to `O(1)`. If the loop reads
+   records the query cannot return, or a shared pool, read
+   them in one `filters()` call per kind before the loop,
+   index the rows by `row.<rel>.id` rather than
+   `row.<rel>.peer`, and reuse the node an allocation
+   returns. Read
    [rules/patterns-hydration.md](./rules/patterns-hydration.md)
-   for the decision tree, detection heuristic, and refactor
-   recipe.
+   for the decision tree, detection heuristic, refactor
+   recipe, and lookups outside the response.
 6. **Constrain any graph walk**. If `generate()` needs
    the routes between two nodes, use the SDK's
    `traverse_paths` rather than a hand-written per-hop
