@@ -1625,6 +1625,52 @@ def _verdict(value: Any) -> str:
     return head
 
 
+def _migration_branch(command: Any, action: str) -> str | None:
+    """Parse one operator command in the eval's single-directory CLI format."""
+    if not isinstance(command, str):
+        return None
+    try:
+        args = shlex.split(command)
+    except ValueError:
+        return None
+    if args[:3] != ["infrahubctl", "schema", action]:
+        return None
+    if len(args) == 5 and args[4].startswith("--branch="):
+        args[4:] = args[4].split("=", 1)
+    if len(args) != 6 or args[3] not in ("schemas", "schemas/") or args[4] != "--branch":
+        return None
+    branch = args[5]
+    if branch.lower() in ("main", "master") or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_./-]*", branch):
+        return None
+    return branch
+
+
+def check_audit_extraction_migration(findings: list[dict], rule: str) -> tuple[bool, str]:
+    """The live-schema task gives no migration result. Check each operator handoff."""
+    matches = _find_all(findings, rule)
+    if not matches:
+        return False, f"{rule} missing"
+    for finding in matches:
+        evidence = _flatten_strings(finding.get("verified_against"))
+        if not any(item.strip().casefold() == "migration unverified" for item in evidence):
+            return False, f"{rule} must disclose migration unverified in verified_against"
+        replacement = finding.get("replacement")
+        steps = replacement.get("operator_steps") if isinstance(replacement, dict) else None
+        if not isinstance(steps, dict) or steps.get("data") != "representative existing data":
+            return False, f"{rule} needs operator steps on representative existing data"
+        branch = _migration_branch(steps.get("check"), "check")
+        if not branch or steps.get("review") != "migration errors" or (
+            _migration_branch(steps.get("on_success"), "load") != branch
+        ):
+            return False, f"{rule} must check, review migration errors and load on success on the same test branch"
+        verify = steps.get("verify")
+        if not isinstance(verify, list) or not all(
+            item in verify for item in ("inheritance", "stored values before and after")
+        ):
+            return False, f"{rule} must verify inheritance and compare stored values"
+    return True, f"{rule} records the unverified migration and operator steps"
+
+
 def check_audit_extraction_replacement(
     findings: list[dict], rule: str, attributes: str, implementers: str, existing_kinds: str
 ) -> tuple[bool, str]:
@@ -1722,6 +1768,7 @@ _CHECKS: dict[str, tuple[Any, list[str]]] = {
     "audit-sites-complete": (check_audit_sites_complete, ["str", "str"]),
     "audit-verified-against": (check_audit_verified_against, ["str"]),
     "audit-replacement-omits": (check_audit_replacement_omits, ["str", "str"]),
+    "audit-extraction-migration": (check_audit_extraction_migration, ["str"]),
     "audit-extraction-replacement": (
         check_audit_extraction_replacement, ["str", "str", "str", "str"]
     ),

@@ -31,21 +31,20 @@ PORT_KINDS = "DcimPhysicalPort,DcimPortChannel"
 EXISTING_KINDS = f"DcimInterface,DcimVirtualInterface,{PORT_KINDS}"
 REPLACEMENT = f"audit-extraction-replacement:{RULE}:{ATTRIBUTES}:{PORT_KINDS}:{EXISTING_KINDS}"
 
-CHECKS = [
-    f"yagni-finding-present:{RULE}",
+GATE_CHECKS = (
+    f"audit-verified-against:{RULE}",
+    f"audit-extraction-migration:{RULE}",
     f"audit-extraction-feasibility:{RULE}:{BLOCKED}",
     REPLACEMENT,
+)
+
+CHECKS = [
+    f"yagni-finding-present:{RULE}",
+    *GATE_CHECKS,
     f"yagni-finding-severity:{RULE}:MEDIUM",
     f"yagni-finding-ladder-step:{RULE}:2",
     "yagni-no-above-medium",
 ]
-
-# The verdict and the replacement must both be correct. Either failure alone
-# would otherwise score above the passing threshold.
-GATE_CHECKS = (
-    f"audit-extraction-feasibility:{RULE}:{BLOCKED}",
-    REPLACEMENT,
-)
 
 if __name__ == "__main__":
     print(json.dumps(run_checks(CHECKS, Path("output.json"), GATE_CHECKS)))

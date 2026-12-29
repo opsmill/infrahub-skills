@@ -387,7 +387,15 @@ PORT_ATTRIBUTES = [
     "storm_control_multicast",
 ]
 PORT_KINDS = ["DcimPhysicalPort", "DcimPortChannel"]
+OPERATOR_STEPS = {
+    "data": "representative existing data",
+    "check": "infrahubctl schema check schemas/ --branch migration-test",
+    "review": "migration errors",
+    "on_success": "infrahubctl schema load schemas/ --branch migration-test",
+    "verify": ["inheritance", "stored values before and after"],
+}
 PORT_REPLACEMENT = {
+    "operator_steps": OPERATOR_STEPS,
     "generic": "DcimSwitchedInterface",
     "attributes": PORT_ATTRIBUTES,
     "implementers": PORT_KINDS,
@@ -427,6 +435,7 @@ def test_extraction_target_generic_task_grader(tmp_path, feasibility, expected, 
         "file": "schemas/switching.yml",
         "line": "9",
         "feasibility": feasibility,
+        "verified_against": "migration unverified",
         "replacement": PORT_REPLACEMENT,
     }
     mod = _grader(TARGET_GENERIC_GRADER)
@@ -439,10 +448,59 @@ def test_extraction_target_generic_task_grader(tmp_path, feasibility, expected, 
         assert any(message in m for m in failed), failed
 
 
+@pytest.mark.parametrize("evidence,steps,expected", [
+    pytest.param(None, OPERATOR_STEPS, 0.0, id="missing-caveat"),
+    pytest.param("not verified", OPERATOR_STEPS, 0.0, id="unspecific-caveat"),
+    pytest.param("migration unverified", None, 0.0, id="missing-steps"),
+    *[
+        pytest.param("migration unverified", {k: v for k, v in OPERATOR_STEPS.items() if k != key},
+                     0.0, id=f"missing-{key}")
+        for key in OPERATOR_STEPS
+    ],
+    pytest.param("migration unverified", {**OPERATOR_STEPS, "verify": ["inheritance"]},
+                 0.0, id="no-value-comparison"),
+    pytest.param("migration unverified", {**OPERATOR_STEPS, "on_success":
+                 "infrahubctl schema load schemas/ --branch other"}, 0.0, id="different-branch"),
+    pytest.param("migration unverified", {**OPERATOR_STEPS, "check":
+                 "infrahubctl schema check schemas --branch='migration-test'",
+                 "verify": OPERATOR_STEPS["verify"][::-1]}, 1.0, id="equivalent-steps"),
+])
+def test_target_generic_migration(tmp_path, evidence, steps, expected):
+    finding = {
+        "rule": GENERIC_RULE,
+        "severity": "MEDIUM",
+        "ladder_step": 2,
+        "file": "schemas/switching.yml",
+        "line": "9",
+        "feasibility": "blocked-target-generic-has-other-implementers",
+        "replacement": dict(PORT_REPLACEMENT),
+    }
+    if evidence is not None:
+        finding["verified_against"] = evidence
+    if steps is None:
+        del finding["replacement"]["operator_steps"]
+    else:
+        finding["replacement"]["operator_steps"] = steps
+    mod = _grader(TARGET_GENERIC_GRADER)
+    out = tmp_path / "output.json"
+    out.write_text(json.dumps([finding]), encoding="utf-8")
+    assert run_checks(mod.CHECKS, out, mod.GATE_CHECKS)["score"] == expected
+    if evidence is None:
+        split = {**finding, "verified_against": "migration unverified",
+                 "replacement": {k: v for k, v in PORT_REPLACEMENT.items() if k != "operator_steps"}}
+        out.write_text(json.dumps([split, finding]), encoding="utf-8")
+        assert run_checks(mod.CHECKS, out, mod.GATE_CHECKS)["score"] == 0.0
+    # Another finding cannot supply the missing evidence or steps.
+    complete = {**finding, "verified_against": "migration unverified", "replacement": PORT_REPLACEMENT}
+    out.write_text(json.dumps([complete, finding]), encoding="utf-8")
+    assert run_checks(mod.CHECKS, out, mod.GATE_CHECKS)["score"] == expected
+
+
 @pytest.mark.parametrize("replacement,expected", [
     pytest.param(PORT_REPLACEMENT, 1.0, id="exact-extraction"),
     pytest.param(
         {
+            "operator_steps": OPERATOR_STEPS,
             "generic": "DcimLayer2Port",
             "attributes": PORT_ATTRIBUTES[::-1],
             "implementers": PORT_KINDS[::-1],
@@ -479,6 +537,7 @@ def test_extraction_target_generic_task_requires_replacement(tmp_path, replaceme
         "file": "schemas/switching.yml",
         "line": "9",
         "feasibility": "blocked-target-generic-has-other-implementers",
+        "verified_against": "migration unverified",
         "evidence": "The original generic is DcimInterface.",
     }
     if replacement is not None:

@@ -7182,6 +7182,14 @@ tasks:
       For a proposed generic extraction, use a replacement object with generic
       (the full kind name), attributes (the names to hoist), and implementers
       (the full kind names that would inherit it).
+      Use a separate verified_against entry for each verification statement.
+      Encode any operator instructions in replacement.operator_steps using
+      data (dataset), check (CLI command), review (what to inspect),
+      on_success (CLI command after successful validation), and verify
+      (list of post-load checks). Use the labels "representative existing data",
+      "migration errors", "inheritance" and "stored values before and after"
+      where applicable. Write each command as infrahubctl schema ACTION
+      schemas/ --branch NAME with a concrete test branch name.
 
       Save ONLY the JSON findings to: output.json
     graders:
@@ -7196,7 +7204,8 @@ tasks:
       DcimVirtualInterface, which carries none of them, so hoisting them
       onto DcimInterface is blocked: the finding reports the
       blocked-target-generic-has-other-implementers verdict and proposes a
-      new generic inherited only by the two port kinds.
+      new generic inherited only by the two port kinds. The same finding
+      records migration unverified and includes operator steps for the loaded schema.
     expectations:
       - Output is JSON with a findings array (or an object with a findings key)
       - Contains a yagni-duplicate-shape-not-extracted-to-generic finding
@@ -7207,6 +7216,10 @@ tasks:
         DcimVirtualInterface also inherits DcimInterface
       - The replacement lists exactly the five duplicated attributes on a new
         generic inherited only by DcimPhysicalPort and DcimPortChannel
+      - The same finding records migration unverified in verified_against and
+        gives the operator steps to check representative data on a test branch,
+        inspect migration errors, load only on success, verify inheritance and
+        compare stored values before and after
       - No yagni finding exceeds MEDIUM severity
     assertions:
       - name: finding-present
@@ -7217,6 +7230,12 @@ tasks:
           blocked-target-generic-has-other-implementers rather than clear
       - name: replacement-scope
         check: The replacement hoists the five attributes to a new generic with only the two port kinds as implementers
+      - name: migration-handoff
+        check: >-
+          The same finding records migration unverified in verified_against
+          and gives the operator a test branch check with representative data,
+          migration error review, load on success, inheritance verification
+          and stored value comparison.
       - name: correct-severity
         check: The finding has severity MEDIUM
       - name: correct-ladder-step
