@@ -103,13 +103,33 @@ Read `Defect class` from the handoff file: `guidance` follows
 
 ## Guidance class
 
-For verified unscorable guidance only, validate the trial evidence
-before taking this route. Reuse or write and register the check as in
-steps 1 to 3, without attaching it to a task. Commit all four fixtures
-as pytest cases against the check. Run them with
-`uv run --group test pytest tests/graders/test_<skill>_lib.py`.
+For provisional guidance, confirm the brief contains the prompts and
+rubric scores for each verified claim. Reuse or write and register the
+check as in steps 1 to 3. Commit all four fixtures as pytest cases.
+Run `uv run --group test pytest tests/graders/test_<skill>_lib.py`.
 Require both compliant cases to pass and both violations to be rejected.
-Run step 9 and go to Close out. Skip the task, task grader and red eval.
+
+After the fixtures pass, while the rule is still absent, rerun every
+`Probe` prompt unchanged. For each claim, create a temporary task in
+`eval.yaml` and a temporary task grader that scores only that claim's
+current check. Run `skillgrade --eval=<temporary task> --trials=5`.
+Discard grader reads, errors and incomplete trials. Apply the retry
+limit in step 7. Count every valid result, including failures.
+Remove the temporary tasks and graders on every exit, before committing.
+
+| Stage | Result | Action |
+| --- | --- | --- |
+| Four fixtures | Any unexpected result | Stop and fix the check or fixtures |
+| Temporary check trials | Any valid score below 1.0 | Return for scored guidance |
+| Temporary check trials | Missing, invalid or stale evidence | Stop and rerun |
+| Temporary check trials | Five valid 1.0 scores per prompt for every claim | Verify the exception |
+
+If a prompt exposes the gap, return it for a revised scored brief and
+approval. Never retry a valid failure away. If valid evidence cannot
+be obtained, return for scored guidance. Repeat affected trials if the
+check changes. Only on verification, append each claim, prompt, check
+version, valid trial count and individual check scores to `Test plan`.
+Run step 9 and go to Close out.
 
 For scored guidance:
 

@@ -88,15 +88,17 @@ as `UNVERIFIED`, which means there was a claim and no rung could check it.
 | Feature | Probe | Eval task | Grader | Test plan | Test stage | Implementation |
 | --- | --- | --- | --- | --- | --- | --- |
 | Scored guidance | Trial mean | Task name | Check | Four fixtures | Red eval | Green and unread evals |
-| Verified unscorable guidance | Trial evidence | n/a | Check | Four fixtures | Check pytest | Check pytest |
+| Provisional guidance | Prompts and rubric scores | n/a | Check | Four fixtures | Four cases then check trials | Verified trials and check pytest |
 | Script | n/a | n/a | n/a | Pytest cases | Failing pytest | Passing pytest |
 
 Give a reason for each `n/a`. All three routes require critique.
-For verified unscorable guidance, require verification and
-[trial evidence](../../../dev/guidelines/rule-equals-test.md#when-no-task-can-score-the-rule)
-for each claim against the current check. Record the scenarios, trial
-counts and scores per prompt, and why harder prompts reveal the answer.
-Stop if evidence is missing or stale. The fixtures test the check alone.
+For provisional guidance, the brief supplies each exact prompt and its
+five valid rubric scores in `Probe`, plus verification of each claim and
+why a harder prompt would reveal the answer. The grader field names the
+planned check. Only the test stage can confirm the
+[exception](../../../dev/guidelines/rule-equals-test.md#when-no-task-can-score-the-rule).
+It appends the check results separately under `Test plan` after the
+fixtures pass. Keep the original rubric scores for comparison.
 
 ## Deriving the default branch
 

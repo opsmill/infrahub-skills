@@ -188,25 +188,23 @@ build.
 3. Remove the temporary task. Never commit it or its rubric.
 4. Read the mean score:
    - Below 1.0: go on to Lens 7.
-   - 1.0: the prompt cannot show that the change works. Do not ask for
-     approval with it. Rework the prompt or the brief and probe again, or
-     stop and report that the skill already covers the case (rung 2 of the
-     minimum change ladder).
-   - A verified rule that no prompt can make the model break can proceed
-     without an eval only under
+   - At 1.0, rework and probe again or stop at rung 2 if the skill
+     already covers the case. Never select that prompt as a scored task.
+   - If the rule is independently verified and harder prompts would
+     reveal the answer, request provisional approval under
      [When no task can score the rule](../../../dev/guidelines/rule-equals-test.md#when-no-task-can-score-the-rule).
-     For each claim, document the scenarios, trial counts, trial scores
-     and why a harder prompt would give away the answer. A single perfect
-     score is insufficient. Put this evidence in `Probe` and plan to
-     record it in the guideline and PR.
-     Reassess the evidence if the assertion changes.
+     For each claim, save the exact prompts and individual rubric scores
+     in `Probe`, including the harder scenarios and why further changes
+     would give away the answer. A single perfect score is insufficient.
+     The test stage decides the exception once the check exists.
+     Repeat the probe if the assertion changes.
 
 Reuse a prior probe only for the same prompt, assertion and unchanged
 skill, with five valid trials under the same conditions. Record
 the result in the brief's `Probe` field: the mean score, the number of
 trials, and the outcome. When you probed more than one prompt, give one
-entry per prompt, each with its task name, and name the task you keep in
-`Eval task`.
+entry per prompt with its task name. Name the task you keep in
+`Eval task` only for scored guidance.
 
 ## Lens 7: What does it contradict
 
@@ -247,7 +245,7 @@ needs a new file. Record the rung the idea stops at.
    file for this pipeline, not a repository artifact.
 
 For scripts, mark `Eval task` and `Grader` as `n/a (<reason>)` and plan
-pytest cases. For verified unscorable guidance, mark only `Eval task`
+pytest cases. For provisional guidance, mark only `Eval task`
 as `n/a (<reason>)`. For all guidance, name the check and the artifact
 it parses in `Grader`. Sketch all four fixtures in `Test plan` (compliant,
 compliant variant, violating, and violating near miss). Include the
@@ -304,7 +302,7 @@ Check the brief against the [feature evidence](../skill-pipeline-common/handoff-
 
 Show the brief in full, with its `Probe` and `Critique` fields, then stop
 and wait for an explicit yes. Ask for approval only with a valid probe
-below 1.0 or a documented exception from Lens 6. A missing verdict,
+below 1.0, a script, or a documented provisional case from Lens 6. A missing verdict,
 `RETHINK` or any open `Must-Address` blocks approval in either case. Do not
 read silence, a follow-up question, or a related comment as approval, and
 do not carry on into test-driving or implementation on an implied

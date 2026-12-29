@@ -75,8 +75,10 @@ Two guards, both hard stops, checked in this order before anything else runs:
 - The body already contains `AGENT_IMPL_COMPLETE`: this stage already ran
   against this change. Say so, and stop.
 
-For verified unscorable guidance, validate the handoff's trial evidence
-and rerun the four check cases before editing, with or without a PR.
+For provisional guidance, require the test stage's check results in
+`Test plan` before editing, with or without a PR. Verify five valid
+1.0 scores for every prompt and claim against the current check.
+Rubric scores alone cannot qualify. Rerun the four check cases.
 Stop if the rule is already present, the check or evidence has changed,
 or any case fails. In local mode this replaces the failing-test guard
 below. Keep the PR marker guards whenever a PR exists.

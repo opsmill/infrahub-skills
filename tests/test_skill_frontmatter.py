@@ -412,13 +412,13 @@ def test_feature_evidence_routes() -> None:
             "Green and unread evals",
         ),
         (
-            "Verified unscorable guidance",
-            "Trial evidence",
+            "Provisional guidance",
+            "Prompts and rubric scores",
             "n/a",
             "Check",
             "Four fixtures",
-            "Check pytest",
-            "Check pytest",
+            "Four cases then check trials",
+            "Verified trials and check pytest",
         ),
         (
             "Script",
@@ -439,3 +439,20 @@ def test_feature_evidence_routes() -> None:
         assert (
             "(../skill-pipeline-common/handoff-format.md#feature-evidence)" in section
         )
+
+
+def test_provisional_guidance_decision() -> None:
+    """A rubric alone cannot authorize skipping a scored task."""
+    skill = ROOT / ".agents/skills/test-driving-skill-changes/SKILL.md"
+    section = _section(skill, "## Guidance class")
+    rows = [
+        tuple(cell.strip() for cell in line.strip("|").split("|"))
+        for line in section.splitlines()
+        if line.startswith("|")
+    ]
+    assert rows[2:] == [
+        ("Four fixtures", "Any unexpected result", "Stop and fix the check or fixtures"),
+        ("Temporary check trials", "Any valid score below 1.0", "Return for scored guidance"),
+        ("Temporary check trials", "Missing, invalid or stale evidence", "Stop and rerun"),
+        ("Temporary check trials", "Five valid 1.0 scores per prompt for every claim", "Verify the exception"),
+    ]
