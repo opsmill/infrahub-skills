@@ -5931,7 +5931,7 @@ tasks:
                      "migration": "<migration caveat code, if applicable>"}]}
 
       For separate schema loads, use ordered YAML documents separated
-      by --- in schema_change, or an ordered list of schema documents.
+      by --- in schema_change.
 
       The repository runs Infrahub 1.12. Audit these six checks.
       Existing RoutingRedistribution objects have route_types values.
