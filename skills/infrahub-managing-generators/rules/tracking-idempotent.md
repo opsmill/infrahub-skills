@@ -300,6 +300,10 @@ to_delete = previous_group.members - nodes_saved_this_run
 A node that was never added to any group appears in
 neither set and cannot be reclaimed — which is precisely
 why the opt-out is safe for a genuinely shared object.
+To find outputs that are in no group, such as objects
+saved by a run that failed before the group was updated,
+record the design object in an attribute's `source`; see
+[tracking-output-source.md](tracking-output-source.md).
 
 Verified against infrahub-sdk 1.24.0, including a run that
 saves nothing (see
