@@ -359,6 +359,22 @@ def check_yagni_findings_ladder_step(
     return True, f"{rule} ladder_step={expected} on every finding"
 
 
+def check_yagni_finding_count(
+    findings: list[dict], rule: str, expected: int
+) -> tuple[bool, str]:
+    """Assert the named rule is emitted exactly ``expected`` times.
+
+    Presence passes a report that raises the same finding twice, and the
+    attribution and severity checks read every match or the first one, so a
+    duplicate passes them as well. Only exact rule matches count: a finding
+    from an unrelated rule is not part of this tally.
+    """
+    actual = len(_find_all(findings, rule))
+    if actual == expected:
+        return True, f"{rule} emitted {actual} time(s)"
+    return False, f"{rule} emitted {actual} time(s), expected exactly {expected}"
+
+
 def _step_order(value: Any) -> int:
     """A ladder_step as an int for ordering, whatever type it arrived as.
 
@@ -2679,6 +2695,7 @@ _CHECKS: dict[str, tuple[Any, list[str]]] = {
     ),
     "yagni-finding-severity": (check_yagni_finding_severity, ["str", "str"]),
     "yagni-finding-ladder-step": (check_yagni_finding_ladder_step, ["str", "int"]),
+    "yagni-finding-count": (check_yagni_finding_count, ["str", "int"]),
     "yagni-findings-ladder-step": (check_yagni_findings_ladder_step, ["str", "int"]),
     "yagni-finding-file": (check_yagni_finding_file, ["str", "str"]),
     "yagni-findings-only-on-file": (check_yagni_findings_only_on_file, ["str", "str"]),

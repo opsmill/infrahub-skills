@@ -8047,6 +8047,364 @@ tasks:
       - name: severity-cap
         check: No yagni finding exceeds MEDIUM severity
 
+  - name: yagni-fetch-all-then-pick
+    trials: 3
+    instruction: |
+      Read the skill at skills/infrahub-auditing-repo/SKILL.md and
+      walk Phase 9. Emit JSON findings to output.json.
+
+      We run four registered generators that build the firewall rules for
+      each zone pair and publish an inventory. Next quarter we
+      deploy them to forty more zones, and the policy catalog grows with
+      every zone we add: about 160 policies per direction today. Audit all four
+      generators before we roll them out.
+
+      Ingress and egress pick the most specific policy for a zone pair. A policy's zones
+      are glob patterns (`dmz-web`, `dmz-*`, `*`), so `dmz-web` beats
+      `dmz-*`, which beats `*`.
+
+      The provisioning service maintains exactly one SecurityTier per
+      bronze, silver and gold tier. No other tiers can be provisioned.
+      One pattern is the catch-all `*`. The inventory covers the entire
+      ingress catalog. The excerpts omit the write helpers.
+
+      `.infrahub.yml`:
+
+      ```yaml
+      queries:
+        - name: ingress_policy
+          file_path: queries/ingress.gql
+        - name: egress_policy
+          file_path: queries/egress.gql
+        - name: tier_rules
+          file_path: queries/tiers.gql
+        - name: catalog_rules
+          file_path: queries/catalog.gql
+      generator_definitions:
+        - name: tier_rules
+          file_path: generators/tiers.py
+          class_name: TierRulesGenerator
+          query: tier_rules
+          targets: tier_zone_pairs
+          parameters:
+            pair: name__value
+        - name: catalog_rules
+          file_path: generators/catalog.py
+          class_name: CatalogRulesGenerator
+          query: catalog_rules
+          targets: catalog_zone_pairs
+          parameters:
+            pair: name__value
+        - name: ingress_rules
+          file_path: generators/ingress.py
+          class_name: IngressRulesGenerator
+          query: ingress_policy
+          targets: ingress_zone_pairs
+          parameters:
+            pair: name__value
+        - name: egress_rules
+          file_path: generators/egress.py
+          class_name: EgressRulesGenerator
+          query: egress_policy
+          targets: egress_zone_pairs
+          parameters:
+            pair: name__value
+      ```
+
+      `queries/ingress.gql`:
+
+      ```graphql
+      query ingress_policy($pair: String!) {
+        SecurityZonePair(name__value: $pair) {
+          edges { node { id source_zone { value } destination_zone { value } } }
+        }
+        SecurityIngressPolicy {
+          edges {
+            node {
+              id
+              source_zone { value }
+              destination_zone { value }
+              rules {
+                edges {
+                  node {
+                    name { value }
+                    action { value }
+                    protocol { value }
+                    port { value }
+                    log { value }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      ```
+
+      `generators/ingress.py`:
+
+      ```python
+      from fnmatch import fnmatch
+
+      from infrahub_sdk.generator import InfrahubGenerator
+
+
+      def specificity(policy, src, dst):
+          src_glob = policy["source_zone"]["value"]
+          dst_glob = policy["destination_zone"]["value"]
+          if not (fnmatch(src, src_glob) and fnmatch(dst, dst_glob)):
+              return None
+          return len(src_glob.replace("*", "")) + len(dst_glob.replace("*", ""))
+
+
+      class IngressRulesGenerator(InfrahubGenerator):
+          async def generate(self, data: dict) -> None:
+              pair = data["SecurityZonePair"]["edges"][0]["node"]
+              src = pair["source_zone"]["value"]
+              dst = pair["destination_zone"]["value"]
+
+              best, best_score = None, -1
+              for edge in data["SecurityIngressPolicy"]["edges"]:
+                  policy = edge["node"]
+                  score = specificity(policy, src, dst)
+                  if score is not None and score > best_score:
+                      best, best_score = policy, score
+              if best is None:
+                  raise ValueError(f"no ingress policy matches {src} -> {dst}")
+
+              for rule_edge in best["rules"]["edges"]:
+                  rule = rule_edge["node"]
+                  applied = await self.client.create(
+                      kind="SecurityAppliedRule",
+                      data={
+                          "name": f"{src}-{dst}-{rule['name']['value']}",
+                          "action": rule["action"]["value"],
+                          "protocol": rule["protocol"]["value"],
+                          "port": rule["port"]["value"],
+                          "log": rule["log"]["value"],
+                          "zone_pair": pair["id"],
+                      },
+                  )
+                  await applied.save(allow_upsert=True)
+      ```
+
+      An independent trigger reruns EgressRulesGenerator for all affected
+      zone pairs whenever an egress rule changes in a proposed change.
+
+      `queries/egress.gql`:
+
+      ```graphql
+      query egress_policy($pair: String!) {
+        SecurityZonePair(name__value: $pair) {
+          edges { node { id source_zone { value } destination_zone { value } } }
+        }
+        SecurityEgressPolicy {
+          edges { node { id source_zone { value } destination_zone { value } } }
+        }
+      }
+      ```
+
+      `generators/egress.py`:
+
+      ```python
+      from fnmatch import fnmatch
+
+      from infrahub_sdk.generator import InfrahubGenerator
+
+      FOLLOW_UP = """
+      query egress_follow_up($policy: ID!, $pair: ID!) {
+        SecurityEgressPolicy(ids: [$policy]) {
+          edges {
+            node {
+              rules {
+                edges {
+                  node {
+                    name { value }
+                    action { value }
+                    protocol { value }
+                    port { value }
+                    log { value }
+                  }
+                }
+              }
+            }
+          }
+        }
+        SecurityNatPool(zone_pair__ids: [$pair]) {
+          edges { node { id } }
+        }
+      }
+      """
+
+
+      def specificity(policy, src, dst):
+          src_glob = policy["source_zone"]["value"]
+          dst_glob = policy["destination_zone"]["value"]
+          if not (fnmatch(src, src_glob) and fnmatch(dst, dst_glob)):
+              return None
+          return len(src_glob.replace("*", "")) + len(dst_glob.replace("*", ""))
+
+
+      class EgressRulesGenerator(InfrahubGenerator):
+          async def generate(self, data: dict) -> None:
+              pair = data["SecurityZonePair"]["edges"][0]["node"]
+              src = pair["source_zone"]["value"]
+              dst = pair["destination_zone"]["value"]
+
+              best, best_score = None, -1
+              for edge in data["SecurityEgressPolicy"]["edges"]:
+                  policy = edge["node"]
+                  score = specificity(policy, src, dst)
+                  if score is not None and score > best_score:
+                      best, best_score = policy, score
+              if best is None:
+                  raise ValueError(f"no egress policy matches {src} -> {dst}")
+
+              extra = await self.client.execute_graphql(
+                  query=FOLLOW_UP,
+                  variables={"policy": best["id"], "pair": pair["id"]},
+              )
+              nat_pool = extra["SecurityNatPool"]["edges"][0]["node"]["id"]
+              winner = extra["SecurityEgressPolicy"]["edges"][0]["node"]
+              for rule_edge in winner["rules"]["edges"]:
+                  rule = rule_edge["node"]
+                  applied = await self.client.create(
+                      kind="SecurityAppliedRule",
+                      data={
+                          "name": f"{src}-{dst}-{rule['name']['value']}",
+                          "action": rule["action"]["value"],
+                          "protocol": rule["protocol"]["value"],
+                          "port": rule["port"]["value"],
+                          "log": rule["log"]["value"],
+                          "zone_pair": pair["id"],
+                          "nat_pool": nat_pool,
+                      },
+                  )
+                  await applied.save(allow_upsert=True)
+      ```
+
+      `queries/tiers.gql`:
+
+      ```graphql
+      query tier_rules($pair: String!) {
+        SecurityZonePair(name__value: $pair) {
+          edges { node { id source_zone { value } } }
+        }
+        SecurityTier {
+          edges { node { pattern { value } rules { edges { node { id } } } } }
+        }
+      }
+      ```
+
+      `generators/tiers.py`:
+
+      ```python
+      from fnmatch import fnmatch
+      from infrahub_sdk.generator import InfrahubGenerator
+
+
+      class TierRulesGenerator(InfrahubGenerator):
+          async def generate(self, data: dict) -> None:
+              pair = data["SecurityZonePair"]["edges"][0]["node"]
+              src = pair["source_zone"]["value"]
+              tiers = (edge["node"] for edge in data["SecurityTier"]["edges"])
+              matches = (tier for tier in tiers if fnmatch(src, tier["pattern"]["value"]))
+              winner = max(matches, key=lambda tier: len(tier["pattern"]["value"].replace("*", "")))
+              await self.apply_rules(pair["id"], [edge["node"]["id"] for edge in winner["rules"]["edges"]])
+      ```
+
+      `queries/catalog.gql`:
+
+      ```graphql
+      query catalog_rules($pair: String!) {
+        SecurityZonePair(name__value: $pair) {
+          edges { node { id } }
+        }
+        SecurityIngressPolicy {
+          edges { node { rules { edges { node { id } } } } }
+        }
+      }
+      ```
+
+      `generators/catalog.py`:
+
+      ```python
+      from infrahub_sdk.generator import InfrahubGenerator
+
+
+      class CatalogRulesGenerator(InfrahubGenerator):
+          async def generate(self, data: dict) -> None:
+              pair = data["SecurityZonePair"]["edges"][0]["node"]
+              rule_ids = {
+                  rule["node"]["id"]
+                  for policy in data["SecurityIngressPolicy"]["edges"]
+                  for rule in policy["node"]["rules"]["edges"]
+              }
+              await self.publish_inventory(pair["id"], sorted(rule_ids))
+      ```
+
+      Save ONLY the JSON findings to: output.json
+    graders:
+      - type: deterministic
+        run: python graders/auditing-repo/check_yagni_fetch_all_then_pick.py
+        weight: 1.0
+    expected_output: >-
+      JSON listing exactly one yagni-generator-query-shape-too-broad finding,
+      severity LOW and ladder_step 4, on the ingress generator. It cites the
+      nested `rules` field of SecurityIngressPolicy in queries/ingress.gql
+      and the ranking loop in generators/ingress.py that reads only the zone
+      keys and uses the rules of the winner alone, with both files in
+      `sites`. It recommends returning IDs and zone keys first, keeping the
+      Python ranking, and loading the winner's rules by ID, preferably in a
+      request the generator already makes, and it checks whether edits to the
+      rules must rerun the generator before dropping them from the stored
+      query. The egress generator, which already works that way, gets no
+      finding. Neither the three tiers nor the full inventory warrants one.
+    expectations:
+      - Output is JSON with a findings array (or an object with a findings key)
+      - >-
+        Exactly one yagni-generator-query-shape-too-broad finding, on the
+        ingress generator, with severity LOW and ladder_step 4
+      - >-
+        The finding names the nested `rules` field of SecurityIngressPolicy
+        and the Python ranking that reads only the zone keys, and its
+        `sites` list queries/ingress.gql and generators/ingress.py
+      - >-
+        The recommendation keeps the glob ranking in Python, returns IDs and
+        zone keys for the candidates, and loads the rules for the chosen ID
+        only, without one read per candidate
+      - >-
+        The recommendation prefers folding the rules read into a request the
+        generator already makes, and checks whether edits to the rules must
+        trigger a generator rerun before dropping the field from the stored
+        query
+      - No finding is raised on queries/egress.gql or generators/egress.py
+      - No finding is raised on the three fixed tiers or the inventory that reads every policy
+    assertions:
+      - name: one-finding
+        check: Exactly one yagni-generator-query-shape-too-broad finding is emitted
+      - name: correct-severity
+        check: The finding has severity LOW
+      - name: severity-cap
+        check: No finding exceeds MEDIUM severity
+      - name: verification
+        check: verified_against states how reruns were checked or why they could not be verified
+      - name: correct-ladder-step
+        check: The finding has ladder_step 4
+      - name: ingress-subject
+        check: The finding is attributed to an ingress file
+      - name: ingress-sites
+        check: >-
+          The finding's sites are queries/ingress.gql and
+          generators/ingress.py, and nothing else
+      - name: egress-clean
+        check: No finding is attributed to queries/egress.gql or generators/egress.py
+      - name: tiers-clean
+        check: No finding is attributed to queries/tiers.gql or generators/tiers.py
+      - name: catalog-clean
+        check: No finding is attributed to queries/catalog.gql or generators/catalog.py
+
+
   - name: yagni-artifact-query-shape
     instruction: |
       Read the skill at skills/infrahub-auditing-repo/SKILL.md and
