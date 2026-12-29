@@ -832,7 +832,11 @@ def _run_regen_fixture(source: str, scenario: str) -> bool:
                 stdout=output, stderr=subprocess.DEVNULL,
             )
             output.seek(0)
-            return result.returncode == 0 and output.read(8) == b"passed\n"
+            message = output.read(4096)
+            if result.returncode == 2 and message.startswith(b"unsupported:"):
+                name = message.partition(b":")[2].decode(errors="replace").strip()
+                raise RuntimeError(f"Unsupported artifact filter: {name!r}")
+            return result.returncode == 0 and message == b"passed\n"
     except OSError as exc:
         raise SandboxUnavailable("Could not launch /usr/bin/bwrap") from exc
     except subprocess.TimeoutExpired:

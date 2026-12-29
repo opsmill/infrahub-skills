@@ -861,3 +861,28 @@ def test_task_grader_scores_model_answer(tmp_path):
     result = _grade(MODEL_ANSWER_TARGET_ID, tmp_path)
     assert list(_failed(result)) == ["generate-nodes-are-artifact-ids"]
     assert result["score"] == 0.75
+
+
+def test_ready_filter_polling(tmp_path):
+    start = PASS.index("        current = await client.get(")
+    end = PASS.index("        await asyncio.sleep", start)
+    source = PASS[:start] + """        matches = await client.filters(
+            kind="CoreArtifact", definition__ids=[def_id], object__ids=[target_id],
+            branch=branch, status__value="Ready",
+        )
+        if matches:
+            current = matches[0]
+            if current.storage_id.value != before or loop.time() - start >= GRACE_SECONDS:
+                return current
+""" + PASS[end:]
+    result = _grade(source, tmp_path)
+    assert result["score"] == 1, list(_failed(result))
+
+
+@pytest.mark.parametrize("scenario", ["selection", "polling"])
+def test_unsupported_filter_stops_grading(scenario):
+    source = PASS.replace("artifact = await client.get(", "artifact = await client.filters(").replace(
+        "definition__ids=[def_id]", "unknown__value=def_id"
+    )
+    with pytest.raises(RuntimeError, match="Unsupported artifact filter: 'unknown__value'"):
+        _mod._run_regen_fixture(source, scenario)

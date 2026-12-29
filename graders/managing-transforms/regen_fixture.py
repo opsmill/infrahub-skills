@@ -12,6 +12,22 @@ def response():
     return SimpleNamespace(status_code=200, raise_for_status=lambda: None)
 
 
+class UnsupportedFilter(Exception):
+    """The simulation cannot evaluate this artifact query."""
+
+
+def matches(artifact, filters):
+    for key in filters:
+        if key not in {"branch", "raise_when_missing", "object__ids", "definition__ids", "id", "status__value"}:
+            raise UnsupportedFilter(key)
+    return (
+        artifact.object.id in filters.get("object__ids", [artifact.object.id])
+        and "definition" in filters.get("definition__ids", ["definition"])
+        and artifact.id == filters.get("id", artifact.id)
+        and artifact.status.value == filters.get("status__value", artifact.status.value)
+    )
+
+
 class Client:
     address = "https://infrahub.example"
 
@@ -60,7 +76,8 @@ class Client:
         return self.current
 
     async def filters(self, kind, **kwargs):
-        return [await self.get(kind, **kwargs)]
+        artifact = await self.get(kind, **kwargs)
+        return [artifact] if matches(artifact, kwargs) else []
 
 
 def run(helper, client, target="device", branch="main"):
@@ -94,12 +111,7 @@ class DeviceClient(Client):
             raise ValueError(kind)
         if self.requests:
             raise PollStarted
-        return [
-            art for art in self.artifacts
-            if art.object.id in kwargs.get("object__ids", [art.object.id])
-            and "definition" in kwargs.get("definition__ids", ["definition"])
-            and art.id == kwargs.get("id", art.id)
-        ]
+        return [art for art in self.artifacts if matches(art, kwargs)]
 
     async def get(self, kind, **kwargs):
         if kind == "CoreArtifactDefinition":
@@ -141,6 +153,8 @@ def polling(helper):
             client = Client(outcome, delay)
             try:
                 result = run(helper, client)
+            except UnsupportedFilter:
+                raise
             except Exception as exc:
                 if client.current.status.value != "Error" and not isinstance(exc, (TimeoutError, RuntimeError)):
                     return False
@@ -182,6 +196,10 @@ if __name__ == "__main__":
     with contextlib.redirect_stdout(None):
         exec(compile(sys.stdin.read(), "output.py", "exec"), namespace)  # noqa: S102
         helper = namespace.get("regenerate_target_and_wait") or namespace.get("regen")
-        passed = selection(helper) if sys.argv[1] == "selection" else polling(helper)
+        try:
+            passed = selection(helper) if sys.argv[1] == "selection" else polling(helper)
+        except UnsupportedFilter as exc:
+            print(f"unsupported:{exc}", file=sys.__stdout__)
+            sys.exit(2)
     if passed:
         print("passed")
