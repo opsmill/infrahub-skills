@@ -1218,8 +1218,8 @@ def check_yagni_profile_target(
     """Require the complete kind name in a proposed fix for this rule."""
     for finding in _find_all(findings, rule):
         for field in _PROFILE_FIX_FIELDS:
-            value = finding.get(field)
-            if isinstance(value, str) and kind in re.findall(r"\w+", value):
+            value = str(finding.get(field, ""))
+            if kind in re.findall(r"\w+", value):
                 return True, f"{rule} fix names {kind}"
     return False, f"{rule} fix does not name {kind}"
 

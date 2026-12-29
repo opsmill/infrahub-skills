@@ -272,6 +272,17 @@ def test_task_rejects_extra_finding_on_wrong_file(tmp_path):
     assert _failed(result) == [f"yagni-findings-only-on-file:{RULE}:schemas/dcim.yml"]
 
 
+def test_task_accepts_replacement_list(tmp_path):
+    replacement = [
+        f"{kind}: generate_profile: false"
+        for kind in ("DcimEndpoint", "DcimDevice", "DcimRack", "DcimSite")
+    ]
+    assert (
+        _task_result(tmp_path, [{**PASS[0], "replacement": replacement}])["score"]
+        == 1.0
+    )
+
+
 @pytest.mark.parametrize("payload", [PASS, PASS_VARIANT])
 def test_task_accepts_fixtures(tmp_path, payload):
     assert _task_result(tmp_path, payload)["score"] == 1.0
