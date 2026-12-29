@@ -2883,28 +2883,40 @@ def check_artifact_scope_proposed_change_plan(md_text: str = "", **_: Any) -> tu
     prose = [_step_text(s) for s in _plan_sections(md_text)]
     if any(_promised_outcome(text) for text in prose):
         return False, "the plan promises a target count or speedup before measurement"
-    sections = [_clauses_of(re.sub(r"\bnothing else on it but\b", "only", text, flags=re.I)) for text in prose]
+    sections = []
+    for text in prose:
+        clauses = []
+        for step in _plan_steps(re.sub(r"\bnothing else on it but\b", "only", text, flags=re.I)):
+            parts = _clauses_of(_step_text(step))
+            start = len(clauses)
+            clauses.extend((part, start) for part in parts)
+        sections.append(clauses)
     for index, clauses in enumerate(sections):
         following = sections[index + 1] if index + 1 < len(sections) else []
-        for pos, clause in enumerate(clauses):
+        for pos, (clause, start) in enumerate(clauses):
             if not _PROPOSED_CHANGE.search(clause):
                 continue
             action = _OPEN_CHANGE.search(clause)
             if not action or _NEGATION.search(clause[:action.start()]) or _SKIP_CHECK.search(clause):
                 continue
-            change = re.sub(
-                r"\bafter the (?:query|template)(?: and template)?(?: change)? (?:is|are) merged,?",
-                "", clause[action.start():], flags=re.I,
+            step_scope = " ".join(part for part, _ in clauses[start:pos + 1])
+            scope = re.sub(
+                r"\b(?:after|once) (?:the )?(?:query|template)(?: and template)?(?: change)? "
+                r"(?:is|are|has been|have been) (?:already )?merged\b|"
+                r"\bwithout (?:the )?(?:query|template)(?: (?:or|and) (?:the )?template)?(?: changes?)?\b",
+                "", step_scope, flags=re.I,
             )
-            scope = re.sub(r"\b(?:nothing else|no other)\b", "", change, flags=re.I)
-            if _NEGATION.search(scope) or re.search(r"\b(?:query|template)\b", change, re.I):
+            if re.search(r"\b(?:query|template)\b", scope, re.I):
+                continue
+            change = clause[action.start():]
+            if _NEGATION.search(re.sub(r"\b(?:nothing else|no other)\b", "", scope, flags=re.I)):
                 continue
             heading = prose[index].splitlines()[0] if _HEADING.match(prose[index]) else ""
             if not (_VLAN_ONLY.search(heading + " " + clause) and _VLAN_WORD.search(clause)):
                 reasons.append((0, "a Proposed Change step does not limit it to the VLAN change"))
                 continue
             checks = [change]
-            for item in clauses[pos + 1:] + following:
+            for item, _ in clauses[pos + 1:] + following:
                 if _PROPOSED_CHANGE.search(item) and _OPEN_CHANGE.search(item):
                     break
                 if not _SKIP_CHECK.search(item):

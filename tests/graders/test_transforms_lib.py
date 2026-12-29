@@ -1273,6 +1273,26 @@ def test_scope_requires_unique_scalar(old, new, tmp_path):
     ("opening", "firewall", "passes"),
     [
         ("Open a Proposed Change with the query change and VLAN 120 rename on a new branch.", "Check firewall artifacts.", False),
+        (
+            "On a new branch, commit the new query and template and rename VLAN 120, then open a Proposed Change.",
+            "Check firewall artifacts.", False,
+        ),
+        (
+            "On a new branch, commit the query. Open a separate Proposed Change for the VLAN 120 rename.",
+            "Check firewall artifacts.", False,
+        ),
+        (
+            "Open a separate Proposed Change for the VLAN 120 rename once the query change is merged.",
+            "Check firewall artifacts.", True,
+        ),
+        (
+            "Open a separate Proposed Change holding only the VLAN 120 rename, without the query or template change.",
+            "Check firewall artifacts.", True,
+        ),
+        (
+            "1. Merge the query change.\n2. Open a separate Proposed Change for the VLAN 120 rename.",
+            "Check firewall artifacts.", True,
+        ),
         ("Run `infrahubctl branch create` for only the VLAN 120 rename.", "Check firewall artifacts.", False),
         ("Do not open a separate Proposed Change for the VLAN 120 rename.", "Check firewall artifacts.", False),
         ("Open a separate Proposed Change for the VLAN 120 rename.", "The firewall artifacts do not need a check.", False),
