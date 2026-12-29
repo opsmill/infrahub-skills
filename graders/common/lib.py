@@ -1386,7 +1386,7 @@ def _bounded_recovery(loop: list, functions: dict, variables: dict) -> bool:
 
 
 def check_schema_load_safe_wait(text: str) -> tuple[bool, str]:
-    """Run shell fences in answer order with isolated repository and load stubs."""
+    """Run through the object load fence, excluding later launch examples."""
     blocks = []
     for _, region, fence in sorted(_code_regions_with_offsets(text), key=lambda r: r[0]):
         if fence not in _SHELL_FENCES:
@@ -1394,6 +1394,12 @@ def check_schema_load_safe_wait(text: str) -> tuple[bool, str]:
         if fence in {"console", "shell-session", "shellsession"}:
             region = re.sub(r"(?m)^[ \t]*[$%>][ \t]+", "", region)
         blocks.append(region)
+        script = "\n".join(blocks)
+        commands, _ = _shell_script_commands(f"```bash\n{script}\n```")
+        tree, functions = _parse_shell_tree(commands)
+        events = _sync_events(tree, functions, _assignments(commands))
+        if any(kind == "object" for kind, _ in events):
+            break
     return grade_waits("\n".join(blocks))
 
 

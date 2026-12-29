@@ -590,3 +590,10 @@ def test_blocked_namespaces_are_an_infrastructure_error(monkeypatch):
     monkeypatch.setattr(sync_sandbox, "_command", lambda root: ["/usr/bin/false"])
     with pytest.raises(sync_sandbox.IsolationUnavailable, match="startup failed"):
         _mod.check_schema_load_safe_wait((_FIXTURES / "pass.md").read_text())
+
+
+def test_launch_example_after_load_script():
+    answer = (_FIXTURES / "pass.md").read_text() + "\n" + _fence(
+        "chmod +x ci/load-lab.sh\n./ci/load-lab.sh"
+    )
+    assert _mod.check_schema_load_safe_wait(answer)[0]
