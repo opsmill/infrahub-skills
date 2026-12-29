@@ -1,0 +1,40 @@
+from infrahub_sdk.generator import InfrahubGenerator
+
+POOL_NAME = "segment-p2p"
+
+
+class SegmentRolloutGenerator(InfrahubGenerator):
+    async def generate(self, data: dict) -> None:
+        segment = data["ServiceNetworkSegment"]["edges"][0]["node"]
+        segment_id = segment["id"]
+        desired_role = segment["prefix_role"]["value"]
+        leaf_ids = [edge["node"]["id"] for edge in segment["leaves"]["edges"]]
+
+        # One request for every leaf's deployment. `only` keeps the device ID;
+        # populate_store=False keeps these partial rows out of the store.
+        deployments = await self.client.filters(
+            kind="ServiceSegmentDeployment",
+            device__ids=leaf_ids,
+            segment__ids=[segment_id],
+            only=["device"],
+            populate_store=False,
+        )
+        by_device = {row.device.id: row for row in deployments}
+
+        # The shared pool: read once, outside the loop.
+        pool = await self.client.get(kind="CoreIPPrefixPool", name__value=POOL_NAME)
+
+        for leaf_id in leaf_ids:
+            deployment = by_device[leaf_id]
+            prefix = await self.client.allocate_next_ip_prefix(
+                resource_pool=pool,
+                identifier=deployment.id,
+                prefix_length=31,
+            )
+            if prefix is None:
+                raise RuntimeError(f"{POOL_NAME} has no free prefix for {deployment.id}")
+            if prefix.role.value != desired_role:
+                prefix.role.value = desired_role
+                await prefix.save(allow_upsert=True)
+            else:
+                await self.client.group_context.add_related_nodes(ids=[prefix.id])
