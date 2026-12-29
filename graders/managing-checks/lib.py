@@ -12,10 +12,15 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import json
 import re
 import shlex
+import subprocess
 import sys
+import tempfile
 import textwrap
+from collections.abc import Iterator
+from functools import cache, partial
 from pathlib import Path
 from typing import Any
 
@@ -399,11 +404,14 @@ def check_separate_local_bounds_branch(
 # ---------------------------------------------------------------------------
 # Shared-module checks
 #
-# A module used by more than one artifact type cannot be reached with a
-# relative import, so it has to be installed into the worker image. The two
-# flags that decide whether that image works are UV_PROJECT_ENVIRONMENT (the
-# base image's virtualenv) and --inexact (without it `uv sync` removes the
-# Infrahub install). Verified against Infrahub 1.11.0 / SDK 1.23.1.
+# The check-shared-module task asks for the custom-image pattern: the shared
+# package is installed into the worker image and imported absolutely, since a
+# relative import would load the commit's copy instead of the installed one.
+# The two flags that decide whether that image works are
+# UV_PROJECT_ENVIRONMENT (the base image's virtualenv) and --inexact (without
+# it `uv sync` removes the Infrahub install). Verified against Infrahub
+# 1.11.0 / SDK 1.23.1. The stock-image pattern, a package imported relative to
+# the commit, is graded by check_shared_module_commit_relative_import below.
 # ---------------------------------------------------------------------------
 
 _WATCHABLE_SECTIONS = ("python_transforms", "generator_definitions")
@@ -469,7 +477,7 @@ def check_shared_module_absolute_import(
     dockerfile_raw: str = "",
     **_: Any,
 ) -> tuple[bool, str]:
-    """The shared module is imported absolutely, never relatively or via sys.path.
+    """In the custom-image pattern, the installed package is imported absolutely.
 
     The imported name has to be the package the rest of the layout declares,
     not any absolute import at all: `import json` alone was satisfying this.
@@ -486,14 +494,17 @@ def check_shared_module_absolute_import(
     ]
     if relative:
         return False, (
-            f"imports {relative} relatively; a relative import cannot reach a "
-            "module outside this artifact's own directory"
+            f"imports {relative} relatively; in the custom-image pattern a "
+            "relative import loads the commit's copy, not the installed package"
         )
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute) and node.attr == "path":
             if isinstance(node.value, ast.Name) and node.value.id == "sys":
-                return False, "edits sys.path; the worker runs from a different directory"
+                return False, (
+                    "edits sys.path; the installed package is already importable "
+                    "from the image's virtualenv"
+                )
 
     absolute = {
         node.module.split(".")[0]
@@ -518,6 +529,288 @@ def check_shared_module_absolute_import(
             "the package the image installs"
         )
     return True, f"imports {sorted(shared)} absolutely"
+
+
+# The worker imports a repository file as `commits.<sha>.<dir>.<file>`, with
+# only the repository directory (the parent of `commits/`) on sys.path
+# (infrahub/git/base.py `extract_repo_file_information`, integrator.py
+# `execute_python_check`, and the SDK's `_importer.import_module` for
+# generators). `infrahubctl` and the pytest plugin import the same file as
+# `<dir>.<file>` with the repository root on sys.path. So a package in the
+# repository is `commits.<sha>.<pkg>` in the worker and `<pkg>` locally.
+# Verified against Infrahub 1.11.4 and 1.12.5.
+
+def _watched_package_roots(config: dict) -> set[str]:
+    """Top-level import names from repository-relative `watch.files` paths."""
+    names: set[str] = set()
+    for section in _WATCHABLE_SECTIONS:
+        for entry in config.get(section) or []:
+            watch = entry.get("watch") if isinstance(entry, dict) else None
+            if not isinstance(watch, dict):
+                continue
+            for path in watch.get("files") or []:
+                parts = Path(str(path)).parts
+                if parts:
+                    root = parts[0].removesuffix(".py")
+                    if root.isidentifier():
+                        names.add(root)
+    return names
+
+
+def _local_check_module(config: dict) -> str:
+    for entry in config.get("check_definitions") or []:
+        if isinstance(entry, dict) and entry.get("file_path"):
+            path = Path(str(entry["file_path"]))
+            if path.name:
+                return ".".join((*path.parent.parts, path.stem))
+    return "checks.check_x"
+
+
+def _load_commit(root: Path, payload: list[str]) -> bool | None:
+    """Expose only the system Python runtime, trusted runner and synthetic repository."""
+    runner = Path(__file__).with_name("commit_runner.py")
+    python = "/usr/bin/python3"
+    stdlib = "/usr/lib/" + Path(python).resolve().name
+    command = [
+        "/usr/bin/bwrap", "--unshare-all", "--unshare-user", "--disable-userns",
+        "--die-with-parent", "--new-session", "--clearenv", "--cap-drop", "ALL",
+        "--ro-bind", python, "/python", "--ro-bind", stdlib, stdlib,
+        "--ro-bind", str(root), "/repo",
+        "--ro-bind", str(runner), "/runner.py",
+        "--symlink", "lib/x86_64-linux-gnu", "/lib64",
+    ]
+    for library in (
+        "ld-linux-x86-64.so.2", "libc.so.6", "libm.so.6", "libz.so.1",
+        "libexpat.so.1", "libffi.so.8", "libseccomp.so.2", "libssl.so.3", "libcrypto.so.3",
+    ):
+        path = "/lib/x86_64-linux-gnu/" + library
+        command.extend(["--ro-bind", path, path])
+    command.extend(["--remount-ro", "/", "--", "/python", "-ISB", "/runner.py"])
+
+    try:
+        with tempfile.TemporaryFile() as result, tempfile.TemporaryFile() as output:
+            process = subprocess.run(
+                command, input=json.dumps(payload).encode(), env={}, cwd="/", timeout=5,
+                stdout=result, stderr=output,
+            )
+            if process.returncode or output.tell() >= 1024:
+                return None
+            result.seek(0)
+            matches = json.loads(result.read(1025))
+    except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
+        return None
+    return matches if isinstance(matches, bool) else None
+
+
+def _verify_commit_imports(
+    source: str, module: str, package: str,
+) -> tuple[bool, str]:
+    if not package.isidentifier() or not all(part.isidentifier() for part in module.split(".")):
+        return False, "invalid check or package name"
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        checkout = root / "commits" / "sample"
+        shared = checkout / package
+        shared.mkdir(parents=True)
+        (shared / "allocation.py").write_text(
+            'def plan(data): return [f"[{__name__}:first]", f"[{__name__}:second]"]\n'
+        )
+        (shared / "__init__.py").write_text("from .allocation import plan\n")
+        sdk = """class InfrahubCheck:
+    def __init__(self):
+        self.logs = []
+        self.params = {}
+        self.passed = False
+        self.name = type(self).__name__
+
+    @property
+    def errors(self):
+        return [entry for entry in self.logs if entry["level"] == "ERROR"]
+
+    def log_error(self, message, object_id=None, object_type=None):
+        self.logs.append({"level": "ERROR", "message": message})
+
+    def log_info(self, message, object_id=None, object_type=None):
+        self.logs.append({"level": "INFO", "message": message})
+"""
+        for path in (root, checkout):
+            (path / "infrahub_sdk").mkdir()
+            (path / "infrahub_sdk/__init__.py").write_text("class InfrahubClient: pass\n")
+            (path / "infrahub_sdk/checks.py").write_text(sdk)
+            (path / "infrahub_sdk/exceptions.py").write_text(
+                "class GraphQLError(Exception): pass\n"
+                "class NodeNotFound(Exception): pass\n"
+                "class SchemaNotFoundError(Exception): pass\n"
+            )
+            (path / "infrahub_sdk/node.py").write_text("class InfrahubNode: pass\n")
+        check = checkout.joinpath(*module.split(".")).with_suffix(".py")
+        check.parent.mkdir(parents=True, exist_ok=True)
+        check.write_text(source)
+        for prefix in ("commits.sample.", ""):
+            resolved = _load_commit(root, [prefix, module, package])
+            if resolved is None:
+                return False, f"{prefix}{module} candidate sandbox terminated"
+            if not resolved:
+                return False, f"{prefix}{module} must load and log each planner message using the same fallback"
+        return True, f"logs planner messages from {package!r} in both loaders"
+
+
+@cache
+def require_commit_sandbox() -> None:
+    """Check both loaders with trusted code before scoring any answer."""
+    source = (
+        "from infrahub_sdk.checks import InfrahubCheck\n"
+        "try:\n    from ..netdomain.allocation import plan\n"
+        "except ImportError:\n    from netdomain.allocation import plan\n"
+        "class CheckVlanPlan(InfrahubCheck):\n"
+        "    def validate(self, data):\n"
+        "        for message in plan(data): self.log_error(message)\n"
+    )
+    ok, _ = _verify_commit_imports(source, "checks.probe", "netdomain")
+    if not ok:
+        raise SystemExit(
+            "Shared import sandbox probe failed. Requires Linux x86-64, system Python 3, "
+            "bubblewrap, libseccomp2 and enabled user namespaces."
+        )
+
+
+def _module_import_sites(tree: ast.Module) -> set[int]:
+    """Module-level sites outside an explicit fallback or a definition."""
+    guarded = (
+        ast.If, ast.Try, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef,
+        *((ast.TryStar,) if hasattr(ast, "TryStar") else ()),
+    )
+
+    def sites(node: ast.AST) -> Iterator[int]:
+        if not isinstance(node, guarded):
+            yield id(node)
+            for child in ast.iter_child_nodes(node):
+                yield from sites(child)
+
+    return set(sites(tree))
+
+
+def check_shared_module_commit_relative_import(
+    _config: dict | None = None,
+    *,
+    tree: ast.Module | None = None,
+    py_raw: str = "",
+    expected_package: str | None = None,
+    **_: Any,
+) -> tuple[bool, str]:
+    """The check reaches the shared package relative to the commit, with a local fallback.
+
+    Require explicit imports in a common fallback. Let Python evaluate
+    its guard inside a fresh, isolated checkout for each loader.
+    """
+    if not py_raw:
+        return False, "no Python source found"
+    if tree is None:
+        return False, "check file has a syntax error"
+    config = _config or {}
+
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Attribute) and node.attr == "path"
+            and isinstance(node.value, ast.Name) and node.value.id == "sys"
+        ):
+            return False, (
+                "edits sys.path; the worker already has the repository directory "
+                "on sys.path, so import the shared package relative to the commit"
+            )
+
+    watched = _watched_package_roots(config)
+    local_module = _local_check_module(config)
+    level = local_module.count(".") + 1
+    top_level = _module_import_sites(tree)
+    relative: dict[str, list[ast.ImportFrom]] = {}
+    absolute: dict[str, list[ast.ImportFrom]] = {}
+    too_shallow = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and (
+            isinstance(node.func, ast.Name) and node.func.id in {"import_module", "__import__"}
+            or isinstance(node.func, ast.Attribute) and node.func.attr == "import_module"
+        ):
+            return False, "use explicit from imports instead of dynamic imports"
+        if isinstance(node, ast.Import) and any(
+            alias.name.split(".")[0] in (watched | {expected_package}) for alias in node.names
+        ):
+            return False, "use explicit from imports for the shared package"
+        if not isinstance(node, ast.ImportFrom):
+            continue
+        roots = [node.module.split(".")[0]] if node.module else [alias.name for alias in node.names]
+        for root in roots:
+            if node.level == 0:
+                absolute.setdefault(root, []).append(node)
+            elif node.level == level:
+                relative.setdefault(root, []).append(node)
+            elif node.level == 1:
+                too_shallow.append((root, node))
+
+    shared = (set(relative) & set(absolute)) - _STDLIB_AND_SDK
+    if watched:
+        shared &= watched
+    if expected_package is not None:
+        shared &= {expected_package}
+    shallow_imports = [
+        name for name, node in too_shallow
+        if not shared or (id(node) in top_level and name in shared)
+    ]
+    if shallow_imports:
+        return False, (
+            f"imports {shallow_imports} with a single dot, which resolves inside the "
+            "check's own directory (commits.<sha>.checks....), not the shared "
+            "package at the commit root"
+        )
+    if not shared:
+        if absolute.keys() - _STDLIB_AND_SDK and not relative:
+            return False, (
+                f"imports {sorted(absolute.keys() - _STDLIB_AND_SDK)} absolutely only; "
+                "the stock worker has only the repository directory on sys.path "
+                "and names the file commits.<sha>.checks.<file>, so import the "
+                "shared package relative to the commit"
+            )
+        if relative and not absolute.keys() - _STDLIB_AND_SDK:
+            return False, (
+                f"reaches {sorted(relative)} only relative to the commit; "
+                "infrahubctl and the pytest plugin import the file as "
+                "checks.<file>, where that import is beyond the top-level "
+                "package, so add an absolute-name fallback"
+            )
+        return False, (
+            "no shared package reached both relative to the commit and by its "
+            f"absolute name (relative: {sorted(relative)}, absolute: "
+            f"{sorted(absolute.keys() - _STDLIB_AND_SDK)})"
+        )
+
+    for pkg in sorted(shared):
+        if any(id(node) in top_level for node in relative[pkg] + absolute[pkg]):
+            continue
+        paired = False
+        for node in ast.walk(tree):
+            if isinstance(node, ast.If):
+                alternatives = [node.orelse]
+            elif isinstance(node, ast.Try):
+                alternatives = [handler.body for handler in node.handlers]
+            else:
+                continue
+            for other in alternatives:
+                for worker, local in ((node.body, other), (other, node.body)):
+                    if any(stmt in worker for stmt in relative[pkg]) and any(stmt in local for stmt in absolute[pkg]):
+                        paired = True
+        if paired:
+            try:
+                require_commit_sandbox()
+                return _verify_commit_imports(py_raw, local_module, pkg)
+            except (OSError, ValueError):
+                return False, "cannot prepare isolated checkout"
+    if any(id(node) in top_level for pkg in shared for node in relative[pkg] + absolute[pkg]):
+        return False, (
+            f"imports {sorted(shared)} unconditionally at module level; one of the "
+            "two imports fails at load in either the worker or a local run, so "
+            "guard them (try/except ImportError or a __package__ test)"
+        )
+    return False, f"imports {sorted(shared)} without pairing both imports in the same fallback"
 
 
 def check_dockerfile_targets_base_venv(
@@ -604,6 +897,51 @@ def check_check_definitions_present(config: dict, **_: Any) -> tuple[bool, str]:
         return False, "No check_definitions entries found"
     names = [d.get("name", "?") for d in defs]
     return True, f"check_definitions: {', '.join(names)}"
+
+
+def check_vlan_plan_registration(
+    config: dict, *, tree: ast.Module | None = None, **_: Any
+) -> tuple[bool, str]:
+    """The stock-image task registers and binds the requested VLAN artifacts."""
+    required = {
+        "queries": {"name": "vlan_pool_state"},
+        "check_definitions": {
+            "file_path": "checks/check_vlan_plan.py", "class_name": "CheckVlanPlan",
+        },
+        "python_transforms": {
+            "name": "render_vlan_plan", "file_path": "transforms/render_vlan_plan.py",
+            "class_name": "RenderVlanPlan",
+        },
+    }
+    for section, fields in required.items():
+        matches = [
+            entry for entry in config.get(section) or []
+            if isinstance(entry, dict)
+            and all(entry.get(key) == value for key, value in fields.items())
+            and all(isinstance(entry.get(key), str) and entry[key].strip() for key in ("name", "file_path"))
+        ]
+        if not matches:
+            return False, f"{section} is missing the registration for {fields}"
+        if section == "python_transforms" and "netdomain" not in _watched_package_roots({section: matches}):
+            return False, "render_vlan_plan must watch the netdomain package"
+
+    for cls in tree.body if tree else []:
+        if not isinstance(cls, ast.ClassDef) or cls.name != "CheckVlanPlan":
+            continue
+        for stmt in cls.body:
+            if isinstance(stmt, ast.Assign):
+                targets = stmt.targets
+            elif isinstance(stmt, ast.AnnAssign):
+                targets = [stmt.target]
+            else:
+                continue
+            if (
+                any(isinstance(target, ast.Name) and target.id == "query" for target in targets)
+                and isinstance(stmt.value, ast.Constant)
+                and stmt.value.value == "vlan_pool_state"
+            ):
+                return True, "registers the requested VLAN plan artifacts and binds the check query"
+    return False, "CheckVlanPlan must bind the vlan_pool_state query"
 
 
 def check_no_query_field_in_check_def(config: dict, **_: Any) -> tuple[bool, str]:
@@ -1204,6 +1542,10 @@ CHECKS: dict[str, Any] = {
     "catches-graphql-error": check_catches_graphql_error,
     "separate-local-bounds-branch": check_separate_local_bounds_branch,
     "shared-module-absolute-import": check_shared_module_absolute_import,
+    "shared-module-commit-relative-import": partial(
+        check_shared_module_commit_relative_import, expected_package="netdomain"
+    ),
+    "vlan-plan-registration": check_vlan_plan_registration,
     "dockerfile-targets-base-venv": check_dockerfile_targets_base_venv,
     "dockerfile-uv-sync-inexact": check_dockerfile_uv_sync_inexact,
     "watch-declares-shared-package": check_watch_declares_shared_package,
@@ -1237,6 +1579,8 @@ def run_checks(
     ``dockerfile_raw``, and the proposed-change commit check inspects a shell
     script, received as ``sh_raw``.
     """
+    if "shared-module-commit-relative-import" in check_names:
+        require_commit_sandbox()
     config, _ = load_output(output_path)
     tree, py_raw = load_output_py(py_path) if py_path else (None, "")
     dockerfile_raw = ""

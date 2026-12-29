@@ -20,6 +20,12 @@ files are generated, never hand-edited.
 npm i -g skillgrade
 ```
 
+The shared module commit grader and its tests run each check twice
+in Bubblewrap. Use an x86-64 Ubuntu runner with user namespaces,
+system Python 3, `bubblewrap` and `libseccomp2`. A failed sandbox probe stops
+grading without a score and skips tests that need isolation. After
+the probe succeeds, a terminated candidate fails the import check.
+
 ## Syncing eval.yaml → evaluations/*.json
 
 After every edit to `eval.yaml` (adding a task,

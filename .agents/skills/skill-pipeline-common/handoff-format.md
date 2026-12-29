@@ -33,6 +33,8 @@ re-deriving a slug that would drift from the original.
 **Rule path:** `skills/<skill>/rules/<category>-<concern>.md` (or: none, edits <existing file>)
 **Grader:** `<check name in CHECKS>` parsing `<artifact>` (or: reuses `<existing check>`)
 **Eval task:** `<task name>` (or: rides `<existing task>`)
+**Probe:** <mean score> over <n> trials | outcome: below 1.0 | reworked | stopped (skill already covers it)
+**Critique:** Verdict: <PROCEED | PROCEED WITH UPDATES | RETHINK> after <n> rework rounds | open Must-Address: <findings or none>
 
 ### Root cause / Design brief
 
@@ -93,12 +95,14 @@ instruction, the agent's final text, and each check's pass or fail line,
 which is what explains a score after the trial is gone. The evidence
 directory is never committed.
 
-Require a red entry before handoff and both red and green before close-out.
+Except for provisional guidance, require a red entry before handoff and
+both red and green before close-out.
 Void entries never count. Use the row for the defect class.
 
-| Class | Red | Green |
+| Class | Handoff (red) | Close-out (green) |
 | --- | --- | --- |
-| `guidance` | Score below 1.0 with the skill read and the rule absent | Score of 1.0 with the skill read and the rule present |
+| Provisional guidance | Four passing fixture cases and five valid 1.0 check scores per prompt for each claim in `Test plan` | Verify the same trials against the current check and rerun all four cases. Neither red nor green entries are required. |
+| Scored `guidance` | Score below 1.0 with the skill read and the rule absent | Score of 1.0 with the skill read and the rule present |
 | `grader` or `script` | A failing pytest command and its failure message | The same pytest command and its passing result line |
 
 For pytest runs, omit the results path, score and grader output.
@@ -117,9 +121,30 @@ check` by `none found`. An entrance that looked and found nothing has
 answered; an entrance that never looked has not, and the two are
 indistinguishable once the field is blank.
 
+`Probe` and `Critique` belong to the feature track only, where
+`grilling-skill-features` writes them before its Approval gate. A bug-track
+handoff has neither, and no later stage requires them.
+
 `Ground truth` is satisfied by `n/a` when the defect lives entirely inside this
 repository and makes no claim about how Infrahub behaves. That is not the same
 as `UNVERIFIED`, which means there was a claim and no rung could check it.
+
+## Feature evidence
+
+| Feature | Probe | Eval task | Grader | Test plan | Test stage | Implementation |
+| --- | --- | --- | --- | --- | --- | --- |
+| Scored guidance | Trial mean | Task name | Check | Four fixtures | Red eval | Green and unread evals |
+| Provisional guidance | Prompts and rubric scores | n/a | Check | Four fixtures | Four cases then check trials | Verified trials and check pytest |
+| Script | n/a | n/a | n/a | Pytest cases | Failing pytest | Passing pytest |
+
+Give a reason for each `n/a`. All three routes require critique.
+For provisional guidance, the brief supplies each exact prompt and its
+five valid rubric scores in `Probe`, plus verification of each claim and
+why a harder prompt would reveal the answer. The grader field names the
+planned check. Only the test stage can confirm the
+[exception](../../../dev/guidelines/rule-equals-test.md#when-no-task-can-score-the-rule).
+It appends the check results separately under `Test plan` after the
+fixtures pass. Keep the original rubric scores for comparison.
 
 ## Deriving the default branch
 

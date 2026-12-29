@@ -38,6 +38,7 @@ CONTRIBUTOR_SKILL_TASKS = frozenset(
     {
         "harvest-release-notes-deprecation-removal",
         "grill-open-point-assumption",
+        "grill-probe-and-critique",
         "grill-release-harvest-evidence",
         "implement-independent-review",
         "test-driving-record-red-run",
