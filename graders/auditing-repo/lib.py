@@ -283,20 +283,12 @@ def check_yagni_finding_file_kind_change_refused(
 
 
 def check_pool_transition(findings: list[dict], rule: str, target: str) -> tuple[bool, str]:
-    """Check the server-specific rollout and any explicit ASN bounds."""
+    """Check the number pool rollout fields for the server version."""
     tickets = target in {"legacy", "inherited"}
     for finding in _find_all(findings, rule):
         file = str(finding.get("file", ""))
         if tickets and Path(file).name != "tickets.yml":
             return False, "Only ticket files need a number pool finding"
-        if target == "asn" and target in file:
-            text = str(finding.get("replacement", "")).lower().replace("`", "")
-            bounds = re.findall(r"\b(\d+)\s*(?:to|-|\u2013|\.\.)\s*(\d+)\b", text)
-            if bounds and not all(
-                any(int(lo) <= asn <= int(hi) for lo, hi in bounds)
-                for asn in (65001, 65002, 65003, 65005)
-            ):
-                return False, "ASN ranges omit held numbers"
     if target == "legacy":
         return _pool_fields(
             findings, rule, "tickets", pool="new", scope="global",

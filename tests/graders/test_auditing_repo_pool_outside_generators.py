@@ -408,14 +408,23 @@ def test_pool_action_is_required_on_its_finding(tmp_path, index, action, advice)
         assert len(failed) == 1
 
 
-@pytest.mark.parametrize(("upper", "score"), [(65534, 1), (65004, 0)])
-def test_asn_bounds_and_attachment_warning(tmp_path, upper, score):
-    asn = _finding(
-        "objects/asn.yml", f"Use a CoreNumberPool with range 65001 to {upper}.",
-        explanation="Before allocating, attach all ASNs in use.", **ROLLOUT,
-    )
+@pytest.mark.parametrize("advice", [
+    "Choose ranges that cover every ASN in use (65001-65003 and 65005) "
+    "and attach those ASNs before the first allocation.",
+    "Set start_range: 65001 and end_range: 65534. "
+    "Attach ASNs in use (65001-65003 and 65005) before allocation.",
+    "Use range 65001 to 65534 and attach all ASNs before allocation.",
+    "Use range 65001 to 65004 and attach all ASNs before allocation.",
+])
+@pytest.mark.parametrize(("ranges", "score"), [("cover_existing", 1), ("new_only", 0)])
+def test_asn_coverage_uses_ranges_field(tmp_path, advice, ranges, score):
+    asn = {**COMPLIANT[0], "replacement": f"Use a CoreNumberPool. {advice}", "ranges": ranges}
     result = _run(tmp_path, [asn, *COMPLIANT[1:]])
     assert result["score"] == score, result["details"]
+    if not score:
+        assert [c["name"] for c in result["checks"] if not c["passed"]] == [
+            f"yagni-pool-transition:{RULE}:asn"
+        ]
 
 
 @pytest.mark.parametrize(("advice", "allowed"), [
