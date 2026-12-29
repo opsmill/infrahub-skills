@@ -72,20 +72,12 @@ project/
 
 ```python
 # checks/check_allocation.py
-import importlib
-
 from infrahub_sdk.checks import InfrahubCheck
 
-
-def _shared(module: str):
-    """Import netdomain.<module> from this commit in the worker, by name locally."""
-    commit = __package__.rpartition(".")[0] if __package__ else ""
-    if commit:  # worker: __package__ is commits.<sha>.checks
-        return importlib.import_module(f"{commit}.netdomain.{module}")
-    return importlib.import_module(f"netdomain.{module}")
-
-
-plan = _shared("allocation").plan
+if __package__ and __package__.startswith("commits."):
+    from ..netdomain.allocation import plan
+else:
+    from netdomain.allocation import plan
 ```
 
 A `try`/`except ImportError` around
@@ -109,8 +101,7 @@ Two constraints:
 Use one leading dot plus one for each directory between
 the file and the repository root. A file under
 `checks/` needs two dots. A file under `checks/vlan/`
-needs three. For a computed prefix, remove one component
-of `__package__` for each of those directories.
+needs three.
 
 For a file at the repository root, the worker loads
 `commits.<sha>.check_allocation`. One dot reaches

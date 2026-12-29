@@ -571,6 +571,13 @@ def _fallback_branches(tree: ast.Module) -> Iterator[tuple[list[ast.stmt], list[
             inverted = isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not)
             if inverted:
                 test = test.operand
+            # The worker always sets __package__ to a nonempty string.
+            if (
+                isinstance(test, ast.BoolOp) and isinstance(test.op, ast.And)
+                and len(test.values) == 2 and isinstance(test.values[0], ast.Name)
+                and test.values[0].id == "__package__"
+            ):
+                test = test.values[1]
             if (
                 isinstance(test, ast.Call) and isinstance(test.func, ast.Attribute)
                 and isinstance(test.func.value, ast.Name)

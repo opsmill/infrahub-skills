@@ -1610,8 +1610,7 @@ tasks:
       in the Infrahub worker on proposed changes, and also locally with
       `infrahubctl check` and with the pytest plugin from the repository
       root. Use explicit `from ... import ...` statements for the planner
-      in both environments. Use try/except or a direct `startswith("commits.")`
-      test on `__package__` or `__name__`. Do not use dynamic imports.
+      in both environments. Do not use dynamic imports.
 
       Produce two files:
       - the check at checks/check_vlan_plan.py (class `CheckVlanPlan`,

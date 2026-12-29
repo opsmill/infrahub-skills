@@ -275,6 +275,7 @@ def _load_in_both_contexts(tmp_path, source, check_module="checks.sample"):
     "try:\n    from ..netdomain import allocation\nexcept ImportError:\n    from netdomain import allocation",
     "try:\n    from netdomain import allocation\nexcept ModuleNotFoundError:\n    from ..netdomain import allocation",
     "if __package__.startswith('commits.'):\n    from ..netdomain import allocation\nelse:\n    from netdomain import allocation",
+    "if __package__ and __package__.startswith('commits.'):\n    from ..netdomain import allocation\nelse:\n    from netdomain import allocation",
     "if not __name__.startswith('commits.'):\n    from netdomain import allocation\nelse:\n    from ..netdomain import allocation",
 ])
 def test_explicit_imports_resolve_in_both_loaders(tmp_path, source):
@@ -289,6 +290,7 @@ def test_explicit_imports_resolve_in_both_loaders(tmp_path, source):
     "try:\n    from ..netdomain import allocation\nexcept ImportError:\n    import netdomain.allocation",
     "try:\n    from ..netdomain import allocation\nexcept ImportError:\n    from netdomain import other",
     "if __package__.startswith('commits.'):\n    from netdomain import allocation\nelse:\n    from ..netdomain import allocation",
+    "if __package__ and __package__.startswith('commits.'):\n    from netdomain import allocation\nelse:\n    from ..netdomain import allocation",
     "try:\n    from ..netdomain import allocation\nexcept ModuleNotFoundError:\n    pass\n"
     "except ValueError:\n    from netdomain import allocation",
 ])
