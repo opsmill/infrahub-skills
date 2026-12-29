@@ -14,7 +14,7 @@ The NetBox Device Type Converter turns NetBox device-type and module-type YAML i
 - Re-running a conversion after the upstream library or your local schema changed
 - Building the mapping profile that binds NetBox fields to a custom Infrahub schema
 
-A one-off export from a running NetBox is in scope: a bundled script reads the instance over its REST API and writes the library file format, which the converter then takes unchanged. What is out of scope is continuous two-way replication between the two systems, which is [infrahub-sync](https://docs.infrahub.app/sync/), a separate product. The export here is a snapshot into files, not a sync.
+A one-off export from a running NetBox is in scope: a bundled script reads the instance over its REST API and writes the library file format, which the converter then takes unchanged. What is out of scope is keeping a live NetBox synced into Infrahub: that is an [infrahub-sync](https://docs.infrahub.app/sync/) config, which the [Sync Config Manager](./managing-sync-configs.mdx) writes and validates. The export here is a snapshot into files, not a sync.
 
 ## What it produces
 
@@ -69,7 +69,7 @@ A Markdown coverage report names everything the profile could not map. It is wri
 | Reading a clean run as a lossless one | Points you at the coverage report, which names what did not convert |
 | Loading the output files in arbitrary order | Numbers them `01`–`05` in dependency order |
 | Expecting `{module}` port names to resolve | Explains that the bay position is known only once a module is installed |
-| Reaching for this to sync a live NetBox | Sends you to infrahub-sync, which is a different product |
+| Reaching for this to sync a live NetBox | Sends you to the [Sync Config Manager](./managing-sync-configs.mdx), which writes the infrahub-sync config |
 
 ## Exporting from a running NetBox
 
@@ -90,7 +90,7 @@ python "$SKILL/scripts/netbox_export_device_types.py" \
 
 The export closes with its own report, in the same spirit as the coverage report: fields NetBox holds that the library format cannot carry, fields NetBox left unset that the library format requires, component endpoints absent from that NetBox version, file names that collided after sanitising, and whether the instance predates NetBox 4.5, whose front-port mapping shape differs. The script prints it in your terminal and, when it writes any files, also writes it to `export-report.md` in the output directory, replacing the previous report, so the AI assistant can read it. A run that fails or matches nothing writes no report and leaves any earlier one in place. Read the report before converting.
 
-This is a one-way snapshot into files. Continuous replication in both directions is [infrahub-sync](https://docs.infrahub.app/sync/).
+This is a one-way snapshot into files. A recurring sync from NetBox is an [infrahub-sync](https://docs.infrahub.app/sync/) config, which the [Sync Config Manager](./managing-sync-configs.mdx) writes.
 
 ## Running it
 
@@ -115,3 +115,7 @@ Read the coverage report before loading anything. Against the stock `schema-libr
 :::tip
 Module port names contain NetBox's `{module}` token, which no conversion can resolve, because the bay position is known only once a module is installed. With the schema-library module extensions loaded, `generate_template: true` added to `DcimModule`, and the `schema-library-module-ports.yml` profile, each module template carries its ports as declarations, and a bundled generator resolves the token per installed module and creates the real device interfaces. Only interface ports become interfaces: console ports need a console interface kind in the schema, and power ports stay declarations.
 :::
+
+## Not sure this is the right skill?
+
+See [Data Importer, NetBox Device Type Converter, Sync Adapter Builder](../choosing-a-skill.mdx#data-importer-netbox-device-type-converter-sync-adapter-builder).

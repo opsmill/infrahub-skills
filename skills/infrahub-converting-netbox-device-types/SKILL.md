@@ -12,9 +12,10 @@ description: >-
   mapping profile, debugging a wrong or failed conversion.
   DO NOT TRIGGER when: importing CSV/TSV data (use infrahub-importing-data),
   authoring schemas from scratch (use infrahub-managing-schemas), writing ordinary
-  object data files (use infrahub-managing-objects), or setting up continuous
-  two-way replication with a live NetBox (that is infrahub-sync, a separate
-  product; a one-off export of device types is in scope here).
+  object data files (use infrahub-managing-objects), or keeping a live NetBox
+  synced into Infrahub (an infrahub-sync config: use
+  infrahub-managing-sync-configs; a one-off export of device types is in scope
+  here).
 argument-hint: "[netbox-device-type-path...]"
 metadata:
   version: 1.4.0
@@ -60,10 +61,11 @@ tools:
 - Building the mapping profile that binds NetBox
   fields to a custom Infrahub schema
 
-Not for keeping a **live** NetBox and Infrahub in
-sync — that is
-[infrahub-sync](https://docs.infrahub.app/sync/),
-a separate product. This skill converts device-type
+Not for keeping a **live** NetBox synced into
+Infrahub. That is an
+[infrahub-sync](https://docs.infrahub.app/sync/)
+config, which `infrahub-managing-sync-configs`
+writes and validates. This skill converts device-type
 definitions, from the published library or from a
 one-off export of a running NetBox.
 
@@ -278,10 +280,10 @@ failed or matched nothing, leaves any earlier report in
 place: ask the user what the run printed instead of
 reading that report.
 
-This is a one-way snapshot into files, not a sync.
-Continuous replication is
-[infrahub-sync](https://docs.infrahub.app/sync/), a
-separate product.
+This is a one-way snapshot into files, not a sync. A
+recurring sync from NetBox is an
+[infrahub-sync](https://docs.infrahub.app/sync/)
+config: use `infrahub-managing-sync-configs`.
 
 **From the published library.** For seeding vendor
 models nobody has yet, use the upstream

@@ -1,0 +1,21 @@
+# Data check before the first diff: 5 records break the run.
+problems:
+  - kind: InfraDevice
+    key: [fra1, edge2]
+    field: location
+    problem: references fra1, which the status filter removes from the sites the adapter loads
+  - kind: InfraDevice
+    key: [ams1, edge1]
+    field: location
+    problem: references ams1, which does not exist in Nautobot
+  - kind: InfraDevice
+    key: [ber1, core1]
+    count: 2
+    problem: same name and location twice
+  - kind: LocationSite
+    key: [null]
+    problem: name is only spaces
+  - kind: RoleGeneric
+    key: access
+    count: 2
+    problem: dcim.device_roles and ipam.roles both send access to RoleGeneric
