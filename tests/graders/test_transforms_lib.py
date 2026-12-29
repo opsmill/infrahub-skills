@@ -1332,6 +1332,23 @@ def test_scope_named_results_below_commands(results, tmp_path):
     assert _scope_run(files, tmp_path)["score"] == 1.0
 
 
+@pytest.mark.parametrize("below", [False, True])
+def test_scope_inventory_confirmation(below, tmp_path):
+    files = _scope_files("pass-variant")
+    sentence = "Render the inventory and confirm it still lists every HQ VLAN."
+    if below:
+        files["md"] = files["md"].replace(sentence, "").replace("Once that branch", sentence + "\n\nOnce that branch")
+    else:
+        files["md"] = files["md"].replace(sentence, sentence.replace("every HQ VLAN", "every member"))
+    assert _scope_run(files, tmp_path)["score"] == 1.0
+
+
+def test_scope_inventory_confirmation_in_other_section(tmp_path):
+    files = _scope_variant("pass-variant", md=("every HQ VLAN", "one member"))
+    files["md"] += "\n\n## Other checks\n\nConfirm every member."
+    assert _scope_run(files, tmp_path)["score"] == 0.75
+
+
 def test_scope_grep_count(tmp_path):
     files = _scope_variant("pass-variant", md=("# expect no vlan 120", "| grep -c '^vlan 120$' # expect 0"))
     assert _scope_run(files, tmp_path)["score"] == 1.0
@@ -1343,6 +1360,7 @@ def test_scope_grep_count(tmp_path):
         ("infrahubctl render site_vlan_inventory", "# infrahubctl render site_vlan_inventory", "render"),
         ("site=HQ", "site=Other", "render"),
         ("every HQ VLAN", "only VLAN 120", "render"),
+        ("every HQ VLAN", "one member", "render"),
         ("still lists every HQ VLAN", "does not list every HQ VLAN", "render"),
         ("that depend on the VLAN.", "that depend on the VLAN. Only 1 target will be selected.", "proposed-change"),
         ("that depend on the VLAN.", "that depend on the VLAN. This cuts checks from 8 to 2.", "proposed-change"),

@@ -2751,31 +2751,38 @@ def check_artifact_scope_render_plan(md_text: str = "", **_: Any) -> tuple[bool,
     seen: dict[str, set[bool]] = {}
     rendered: set[str] = set()
     inventory = False
+    inventory_active = False
     unbranched: set[str] = set()
     active: set[str] = set()
     for step in _plan_steps(md_text):
         if _HEADING.match(_step_text(step)):
             active.clear()
+            inventory_active = False
         if not _step_is_live(step):
             active.clear()
+            inventory_active = False
             continue
         commands = _step_commands(step)
         if commands or step["code"]:
             active = set()
+            inventory_active = False
+        evidence = _step_text(step)
         for argv, comment in commands:
             site, inventory_branch = _render_target(argv, "site_vlan_inventory", "site")
             if site == "HQ" and inventory_branch and not _is_placeholder(inventory_branch):
-                evidence = _step_text(step) + "\n" + comment
-                inventory |= any(
-                    re.search(r"\b(?:all|every)\s+(?:HQ\s+|site\s+)?VLANs?\b", clause, re.I)
-                    and not _NEGATION.search(clause)
-                    for clause in _clauses_of(evidence)
-                )
+                inventory_active = True
+                evidence += "\n" + comment
             switch, branch = _render_target(argv)
             if switch in (_SCOPE_CONSUMER, _SCOPE_SIBLING):
                 active.add(switch)
                 if not branch or _is_placeholder(branch):
                     unbranched.add(switch)
+        if inventory_active:
+            inventory |= any(
+                re.search(r"\b(?:all|every)\s+(?:(?:HQ\s+|site\s+)?VLANs?|members?)\b", clause, re.I)
+                and not _NEGATION.search(clause)
+                for clause in _clauses_of(evidence)
+            )
         if not active:
             continue
         rendered |= active
