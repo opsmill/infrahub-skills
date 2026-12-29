@@ -1,11 +1,12 @@
 # Infrahub Diagnostics Collector - Rule Sections
 
-1. **Workflow (workflow-)** -- CRITICAL. Two
-   user-gates: review-before-sharing and hand-off.
+1. **Workflow (workflow-)** -- CRITICAL. Always wait
+   for the user at review and hand-off.
 
 2. **Install (install-)** -- HIGH. Verify the
-   `infrahub-collect` binary is present before
-   installing; install per OS/arch when it's missing.
+   `infrahub-collect` binary is present; when it's
+   missing, send the user to the install page and
+   wait for confirmation. Never download it.
 
 3. **Detection (deployment-)** -- HIGH. Defer to
    `infrahub-collect environment detect`/`list`;

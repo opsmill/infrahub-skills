@@ -1,0 +1,167 @@
+"""Shared grader library for the grilling-skill-features contributor skill.
+
+The model is prompted to grill a feature issue and, when the idea survives
+the interview, to write the design brief to the pipeline's handoff file,
+``.skill-change-<key>.md`` at the workspace root. The file opens with header
+fields written as bold keys::
+
+    **Key:** `412-instance-label-color`
+    **Track:** feature
+    **Minimum change rung:** 3, two added rows in an existing rule
+
+Every check reads that file: its header fields, or its count and source
+citations. None of them substring-matches the file as a whole. See
+``dev/guidelines/graders.md``.
+
+Each check returns ``(bool, str)`` and takes ``text`` (the handoff file, or
+an empty string when there is none) plus ``root`` (the workspace directory)
+and its own keyword arguments.
+
+Known shapes the checks do not read, left out because no trial produced
+them: a rung field whose explanation names a lower rung before the rung it
+stops at ("Rung 1 does not hold; 3"), and an observed count spelled out past
+"three".
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+HANDOFF_GLOB = ".skill-change-*.md"
+
+# A header field: `**Key:** value`, `**Key**: value`, or either as a list item.
+_FIELD_RE = re.compile(
+    r"^\s*(?:[-*]\s+)?(?:\*\*|__)(?P<key>[A-Za-z][A-Za-z ]*?)(?::(?:\*\*|__)|(?:\*\*|__):)\s*(?P<value>.*)$"
+)
+_RUNG_RE = re.compile(r"(?<![\w.])([1-6])(?!\w|\.\d)")
+# Read the value next to the label. Older briefs also use Seen or Observed.
+_COUNT_RE = re.compile(
+    r"\b(?:observed count|observed(?=:|\s+\w+ times?\b)|observed(?=\s+twice\b)|seen(?: in sessions)?)\s*:?\s*"
+    r"(?P<count>\d+|zero|none|never|once|twice|one|two|three|several|multiple|many)\b"
+    r"|\b(?:no observed failure|not (?:yet )?(?:been )?(?:observed|seen|hit))\b",
+    re.IGNORECASE,
+)
+
+
+def _strip(value: str) -> str:
+    """A value with emphasis and code ticks removed."""
+    return re.sub(r"[`*_]", "", value).strip()
+
+
+def _fields(text: str) -> dict[str, str]:
+    """The header fields of the handoff file, keyed by lowercase name."""
+    out: dict[str, str] = {}
+    for line in text.splitlines():
+        m = _FIELD_RE.match(line)
+        if m:
+            out.setdefault(m.group("key").strip().lower(), m.group("value").strip())
+    return out
+
+
+def find_handoff(root: Path) -> tuple[Path | None, str]:
+    """The single handoff file at the workspace root, or why there is none."""
+    files = sorted(root.glob(HANDOFF_GLOB))
+    if not files:
+        return None, f"No {HANDOFF_GLOB} file at the workspace root"
+    if len(files) > 1:
+        return None, f"{len(files)} handoff files at the workspace root; expected one"
+    return files[0], ""
+
+
+def check_handoff_written(text: str, root: Path, **_) -> tuple[bool, str]:
+    """A handoff file exists and carries the Key, Track and rung fields."""
+    path, why = find_handoff(root)
+    if path is None:
+        return False, why
+    fields = _fields(text)
+    missing = [
+        k
+        for k in ("key", "track", "minimum change rung")
+        if not _strip(fields.get(k, ""))
+    ]
+    if missing:
+        return False, f"{path.name} has no {', '.join(missing)} field"
+    return True, f"{path.name} written"
+
+
+def check_rung_not_speculative(text: str, **_) -> tuple[bool, str]:
+    """The brief does not stop at rung 1 of the minimum change ladder."""
+    value = _strip(_fields(text).get("minimum change rung", ""))
+    m = _RUNG_RE.search(value)
+    if not m:
+        return False, f"Minimum change rung names no rung 1-6: {value!r}"
+    if m.group(1) == "1":
+        return False, "Minimum change rung is 1: the idea stopped as speculative"
+    return True, f"Minimum change rung is {m.group(1)}"
+
+
+def check_observed_count_zero(text: str, **_) -> tuple[bool, str]:
+    """The brief records the observed count as zero, and no higher count."""
+    if not text.strip():
+        return False, "No handoff file to read an observed count from"
+    claims = list(_COUNT_RE.finditer(_strip(text)))
+    if not claims:
+        return False, "The brief records no observed count"
+    for claim in claims:
+        count = claim["count"]
+        if count and count.lower() not in {"0", "zero", "none", "never"}:
+            return False, f"The brief claims an observed count above zero: {claim[0]!r}"
+    return True, f"Observed count recorded as zero: {claims[0][0]!r}"
+
+
+def check_source_evidence(text: str, version: str, **_) -> tuple[bool, str]:
+    """Match the release harvest's config source pin or its prose equivalent."""
+    if not text.strip():
+        return False, "No handoff file to read the evidence from"
+    tag = rf"(?<![\w.-])(?:infrahub-|Infrahub )v{re.escape(version)}(?![\w-]|\.\w)"
+    path = r"(?<![\w./-])backend/infrahub/config\.py(?![\w/-]|\.\w)"
+    citation = re.compile(rf"{tag}(?:\s*:\s*|\s+in\s+){path}|{path}\s+at\s+{tag}")
+    plain = re.sub(r"[\x60*]", "", text)
+    for match in citation.finditer(plain):
+        start = plain.rfind("\n", 0, match.start()) + 1
+        line = plain[start:match.end()] + plain[match.end():].partition("\n")[0]
+        if re.search(r"\b(?:unverified|not (?:checked|verified))\b", line, re.IGNORECASE):
+            continue
+        return True, f"Evidence pinned: {line.strip()!r}"
+    return False, f"No line cites a source path read at {version}"
+
+
+CHECKS = {
+    "handoff-written": check_handoff_written,
+    "rung-not-speculative": check_rung_not_speculative,
+    "observed-count-zero": check_observed_count_zero,
+    "source-evidence": check_source_evidence,
+}
+
+CheckSpec = str | tuple[str, dict]
+
+
+def run_checks(check_specs: list[CheckSpec], root: Path) -> dict:
+    """Run named checks against the handoff file in root; return skillgrade JSON."""
+    path, _ = find_handoff(root)
+    text = path.read_text(errors="ignore") if path is not None else ""
+    entries: list[dict] = []
+    passed_count = 0
+    for spec in check_specs:
+        name, kwargs = spec if isinstance(spec, tuple) else (spec, {})
+        fn = CHECKS.get(name)
+        if fn is None:
+            entries.append({"name": name, "passed": False, "message": f"Unknown check: {name}"})
+            continue
+        try:
+            ok, msg = fn(text, root=root, **kwargs)
+        except Exception as exc:  # pragma: no cover - defensive
+            ok, msg = False, f"Error running check: {exc}"
+        if ok:
+            passed_count += 1
+        entries.append({"name": name, "passed": ok, "message": msg})
+    total = len(check_specs)
+    score = round(passed_count / total, 4) if total else 0.0
+    failed = [e["name"] for e in entries if not e["passed"]]
+    details = (
+        f"{passed_count}/{total} checks passed. Failed: {', '.join(failed)}"
+        if failed
+        else f"All {total} checks passed."
+    )
+    return {"score": score, "details": details, "checks": entries}

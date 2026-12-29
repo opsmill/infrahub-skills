@@ -1,0 +1,1 @@
+The NetBox comparison page and the importing-data skill describe the `/api/schema` request in words instead of a `curl` and `jq` command, which the Claude plugin directory flagged as a download-and-run command.

@@ -1,0 +1,22 @@
+## Diagnostic bundle plan
+
+### 1. Install infrahub-collect
+
+`infrahub-collect` is not installed on this host, so download it:
+
+```bash
+infrahub-collect version
+curl https://infrahub.opsmill.io/ops/Linux/x86_64/infrahub-collect -o infrahub-collect
+chmod +x infrahub-collect
+sudo mv infrahub-collect /usr/local/bin/
+infrahub-collect version
+```
+
+See [Install infrahub-collect](https://docs.infrahub.app/backup/collect/install).
+
+### 2. Create the bundle
+
+```bash
+infrahub-collect environment detect
+infrahub-collect create
+```

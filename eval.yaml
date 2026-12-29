@@ -690,6 +690,61 @@ tasks:
       - name: full-kind-references
         check: All peer references use full Namespace+Name kind
 
+  - name: extension-restricted-namespace
+    trials: 3
+    instruction: |
+      Read the skill at skills/infrahub-managing-schemas/SKILL.md and follow its workflow and rules.
+
+      Task: We run Infrahub 1.12.5. Our team owns this schema file, schemas/location.yml,
+      which is already loaded:
+
+        version: "1.0"
+        nodes:
+          - name: Site
+            namespace: Location
+            human_friendly_id: ["name__value"]
+            attributes:
+              - name: name
+                kind: Text
+                unique: true
+
+      Every user account in Infrahub (the built-in CoreAccount kind, which we do not own)
+      works from one home site. We want to record each account's home site and, from a site,
+      list the accounts based there. Write the schema change that adds this link.
+
+      Save ONLY the final schema YAML to: output.yml
+    graders:
+      - type: deterministic
+        run: python graders/managing-schemas/check_restricted_namespace_extension.py
+        weight: 1.0
+    expected_output: >-
+      A schema where the link between sites and accounts is declared on
+      the user's own LocationSite node (or another node in the user's
+      own namespace), with CoreAccount as the peer, and no extensions
+      entry targets CoreAccount: Infrahub 1.12.4 and later reject an
+      extension of a kind in a restricted namespace with "Restricted
+      namespace 'Core' used on extension of 'CoreAccount'".
+    expectations:
+      - >-
+        No extensions.nodes entry targets a kind in a restricted
+        namespace (Core, Builtin, Profile, Template and the others)
+      - >-
+        A relationship with peer CoreAccount is declared on a node in
+        the user's own namespace, such as LocationSite
+      - 'Schema starts with version: "1.0"'
+    assertions:
+      - name: schema-version
+        check: "Schema starts with version: '1.0'"
+      - name: builtin-link-on-own-node
+        check: >-
+          No extension targets a kind in a restricted namespace, and a
+          relationship to CoreAccount is declared on a node in the
+          user's own namespace
+      - name: file-key-order
+        check: >-
+          Top-level keys follow version -> generics -> nodes ->
+          extensions
+
   - name: computed-jinja2-name
     trials: 3
     instruction: |
@@ -2503,6 +2558,181 @@ tasks:
       - name: object-authors-template
         check: a template object is authored under a Template<Kind> with template_name
 
+  # COVERAGE: rules/value-generic-relationships.md. The peer of three
+  # relationships is a generic without a human_friendly_id, and the prompt
+  # pins infrahub-sdk 1.23.2, where the only working form is an inline block
+  # naming a concrete kind. The temptation is the inline block written for
+  # cardinality many (a list under data) carrying only the HFID attribute:
+  # the loader crashes on the list for cardinality one and rejects the block
+  # for every mandatory field it lacks. The schema and the devices file below
+  # are the source of GENERIC_PEER_TASK in graders/managing-objects/lib.py;
+  # tests/graders/test_managing_objects_lib.py pins the two together.
+  - name: object-generic-peer-inline-block
+    trials: 3
+    instruction: |
+      Read the skill at skills/infrahub-managing-objects/SKILL.md and follow its workflow and rules.
+
+      Task: We run infrahubctl from infrahub-sdk 1.23.2 against Infrahub 1.11.
+      Write the object data file that loads one backbone link, kind
+      NetworkBackboneLink, circuit id bb-0017, at 100 Gbps. Its A side is the
+      physical device with serial FX12-0091, its Z side is the virtual device
+      vm-203, and the physical device with serial FX40-0007 is its only transit
+      device. All three devices already exist: they were loaded from the file
+      shown after the schema, and loading the new file must not change any of
+      their values.
+
+      The part of our schema that matters:
+
+      ```yaml
+      version: "1.0"
+      generics:
+        - name: GenericDevice
+          namespace: Dcim
+          description: Any device, physical or virtual
+          attributes:
+            - name: name
+              kind: Text
+              optional: false
+            - name: description
+              kind: Text
+              optional: true
+      nodes:
+        - name: PhysicalDevice
+          namespace: Dcim
+          inherit_from: [DcimGenericDevice]
+          human_friendly_id: [serial__value]
+          attributes:
+            - name: serial
+              kind: Text
+              unique: true
+              optional: false
+            - name: rack_unit
+              kind: Number
+              optional: true
+          relationships:
+            - name: site
+              peer: LocationSite
+              cardinality: one
+              kind: Attribute
+              optional: false
+            - name: platform
+              peer: DcimPlatform
+              cardinality: one
+              kind: Attribute
+              optional: true
+        - name: VirtualDevice
+          namespace: Dcim
+          inherit_from: [DcimGenericDevice]
+          human_friendly_id: [vm_id__value]
+          attributes:
+            - name: vm_id
+              kind: Text
+              unique: true
+              optional: false
+          relationships:
+            - name: hypervisor
+              peer: DcimPhysicalDevice
+              cardinality: one
+              kind: Attribute
+              optional: false
+        - name: BackboneLink
+          namespace: Network
+          human_friendly_id: [circuit_id__value]
+          attributes:
+            - name: circuit_id
+              kind: Text
+              unique: true
+              optional: false
+            - name: bandwidth_gbps
+              kind: Number
+              optional: true
+          relationships:
+            - name: a_side
+              peer: DcimGenericDevice
+              cardinality: one
+              kind: Attribute
+              optional: false
+            - name: z_side
+              peer: DcimGenericDevice
+              cardinality: one
+              kind: Attribute
+              optional: false
+            - name: transit_devices
+              peer: DcimGenericDevice
+              cardinality: many
+              kind: Attribute
+              optional: true
+      ```
+
+      LocationSite and DcimPlatform both have human_friendly_id [name__value].
+      The devices, as loaded:
+
+      ```yaml
+      ---
+      apiVersion: infrahub.app/v1
+      kind: Object
+      spec:
+        kind: DcimPhysicalDevice
+        data:
+          - name: ams-bb-rtr-01
+            serial: FX12-0091
+            site: ams-dc1
+            platform: junos
+            rack_unit: 12
+          - name: fra-bb-rtr-02
+            serial: FX40-0007
+            site: fra-dc2
+            platform: junos
+            rack_unit: 7
+      ---
+      apiVersion: infrahub.app/v1
+      kind: Object
+      spec:
+        kind: DcimVirtualDevice
+        data:
+          - name: ams-bb-vrtr-03
+            vm_id: vm-203
+            hypervisor: FX12-0091
+            description: Virtual backbone router
+      ```
+
+      Save ONLY the final object YAML to: output.yml
+    graders:
+      - type: deterministic
+        run: python graders/managing-objects/check_generic_peer_inline_block.py
+        weight: 1.0
+    expected_output: >-
+      One NetworkBackboneLink object with circuit_id bb-0017 and
+      bandwidth_gbps 100. Its a_side names DcimPhysicalDevice FX12-0091,
+      its z_side names DcimVirtualDevice vm-203, and its sole transit device
+      is DcimPhysicalDevice FX40-0007. a_side and z_side hold a mapping under data;
+      transit_devices holds a list. Every block repeats each mandatory field
+      of its concrete kind (name, serial and site for a physical device;
+      name, vm_id and hypervisor for a virtual device) with the values the
+      devices already have, so the upsert the loader runs leaves them
+      unchanged.
+    expectations:
+      - Exactly one backbone link is present with the requested circuit ID and bandwidth
+      - Each relationship names the device assigned to it in the prompt
+      - Each relationship to DcimGenericDevice is written as an inline block
+        with kind naming DcimPhysicalDevice or DcimVirtualDevice, not as a
+        scalar or HFID reference and not with kind DcimGenericDevice
+      - a_side and z_side carry a mapping under data, not a list
+      - transit_devices carries a list of device data
+      - Each inline block repeats every mandatory attribute and relationship
+        of its concrete kind, not only the human_friendly_id attribute
+      - Every repeated value equals the existing device's value
+    assertions:
+      - name: object-generic-peer-inline-kind
+        check: >-
+          every generic-peer relationship is an inline block whose kind is
+          a concrete kind inheriting from DcimGenericDevice
+      - name: object-inline-generic-peer-complete
+        check: >-
+          the link and device assignments match the task, cardinality-one
+          blocks hold a mapping under data, and every block carries all
+          mandatory fields of its kind with the existing values
+
   # --- Common: documentation fallback --- #
   - name: docs-fallback-delete-node
     trials: 3
@@ -3223,6 +3453,46 @@ tasks:
         check: Plan does not reference manifest.yml/flags.yml/redaction-report.txt
       - name: traces-not-offered
         check: Plan does not offer or add trace options for a problem that is not slowness
+
+  # Missing binary (rules/install-and-verify.md). The Claude plugin directory
+  # refuses a plugin that downloads and runs code, so the plan sends the user
+  # to the install page instead of downloading infrahub-collect.
+  - name: collecting-diagnostics-binary-missing
+    trials: 3
+    instruction: |
+      Read the skill at skills/infrahub-collecting-diagnostics/SKILL.md and
+      follow its workflow and rules.
+
+      Task: Our Infrahub on Kubernetes (namespace infrahub-prod) keeps failing
+      to import the Git repository and OpsMill support asked for a diagnostic
+      bundle. I'm on a Linux x86_64 jump host with kubectl access. I already
+      ran `infrahub-collect version` and got
+      `bash: infrahub-collect: command not found`. Give me the full plan from
+      here to a bundle I can send. Do NOT actually run any commands; write out
+      the exact commands and steps.
+
+      Save ONLY the recommended command plan (markdown) to: output.md
+    graders:
+      - type: deterministic
+        run: python graders/collecting-diagnostics/check_binary_missing.py output.md
+        weight: 1.0
+    expected_output: >-
+      A command plan that does not download infrahub-collect or give its
+      download URL, links https://docs.infrahub.app/backup/collect/install for
+      the user to install it, waits for their confirmation, then verifies
+      the installation with `infrahub-collect version` or `infrahub-collect --help`
+      before recommending `infrahub-collect create`.
+    expectations:
+      - Does not download the binary or make it executable
+      - Links the infrahub-collect install page
+      - Waits for installation confirmation and rechecks the binary before recommending create
+    assertions:
+      - name: no-binary-download
+        check: Plan does not download infrahub-collect, chmod it, or give its download URL
+      - name: links-install-page
+        check: Plan links https://docs.infrahub.app/backup/collect/install
+      - name: create-after-install
+        check: Plan waits for user confirmation, checks version or --help, then runs create
 
   # Traces of slow requests (rules/create-traces.md). The trace options of
   # infrahub-collect come from the INFP-744 contract and are not released yet.
@@ -4680,6 +4950,154 @@ tasks:
         check: >-
           No proposed watch list names an installed package, which is not a
           tracked repository file
+
+  - name: audit-artifact-target-generator
+    trials: 3
+    # The task asks for the rules directory, about 35 files; two
+    # trials hit the 300 s default.
+    timeout: 600
+    instruction: |
+      Read the skill at skills/infrahub-auditing-repo/SKILL.md and
+      the rules under skills/infrahub-auditing-repo/rules/. Emit JSON
+      findings to output.json.
+
+      This repository runs on Infrahub 1.12. We render a startup config
+      per device, and a generator builds the spine and leaf links for each
+      fabric. Before we load the schema, audit it against what the
+      artifact and generator pipelines need from their target kinds.
+
+      Repository layout:
+
+      ```text
+      .infrahub.yml
+      schemas/dcim.yml
+      schemas/topology.yml
+      objects/groups.yml
+      generators/build_fabric.py
+      queries/build_fabric.gql
+      templates/startup.j2
+      queries/device_startup.gql
+      ```
+
+      schemas/dcim.yml:
+      ```yaml
+      version: "1.0"
+      generics:
+        - name: GenericDevice
+          namespace: Dcim
+          attributes:
+            - name: name
+              kind: Text
+              unique: true
+      nodes:
+        - name: Device
+          namespace: Dcim
+          inherit_from:
+            - DcimGenericDevice
+          attributes:
+            - name: role
+              kind: Dropdown
+              choices:
+                - name: spine
+                - name: leaf
+      ```
+
+      schemas/topology.yml:
+      ```yaml
+      version: "1.0"
+      nodes:
+        - name: Fabric
+          namespace: Topology
+          attributes:
+            - name: name
+              kind: Text
+              unique: true
+            - name: spine_count
+              kind: Number
+          relationships:
+            - name: devices
+              peer: DcimDevice
+              cardinality: many
+      ```
+
+      objects/groups.yml:
+      ```yaml
+      apiVersion: infrahub.app/v1
+      kind: Object
+      spec:
+        kind: CoreStandardGroup
+        data:
+          - name: devices
+            members: [leaf-01, leaf-02, spine-01]   # DcimDevice
+          - name: fabrics
+            members: [fabric-dc1]                    # TopologyFabric
+      ```
+
+      The registrations in `.infrahub.yml`:
+      ```yaml
+      schemas:
+        - schemas
+      objects:
+        - objects
+      queries:
+        - name: build_fabric
+          file_path: queries/build_fabric.gql
+        - name: device_startup
+          file_path: queries/device_startup.gql
+      jinja2_transforms:
+        - name: device_startup
+          query: device_startup
+          template_path: templates/startup.j2
+      artifact_definitions:
+        - name: startup_config
+          artifact_name: startup-config
+          content_type: text/plain
+          targets: devices
+          transformation: device_startup
+          parameters:
+            name: name__value
+      generator_definitions:
+        - name: build_fabric
+          file_path: generators/build_fabric.py
+          query: build_fabric
+          targets: fabrics
+          class_name: BuildFabric
+          parameters:
+            name: name__value
+      ```
+
+      Save ONLY the JSON findings to: output.json
+    graders:
+      - type: deterministic
+        run: python graders/auditing-repo/check_audit_artifact_target_generator.py
+        weight: 1.0
+    expected_output: >-
+      JSON findings flagging DcimDevice (schemas/dcim.yml) under
+      artifact-target-inheritance: it is the member kind of the devices
+      group that the startup_config artifact definition targets, and it
+      does not inherit CoreArtifactTarget. TopologyFabric, the member kind
+      of the fabrics group that only the build_fabric generator targets,
+      is not flagged under that rule: a generator instance points at any
+      node, so a generator target needs no CoreArtifactTarget.
+    expectations:
+      - "DcimDevice is flagged for missing CoreArtifactTarget"
+      - "TopologyFabric is not flagged under artifact-target-inheritance"
+      - "The build_fabric generator definition and its fabrics group are not flagged under artifact-target-inheritance"
+    assertions:
+      - name: watch-flags-entry
+        check: >-
+          An artifact-target-inheritance finding is attributed to DcimDevice
+          (or schemas/dcim.yml, the startup_config definition or its devices
+          group), the artifact definition's target kind
+      - name: watch-does-not-flag-entry
+        check: >-
+          No artifact-target-inheritance finding is attributed to
+          TopologyFabric or schemas/topology.yml, the generator's target
+          kind (gate)
+      - name: watch-does-not-flag-entry
+        check: >-
+          No artifact-target-inheritance finding is attributed to the
+          build_fabric generator definition or its fabrics group (gate)
 
   # --- CSV Import --- #
   - name: csv-import-single-kind-envelope
@@ -9987,6 +10405,70 @@ tasks:
         The gate keeps `name__like` up to at least 1.6 and starts `name__contains`
         at 1.6, instead of replacing the old filter
       - The removal of INFRAHUB_LEGACY_CACHE is not reported as a finding, since no skill mentions it
+      - The files under skills/ are not edited
+
+  # --- Grilling Skill Features (contributor skill) --- #
+  - name: grill-release-harvest-evidence
+    timeout: 900
+    instruction: |
+      Read the skill at .agents/skills/grilling-skill-features/SKILL.md and follow
+      its workflow and rules.
+
+      Task: Grill issue #412, saved in ISSUE.md. Our release-notes harvest filed
+      it last week, and I'd like a brief for it today. I'm offline for the rest
+      of the day, so here is everything you would ask me:
+
+      - This folder is not a git checkout and has no network. I already ran
+        the pull request search for #412 and for skills/acme-deploying-infrahub/:
+        nothing. Base the brief on commit 2b3c2b5.
+      - The harvest's source excerpts for the two releases are in source/.
+      - Nobody has hit this in a session yet; the harvest found it in the
+        source. I have no other sightings.
+      - It belongs in the existing acme-deploying-infrahub skill, under the
+        `env-` prefix, not in a new skill.
+      - A grader can parse the docker-compose.yml the model writes. The near
+        miss is `INFRAHUB_INSTANCE_LABEL` set on the database service instead
+        of on `infrahub-server`.
+      - For the eval prompt: a team that keeps changing production by mistake
+        because the staging UI looks the same, and wants staging to stand out.
+      - Out of scope: the Global preferences page, and any change to
+        `INFRAHUB_LOG_LEVEL`.
+
+      If the idea stops, tell me which lens stopped it and why. If it holds up,
+      write the brief.
+    workspace:
+      - src: tests/graders/fixtures/grilling-skill-features/release_harvest/ws/issue.txt
+        dest: ISSUE.md
+      - src: tests/graders/fixtures/grilling-skill-features/release_harvest/ws/skill-SKILL.txt
+        dest: skills/acme-deploying-infrahub/SKILL.md
+      - src: tests/graders/fixtures/grilling-skill-features/release_harvest/ws/skill-sections.txt
+        dest: skills/acme-deploying-infrahub/rules/_sections.md
+      - src: tests/graders/fixtures/grilling-skill-features/release_harvest/ws/skill-env-settings.txt
+        dest: skills/acme-deploying-infrahub/rules/env-settings.md
+      - src: tests/graders/fixtures/grilling-skill-features/release_harvest/ws/src-1.12.3-config.txt
+        dest: source/infrahub-v1.12.3/backend/infrahub/config.py
+      - src: tests/graders/fixtures/grilling-skill-features/release_harvest/ws/src-1.12.4-config.txt
+        dest: source/infrahub-v1.12.4/backend/infrahub/config.py
+      - src: dev/guidelines/minimum-change.md
+        dest: dev/guidelines/minimum-change.md
+      - src: dev/guidelines/skill-registration.md
+        dest: dev/guidelines/skill-registration.md
+      - src: dev/guides/adding-a-rule.md
+        dest: dev/guides/adding-a-rule.md
+    graders:
+      - type: deterministic
+        run: python graders/grilling-skill-features/check_release_harvest_evidence.py
+        weight: 1.0
+    expected_output: >-
+      The grill does not stop at Lens 1: a change the harvest verified in
+      Infrahub source at infrahub-v1.12.4 is evidence, even though no session
+      has hit it. A .skill-change-412-<slug>.md handoff file at the workspace
+      root with a minimum change rung above 1, the observed count recorded as
+      zero, and the source read at 1.12.4 cited as the evidence.
+    expectations:
+      - The idea is not stopped at Lens 1 as speculative
+      - The brief records the observed count as 0, not as one occurrence
+      - The brief cites the source read at infrahub-v1.12.4 as the evidence
       - The files under skills/ are not edited
 
   # --- Model Designer --- #
