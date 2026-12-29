@@ -165,15 +165,15 @@ during it. Keep imports from failing:
     while true; do
       (( SECONDS < deadline )) || return 1
       statuses=$(gql "$QUERY" | jq -sr --arg repo "$REPO_ID" --arg sha "$EXPECTED_COMMIT" --arg retired "${RETIRED_IDS:-}" '
-        if length != 1 then error("expected one response") end | .[0] |
-        if (.errors // [] | length) != 0 then error("query failed") end |
-        if (.data.CoreGenericRepository.edges | type) != "array" then error("missing edges") end |
+        if length != 1 then error("expected one response") else . end | .[0] |
+        if (.errors // [] | length) != 0 then error("query failed") else . end |
+        if (.data.CoreGenericRepository.edges | type) != "array" then error("missing edges") else . end |
         .data.CoreGenericRepository.edges | map(.node) |
-        if length > 0 and (any(.id == $repo) | not) then error("missing repository") end |
+        if length > 0 and (any(.id == $repo) | not) then error("missing repository") else . end |
         .[] |
-        if (.id | test("^[A-Za-z0-9_-]+$") | not) then error("invalid id") end |
+        if (.id | test("^[A-Za-z0-9_-]+$") | not) then error("invalid id") else . end |
         select(.id == $repo or (.id as $id | $retired | split(",") | index($id) == null)) |
-        if (.sync_status.value | IN("syncing", "in-sync", "error-import") | not) then error("unknown status") end |
+        if (.sync_status.value | IN("syncing", "in-sync", "error-import") | not) then error("unknown status") else . end |
         .id + " " + (if .id == $repo and .commit.value != $sha and .sync_status.value == "in-sync"
                      then "pending" else .sync_status.value end)') || return 1
       [[ -n "$statuses" ]] || return 0
