@@ -3,6 +3,7 @@
 import ast
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -1977,6 +1978,8 @@ def teardown_runner():
     try:
         _mod._require_teardown_runner()
     except SystemExit as exc:
+        if "CI" in os.environ:
+            pytest.fail(str(exc))
         pytest.skip(str(exc))
 
 
