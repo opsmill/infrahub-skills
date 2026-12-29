@@ -163,6 +163,8 @@ jobs:
         with:
           node-version: "24"
 
+      - name: Install grader isolation dependencies
+        run: sudo apt-get update && sudo apt-get install -y bubblewrap jq libseccomp2
       - name: Install dependencies
         # jinja2: the transform-artifact-query-scope grader renders the
         # answer's template offline.
@@ -170,9 +172,6 @@ jobs:
           pip install pyyaml jinja2
           npm i -g skillgrade @anthropic-ai/claude-code
 
-      - name: Install isolation for generator teardown and shared import tests
-        if: matrix.skill == 'managing-generators' || matrix.skill == 'managing-checks'
-        run: sudo apt-get update && sudo apt-get install -y bubblewrap libseccomp2
       - name: Run skillgrade (${{ matrix.skill }})
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
