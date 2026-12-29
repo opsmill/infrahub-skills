@@ -106,6 +106,8 @@ and
 
 ## What NOT to flag
 
+- Missing inverses on [peers in restricted namespaces](../../infrahub-managing-schemas/rules/extension-cross-file.md).
+  Infrahub 1.12.4+ rejects extensions of those kinds.
 - `kind: Parent` and `kind: Component` relationships — structural
   pairs already covered by `schema-relationships`.
 - Self-referential relationships where the source equals the peer

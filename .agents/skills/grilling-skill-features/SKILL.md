@@ -36,9 +36,9 @@ $ARGUMENTS
 You interview. You do not design the rule alone, and you do not implement
 anything here. The one deliverable is a design brief, written so a grader
 could be built against it without asking anything further. An idea with no
-observed failure is not something this repo needs a rule for yet: say so
-and stop at rung 1 of the minimum change ladder. That is a successful
-outcome, not an incomplete one.
+evidence of a failure (Lens 1 names what counts) is not something this repo
+needs a rule for yet: say so and stop at rung 1 of the minimum change
+ladder. That is a successful outcome, not an incomplete one.
 
 ## Tool usage
 
@@ -104,10 +104,21 @@ rule shows, because there is nothing to take it from.
 
 Name what an agent does wrong today, in concrete terms, and how that was
 observed: a real session, a review comment, a pattern seen more than once.
-An idea with no observed failure is speculative and stops at rung 1 of the
-ladder. Skip it, and say so in one line.
 
-Then ask how many times, not just whether. One occurrence can be model
+If no agent has hit the problem, check whether the guidance conflicts
+with behavior verified in Infrahub, infrahub-sdk, or MCP server source
+at a final release tag. A gap in coverage counts too. The behavior can
+be unchanged across releases. For example, a harvest may find a warning
+missing from a skill even though both releases behave the same way.
+
+Use the source citation from `harvesting-release-notes` when available.
+A release note alone or a finding marked `UNVERIFIED` does not qualify.
+For a verified gap with no observed failure, write `Observed count: 0`,
+cite the source as `<tag>:<path>` in the brief, and go on to Lens 2.
+Without either an observed failure or a verified gap, stop at rung 1
+and say why in one line.
+
+For an observed failure, ask how often it happened. One occurrence can be model
 variance rather than a gap in the guidance, and a rule written from a single
 anomaly encodes that session instead of an invariant. A single occurrence
 does not disqualify the idea, but it argues for an advisory rule, or for

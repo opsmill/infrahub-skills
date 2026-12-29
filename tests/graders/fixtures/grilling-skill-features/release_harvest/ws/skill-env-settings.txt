@@ -1,0 +1,20 @@
+# Environment settings
+
+Set these on the `infrahub-server` service of each instance.
+
+| Variable | Production | Staging |
+| --- | --- | --- |
+| `INFRAHUB_ADDRESS` | `https://infrahub.acme.example` | `https://infrahub-staging.acme.example` |
+| `INFRAHUB_DB_ADDRESS` | `database` | `database` |
+| `INFRAHUB_LOG_LEVEL` | `INFO` | `DEBUG` |
+
+## Example
+
+```yaml
+services:
+  infrahub-server:
+    environment:
+      INFRAHUB_ADDRESS: https://infrahub-staging.acme.example
+      INFRAHUB_DB_ADDRESS: database
+      INFRAHUB_LOG_LEVEL: DEBUG
+```

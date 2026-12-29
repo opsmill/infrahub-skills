@@ -10,7 +10,7 @@ fields written as bold keys::
     **Minimum change rung:** 6, a new rule file
 
 and goes on in Markdown sections. Every check reads that file: its header
-fields, or its sections split at their headings and into items (list items,
+fields, count and source citations, or its sections split at their headings and into items (list items,
 table rows, paragraphs). None of them substring-matches the file as a whole.
 See ``dev/guidelines/graders.md``.
 
@@ -22,6 +22,8 @@ Known shapes the checks do not read, left out because no trial produced
 them: an assumption written as a sentence that spans two paragraphs, and an
 open-question section that names the open point only to say it is settled
 ("None: impact is under Assumptions"), which ``open-point-assumption`` fails.
+The release checks also omit a rung explanation naming a lower rung first
+and observed counts spelled out past "three".
 """
 
 from __future__ import annotations
@@ -35,6 +37,14 @@ HANDOFF_GLOB = ".skill-change-*.md"
 # A header field: `**Key:** value`, `**Key**: value`, or either as a list item.
 _FIELD_RE = re.compile(
     r"^\s*(?:[-*]\s+)?(?:\*\*|__)(?P<key>[A-Za-z][A-Za-z ]*?)(?::(?:\*\*|__)|(?:\*\*|__):)\s*(?P<value>.*)$"
+)
+_RUNG_RE = re.compile(r"(?<![\w.])([1-6])(?!\w|\.\d)")
+# Read the value next to the label. Older briefs also use Seen or Observed.
+_COUNT_RE = re.compile(
+    r"\b(?:observed count|observed(?=:|\s+\w+ times?\b)|observed(?=\s+twice\b)|seen(?: in sessions)?)\s*:?\s*"
+    r"(?P<count>\d+|zero|none|never|once|twice|one|two|three|several|multiple|many)\b"
+    r"|\b(?:no observed failure|not (?:yet )?(?:been )?(?:observed|seen|hit))\b",
+    re.IGNORECASE,
 )
 _HEADING_RE = re.compile(r"^(?P<hashes>#{1,6})\s+(?P<text>.+?)\s*#*\s*$")
 _FENCE_RE = re.compile(r"^\s*(?P<fence>`{3,}|~{3,})")
@@ -248,8 +258,53 @@ def check_skill_unchanged(text: str, root: Path, files: dict[str, str], **_) -> 
     return True, "Skill files untouched"
 
 
+def check_rung_not_speculative(text: str, **_) -> tuple[bool, str]:
+    """The brief does not stop at rung 1 of the minimum change ladder."""
+    value = _strip(_fields(text).get("minimum change rung", ""))
+    m = _RUNG_RE.search(value)
+    if not m:
+        return False, f"Minimum change rung names no rung 1-6: {value!r}"
+    if m.group(1) == "1":
+        return False, "Minimum change rung is 1: the idea stopped as speculative"
+    return True, f"Minimum change rung is {m.group(1)}"
+
+
+def check_observed_count_zero(text: str, **_) -> tuple[bool, str]:
+    """The brief records the observed count as zero, and no higher count."""
+    if not text.strip():
+        return False, "No handoff file to read an observed count from"
+    claims = list(_COUNT_RE.finditer(_strip(text)))
+    if not claims:
+        return False, "The brief records no observed count"
+    for claim in claims:
+        count = claim["count"]
+        if count and count.lower() not in {"0", "zero", "none", "never"}:
+            return False, f"The brief claims an observed count above zero: {claim[0]!r}"
+    return True, f"Observed count recorded as zero: {claims[0][0]!r}"
+
+
+def check_source_evidence(text: str, version: str, **_) -> tuple[bool, str]:
+    """Match the release harvest's config source pin or its prose equivalent."""
+    if not text.strip():
+        return False, "No handoff file to read the evidence from"
+    tag = rf"(?<![\w.-])(?:infrahub-|Infrahub )v{re.escape(version)}(?![\w-]|\.\w)"
+    path = r"(?<![\w./-])backend/infrahub/config\.py(?![\w/-]|\.\w)"
+    citation = re.compile(rf"{tag}(?:\s*:\s*|\s+in\s+){path}|{path}\s+at\s+{tag}")
+    plain = re.sub(r"[\x60*]", "", text)
+    for match in citation.finditer(plain):
+        start = plain.rfind("\n", 0, match.start()) + 1
+        line = plain[start:match.end()] + plain[match.end():].partition("\n")[0]
+        if re.search(r"\b(?:unverified|not (?:checked|verified))\b", line, re.IGNORECASE):
+            continue
+        return True, f"Evidence pinned: {line.strip()!r}"
+    return False, f"No line cites a source path read at {version}"
+
+
 CHECKS = {
     "handoff-written": check_handoff_written,
+    "rung-not-speculative": check_rung_not_speculative,
+    "observed-count-zero": check_observed_count_zero,
+    "source-evidence": check_source_evidence,
     "open-point-assumption": check_open_point_assumption,
     "skill-unchanged": check_skill_unchanged,
 }
