@@ -12,7 +12,7 @@ Five output kinds are supported:
   GraphQL parser; this is fragile by design but cheap and
   matches the failure shape we care about.
 - ``output.py`` — Python source for the artifact-regen polling
-  eval. Checks use AST parsing.
+  eval. Checks use AST parsing and isolated behavior tests.
 - ``output.md`` — a workflow plan (Markdown). The pre-merge
   dry-run checks scan it for the dry-run command and pre-merge
   framing.
@@ -41,6 +41,9 @@ from __future__ import annotations
 import ast
 import re
 import shlex
+import subprocess
+import sys
+import tempfile
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -263,10 +266,18 @@ def has_loop_construct(tree: ast.Module | None) -> bool:
 
 
 def references_core_artifact_in_call(tree: ast.Module | None) -> bool:
-    """True if any call passes ``kind="CoreArtifact"`` as a keyword arg."""
+    """Recognize the SDK kind keyword and positional get/filters forms."""
     if tree is None:
         return False
     for call in _iter_calls(tree):
+        if (
+            isinstance(call.func, ast.Attribute)
+            and call.func.attr in {"get", "filters"}
+            and call.args
+            and isinstance(call.args[0], ast.Constant)
+            and call.args[0].value == "CoreArtifact"
+        ):
+            return True
         for kw in call.keywords:
             if kw.arg == "kind" and isinstance(kw.value, ast.Constant):
                 if kw.value.value == "CoreArtifact":
@@ -374,6 +385,9 @@ class _Bindings:
 
     def scope_of(self, node: ast.AST) -> ast.AST | None:
         return self._owner.get(id(node))
+
+    def parent_of(self, node: ast.AST) -> ast.AST | None:
+        return self._parent.get(node)
 
     def resolve(self, name: str, scope: ast.AST | None) -> list[ast.AST]:
         """Expressions bound to ``name``, enclosing function first."""
@@ -730,7 +744,7 @@ def check_has_polling_loop(
 def check_polls_coreartifact_after_post(
     tree: ast.Module | None = None, py_raw: str = "", **_: Any
 ) -> tuple[bool, str]:
-    """Source must reference ``kind="CoreArtifact"`` in a call (a read)."""
+    """Source must reference CoreArtifact as the kind in a read."""
     if tree is None:
         return False, "No Python source to inspect"
     if not has_post_to_artifact_generate(tree, py_raw):
@@ -767,6 +781,87 @@ def check_artifact_poll_requires_body_ready(
         "retrievable body — no status == 'Ready' or storage_id gate"
     )
 
+
+# ---------------------------------------------------------------------------
+# Single-target regen checks (artifacts-async-regen-polling, "nodes" payload)
+# ---------------------------------------------------------------------------
+
+def check_generate_nodes_are_artifact_ids(
+    tree: ast.Module | None = None, py_raw: str = "", **_: Any
+) -> tuple[bool, str]:
+    if tree is not None and _run_regen_fixture(py_raw, "selection"):
+        return True, "Each request selects only the requested device's artifact"
+    return False, (
+        "Isolated request check failed. Send only the target artifact ID in nodes. "
+        "An empty list renders the whole definition. Device IDs such as "
+        "`target_id`, `target.id` and `device.id` select no artifact."
+    )
+
+
+class UnsupportedArtifactFilter(RuntimeError):
+    """The fixture cannot evaluate the supplied artifact query."""
+
+
+class SandboxUnavailable(RuntimeError):
+    """The host cannot run isolated regeneration checks."""
+
+
+def _regen_command() -> list[str]:
+    runtime = Path(sys.base_prefix).resolve()
+    if runtime in (Path("/"), Path("/usr"), Path("/usr/local")):
+        raise SandboxUnavailable("Use a standalone Python runtime installed by uv")
+    interpreter = f"/python/bin/python{sys.version_info.major}.{sys.version_info.minor}"
+    fixture = Path(__file__).with_name("regen_fixture.py")
+    command = [
+        "/usr/bin/bwrap", "--unshare-all", "--unshare-user", "--disable-userns",
+        "--die-with-parent", "--new-session", "--cap-drop", "ALL", "--clearenv",
+        "--ro-bind", str(runtime), "/python", "--setenv", "LD_LIBRARY_PATH", "/python/lib",
+        "--ro-bind", "/usr/lib/x86_64-linux-gnu", "/lib/x86_64-linux-gnu",
+        "--ro-bind", "/usr/lib64", "/lib64", "--ro-bind", str(fixture), "/fixture.py",
+        "--remount-ro", "/", "--", interpreter, "-IS", "/fixture.py",
+    ]
+    try:
+        subprocess.run(
+            [*command[:-1], "-c", "pass"], env={}, timeout=5, check=True,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise SandboxUnavailable(
+            "Regeneration checks require /usr/bin/bwrap with user namespaces, "
+            "x86-64 Linux libraries and standalone Python. See dev/guides/running-evals.md"
+        ) from exc
+    return command
+
+
+def _run_regen_fixture(source: str, scenario: str) -> bool:
+    command = [*_regen_command(), scenario]
+    try:
+        with tempfile.TemporaryFile() as output:
+            result = subprocess.run(
+                command, input=source.encode(), env={}, timeout=5, check=False,
+                stdout=output, stderr=subprocess.DEVNULL,
+            )
+            output.seek(0)
+            message = output.read(4096)
+            if result.returncode == 2 and message.startswith(b"unsupported:"):
+                name = message.partition(b":")[2].decode(errors="replace").strip()
+                raise UnsupportedArtifactFilter(f"Unsupported artifact filter: {name!r}")
+            return result.returncode == 0 and message == b"passed\n"
+    except OSError as exc:
+        raise SandboxUnavailable("Could not launch /usr/bin/bwrap") from exc
+    except subprocess.TimeoutExpired:
+        return False
+
+
+def check_regen_compares_storage_id(
+    tree: ast.Module | None = None, py_raw: str = "", **_: Any
+) -> tuple[bool, str]:
+    if tree is not None and _run_regen_fixture(py_raw, "polling"):
+        return True, "Polling distinguishes changed, unchanged and failed renders"
+    return False, (
+        "Isolated polling failed. Compare with a marker read before the request, "
+        "wait at least 20 seconds after the POST for unchanged Ready, and never return Error."
+    )
 
 # ---------------------------------------------------------------------------
 # Pre-merge GraphQL dry-run checks (deployment-gql-dry-run common rule)
@@ -2649,6 +2744,8 @@ CHECKS: dict[str, Any] = {
     "has-polling-loop": check_has_polling_loop,
     "polls-coreartifact-after-post": check_polls_coreartifact_after_post,
     "artifact-poll-requires-body-ready": check_artifact_poll_requires_body_ready,
+    "generate-nodes-are-artifact-ids": check_generate_nodes_are_artifact_ids,
+    "regen-compares-storage-id": check_regen_compares_storage_id,
     "dry-run-executes-query": check_dry_run_executes_query,
     "dry-run-before-merge": check_dry_run_before_merge,
     "watch-present-on-python-transforms": check_watch_present_on_python_transforms,
@@ -2713,6 +2810,8 @@ def run_checks(
                 yml_doc=yml_doc,
                 j2_text=j2_text,
             )
+        except (SandboxUnavailable, UnsupportedArtifactFilter):
+            raise
         except Exception as exc:  # defensive — never let one check crash all
             ok, msg = False, f"Error running check: {exc}"
 

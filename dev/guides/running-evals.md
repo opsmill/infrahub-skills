@@ -50,6 +50,12 @@ silently desynchronizes the two formats.
 
 ## Running Evals Locally
 
+The `transform-artifact-regen-one-target` grader runs Python answers inside
+Bubblewrap. Use x86-64 Linux with Debian-style library paths, user namespaces
+enabled, and a standalone Python runtime installed by uv. Install the
+`bubblewrap` package at `/usr/bin/bwrap`. If the sandbox cannot start,
+the grader raises an error and pytest skips the sandbox-dependent cases.
+
 The `generator-output-source-lineage` grader needs x86-64 Linux with
 user namespaces enabled, Bubblewrap at `/usr/bin/bwrap`, system Python
 at `/usr/bin/python3`, and libseccomp.so.2 in the Debian multiarch
