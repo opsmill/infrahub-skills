@@ -155,19 +155,23 @@ offline).
   the same `identifier`
 - Identifier convention: `__` separator
   (e.g., `parent__children`)
-- Component relationships:
-  `kind: Component` + `cardinality: many`
-- Parent relationships:
-  `kind: Parent` + `cardinality: one`
-- Component/Parent pairs must share the same `identifier`
+- Follow [schema-relationships](./rules/schema-relationships.md)
+  to check both sides of each ownership pair, including
+  optional Parents and single-child Components.
 
 ### 2.5 Hierarchy checks
 
 - If any node/generic has `hierarchical: true`, verify:
   - A generic exists with `hierarchical: true`
   - Nodes specify `parent` and `children` fields
-  - Root nodes have `parent: null`
-  - Leaf nodes have `children: null`
+  - Root nodes have `parent: ""` and leaves have `children: ""`
+    to block direct assignments during node saves.
+  - Check each kind's `parent` for ways to select a leaf,
+    directly or through a generic. On new kinds, null or
+    omitted parents default to the hierarchy generic. See
+    [which field controls a write](../infrahub-managing-schemas/rules/hierarchy-setup.md#which-field-controls-a-write).
+  - Before suggesting changes to existing kinds, check the
+    [schema update behavior by release](../infrahub-managing-schemas/rules/hierarchy-setup.md#changing-an-existing-kind).
   - Full kind used in `parent` and `children` values
 
 ### 2.6 Display settings
@@ -333,6 +337,8 @@ convention).
 - Every `artifact_definitions.transformation` must
   match a transform `name` (python or jinja2)
 - Content type should match the transform's return type
+- Read [rules/artifact-target-inheritance.md](./rules/artifact-target-inheritance.md)
+  when checking target kinds for artifact definitions.
 
 ### 5.4 Parameter mapping
 
@@ -515,14 +521,28 @@ The default verdict is `clear (unverified)`.
   carrying a single, fixed value with no competing Profile
   offering a different value is doing the job of an attribute
   `default_value`.
-- `yagni-unused-generate-flag` (step 3, MEDIUM) —
-  `generate_profile: true` / `generate_template: true` with no
-  Profile/template instance or `object_template` reference
-  anywhere in the repo.
+- `yagni-unused-generate-flag` (step 3, MEDIUM) — a Profile
+  kind (`generate_profile` true **or missing**) with no Profile
+  instance, `profiles:` assignment, or read in a query,
+  Transform, or Check. For `generate_template: true`, look for
+  a template instance or `object_template` reference. See the
+  [rule](rules/yagni-unused-generate-flag.md) for exceptions.
+  One finding per schema file.
 - `yagni-template-profile-confusion` (step 3, MEDIUM) — an
   Object Template pushing shared constant values with no
   structural children (a Profile's job), or a Profile
   approximating cloned structure (a Template's job).
+- `yagni-imperative-allocation-vs-resource-pool` (step 2,
+  MEDIUM) — also a schema rule: a unique `kind: Number`
+  attribute (or one in a `uniqueness_constraints` entry)
+  whose next free value people pick by hand with no
+  `CoreNumberPool`, a number unique per parent drawn from a
+  single pool shared across parents without `allocation_scope`,
+  and a `kind: Text` identifier assigned the same way as the
+  manual number. Require evidence of next-free selection for both.
+  Exclude ordering indices and externally assigned numbers. Exempt separate pools with different
+  ranges per parent. See 9.4 and the rule for the
+  finding text and the Infrahub 1.12 version gate.
 
 ### 9.2 Check rules
 
@@ -531,6 +551,15 @@ The default verdict is `clear (unverified)`.
 
 ### 9.3 Transform rules
 
+- `yagni-artifact-query-shape-too-broad` (step 4, LOW) — an
+  artifact query reads a shared collection (every VLAN in a
+  site) that its renderer filters down to the target's own
+  members, while the schema already reaches those members
+  from the target. Resolve the artifact definition through
+  its transform to the query and renderer first, and skip
+  inventories and renderers that consume the whole
+  collection. The generator counterpart is
+  `yagni-generator-query-shape-too-broad` in 9.4.
 - `yagni-python-transform-that-could-be-jinja2` (step 5, LOW)
 
 ### 9.4 Generator rules
@@ -547,7 +576,11 @@ The default verdict is `clear (unverified)`.
   output shape duplicates an existing generic.
 - `yagni-generator-query-shape-too-broad` (step 4, LOW) —
   the trigger group in the data query, focal-exclude
-  loops, or `>2` top-level kind sections. Frequently
+  loops, `>2` top-level kind sections, or a query that
+  fetches every candidate's nested details while the
+  Python picks one winner on its keys (fetch all, then
+  pick; cite the query and the Python selection in
+  `sites`). Frequently
   co-occurs with `yagni-missing-inverse-forces-python-filter`;
   re-check both together.
 - `yagni-imperative-allocation-vs-resource-pool` (step 2, MEDIUM) —
@@ -556,8 +589,13 @@ The default verdict is `clear (unverified)`.
   built-in resource pool (`allocate_next_ip_prefix` /
   `allocate_next_ip_address`, `CoreIPPrefixPool` /
   `CoreNumberPool`). Strongest signal: the same generator
-  already allocates another resource from a pool. Do not
-  flag deterministic derivations that persist no allocation.
+  already allocates another resource from a pool. "A
+  request may name its own value" is no reason to keep the
+  allocator on Infrahub 1.12 or later (`from_pool`,
+  `attach_to_pool()`). Do not flag deterministic
+  derivations that persist no allocation, or a number that
+  follows a convention (a group number equal to the VLAN
+  ID). The schema half of the rule is listed in 9.1.
 - `yagni-generator-redundant-save-on-rerun` (step 4, LOW) —
   an unconditional `save()` of an output the Generator
   fetched and whose values an unchanged rerun does not
@@ -597,7 +635,32 @@ form carries the same `rule`, `severity`,
 `ladder_step`, `file`, and `replacement` fields as the
 markdown report — the two are different
 serialisations of the same finding set, ordered the
-same way.
+same way. `rule` is the name of the rule file the
+finding applies, without `.md`, for example
+`artifact-target-inheritance`. A description in your
+own words does not tell the reader which rule to open.
+
+When a finding recommends `generate_profile: false`, include
+`"instance_check": "required before load"` in that finding.
+The replacement must tell the operator to check the running
+instance for existing Profile objects before loading the change.
+
+For JSON findings under `yagni-imperative-allocation-vs-resource-pool`,
+keep the explanation in `replacement`. Record each applicable number
+pool decision as a separate field on that same finding.
+
+- Set `pool` to `new` or `existing`. For each new pool on 1.12 or
+  later, set `ranges` to `cover_existing` and `attachment` to
+  `before_allocation`. On older servers use `attachment: unsupported`.
+- Set `scope` to `global` or the scoping relationship name, such as
+  `parent_interface`. Set `requested_values` to `automatic_only` or
+  `from_pool` (including SDK `attach_to_pool`). Before 1.12 use
+  `global` and `automatic_only`.
+- For a custom allocator, set `allocator` to `remove` or `keep`.
+- For a proposed kind change, use `kind_change: author_decides`
+  and record the server verdict in `existing_instance` as
+  `refuses_change` or `accepts_change`. Explain the refusal in
+  `replacement` when the instance already holds the attribute.
 
 A finding about one registration in `.infrahub.yml`
 keeps `file: .infrahub.yml` and names the registration
@@ -613,7 +676,7 @@ ones that apply to it:
 
 | Field | Type | Carried by |
 | ----- | ---- | ---------- |
-| `sites` | list of `path` or `path:line` | Any finding proposing a removal or rename. Every live reference site, from a repo-wide search; a file nothing registers, includes or imports is dead code, not a site ([Check 3](rules/audit-cites-all-reference-sites.md)). `file` locates the finding; `sites` is the set to change |
+| `sites` | list of `path` or `path:line` | Any finding proposing a removal or rename, and a fetch-all-then-pick query-shape finding, which lists the query and the Python selection site. Every live reference site, from a repo-wide search; a file nothing registers, includes or imports is dead code, not a site ([Check 3](rules/audit-cites-all-reference-sites.md)). `file` locates the finding; `sites` is the set to change |
 | `verified_against` | string | Any finding whose claim rests on something it had to go and check. Names the artifact introspected and its version for a proposed filter, schema field or config key, and records an incomplete or unrun reference sweep for `sites`. States plainly when verification was not possible; an in-repo analogy is not verification |
 | `feasibility` | verdict token | Any generic-extraction finding. Defaults to `clear (unverified)`; see the rule's feasibility gate for the full verdict list |
 

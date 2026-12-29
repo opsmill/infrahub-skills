@@ -1,0 +1,46 @@
+query switch_startup($switch: String!) {
+  CampusSwitch(name__value: $switch) {
+    edges {
+      node {
+        name { value }
+        site { node { vlans { edges { node { vlan_id { value } name { value } } } } } }
+        interfaces {
+          edges {
+            node {
+              name { value }
+              mode { value }
+              access_vlan { node { vlan_id { value } name { value } } }
+              native_vlan { node { vlan_id { value } name { value } } }
+              tagged_vlans { edges { node { vlan_id { value } name { value } } } }
+              cable {
+                node {
+                  firewall_port {
+                    node {
+                      units {
+                        edges {
+                          node {
+                            unit { value }
+                            vlan { node { vlan_id { value } name { value } } }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+        vlan_interfaces {
+          edges {
+            node {
+              name { value }
+              ip_address { value }
+              vlan { node { vlan_id { value } name { value } } }
+            }
+          }
+        }
+      }
+    }
+  }
+}

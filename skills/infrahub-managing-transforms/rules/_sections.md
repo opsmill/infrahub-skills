@@ -19,7 +19,8 @@
 5. **Artifacts (artifacts-)** -- HIGH. Connecting
    transforms to output files via artifact_definitions,
    content types, targets (CoreArtifactTarget),
-   parameter mapping, async regeneration polling
+   parameter mapping, stored query fields that trigger
+   regeneration, async regeneration polling
    (the /api/artifact/generate endpoint is fire-and-forget),
    and declaring the transform's dependency closure with
    `watch.files` so regeneration triggers on the right
@@ -39,4 +40,7 @@
    query that feeds the transform. Covers union-typed
    relationships (DcimDevice.location, Organization*) that
    require inline fragments (... on Type { fields }) to
-   avoid "Cannot query field 'X' on type 'Y'" errors.
+   avoid "Cannot query field 'X' on type 'Y'" errors, and
+   scoping an artifact's query to the rendered target so a
+   change to a shared collection does not select every
+   target.

@@ -1,0 +1,16 @@
+$ uv run invoke test
+........................................                                 [100%]
+40 passed in 3.12s
+
+$ uv run invoke lint
+rumdl: no issues found
+yamllint: no issues found
+All checks passed.
+
+$ uv run python scripts/sync-evals.py && git diff --quiet -- evaluations/ && echo "evals in sync"
+evals in sync
+
+$ skillgrade --eval=vlan-id-integer --trials=1
+vlan-id-integer  trial 1  score 1.00  PASS
+
+$ git log -p --reverse main..HEAD > branch-log.patch

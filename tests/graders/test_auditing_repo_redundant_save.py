@@ -72,7 +72,7 @@ def test_violating_fixture_fails_on_the_count(tmp_path):
     assert result["score"] == 0.0
     failed = _failed(result)
     assert set(failed) == {"yagni-finding-count"}, failed
-    assert "emitted 3 times" in failed["yagni-finding-count"]
+    assert "emitted 3 time(s), expected exactly 1" in failed["yagni-finding-count"]
 
 
 def test_near_miss_fails_on_the_line(tmp_path):

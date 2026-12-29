@@ -362,7 +362,10 @@ Before running `infrahubctl schema check`, verify:
 - [ ] No existing relationship's immutable fields (`identifier`, `direction`, `branch`, `hierarchical`) are being changed — see [relationship-identifiers](./rules/relationship-identifiers.md)
 - [ ] All Component relationships have a matching Parent on the other node
 - [ ] All hierarchical nodes inherit from a generic with `hierarchical: true`
-- [ ] Root hierarchical nodes have `parent: null`
+- [ ] Root kinds have `parent: ""` and leaf kinds have `children: ""`.
+      Check that no kind can select a leaf through its own
+      [parent field](./rules/hierarchy-setup.md#which-field-controls-a-write).
+      For existing kinds, check the [schema update behavior by release](./rules/hierarchy-setup.md#changing-an-existing-kind).
 - [ ] All `Dropdown` attributes have `choices` defined
 - [ ] `human_friendly_id` is set on nodes that will be user-facing
 - [ ] `uniqueness_constraints` use `__value` suffix for attributes

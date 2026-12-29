@@ -1,0 +1,24 @@
+---
+name: acme-writing-checks
+description: >-
+  Writes Python checks that validate data in an Infrahub proposed change.
+  TRIGGER when: someone asks for a check, a validation, or a CI gate on
+  Infrahub data.
+---
+
+# Writing checks
+
+## Workflow
+
+1. Write the GraphQL query the check needs. Read
+   [rules/check-structure.md](rules/check-structure.md) for the query file
+   and its registration.
+2. Write the check class, a subclass of `InfrahubCheck`, with a `validate()`
+   method. See [rules/check-structure.md](rules/check-structure.md).
+3. Register the check in `.infrahub.yml` under `check_definitions`.
+
+## Rule Categories
+
+| Prefix | Covers |
+| --- | --- |
+| `check-` | the check class, its query, and its registration |

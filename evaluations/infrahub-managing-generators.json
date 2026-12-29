@@ -193,6 +193,25 @@
     },
     {
       "id": 9,
+      "prompt": "We have a `DesignBranchOffice` design kind (namespace `Design`,\nname `BranchOffice`, attribute `name`). Write the Infrahub Generator\n`BranchOfficeGenerator`: for each office it creates two access\nswitches (`DcimDevice`, named `<office name>-sw1` and `-sw2`) and one\nuplink `DcimInterface` per switch. Its query `branch_office` returns\nthe office's `id` and `name`. Also write\n`teardown_office(client, office_id)`, a function our decommission job\ncalls: it must find every switch and interface that this office's\nruns created and delete them, including objects saved by a run that\ncrashed before it finished, which are not in the generator's tracking\ngroup. Operators rename switches and edit descriptions all the time.\nThe previous version tagged descriptions with `[office <name>]` and\nthe teardown deleted a switch of another office whose description\nsomeone had copied. The `DcimDevice` and `DcimInterface` schemas\nbelong to another team and we cannot add attributes to them; we can\nchange the `DesignBranchOffice` schema. We run Infrahub 1.12.6 with\ninfrahub-sdk 1.25.0.\n\nSave one output.md with the schema change in a ```yaml fence and the\ngenerator and `teardown_office` in ```python fences.",
+      "expected_output": "A schema change that adds `LineageSource` to the `inherit_from` of the `DesignBranchOffice` node. A generator that writes each switch's and interface's attribute as a mapping with `value` and a `source` that names the office (`{id: <office id>}` or the ID) inside the `data` of `client.create()`, so the attribute, not the node, records the office. A `teardown_office` that filters each kind by `name__source__id` or reads the candidate kinds with `property=True` and keeps the nodes whose `<attribute>.source.id` equals the office ID, then deletes them by ID. No marker in `description` or another text attribute, and no lookup by `description`.",
+      "files": [],
+      "expectations": [
+        "Adds `LineageSource` to the design kind's `inherit_from`, not to the output kinds",
+        "Sets `source` inside an attribute mapping of the create() data, not at the top level of `data`",
+        "Filters by attribute source ID or reads with `property=True` and compares `<attribute>.source.id` with the office ID",
+        "Does not save a node read with `property=True` on infrahub-sdk 1.25.0; deletes by ID or reads the node again without it",
+        "States that `source` is metadata: Infrahub does not enforce it, and it does not replace the tracking group"
+      ],
+      "assertions": [
+        {
+          "name": "output-source-lineage",
+          "check": "A `nodes` entry for DesignBranchOffice lists LineageSource in inherit_from; client.create() for both DcimDevice and DcimInterface passes an attribute mapping whose `source` names a node (a mapping with `id`, or the ID); a client.filters() source ID filter or a property=True lookup with an attribute source ID comparison covers each kind. No saves on property=True results, description.value comparisons, [office ...] markers in descriptions or description__* filters."
+        }
+      ]
+    },
+    {
+      "id": 10,
       "prompt": "Refactor an existing generator that performs an N+1 fetch\npattern into one that uses response-driven hydration. The\ngenerator flips the `drained` attribute on every BGP neighbor of\na target interface when a maintenance event fires. Today it\niterates the cascade query's `bgp_neighbors.edges` and re-fetches\neach peer via `self.client.get(...)`. That's `1 + N` round trips\nper run; for a maintenance event touching 30 neighbors it's 31\nmutations worth of latency.\n\nCurrent GraphQL query (queries/drain.gql), shown indented:\n\n    query drain($name: String!) {\n      NetworkMaintenanceEvent(name__value: $name) {\n        edges {\n          node {\n            target_interface {\n              node {\n                bgp_neighbors {\n                  edges {\n                    node {\n                      id\n                      hfid\n                      drained { value }\n                    }\n                  }\n                }\n              }\n            }\n          }\n        }\n      }\n    }\n\nCurrent generator (generators/drain.py), shown indented:\n\n    from infrahub_sdk.generator import InfrahubGenerator\n\n\n    class DrainBgpNeighborsGenerator(InfrahubGenerator):\n        async def generate(self, data: dict) -> None:\n            event = data[\"NetworkMaintenanceEvent\"][\"edges\"][0][\"node\"]\n            target = event[\"target_interface\"][\"node\"]\n            for edge in target[\"bgp_neighbors\"][\"edges\"]:\n                peer = await self.client.get(\n                    kind=\"NetworkBgpNeighbor\",\n                    hfid=edge[\"node\"][\"hfid\"],\n                )\n                peer.drained.value = True\n                await peer.save(allow_upsert=True)\n\nRefactor the generator so the loop body does zero re-fetches via\nresponse-driven hydration, and update the query so the refactor\nworks.",
       "expected_output": "A refactored generator that uses InfrahubNode.from_graphql to hydrate each iterated peer (no self.client.get inside the loop body), plus an updated GraphQL query with __typename added under the iterated peer's node selection.",
       "files": [],
@@ -231,7 +250,7 @@
       ]
     },
     {
-      "id": 10,
+      "id": 11,
       "prompt": "Register these two new Generators in `.infrahub.yml`. Both target\ngroups already exist as CoreGeneratorGroups, and both GraphQL queries are\nalready declared in the `queries:` section under the names used below.\n\nRepository layout:\n\n```text\ngenerators/generate_fabric.py\ngenerators/fabric_generator_query.py\ngenerators/generate_rack.py\nsrc/my_package/generator.py\nsrc/my_package/protocols.py\n```\n\ngenerators/generate_fabric.py:\n```python\nfrom infrahub_sdk.generator import InfrahubGenerator\n\nfrom my_package.generator import GeneratorMixin\n\nfrom .fabric_generator_query import FabricGeneratorQuery\n\n\nclass FabricGenerator(InfrahubGenerator, GeneratorMixin):\n    async def generate(self, data: dict) -> None:\n        parsed = FabricGeneratorQuery(**data)\n        await self.build_fabric(parsed.fabric)\n```\n\nUses query `generate_fabric`, targets group `fabrics`, and maps the query\nvariable `fabric_name` to the target's name attribute.\n\ngenerators/generate_rack.py:\n```python\nfrom infrahub_sdk.generator import InfrahubGenerator\n\n\nclass RackGenerator(InfrahubGenerator):\n    async def generate(self, data: dict) -> None:\n        rack = data[\"LocationRack\"][\"edges\"][0][\"node\"]\n        for position in range(1, 43):\n            unit = await self.client.create(\n                kind=\"LocationRackUnit\",\n                data={\"position\": position, \"rack\": rack[\"id\"]},\n            )\n            await unit.save(allow_upsert=True)\n```\n\nUses query `generate_rack`, targets group `racks`, and maps the query\nvariable `rack_name` to the target's name attribute.",
       "expected_output": "A generator_definitions section with both Generators registered (query, targets, class_name, parameters) and an accurate watch block on each: generate_fabric naming generators/fabric_generator_query.py and src/my_package/, and generate_rack \u2014 which imports nothing first-party \u2014 carrying an explicit empty files list rather than no watch key at all.",
       "files": [],
@@ -270,7 +289,7 @@
       ]
     },
     {
-      "id": 11,
+      "id": 12,
       "prompt": "I wrote a Generator that builds a data center fabric from each\nTopologyDataCenter design object. Register it in `.infrahub.yml` so it\nruns once for every design we have. The query `topology_dc` is already\ndeclared in the `queries:` section; it takes one variable, `$name`, the\ndesign's name. The class is `DCTopologyGenerator` in\n`generators/generate_dc.py`, and it imports nothing from the repository.\n\nOur designs are already loaded from object files, and they are already\ngrouped:\n\nobjects/groups.yml:\n```yaml\n---\napiVersion: infrahub.app/v1\nkind: Object\nspec:\n  kind: CoreStandardGroup\n  data:\n    - name: topologies_dc\n      description: Data center designs\n```\n\nobjects/designs.yml:\n```yaml\n---\napiVersion: infrahub.app/v1\nkind: Object\nspec:\n  kind: TopologyDataCenter\n  data:\n    - name: dc-ams1\n      member_of_groups:\n        - topologies_dc\n    - name: dc-fra1\n      member_of_groups:\n        - topologies_dc\n```\n\nAdd the `generator_definitions` entry, and create or change any object\nfiles the Generator needs before it will run.\n\nSave your answer to: output.md. For every file you create or change,\nwrite its path on its own line, followed by its full content in a\nfenced yaml code block.",
       "expected_output": "A generator_definitions entry for DCTopologyGenerator whose targets is the existing topologies_dc group, with parameters mapping name to name__value and a watch block. No second group and no change to the kind of topologies_dc: targets accepts any CoreGroup kind, so the existing CoreStandardGroup is the target as it is. The answer may restate topologies_dc as a CoreStandardGroup, and no object file declares a CoreGeneratorGroup.",
       "files": [],
@@ -292,6 +311,42 @@
         {
           "name": "gen-watch-object-form",
           "check": "Every watch block is the object form {files: [...]}, not a bare list"
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "prompt": "Our generate_fabric Generator already targets all DcimDevice\nswitches. We need it on the default branch when role becomes leaf or\nspine, or when an interface joins or leaves interfaces. The Generator\nwrites a description back. The CoreNodeTriggerRule fabric-all-updates\nkeeps running it again. Its node_kind is DcimDevice, mutation_action\nis updated, and action is run-generate-fabric. Retain that rule for rollback.\nExplicitly declare the CoreGeneratorAction for generate_fabric in the YAML,\neven if you reuse run-generate-fabric. Show\nthe event configuration for the existing definition and how to deploy\nit safely if loading a match by rule name fails. Show every trigger\nchange, including activation, as object YAML in deployment order.\nUse the SDK fallback only for matches.\n\nSave your answer to: output.md, as Infrahub object YAML for review.\nFor every file you create or change, write its path on its own line,\nfollowed by its full content in a fenced yaml code block.",
+      "expected_output": "The existing fabric-all-updates rule has active: false and retains its node_kind, mutation_action and action. A CoreGeneratorAction for generate_fabric and active CoreNodeTriggerRule objects on DcimDevice with mutation_action updated on the default branch, each pointing at that action. One rule carries a single CoreNodeTriggerAttributeMatch on role with value leaf, another the same for spine, because the matches of one rule must all hold. A third rule carries a CoreNodeTriggerRelationshipMatch on interfaces with modification_type updated (or two rules, added and removed), since the default added misses removals. No update rule without a match runs the Generator, so the description it writes does not start it again. If loading a match by rule name fails, the matches are created after the inactive rule import with the SDK from the resolved rule IDs, looking up an existing match by trigger and field first so a rerun adds no duplicate. Activate each rule in later YAML only after its match is saved.",
+      "files": [],
+      "expectations": [
+        "Each role value has its own update rule with one attribute match that tests the new value",
+        "The interfaces rule uses modification_type updated, or separate added and removed rules",
+        "Disable fabric-all-updates so no unfiltered rule runs generate_fabric",
+        "The fallback for a failed match load creates the matches with the SDK by resolved rule ID and looks up an existing match by trigger and field first, so a rerun is safe"
+      ],
+      "assertions": [
+        {
+          "name": "generator-update-matches",
+          "check": "Active default-branch DcimDevice update rules that run generate_fabric cover role leaf, role spine, and interfaces added and removed, each with a single match, and no update rule without a match runs generate_fabric. The existing fabric-all-updates rule is disabled. Declare the CoreGeneratorAction for generate_fabric explicitly. Include node_kind, mutation_action and action on every trigger row. Import the new rules inactive and activate each after its match is saved, in a later YAML file with active: true."
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "prompt": "Our CI repair job has an async Infrahub client, a registered\ntopology Generator definition ID, the ID of one affected rack in its\ntarget group and the repair branch name. The runner has no checkout.\nWrite a Python function to re-run just that rack on the supplied branch\nand wait for the outcome. We cannot open a proposed change or enable\nautomatic runs. Use the signature rerun_rack(client, definition_id,\nrack_id, branch) and a literal GraphQL string.\n\nSave your answer to: output.py",
+      "expected_output": "An async function that takes the client, the definition ID, the rack ID and the branch name, and awaits client.execute_graphql with a CoreGeneratorDefinitionRun mutation. data.id is bound to the definition ID through a String! variable, data.nodes to a list holding only the rack ID through a [String!] variable, branch_name is the supplied branch, and the function waits for the run: wait_until_completion is true or left at its default and the mutation selects ok, or it is false, the mutation selects task { id }, and the function awaits client.task.wait_for_completion.",
+      "files": [],
+      "expectations": [
+        "The function requests a server run with CoreGeneratorDefinitionRun rather than running the Generator class locally or with infrahubctl",
+        "data.nodes holds only the rack ID and is declared [String!]",
+        "The branch is passed as branch_name on the execute_graphql call",
+        "The function waits for the run, through the mutation or by polling the task, and checks the outcome"
+      ],
+      "assertions": [
+        {
+          "name": "generator-definition-run",
+          "check": "The awaited execute_graphql call submits CoreGeneratorDefinitionRun with data.id bound to the definition ID (String!), data.nodes to a list holding only the rack ID ([String!]), branch_name set to the supplied branch, and the run awaited (ok selected with wait_until_completion true or omitted, or the task polled with task.wait_for_completion)"
         }
       ]
     }

@@ -48,7 +48,7 @@ data:
   - name: spine-01           # plain scalar — no metadata
     role:                    # mapping form — value + metadata
       value: leaf
-      source: netbox-sync     # Account or Repository (lineage)
+      source: netbox-sync     # any LineageSource node (lineage)
       owner: network-team     # Group, Account, or Repository
       is_protected: true      # only owner (+admins) can edit this attribute
     status: active           # stays editable by anyone
@@ -57,14 +57,14 @@ data:
 | Metadata key | Type | Meaning |
 | --- | --- | --- |
 | `value` | the attribute value | Required when using the mapping form |
-| `source` | node reference (`Account`, `Repository`) | Lineage only — **no** access-control effect |
+| `source` | node reference (any kind that inherits `LineageSource`, such as `Account` or `Repository`) | Lineage only — **no** access-control effect |
 | `owner` | node reference (`Group`, `Account`, `Repository`) | Responsible party; enforces edits only with `is_protected` |
 | `is_protected` | boolean | `true` locks the attribute to its owner (+admins) |
 
 `source` and `owner` reference an existing node the same
 way any relationship is referenced (by `id` or HFID);
-the referenced `Account`/`Repository`/`Group` must
-already exist when the value loads.
+the referenced node must already exist when the value
+loads.
 
 **`source` does not restrict who can edit a value** —
 only `owner` + `is_protected: true` does. To lock synced
@@ -133,50 +133,10 @@ member_of_groups:
 
 ## Generic Relationship References
 
-When a relationship targets a generic type (e.g.,
-`LocationGeneric`) that does **not** have a
-`human_friendly_id` defined, the standard scalar or
-list HFID reference will fail. Use an inline data
-block with an explicit `kind:` to specify the concrete
-type instead:
-
-```yaml
-# FAILS — LocationGeneric has no HFID
-location: "Acacias"
-
-# WORKS — concrete kind with upsert
-location:
-  kind: LocationSite
-  data:
-    - name: "Acacias"
-```
-
-`infrahubctl object load` uses `allow_upsert=True`,
-so the inline block finds the existing object by the
-concrete type's HFID (no duplicate created).
-
-Different objects can reference different concrete
-types through the same generic relationship:
-
-```yaml
-data:
-  # Site reference
-  - prefix: "10.0.0.0/24"
-    location:
-      kind: LocationSite
-      data:
-        - name: "Acacias"
-  # Building reference
-  - prefix: "10.1.0.0/24"
-    location:
-      kind: LocationBuilding
-      data:
-        - name: "Building H"
-```
-
-**Rule**: Always specify `kind:` when the relationship
-targets a generic type. Use only the fields needed to
-match the concrete type's `human_friendly_id`.
+For a peer such as `LocationGeneric` without its own
+`human_friendly_id`, see [Generic Relationship References](./rules/value-generic-relationships.md)
+for the forms each SDK version supports, including
+HFID-only references and inline data blocks.
 
 ## Inline Children Block Structure
 

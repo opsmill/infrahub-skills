@@ -50,7 +50,9 @@ Issues are grouped by category so the most critical problems are addressed first
 | Uncommitted Python or query changes | Flags them, since Infrahub syncs from the git ref, not the working tree |
 | Bootstrap data placed under `objects/` | Flags it, since every sync re-imports and overwrites edits made through the UI |
 | A Python transform or generator with no `watch` dependency declaration | Flags the missing key, which otherwise re-fingerprints the definition on every commit |
+| A generator query that returns every candidate's nested details while the Python picks one winner on its keys | Flags the query and the selection code together, and recommends returning keys and IDs first, then loading the winner's details in a request the generator already makes only if edits to those details need no rerun or another trigger covers them |
 | A proposed fix based on a sibling query rather than the schema itself | Verifies the filter or syntax against the actual schema and version before proposing it |
+| An artifact query that reads a shared collection its template filters down to the target's own members | Flags it as a LOW cost finding only when it can cite the parameter mapping, the broad selection, the template filter, and a narrower schema path on the target's kind; skips inventories and templates that print the whole collection |
 
 ## What it checks
 
@@ -102,10 +104,11 @@ Issues are grouped by category so the most critical problems are addressed first
 Beyond correctness, the auditor flags places where a from-scratch schema, Python, or denormalized data is doing work a cheaper option already handles (an off-the-shelf marketplace schema or a built-in Infrahub layer), for example:
 
 - Any domain hand-rolled from scratch when the [Infrahub Marketplace](https://marketplace.infrahub.app/) already publishes it: the auditor flags common marketplace-published domains (DCIM, location, organization, circuits, cabling) via an offline signature heuristic, so reuse them with `infrahubctl marketplace get <namespace>/<name>` and `inherit_from` instead of redefining the model
-- A check that re-implements a uniqueness, presence, or allowed-values rule the schema can enforce as a constraint
+- A check that re-implements a rule the schema can enforce: uniqueness (including uniqueness a generic already declares for every kind that inherits it), presence, allowed values, a pattern on each item of a `List`, the limits of a Number attribute (`min_value`, `max_value`, `excluded_values`), or a peer that must share the node's parent (`common_parent`). Checks on a peer's kind or on the allowed parent in a tree are reported as model changes
 - A Python transform that only formats strings, where a Jinja2 template would do
-- A generator that hardcodes data belonging in `objects/`, reinvents a built-in IPAM/VLAN primitive, or hand-rolls subnet/IP/VLAN/port allocation instead of using a resource pool
-- A Profile containing a single never-varying value that an attribute `default_value` would cover, or a `generate_profile`/`generate_template` flag enabled with no consumer in the repo
+- A generator that hardcodes data belonging in `objects/`, reinvents a built-in IPAM/VLAN primitive, or hand-rolls subnet/IP/VLAN/port allocation instead of using a resource pool, including, on Infrahub 1.12 or later, an allocator kept because a request may name its own value
+- A unique number, such as an ASN, that people assign by typing the next free value into object files with no number pool, or, on Infrahub 1.12 or later, a number unique per parent (a sub-interface tag) drawn from one unscoped pool shared across parents. On Infrahub 1.12 or later the auditor recommends attaching the numbers already in use to the pool, and an `allocation_scope` for the per-parent case
+- A Profile containing a single never-varying value that an attribute `default_value` would cover, or a Profile or template kind with no consumer in the repo (a node that leaves `generate_profile` out still generates a Profile kind, because the flag defaults to true)
 - A generator that stamps a fixed structure an Object Template could clone, or an Object Template used to push shared values (or a Profile used to clone structure), the wrong tool for the job in each case
 - A generator that saves an output it fetched on every run, when an unchanged rerun writes the same values: the auditor suggests comparing first and keeping the unchanged output in the run's tracking group with `add_related_nodes` instead of saving it
 
