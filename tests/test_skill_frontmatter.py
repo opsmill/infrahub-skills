@@ -390,3 +390,69 @@ def test_boundaries_pointer_stays_one_line() -> None:
             f"{name}: Boundaries grew to {len(body.splitlines())} lines. "
             "It is a pointer; the list lives in AGENTS.md."
         )
+
+
+def test_feature_evidence_routes() -> None:
+    """Only scripts may omit the check. Each stage must consult the same routing table."""
+    skills = ROOT / ".agents/skills"
+    handoff = skills / "skill-pipeline-common/handoff-format.md"
+    rows = [
+        tuple(cell.strip() for cell in line.strip("|").split("|"))
+        for line in _section(handoff, "## Feature evidence").splitlines()
+        if line.startswith("|")
+    ]
+    assert rows[2:] == [
+        (
+            "Scored guidance",
+            "Trial mean",
+            "Task name",
+            "Check",
+            "Four fixtures",
+            "Red eval",
+            "Green and unread evals",
+        ),
+        (
+            "Provisional guidance",
+            "Prompts and rubric scores",
+            "n/a",
+            "Check",
+            "Four fixtures",
+            "Four cases then check trials",
+            "Verified trials and check pytest",
+        ),
+        (
+            "Script",
+            "n/a",
+            "n/a",
+            "n/a",
+            "Pytest cases",
+            "Failing pytest",
+            "Passing pytest",
+        ),
+    ]
+    for skill, heading in [
+        ("grilling-skill-features", "## Approval gate"),
+        ("test-driving-skill-changes", "## Hard gate"),
+        ("implementing-skill-changes", "## Verify"),
+    ]:
+        section = _section(skills / skill / "SKILL.md", heading)
+        assert (
+            "(../skill-pipeline-common/handoff-format.md#feature-evidence)" in section
+        )
+
+
+def test_provisional_guidance_decision() -> None:
+    """A rubric alone cannot authorize skipping a scored task."""
+    skill = ROOT / ".agents/skills/test-driving-skill-changes/SKILL.md"
+    section = _section(skill, "## Guidance class")
+    rows = [
+        tuple(cell.strip() for cell in line.strip("|").split("|"))
+        for line in section.splitlines()
+        if line.startswith("|")
+    ]
+    assert rows[2:] == [
+        ("Four fixtures", "Any unexpected result", "Stop and fix the check or fixtures"),
+        ("Temporary check trials", "Any valid score below 1.0", "Return for scored guidance"),
+        ("Temporary check trials", "Missing, invalid or stale evidence", "Stop and rerun"),
+        ("Temporary check trials", "Five valid 1.0 scores per prompt for every claim", "Verify the exception"),
+    ]

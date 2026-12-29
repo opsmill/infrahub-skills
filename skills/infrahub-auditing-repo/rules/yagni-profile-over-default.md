@@ -13,8 +13,9 @@ tags: audit, yagni, profile, defaults
 
 ## What It Checks
 
-A Profile (`generate_profile: true` on a node, plus a Profile
-instance in `objects/`) that carries a **single, fixed value set
+A Profile (a node whose `generate_profile` is true or missing,
+since it defaults to true, plus a Profile instance in
+`objects/`) that carries a **single, fixed value set
 that never varies per object**. If every object assigned the
 Profile would get the exact same value, and there is no second
 Profile offering a different value for the same attribute, the
@@ -37,8 +38,9 @@ that operators re-tune centrally. One constant value is a
 
 ## Checks
 
-1. A node has `generate_profile: true` and exactly one Profile
-   instance exists for it in `objects/`.
+1. A node generates a Profile kind (`generate_profile` true or
+   missing) and exactly one Profile instance exists for it in
+   `objects/`.
 2. That Profile sets a value for an attribute that is otherwise
    identical to what a plain `default_value` would produce — no
    other Profile instance offers a competing value for the same

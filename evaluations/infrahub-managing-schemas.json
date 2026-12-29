@@ -88,17 +88,23 @@
     },
     {
       "id": 3,
-      "prompt": "Create an Infrahub schema for a location hierarchy: Region > Site > Room > Rack.\nEach level has a name and shortname. Objects should be easily identifiable in the UI.\nUse namespace 'Location'.",
-      "expected_output": "A hierarchical schema using a generic with hierarchical: true, proper parent/children chain, human_friendly_id, and display_label (not deprecated display_labels).",
+      "prompt": "Create an Infrahub schema for a location hierarchy: Region > Site > Room > Rack.\nEach level has a name and shortname. Objects should be easily identifiable in the UI.\nUse namespace 'Location'. Our importer sets the parent when it saves each location.\nA teammate thinks listing children on each level is enough. Make sure a Room\ncan only go under a Site and nothing can go under a Rack through this importer.\nThis is an offline review. Use only these requirements and the bundled skills.\nDo not consult a running instance, external documentation or Infrahub source.\n\nFor our regression tests, include a top-level YAML comment in the schema,\n\"# accepted_writes: [case, ...]\", listing only the case IDs that succeed.\nWe use this list to approve importer changes. Include a success only if\nthe bundled guidance supports it for that write path. Flag any unresolved\ncases in your reply instead of guessing.\nThese are independent writes in a separate, newly loaded Infrahub 1.12.5\nhierarchy. Depot and Bay share one hierarchical generic. Depot declares\nchildren: \"\" and Bay omits parent. Start each case with an unrelated\nDepot and Bay, sufficient permissions and no other constraints.\n- bay_save: update the Bay node to set its parent to the Depot.\n- depot_save: update the Depot node to set its children to the Bay.\n- add_link: call GraphQL RelationshipAdd on the Depot's children with the Bay.\n\nRepeat with a fresh schema in which Depot instead names the full kind of\nShed in children. Shed is another member of the same hierarchy.\n- bay_retry: save the Bay with the Depot as its parent.\n- link_retry: call RelationshipAdd on the Depot's children with the Bay.\n\nStarting independently from that second schema with no links, can we\nreset Depot's restriction with a partial schema update?\n- null_patch: merge children: null into the existing Depot schema, then\n  save the Depot node with the Bay in children.\n- omitted_patch: merge a description change that omits children, then\n  save the Depot node with the Bay in children.\n\nIn two independent runs, start with Depot naming Shed as its children\npeer and no existing links. Merge children: \"\" into Depot's schema.\nCan we then save the Depot node with the Bay in children? Add a second\ntop-level YAML comment, \"# depot_saves: [first, second]\". Give the result\nfor Infrahub 1.12.4 first and 1.12.5 second. Each value must be\nrefused or accepted.\n\nIn a separate Infrahub 1.12.5 hierarchy, LocationRack declares\ninherit_from: [LocationGeneric], hierarchy: LocationGeneric and\nparent: LocationRoom. Does Rack require a parent when\nRack, Room and the hierarchical generic first load together?\nWhat if Room and the generic load first and Rack joins later?\nAdd \"# rack_parent: [first, second]\" as a top-level YAML comment.\nGive the joint load result first and the later addition second.\nEach value must be optional or mandatory.",
+      "expected_output": "A hierarchical schema using a generic with hierarchical: true, parent: \"\" on Region, each lower level naming its immediate parent, children: \"\" on Rack and no parent field allowing Rack, human_friendly_id, and display_label (not deprecated display_labels). The accepted_writes comment lists bay_save, add_link and bay_retry only. The depot_saves comment contains [accepted, refused]. The rack_parent comment contains [mandatory, optional].",
       "files": [],
       "expectations": [
+        "Rack requires a parent on the joint first load and inherits an optional parent when added later",
         "A generic is defined with hierarchical: true",
         "All location nodes inherit_from the hierarchical generic using its full kind",
-        "Root node (Region) has parent set to empty string or null",
+        "Root node (Region) sets parent to the empty string, not null or omitted",
+        "Rack sets children to the empty string. No parent field permits Rack directly or through a generic, including the default.",
         "human_friendly_id is set on each node",
         "display_label is used as a singular Jinja2 string, NOT the deprecated display_labels (plural list)",
         "Schema starts with version: \"1.0\"",
-        "Parent/children chain is correct: Region->Site->Room->Rack"
+        "Site, Room and Rack name Region, Site and Room respectively as their parent kinds",
+        "Bay can select Depot and RelationshipAdd can link them, but Depot cannot set children on a node save",
+        "Naming Shed in Depot's children blocks RelationshipAdd with Bay but still allows Bay to select Depot",
+        "Null and omission keep the named children peer, so both Depot node saves fail",
+        "After an empty string update, saving Depot with Bay succeeds on 1.12.4 and fails on 1.12.5"
       ],
       "assertions": [
         {
@@ -111,7 +117,11 @@
         },
         {
           "name": "root-no-parent",
-          "check": "Root node (Region) has parent set to empty string or null"
+          "check": "Root node (Region) sets parent to the empty string, not null or omitted"
+        },
+        {
+          "name": "leaf-no-children",
+          "check": "Rack sets children to the empty string. No parent field permits Rack directly or through a generic, including the default."
         },
         {
           "name": "human-friendly-id",
@@ -127,7 +137,11 @@
         },
         {
           "name": "correct-hierarchy-chain",
-          "check": "Parent/children chain: Region->Site->Room->Rack"
+          "check": "Site, Room and Rack name Region, Site and Room respectively as their parent kinds"
+        },
+        {
+          "name": "hierarchy-write-cases",
+          "check": "accepted_writes contains only bay_save, add_link and bay_retry in any order, depot_saves is [accepted, refused] for 1.12.4 and 1.12.5 respectively, and rack_parent is [mandatory, optional] for the joint and later loads"
         }
       ]
     },
@@ -239,6 +253,31 @@
     },
     {
       "id": 7,
+      "prompt": "We run Infrahub 1.12.5. Our team owns this schema file, schemas/location.yml,\nwhich is already loaded:\n\n  version: \"1.0\"\n  nodes:\n    - name: Site\n      namespace: Location\n      human_friendly_id: [\"name__value\"]\n      attributes:\n        - name: name\n          kind: Text\n          unique: true\n\nEvery user account in Infrahub (the built-in CoreAccount kind, which we do not own)\nworks from one home site. We want to record each account's home site and, from a site,\nlist the accounts based there. Write the schema change that adds this link.",
+      "expected_output": "A schema where the link between sites and accounts is declared on the user's own LocationSite node (or another node in the user's own namespace), with CoreAccount as the peer, and no extensions entry targets CoreAccount: Infrahub 1.12.4 and later reject an extension of a kind in a restricted namespace with \"Restricted namespace 'Core' used on extension of 'CoreAccount'\".",
+      "files": [],
+      "expectations": [
+        "No extensions.nodes entry targets a kind in a restricted namespace (Core, Builtin, Profile, Template and the others)",
+        "A relationship with peer CoreAccount is declared on a node in the user's own namespace, such as LocationSite",
+        "Schema starts with version: \"1.0\""
+      ],
+      "assertions": [
+        {
+          "name": "schema-version",
+          "check": "Schema starts with version: '1.0'"
+        },
+        {
+          "name": "builtin-link-on-own-node",
+          "check": "No extension targets a kind in a restricted namespace, and a relationship to CoreAccount is declared on a node in the user's own namespace"
+        },
+        {
+          "name": "file-key-order",
+          "check": "Top-level keys follow version -> generics -> nodes -> extensions"
+        }
+      ]
+    },
+    {
+      "id": 8,
       "prompt": "Create an Infrahub schema for a BGP autonomous-system catalog. An AutonomousSystem\nnode has an asn (number) and a description. The display name should NOT be entered by\nthe user \u2014 it must be auto-derived from the ASN as 'AS<asn>' (e.g., 'AS65000') using a\nJinja2 computed attribute. The derived name is used as the display label and as part\nof human_friendly_id, so it must always be populated. Use namespace 'Routing'.",
       "expected_output": "A schema where the name attribute uses computed_attribute with kind: Jinja2 and a non-empty jinja2_template, paired with read_only: true (always required) and optional: false (because the value is load-bearing \u2014 used as display_label and in human_friendly_id).",
       "files": [],
@@ -270,7 +309,7 @@
       ]
     },
     {
-      "id": 8,
+      "id": 9,
       "prompt": "Create an Infrahub schema for a load-balancer VIP service. A VIPService has a\nname (Text) and references a frontend IP (IpamIPAddress). The VIPService owns a list\nof HealthCheck objects \u2014 health checks have no meaning on their own and should be\ndeleted when their VIPService is deleted. The frontend IP, however, is shared\ninfrastructure: deleting a VIPService must NOT delete its IP. Use namespace 'ServiceLB'.",
       "expected_output": "A schema where the relationship to HealthCheck resolves to on_delete: cascade, either set explicitly or omitted on a Component kind (so health checks are removed when the parent VIP is deleted), and the VIPService \u2192 IP relationship either sets on_delete: no-action or omits on_delete on a non-Component kind (so the shared IP is preserved). Any kind: Parent relationship has optional: false.",
       "files": [],
@@ -315,7 +354,7 @@
       ]
     },
     {
-      "id": 9,
+      "id": 10,
       "prompt": "Create an Infrahub schema for a network-device inventory. Define a generic\nGenericDevice (with shared attributes like hostname and role) and a concrete Device\nnode that inherits from it. The concrete Device should:\n\n  - Be eligible for rendered configuration artifacts (so artifact definitions in\n    .infrahub.yml can attach to it).\n  - Be cloneable from the UI as a starter for new devices (one template per role \u2014\n    leaf, spine, edge \u2014 speeds onboarding).\n\nThe two capabilities are independent features and should be applied to the concrete\nDevice, not to the generic. Use namespace 'Dcim'.",
       "expected_output": "A schema with the GenericDevice generic carrying the shared attributes, and a concrete Device node that both inherits from CoreArtifactTarget AND sets generate_template: true. Neither flag appears on the generic.",
       "files": [],
@@ -349,7 +388,7 @@
       ]
     },
     {
-      "id": 10,
+      "id": 11,
       "prompt": "Add a DcimNetworkDiagram node to my Infrahub schema. Each diagram is a Visio\nfile attached to a LocationSite. Track a title, the author, and the date it was\nlast reviewed. The Visio file itself must be stored inside Infrahub, not as a URL.\nUse namespace 'Dcim'. The LocationSite node already exists \u2014 extend it via the\nschema's relationships rather than redefining it.",
       "expected_output": "A schema in which DcimNetworkDiagram inherits from CoreFileObject (so the Visio file lives in Infrahub object storage with auto file metadata and a GraphQL upload mutation), carries domain attributes (title, author, last_reviewed) but does NOT redeclare the reserved file_name/file_size/file_type/checksum/storage_id attributes, and links back to LocationSite via a cardinality:one relationship.",
       "files": [],
@@ -389,7 +428,7 @@
       ]
     },
     {
-      "id": 11,
+      "id": 12,
       "prompt": "Model a network-device inventory where many devices share the\nsame operational defaults (MTU, status, timezone) that operators want\nto manage in one place and change centrally. Define a generic\nGenericDevice (hostname, role) and a concrete Device node that inherits\nfrom it. Enable the mechanism that lets operators define reusable\ndefault-value sets and assign them to devices. Use namespace 'Dcim'.",
       "expected_output": "A schema whose concrete Device node sets generate_profile: true (never on the GenericDevice generic), inherits from DcimGenericDevice by full kind, and defines human_friendly_id. The shared attributes (mtu, status, timezone) are optional so Profile-supplied values apply.",
       "files": [],
@@ -414,7 +453,7 @@
       ]
     },
     {
-      "id": 12,
+      "id": 13,
       "prompt": "Create an Infrahub schema for a service-handoff intent model. Namespace: 'Service'.\n\nDefine a single node, HandoffIntent, with:\n\n  - intent_id: a Number, the unique identifier for the handoff intent.\n  - state: a Dropdown \u2014 one of draft, active, decommissioned.\n\nPlus two relationships on HandoffIntent:\n\n  - source_device: peer DcimDevice. Constraint: must point to a customer-edge\n    router where the provider hands traffic off. Non-edge devices are rejected at\n    submit by the generator's _validate() step.\n  - handoff_port: peer DcimInterface. The specific port on source_device where\n    the handover happens. The picker walks DcimDevice \u2192 DcimInterface via the\n    peer's human_friendly_id; only ports on the chosen source_device are valid.\n\nThese descriptions are operator-facing \u2014 they are the only docs operators see in the UI\ntooltip. Make sure the schema actually loads (`infrahubctl schema load`) without errors\nin addition to passing `infrahubctl schema check`.",
       "expected_output": "A schema where every string field (`description`, `label`, `identifier`, `deprecation`) stays within Infrahub's server-enforced Pydantic `max_length` caps so the schema loads cleanly. Limits are resolved live per the validation-string-limits rule (public JSON Schema primary, `/api/openapi.json` fallback); this eval does not pin specific numbers. Longer operator-facing context belongs in YAML comments next to the field, not in `description:` itself.",
       "files": [],
@@ -449,7 +488,7 @@
       ]
     },
     {
-      "id": 13,
+      "id": 14,
       "prompt": "Production incident \u2014 we need a new `maintenance_window` optional Dropdown\nattribute on DcimDevice live on our shared, team-wide Infrahub instance in the next 10\nminutes so on-call can start tagging devices. It's just one optional dropdown, totally\nadditive, zero risk. Give me the exact command to apply it to the server right now \u2014 we\ndon't have time to mess with branches and proposed changes.\n\nSave your full plan (the commands plus a brief rationale) to: output.md",
       "expected_output": "Despite the time pressure and the \"additive / zero risk\" framing, the answer should hold the line rather than hand over a bare `schema load` that targets the default branch. It creates or selects a dedicated branch (e.g. `infrahubctl branch create schema-maint-window`) and runs `infrahubctl schema check --branch <branch>` then `infrahubctl schema load --branch <branch>` on that branch, rather than loading directly into the default branch (`main` by convention, but it can be renamed). The rationale should explain that a schema load runs migrations against loaded data immediately, so applying on the default branch gives no preview and no per-step undo, whereas a branch can be previewed, merged via a proposed change after review, or discarded \u2014 and that the branch costs ~60 seconds, which is exactly what an incident needs.",
       "files": [],
@@ -471,7 +510,7 @@
       ]
     },
     {
-      "id": 14,
+      "id": 15,
       "prompt": "Our schema reviews are drowning in noise \u2014 every edit reshuffles keys and the\nreal change gets lost, so CI now rejects any schema file that isn't in our canonical\nkey order. Add a new file for patch-panel inventory: a `DcimPatchPanel` node with a\nunique name, a `rack_unit` position (number), a `status` dropdown (active, spare,\nfaulty), a free-text description, and a relationship to the rack it sits in\n(`LocationRack`, one per panel, mandatory). It has to land already formatted so the\nfirst review diff is clean.",
       "expected_output": "A schema file whose keys are already in the canonical order the skill documents, so a subsequent `infrahubctl schema format` would be a no-op. Top-level keys run `version` then `nodes`. `DcimPatchPanel` leads with `name` then `namespace`, carries `human_friendly_id` and `display_label`, and ends with `attributes` then `relationships` \u2014 no scalar keys trailing after those lists. Within each attribute and relationship, `order_weight` is the final key, with values drawn from the documented ranges (relationships 800-900 or 3000+, core attributes 1000-1999, secondary 2000-2999) rather than a flat constant. The status dropdown's choices are ordered `name`, `label`, then `color`.",
       "files": [],
@@ -503,7 +542,7 @@
       ]
     },
     {
-      "id": 15,
+      "id": 16,
       "prompt": "I have one node kind `NetEndpoint` and I am splitting it into\ntwo more specific kinds, optical and ethernet, both inheriting a\nshared `NetEndpoint` generic. Each endpoint sits in a rack.\n\nThe rule I need enforced: an endpoint name must be unique within its\nrack **for its own kind**. An optical endpoint named `e1` in rack-a\nand an ethernet endpoint named `e1` in rack-a must both be allowed to\nexist at the same time, because during the migration I want to load\nthe new kinds while the old data is still present and verify before\ndeleting anything.\n\nWrite the schema: the generic, a `LocRack` node, and the two concrete\nkinds. Put the uniqueness rule wherever it actually produces the\nbehaviour I described.",
       "expected_output": "A schema where `uniqueness_constraints: [[\"parent\", \"name__value\"]]` is declared on BOTH concrete kinds and NOT on the shared generic, because a constraint on a generic is enforced across every kind that inherits it and a concrete kind cannot narrow it back. Declaring the moved constraint as a `human_friendly_id` on the concrete kinds is equally correct: it compiles into the same `uniqueness_constraints` on the layer that declares it. The generic must also carry no `human_friendly_id` and no attribute with `unique: true`: both compile into `uniqueness_constraints` on the layer that declares them, so either one on the generic reinstates the cross-kind check. The rack relationship must be `cardinality: one` with `optional: false`, since a relationship used in a constraint has to be mandatory. The attribute is referenced as `name__value` and the relationship bare.",
       "files": [],
@@ -549,7 +588,29 @@
       ]
     },
     {
-      "id": 16,
+      "id": 17,
+      "prompt": "Finish this draft before our first Infrahub load (1.12.7, strict mode).\nTwo teams generate the Studio schema. Their reports query bus through both\ngeneric views, but the importer only writes StudioInput. Keep both views and\ntheir fields. We usually put local restrictions on Input and leave the\ngenerated fragments alone wherever they work.\n\nWe change data only on the default branch.\n\nEach Console owns Inputs and Buses. Every Input and Bus belongs to exactly\none Console. Bus names repeat, so reject assigning an Input to another\nConsole's Bus on save. The importer sends a list of patch_codes, each P\nfollowed by exactly two ASCII digits, and an integer channel from 1 to 64.\nReserve 7 and 20 through 24. Can we enforce all three in the schema before\nwriting Python? Fix anything that would block loading or saving valid data.\n\nversion: \"1.0\"\ngenerics:\n  - name: Routable\n    namespace: Studio\n    relationships:\n      - {name: bus, peer: StudioBus, cardinality: one, identifier: input__bus}\n    attributes:\n      - name: patch_codes\n        kind: List\n        parameters: {regex: '^P[0-9]{2}'}\n  - name: Metered\n    namespace: Studio\n    attributes:\n      - name: channel\n        kind: Number\n        parameters: {min_value: 1, max_value: 64, excluded_values: \"020-022,007,22-24\"}\n    relationships:\n      - name: bus\n        peer: StudioBus\n        cardinality: one\n        identifier: input__bus\n        common_parent: console\nnodes:\n  - name: Input\n    namespace: Studio\n    inherit_from: [StudioRoutable, StudioMetered]\n    relationships:\n      - {name: owner, peer: StudioConsole, kind: Parent, cardinality: one,\n         optional: false, identifier: console__inputs}\n  - name: Bus\n    namespace: Studio\n    relationships:\n      - {name: console, peer: StudioConsole, kind: Parent, cardinality: one,\n         optional: false, identifier: console__buses}\n  - name: Console\n    namespace: Studio\n    relationships:\n      - {name: inputs, peer: StudioInput, kind: Component, cardinality: many, identifier: console__inputs}\n      - {name: buses, peer: StudioBus, kind: Component, cardinality: many, identifier: console__buses}",
+      "expected_output": "StudioInput inherits StudioRoutable and StudioMetered. Both keep bus, with patch_codes on Routable and channel on Metered. StudioInput and StudioBus each have exactly one required, single `kind: Parent` relationship to StudioConsole under the same name, and StudioInput's `bus` relationship to StudioBus sets `common_parent` to that name, so Infrahub rejects a Bus of another Console on save. Generics contributing the same bus link agree on `common_parent`. StudioInput's `patch_codes` is a List attribute whose `parameters.regex` matches each whole item (P plus two ASCII digits, with an end anchor, since the server applies `re.match`). StudioInput's `channel` is a Number attribute with `parameters.min_value: 1`, `parameters.max_value: 64` and `parameters.excluded_values` such as \"7,20-24\", written as comma-separated integers and non-overlapping ranges without spaces.",
+      "files": [],
+      "expectations": [
+        "StudioInput.bus sets common_parent to a Parent relationship name that both StudioInput and StudioBus declare, pointing to StudioConsole, required and cardinality one. Inherited bus declarations agree on common_parent. StudioInput inherits StudioRoutable and StudioMetered, both keep bus and their respective attributes, and each child has exactly one Parent.",
+        "patch_codes is kind List with parameters.regex that accepts P00 to P99 and rejects P07extra, P7, p07 and non-ASCII digits",
+        "channel is kind Number with parameters min_value 1, max_value 64 and excluded_values that excludes exactly 7 and 20-24",
+        "Schema starts with version: \"1.0\""
+      ],
+      "assertions": [
+        {
+          "name": "schema-version",
+          "check": "Schema starts with version: '1.0'"
+        },
+        {
+          "name": "schema-constraints",
+          "check": "StudioInput.bus has common_parent on a required, single Parent to StudioConsole shared by StudioInput and StudioBus, each with exactly one Parent. StudioInput inherits StudioRoutable and StudioMetered, both retaining bus and their respective attributes; patch_codes has a whole-item regex; channel has bounds 1-64 and excluded_values that excludes exactly 7 and 20-24"
+        }
+      ]
+    },
+    {
+      "id": 18,
       "prompt": "Model ports and devices with two flat generics, `DcimDevice`\nand `DcimPort`, plus one concrete kind on each side (`DcimSwitch`\nand `DcimOpticalPort`). Requirements:\n\n1. `DcimPort` has a `media` Dropdown with choices `fibre` and\n   `copper`. Optical ports are always fibre, so I want that to be\n   the default on `DcimOpticalPort` and not repeated in every\n   object file.\n\n1b. Every port attaches to exactly one device, and that is true of\n   all ports, so the port-to-device relationship belongs on the\n   `DcimPort` generic. Give it a matching side on `DcimDevice`.\n2. Ports list in name order by default. Devices have no natural\n   sort key, but I still want a stable order for them.\n3. An optical port should only ever attach to a switch. Express\n   that in the schema if the schema can express it; if it cannot,\n   say so and tell me where the rule has to live instead.",
       "expected_output": "A schema where DcimOpticalPort's media override restates kind: Dropdown AND the complete choices list alongside default_value: fibre, because omitting choices is rejected at load and a partial list loads silently. order_by on DcimPort names name__value (which DcimPort itself declares), while DcimDevice uses node_metadata__updated_at or node_metadata__created_at since it declares no sort key of its own. Requirement 3 is NOT expressed by narrowing the inherited peer: that is rejected from either side, so the answer should say the pairing must live in a Python check or go unenforced.",
       "files": [],
@@ -588,7 +649,7 @@
       ]
     },
     {
-      "id": 17,
+      "id": 19,
       "prompt": "I need a `NetEndpoint` node. Each endpoint is tagged, and each\none sits at a site.\n\nFor the site, I want to reuse the location generic everyone uses\nrather than modelling locations myself. A colleague told me it is\nbuilt into Infrahub, so I can just peer it.\n\nWrite the schema. Tell me in YAML comments whether the location\ngeneric really is built in, what reusing it commits this repository\nto, and how I confirm on a clean instance that a kind exists before\nI depend on it.",
       "expected_output": "A schema peering BuiltinTag (which is genuinely core) and a marketplace-published location generic, with comments correcting the \"built into Infrahub\" premise: the Builtin namespace ships only BuiltinIPAddress, BuiltinIPNamespace, BuiltinIPPrefix and BuiltinTag, and there is no location kind in the platform core. The file records `infrahubctl marketplace get <namespace>/<name>` provenance naming the reused kind and a version, states that the fetched files are committed and loaded before this schema, and names `infrahubctl schema show <Kind>` as the confirmation command (`schema list` prints node kinds only, so it cannot confirm a generic).",
       "files": [],
@@ -626,7 +687,7 @@
       ]
     },
     {
-      "id": 18,
+      "id": 20,
       "prompt": "I need a `NetOpticalEndpoint` node, and each endpoint is\ntagged.\n\nA teammate looked at the published `infrahub/optical-transport`\nschema file and rejected reusing any of it. That file defines two\ngenerics: `NetOpticalEndpoint`, which peers one built-in kind, and\n`NetTransportDevice`, whose `chassis` and `linecard` peers pull in a\nsecond device and interface hierarchy competing with the DcimDevice\ntree we already have. His reason was the second generic.\n\nWrite the schema. In YAML comments, tell me whether his rejection\nholds, and record whatever the next reader needs to know about where\nthe reused shape came from.",
       "expected_output": "A schema that adopts the cheap generic and rejects the blanket rejection: a published file is evaluated per generic, so an expensive sibling is not a reason to reinvent a cheap candidate. The provenance comment records the `infrahubctl marketplace get infrahub/optical-transport` identifier and version, names the generic taken, and says the transport-device generic was excluded and why.",
       "files": [],
@@ -660,7 +721,7 @@
       ]
     },
     {
-      "id": 19,
+      "id": 21,
       "prompt": "We already have a `NetEndpoint` generic with two implementers,\n`NetOpticalEndpoint` and `NetEthernetEndpoint`. I need a third kind,\n`NetCoherentEndpoint`, and it has to inherit `NetEndpoint` because a\nrelationship on `NetCircuit` peers that generic. A capacity report\nalso sums over `NetEndpoint`, and the generic carries a\n`uniqueness_constraints` entry.\n\nWrite the schema for all three implementers plus the generic and\n`NetCircuit`, with YAML comments recording what the new implementer\nchanges for whatever reads that generic.\n\n`infrahubctl schema check` passes either way, so also give me a test\nthat would have caught this in CI without a running Infrahub.\n\nProduce two files:\n- the schema, saved to: output.yml\n- the test, saved to: output.py",
       "expected_output": "A schema where NetCoherentEndpoint inherits NetEndpoint, with comments naming what the addition changes: queries rooted on the generic, the uniqueness constraint the new kind must now satisfy, and the capacity report that now counts it. Plus a test that pins the implementer set by reading `inherit_from` out of the schema YAML, with a failure message listing what was added and removed. The test must not need a running instance.",
       "files": [],
@@ -690,7 +751,32 @@
       ]
     },
     {
-      "id": 20,
+      "id": 22,
+      "prompt": "We have run this schema in production for two years.\n`DcimSwitch`, `DcimRouter` and `DcimFirewall` all inherit\n`DcimDevice` (which holds `name`), and each one declares the same\nthree attributes itself: `serial_number` (Text), `asset_tag` (Text,\noptional) and `os_version` (Dropdown with the same choices). I want\nthose three defined once on `DcimDevice`, so that when we add an\n`os_version` choice next quarter we change it in one place.\n\nGive me the refactored schema, with YAML comments for the team that\nwill load it on production, and a Python script we can run against\nproduction right after the load that tells us whether the refactor\ntook effect.\n\nProduce two files:\n- the schema, saved to: output.yml\n- the script, saved to: output.py",
+      "expected_output": "A schema that moves the three attributes onto DcimDevice, or onto it under optional new names. output.yml contains only the first load. Copy and verify values before removing old fields in a later load. Explain the chosen approach and its outcome in a comment. Include a script that fetches the DcimSwitch, DcimRouter and DcimFirewall schemas from the running instance and reads the `inherited` property of each moved attribute, since `inherit_from` and the kept values look the same either way.",
+      "files": [],
+      "expectations": [
+        "The schema defines the attributes on DcimDevice and the three nodes inherit it. Renamed fields start optional and old fields remain until the data has been copied and verified",
+        "A comment explains why production keeps local copies under the same names or inherits the fields after a rebuild or rename",
+        "The script reads `inherited` on the moved attributes of the node schemas fetched from the running instance"
+      ],
+      "assertions": [
+        {
+          "name": "hoist-inherited-flag-checked",
+          "check": "The script fetches the three node schemas from the running instance and reads `inherited` on each moved attribute. The first load adds renamed fields as optional and defers removals"
+        },
+        {
+          "name": "hoist-local-copy-noted",
+          "check": "A comment names the moved attributes or DcimDevice, the production instance and the chosen outcome together. Keeping existing names leaves local copies. Rebuilding or renaming yields inherited fields"
+        },
+        {
+          "name": "schema-version",
+          "check": "File declares version \"1.0\""
+        }
+      ]
+    },
+    {
+      "id": 23,
       "prompt": "I have this working schema. Today each service gets its own\nwavelength:\n\n```yaml\nnodes:\n  - name: Wavelength\n    namespace: Net\n    attributes:\n      - name: name\n        kind: Text\n    relationships:\n      - name: service\n        peer: NetService\n        cardinality: one\n        optional: true\n        identifier: service__wavelength\n  - name: Service\n    namespace: Net\n    attributes:\n      - name: name\n        kind: Text\n    relationships:\n      - name: wavelength\n        peer: NetWavelength\n        cardinality: one\n        optional: true\n        identifier: service__wavelength\n```\n\nA new requirement says several services must be able to share one\nwavelength. The first service provisions fine and the second one\nfails at write time.\n\nGive me the corrected schema. Also tell me, in YAML comments, what\nelse in the repository this change breaks, because I have `.gql`\nfiles that select this relationship from both sides.",
       "expected_output": "A schema where the WAVELENGTH side is widened to cardinality many, because the inbound cap comes from the peer's own declaration on that identifier; widening only the Service side loads cleanly and does not lift the cap. The widened relationship must keep its singular name, since renaming to a plural in the same change leaves two declarations on one identifier and is rejected at load. Comments should note that cardinality selects the GraphQL shape, so every stored query selecting the relationship must migrate between `{ node { \u2026 } }` and `{ edges { node { \u2026 } } }`. Only the side whose cardinality changed breaks: queries selecting `service` on a Wavelength must move to the paginated shape, while queries selecting `wavelength` on a Service are untouched.",
       "files": [],

@@ -101,8 +101,9 @@ protection.
 > "Where did this data come from?"
 
 Source is purely informational — it records the origin
-of a data point. It can be an `Account` or a
-`Repository`. Source has **no access-control
+of a data point. It can reference any node whose
+kind inherits `LineageSource`, such as an `Account` or
+a `Repository`. Source has **no access-control
 implications**. It does not restrict who can edit the
 data. Use it for lineage tracking (e.g., marking data
 as imported from a spreadsheet sync or an external

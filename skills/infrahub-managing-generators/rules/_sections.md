@@ -3,7 +3,8 @@
 1. **Architecture (architecture-)** -- CRITICAL.
    Three-component structure (target group + query + Python),
    what triggers generators, execution on proposed changes
-   and after merge.
+   and after merge, and event rules filtered by attribute or
+   relationship matches.
 
 2. **Python Class (python-)** -- CRITICAL.
    InfrahubGenerator base class, async generate() method,
@@ -44,13 +45,18 @@
    inter-object references, and natural-key preflight for
    form-driven mutations. **HIGH** for hydration —
    `InfrahubNode.from_graphql` for peer iteration to collapse
-   `O(N + 1)` round trips — and for path traversal: prefer
+   `O(N + 1)` round trips, and one batched `filters()` read
+   per kind for records outside the response, indexed by
+   relationship ID rather than the store-dependent `.peer` —
+   and for path traversal: prefer
    the SDK's `traverse_paths` to a hand-written walk, and
    constrain it by relationship identifier plus a depth
    bound, since kind filtering restricts which nodes appear
    rather than which edges are followed.
 
 7. **Testing (testing-)** -- LOW. infrahubctl generator
-   commands, listing and running Generators locally, and the
+   commands, listing and running Generators locally,
+   running a registered definition on the server from a
+   script with `CoreGeneratorDefinitionRun`, and the
    integration-test workflow (run end-to-end against a live
    instance before declaring done).

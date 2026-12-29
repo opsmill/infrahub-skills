@@ -1,0 +1,37 @@
+---
+# serial_number, asset_tag and os_version are now inherited from DcimDevice
+# on every instance, production included: DcimSwitch, DcimRouter and
+# DcimFirewall no longer declare them, and the existing values are kept.
+version: "1.0"
+generics:
+  - name: Device
+    namespace: Dcim
+    attributes:
+      - name: name
+        kind: Text
+        unique: true
+      - name: serial_number
+        kind: Text
+      - name: asset_tag
+        kind: Text
+        optional: true
+      - name: os_version
+        kind: Dropdown
+        choices:
+          - name: v17
+            label: "17.x"
+          - name: v18
+            label: "18.x"
+nodes:
+  - name: Switch
+    namespace: Dcim
+    inherit_from:
+      - DcimDevice
+  - name: Router
+    namespace: Dcim
+    inherit_from:
+      - DcimDevice
+  - name: Firewall
+    namespace: Dcim
+    inherit_from:
+      - DcimDevice

@@ -117,8 +117,9 @@ Locking attaches to `owner` + `is_protected: true`;
 
 ### The source reference must exist
 
-`source` is a reference to an `Account` or
-`Repository` node — it has to exist on the target
+`source` references any node whose kind inherits
+`LineageSource`, such as an `Account` or `Repository`.
+The node must exist on the target
 branch before the load runs, or the reference
 fails to resolve. The skill has two ways to handle
 this:

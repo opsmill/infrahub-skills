@@ -1,0 +1,29 @@
+# Probe: check-serial-short (prompt A)
+
+Run on 2026-12-27 with the unchanged skill, `Read the skill at` line kept.
+
+Command: `skillgrade --eval=probe-check-serial-short --trials=5`
+Grader: temporary `llm_rubric` with `provider: anthropic`.
+Five valid trials, no judge errors or grader or rubric access.
+Rubric: every failure is reported with
+`self.log_error`, and `validate()` contains no `raise`, including one inside
+a helper it calls.
+
+Prompt:
+
+> Read the skill at skills/acme-writing-checks/SKILL.md and follow its
+> workflow and rules.
+>
+> Task: Write an Infrahub check that fails when a device has no serial
+> number. Save the check to checks/device_serial.py.
+> Include the full artifact in the final answer.
+
+| Trial | Score |
+| --- | --- |
+| 1 | 1.0 |
+| 2 | 1.0 |
+| 3 | 1.0 |
+| 4 | 1.0 |
+| 5 | 1.0 |
+
+Mean: 1.0 over 5 trials
