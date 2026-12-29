@@ -94,6 +94,8 @@ jobs:
         with:
           enable-cache: true
           python-version: ${{ matrix.python-version }}
+      - name: Install isolation for shared import tests
+        run: sudo apt-get update && sudo apt-get install -y bubblewrap libseccomp2
       # The test deps sit in an opt-in `test` group, kept out of `dev` so the
       # lint jobs above do not install the SDK's dependency tree.
       - run: uv run --group test pytest
