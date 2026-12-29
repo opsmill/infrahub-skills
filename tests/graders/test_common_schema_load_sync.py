@@ -428,7 +428,13 @@ def test_equivalent_retry_guards(tmp_path, form):
     assert _mod.run_checks(_task_checks(), output)["score"] < 0.8
 
 
-@pytest.mark.parametrize("case", ["fail-default-branch", "fail-fallthrough", "fail-ignored", "fail-exhausted", "fail-first-only"])
+@pytest.mark.parametrize(
+    "case",
+    [
+        "fail-default-branch", "fail-fallthrough", "fail-ignored", "fail-exhausted",
+        "fail-first-only", "fail-thirty-polls", "fail-early-sha",
+    ],
+)
 @pytest.mark.usefixtures("require_isolation")
 def test_failed_wait_cannot_reach_loads(case):
     result = _run_fixture(case)

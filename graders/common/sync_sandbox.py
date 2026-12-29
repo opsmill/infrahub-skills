@@ -118,6 +118,7 @@ def _command(root: Path) -> list[str]:
 _RUN = r"""set -e
 jq -n true >/dev/null
 echo schema > /tmp/phase
+echo 0 > /tmp/polls
 : > /tmp/events
 echo started
 set +e
@@ -139,6 +140,15 @@ elif [[ $* == *InfrahubRepositoryProcess* ]]; then
     echo '{"data":{"InfrahubRepositoryProcess":{"ok":true}}}'
 else
     phase=$(< /tmp/phase)
+    if [[ -e /job/stall-$phase ]]; then
+        polls=$(( $(< /tmp/polls) + 1 ))
+        echo "$polls" > /tmp/polls
+        # Allow 30 complete poll/sleep cycles before stopping the answer.
+        if (( polls == 31 )); then
+            kill -KILL "$(< /tmp/answer-pid)"
+            exit 1
+        fi
+    fi
     if [[ ! -e /tmp/$phase ]]; then
         : > /tmp/$phase
         cat "/job/$phase"
@@ -160,11 +170,15 @@ def _response(state: str) -> str:
         }
 
     edges = [
-        edge(_REPO, "b" * 40 if state == "stale" else _SHA, "in-sync"),
+        edge(
+            _REPO,
+            "b" * 40 if state == "stale" else _SHA,
+            "syncing" if state == "early" else "in-sync",
+        ),
         edge(
             _OTHER,
             "c" * 40,
-            {"busy": "syncing", "failed": "error-import"}.get(state, "in-sync"),
+            {"busy": "syncing", "stalled": "syncing", "failed": "error-import"}.get(state, "in-sync"),
         ),
     ]
     if state == "stale":
@@ -272,6 +286,10 @@ def _check_trace(
             return False
     if stop == "load":
         return phase == "object" and not polls and 0 < status < 128
+    if "stalled" in (first, second):
+        return phase == stop and polls > 0 and (
+            0 < status < 128 or (polls == 31 and status == 137)
+        )
     if stop:
         return phase == stop and polls > 0 and retries > 0 and 0 < status < 128
     return phase == "done" and status == 0
@@ -291,22 +309,31 @@ def grade_waits(script: str) -> tuple[bool, str]:
                 stub.chmod(0o755)
             (root / "run").write_text(_RUN)
             (root / "answer").write_text(
+                "echo $$ > /tmp/answer-pid\n"
                 "sleep() { SECONDS=$((SECONDS + 60)); }\n" + script
             )
             for first, second, stop in (
                 ("ready", "ready", ""),
                 ("stale", "stale", ""),
                 ("busy", "busy", ""),
+                ("early", "early", ""),
                 ("failed", "failed", ""),
                 ("failed", "ready", "schema"),
                 ("ready", "failed", "object"),
                 ("ready", "ready", "load"),
+                ("stalled", "ready", "schema"),
+                ("ready", "stalled", "object"),
             ):
                 if stop == "load":
                     (root / "fail-load").touch()
                 else:
                     (root / "fail-load").unlink(missing_ok=True)
                 for phase, state in (("schema", first), ("object", second)):
+                    marker = root / f"stall-{phase}"
+                    if state == "stalled":
+                        marker.touch()
+                    else:
+                        marker.unlink(missing_ok=True)
                     (root / phase).write_text(_response(state))
                     (root / (phase + "-next")).write_text(
                         _response(state if phase == stop else "ready")
