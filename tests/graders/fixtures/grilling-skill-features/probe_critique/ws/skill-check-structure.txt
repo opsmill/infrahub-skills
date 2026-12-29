@@ -1,0 +1,28 @@
+# Check structure
+
+A check is a Python class that subclasses `InfrahubCheck`. Set `query` to the
+name of a GraphQL query registered in `.infrahub.yml`, and implement
+`validate(self, data)`. Infrahub runs the query and passes its result as
+`data`.
+
+```python
+from infrahub_sdk.checks import InfrahubCheck
+
+
+class DeviceSerialCheck(InfrahubCheck):
+    query = "device_serials"
+
+    def validate(self, data: dict) -> None:
+        for edge in data["DcimDevice"]["edges"]:
+            device = edge["node"]
+            # inspect device here
+```
+
+Register the check:
+
+```yaml
+check_definitions:
+  - name: device_serial
+    file_path: checks/device_serial.py
+    class_name: DeviceSerialCheck
+```

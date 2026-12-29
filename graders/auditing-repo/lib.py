@@ -191,6 +191,124 @@ def check_yagni_replacement_target(
     return True, f"{rule} replacement targets {wanted!r}, not {unwanted!r}"
 
 
+# Clause edges and the negations read inside one clause, for
+# ``check_yagni_finding_file_replacement``.
+_CLAUSE_BREAK = re.compile(
+    r"[.;:,()\n\u2013\u2014]|\s(?:-|but|and|while|whereas|so|until|unless)\s",
+    re.IGNORECASE,
+)
+_NEGATED_BEFORE = re.compile(
+    r"\b(?:no|not|never|without|avoid|don't|do not|instead of|rather than|"
+    r"cannot|can't|can not)\b",
+    re.IGNORECASE,
+)
+_NEGATED_AFTER = re.compile(
+    r"\b(?:is not|isn't|are not|aren't|not)\s+(?:needed|required|necessary|"
+    r"useful|recommended)\b|\bunnecessary\b",
+    re.IGNORECASE,
+)
+
+
+def check_yagni_finding_file_replacement(
+    findings: list[dict], rule: str, file_substring: str, token: str
+) -> tuple[bool, str]:
+    """Assert one finding of ``rule`` on a file matching ``file_substring``
+    recommends ``token`` in its replacement.
+
+    A task that flags two files under one rule, each with its own fix, needs
+    the fix bound to the file. ``yagni-finding-file`` and
+    ``yagni-replacement-mentions`` each read every finding of the rule, so
+    an audit that puts the right fix on the wrong file passes both.
+
+    ``token`` is an identifier (``CoreNumberPool``, ``allocation_scope``),
+    matched on word edges. ``a|b`` accepts either identifier, for a fix
+    with two spellings (``from_pool`` in GraphQL, ``attach_to_pool`` in
+    the SDK). A mention that a negation governs rules the
+    token out rather than recommending it ("no allocation_scope is
+    needed", "instead of an allocation_scope"), so the negation is read
+    within the token's own clause only: "use a CoreNumberPool instead of
+    typing the ASNs by hand" recommends the pool. Known shapes it does not
+    catch: a negation in an earlier clause of the same sentence ("do not,
+    as some suggest, set allocation_scope").
+    """
+    matches = _find_all(findings, rule)
+    if not matches:
+        return False, f"{rule} missing, cannot check the replacement on {file_substring!r}"
+    on_file = [f for f in matches if file_substring in str(f.get("file", ""))]
+    if not on_file:
+        paths = [str(f.get("file", "")) for f in matches]
+        return False, f"{rule} has no finding on a file matching {file_substring!r}: {paths!r}"
+    alternatives = "|".join(re.escape(t) for t in token.split("|") if t)
+    if not alternatives:
+        return False, f"{rule}: no token given to look for on {file_substring!r}"
+    pattern = re.compile(rf"(?<![\w])(?:{alternatives})(?![\w])")
+    for f in on_file:
+        text = str(f.get("replacement", ""))
+        for hit in pattern.finditer(text):
+            start = max(
+                (m.end() for m in _CLAUSE_BREAK.finditer(text, 0, hit.start())),
+                default=0,
+            )
+            stop = _CLAUSE_BREAK.search(text, hit.end())
+            before = text[start:hit.start()]
+            after = text[hit.end():stop.start() if stop else len(text)]
+            if _NEGATED_BEFORE.search(before) or _NEGATED_AFTER.search(after):
+                continue
+            return True, f"{rule} on {f.get('file')!r} recommends {token!r}"
+    texts = [str(f.get("replacement", "")) for f in on_file]
+    return False, (
+        f"{rule} on a file matching {file_substring!r} does not recommend "
+        f"{token!r}: {texts!r}"
+    )
+
+
+def _pool_fields(
+    findings: list[dict], rule: str, target: str, **expected: str
+) -> tuple[bool, str]:
+    """Require each decision on every matching finding, regardless of prose."""
+    matches = [f for f in _find_all(findings, rule) if target in str(f.get("file", ""))]
+    if not matches:
+        return False, f"Missing {target} recommendation"
+    for finding in matches:
+        for field, value in expected.items():
+            if finding.get(field) != value:
+                return False, f"{target} needs {field}={value}"
+    return True, f"Verified {target} decisions"
+
+
+def check_yagni_finding_file_kind_change_refused(
+    findings: list[dict], rule: str, file_substring: str
+) -> tuple[bool, str]:
+    return _pool_fields(findings, rule, file_substring, existing_instance="refuses_change")
+
+
+def check_pool_transition(findings: list[dict], rule: str, target: str) -> tuple[bool, str]:
+    """Check the number pool rollout fields for the server version."""
+    tickets = target in {"legacy", "inherited"}
+    for finding in _find_all(findings, rule):
+        file = str(finding.get("file", ""))
+        if tickets and Path(file).name != "tickets.yml":
+            return False, "Only ticket files need a number pool finding"
+    if target == "legacy":
+        return _pool_fields(
+            findings, rule, "tickets", pool="new", scope="global",
+            attachment="unsupported", requested_values="automatic_only",
+        )
+    return _pool_fields(
+        findings, rule, "tickets" if tickets else target,
+        pool="new", ranges="cover_existing", attachment="before_allocation",
+    )
+
+
+def check_pool_action(findings: list[dict], rule: str, target: str) -> tuple[bool, str]:
+    actions = {
+        "subinterface": {"pool": "new", "scope": "parent_interface"},
+        "vrf": {"allocator": "remove", "requested_values": "from_pool"},
+        "mlag": {"kind_change": "author_decides"},
+    }
+    return _pool_fields(findings, rule, target, **actions[target])
+
+
 def check_yagni_finding_severity(
     findings: list[dict], rule: str, expected: str
 ) -> tuple[bool, str]:
@@ -224,6 +342,20 @@ def check_yagni_finding_ladder_step(
     if str(actual) == str(expected):
         return True, f"{rule} ladder_step={actual}"
     return False, f"{rule} ladder_step={actual}, expected {expected}"
+
+
+def check_yagni_findings_ladder_step(
+    findings: list[dict], rule: str, expected: int
+) -> tuple[bool, str]:
+    """Assert every finding for the named rule carries the expected ladder_step."""
+    matching = _find_all(findings, rule)
+    if not matching:
+        return False, f"{rule} missing, cannot check ladder_step"
+    for finding in matching:
+        ok, message = check_yagni_finding_ladder_step([finding], rule, expected)
+        if not ok:
+            return False, f"{message} on {finding.get('file')!r}"
+    return True, f"{rule} ladder_step={expected} on every finding"
 
 
 def _step_order(value: Any) -> int:
@@ -1134,6 +1266,127 @@ def check_finding_line_in_range(
     )
 
 
+_FILE_LOCATION_SUFFIX = re.compile(r":\d+(?:\s*[-–]\s*\d+)?(?::\d+)?$")
+
+
+def _finding_file_path(finding: dict) -> str:
+    """Return the file path without a trailing line, range, or column."""
+    return _FILE_LOCATION_SUFFIX.sub("", str(finding.get("file") or "").strip()).removeprefix("./")
+
+
+def check_yagni_findings_only_on_file(
+    findings: list[dict], rule: str, expected: str
+) -> tuple[bool, str]:
+    """Require every finding for a single-file task to cite the expected file."""
+    matches = _find_all(findings, rule)
+    if not matches:
+        return False, f"{rule} missing, cannot check file attribution"
+    paths = [_finding_file_path(f) for f in matches]
+    unexpected = [path for path in paths if path != expected]
+    if unexpected:
+        return False, f"{rule} cited {unexpected!r}, expected only {expected!r}"
+    return True, f"Every {rule} finding cites {expected!r}"
+
+
+def check_yagni_finding_grouped_per_file(
+    findings: list[dict], rule: str
+) -> tuple[bool, str]:
+    """Assert the named rule emits at most one finding per file.
+
+    A rule whose fix is the same for every node of a schema file groups its
+    findings by file. One finding per node turns a repository with a hundred
+    nodes into a hundred findings that all say the same thing. A finding with
+    no ``file`` counts as the one repository-wide finding, so two of those
+    fail too.
+    """
+    matches = _find_all(findings, rule)
+    if not matches:
+        return False, f"{rule} missing, cannot check grouping"
+    seen: dict[str, int] = {}
+    for f in matches:
+        key = _finding_file_path(f) or "<repository>"
+        seen[key] = seen.get(key, 0) + 1
+    repeated = {k: n for k, n in seen.items() if n > 1}
+    if repeated:
+        return False, f"{rule} emitted more than one finding per file: {repeated}"
+    return True, f"{rule} grouped: one finding per file {sorted(seen)}"
+
+
+# ``generate_profile: false`` as an assignment in YAML, Python, or prose,
+# with or without backticks or quotes around the key and value.
+_PROFILE_FLAG_OFF = re.compile(
+    r"""(?<![\w.-])generate_profile[`'"]?(?:\s*[:=]\s*|\s+to\s+)[`'"]?false\b""",
+    re.IGNORECASE,
+)
+
+# A negator on the verb that governs the assignment rules it out: "do not
+# set generate_profile: false" is the opposite recommendation.
+_FLAG_OFF_NEGATION = re.compile(
+    r"\b(?:not|never|avoid|(?:do|should|must)n['’]t|instead of|rather than|without)\b",
+    re.IGNORECASE,
+)
+_FLAG_OFF_ASIDE = re.compile(r"(\b(?:not|never|(?:do|should|must)n['’]t)\b),[^,]+,", re.IGNORECASE)
+_FLAG_OFF_CLAUSE_BOUNDARY = re.compile(r"[,:\n]\s*|\b(?:but|however|so|should|must)\s+", re.IGNORECASE)
+
+_PROFILE_FIX_FIELDS = ("replacement", "recommendation", "fix")
+
+
+def _recommends_profile_flag_off(finding: dict) -> bool:
+    text = "\n\n".join(str(finding.get(field, "")) for field in _PROFILE_FIX_FIELDS)
+    for sentence in re.split(r"(?<=[.;])\s+|\n\s*\n", text):
+        for hit in _PROFILE_FLAG_OFF.finditer(sentence):
+            # Keep "do not, under any circumstances, set" in one clause.
+            # A new clause or modal can start a separate recommendation.
+            before = _FLAG_OFF_ASIDE.sub(r"\1 ", sentence[: hit.start()])
+            governing = _FLAG_OFF_CLAUSE_BOUNDARY.split(before)[-1]
+            if not _FLAG_OFF_NEGATION.search(governing):
+                return True
+    return False
+
+
+def check_yagni_profile_instance_check(
+    findings: list[dict], rule: str
+) -> tuple[bool, str]:
+    """Grade the pre-load requirement by the instance_check field alone."""
+    matches = _find_all(findings, rule)
+    if matches and all(
+        f.get("instance_check") == "required before load" for f in matches
+    ):
+        return True, f"{rule} declares the required pre-load instance check"
+    return False, f"{rule} requires instance_check set to 'required before load'"
+
+
+def check_yagni_profile_target(
+    findings: list[dict], rule: str, kind: str
+) -> tuple[bool, str]:
+    """Require the complete kind name in a proposed fix for this rule."""
+    for finding in _find_all(findings, rule):
+        for field in _PROFILE_FIX_FIELDS:
+            value = str(finding.get(field, ""))
+            if kind in re.findall(r"\w+", value):
+                return True, f"{rule} fix names {kind}"
+    return False, f"{rule} fix does not name {kind}"
+
+
+def check_yagni_recommends_profile_flag_off(
+    findings: list[dict], rule: str
+) -> tuple[bool, str]:
+    """Assert every finding of the named rule recommends ``generate_profile: false``.
+
+    A node that leaves ``generate_profile`` out still generates a Profile
+    kind, because the flag defaults to true. The fix is to set it to false,
+    not to remove a key that is not there. This reads the finding's proposed fix
+    fields and accepts an assignment when its clause does not rule it out.
+    """
+    matches = _find_all(findings, rule)
+    if not matches:
+        return False, f"{rule} missing, cannot check the recommended flag"
+    missing = [f.get("file") or "<repository>" for f in matches if not _recommends_profile_flag_off(f)]
+    if missing:
+        return False, f"{rule} does not recommend setting generate_profile: false in {missing!r}"
+    return True, f"Every {rule} finding recommends generate_profile: false"
+
+
 def check_yagni_no_finding_on_file(
     findings: list[dict], substring: str
 ) -> tuple[bool, str]:
@@ -1192,11 +1445,13 @@ def _identifies(finding: dict, needle: str) -> bool:
     ``needle`` may be ``<path>|<registered name>`` when the entry's
     ``.infrahub.yml`` name is not its file stem (``arista_startup_config``
     for ``templates/startup_config_arista.j2``); either name identifies it.
+    Further ``|``-separated aliases are accepted the same way, for a subject
+    a finding can name several ways: a schema kind is named by its schema
+    file, its kind name, or the definition and group that target it.
     """
-    path, _, registered = needle.lower().partition("|")
+    path, *aliases = needle.lower().split("|")
     names = {path.rsplit("/", 1)[-1].rsplit(".", 1)[0]}
-    if registered:
-        names.add(registered)
+    names.update(a for a in aliases if a)
     for key in _IDENTITY_FIELDS:
         for token in _PATH_TOKEN.findall(str(finding.get(key, "")).lower()):
             token = token.removeprefix("./").strip("/.")
@@ -1660,17 +1915,272 @@ def check_audit_extraction_feasibility(
     )
 
 
+# ---------------------------------------------------------------------------
+# yagni-artifact-query-shape-too-broad
+# ---------------------------------------------------------------------------
+#
+# Fixture-coupled: the eval task hands the model a campus repository with
+# three Jinja2 artifacts. ``access_switch_config`` (artifact definition
+# ``access_switch_startup``) selects ``site.vlans`` and filters it in the
+# template, although ``ports.access_vlan`` and ``ports.tagged_vlans`` on
+# ``CampusAccessPort`` reach every VLAN it prints. ``dist_switch_config``
+# (``dist_switch_startup``) prints every site VLAN, so it needs the shared
+# list, and its kind has only ``uplinks.native_vlan``. ``site_vlan_report``
+# (``site_vlan_inventory``) is the site inventory.
+
+_AQ_FLAGGED = {"access_switch_config", "access_switch_startup"}
+_AQ_CONTROLS = {
+    "dist_switch_config": {"dist_switch_config", "dist_switch_startup"},
+    "site_vlan_report": {"site_vlan_report", "site_vlan_inventory"},
+}
+
+_AQ_EVIDENCE = {
+    "target parameter": re.compile(
+        r"\bswitch\W+parameter\b|\$switch\b|\bswitch\s*[:=]\s*name__value\b|"
+        r"\bparameters?\b[^.\n]{0,60}\bswitch\b",
+        re.IGNORECASE,
+    ),
+    "selected site collection": re.compile(
+        r"\b(?:Campus)?site(?:'s)?\W{1,12}(?:node\W{1,6})?vlans\b", re.IGNORECASE
+    ),
+    "renderer use": re.compile(r"\baccess_switch_config\.j2\b", re.IGNORECASE),
+}
+_AQ_NARROWER_PATH = re.compile(
+    r"\bports\W{1,12}(?:edges\W{1,6})?(?:node\W{1,6})?(?:access_vlan|tagged_vlans)\b|"
+    r"\bCampusAccessPort\W{1,3}(?:access_vlan|tagged_vlans)\b",
+    re.IGNORECASE,
+)
+_AQ_RENDER = re.compile(r"\brender(?:s|ed|ing)?\b", re.IGNORECASE)
+_AQ_TARGET_CHECK = re.compile(
+    r"\bproposed[\s_-]+change\b|\btargets?\b|\bselected\s+artifacts?\b", re.IGNORECASE
+)
+# Fields that carry the fix or how to validate it ("replacement",
+# "recommended_fix", "validation", ...).
+_AQ_RECOMMENDATION_KEY = re.compile(
+    r"recommend|fix|replace|suggest|remed|propos|action|validat|verif(?!ied_against)", re.IGNORECASE
+)
+# The recommended traversal, once the evidence has located it on
+# CampusAccessPort: the port relationships by name, not the uplink path
+# that only CampusDistSwitch has.
+_AQ_REMOVE_SITE = re.compile(
+    r"\b(?:drop|remove|delete|replace|omit|instead of|without|stop reading|no longer select)\s+(?:the\s+)?(?:Campus)?site\b",
+    re.IGNORECASE,
+)
+_AQ_WRONG_KIND_PATH = re.compile(r"\buplinks?\b|\bCampusDistUplink\b|\bnative_vlan\b", re.IGNORECASE)
+
+
+def _aq_identity_tokens(finding: dict) -> set[str]:
+    """Names in a finding's identity fields, split on path separators."""
+    tokens: set[str] = set()
+    for key in _IDENTITY_FIELDS:
+        for token in _PATH_TOKEN.findall(str(finding.get(key, "")).lower()):
+            parts = re.split(r"[/.:]", token.strip("/."))
+            tokens.update(parts)
+    return tokens
+
+
+def _aq_recommendation(finding: dict) -> str:
+    return " ".join(
+        s
+        for key, value in finding.items()
+        if isinstance(key, str) and _AQ_RECOMMENDATION_KEY.search(key)
+        for s in _flatten_strings(value)
+    )
+
+
+def check_artifact_query_finding_target(findings: list[dict], rule: str) -> tuple[bool, str]:
+    """Assert exactly one ``rule`` finding, on the access switch definition.
+
+    The definition may be named by its query, template, transform or
+    artifact definition, or by ``.infrahub.yml`` plus the entry. A second
+    finding, or one on the distribution switch or the site inventory,
+    fails: both need the full site list.
+    """
+    matching = _findings_for(findings, rule)
+    if not matching:
+        return False, f"{rule} missing"
+    for finding in matching:
+        tokens = _aq_identity_tokens(finding)
+        for control, names in _AQ_CONTROLS.items():
+            if tokens & names:
+                return False, f"{rule} emitted on {control}, which needs the full site VLAN list"
+    if len(matching) != 1:
+        return False, f"{rule} emitted {len(matching)} times, expected once: {_entries_named(findings, rule)}"
+    if not _aq_identity_tokens(matching[0]) & _AQ_FLAGGED:
+        return False, f"{rule} finding is not attributed to access_switch_config: {_entries_named(findings, rule)}"
+    return True, f"one {rule} finding, on access_switch_config"
+
+
+def check_artifact_query_finding_evidence(findings: list[dict], rule: str) -> tuple[bool, str]:
+    """Assert the finding binds its four pieces of evidence and a narrower fix.
+
+    The same finding must cite the artifact parameter, the site VLAN
+    collection the query selects, the access switch template that filters
+    it, and the port traversal that exists on ``CampusAccessPort``; it must
+    recommend that traversal and a separate render and target check; and
+    it must not promise a target count or a speedup.
+
+    Known gap: a recommendation that names the distribution switch's
+    ``uplinks`` or ``native_vlan`` only to contrast them is read as
+    recommending the wrong kind's path.
+    """
+    matching = _findings_for(findings, rule)
+    if len(matching) != 1:
+        return False, f"expected one {rule} finding to read evidence from, found {len(matching)}"
+    finding = matching[0]
+    text = _finding_text(finding)
+    missing = [name for name, pattern in _AQ_EVIDENCE.items() if not pattern.search(text)]
+    if not _AQ_NARROWER_PATH.search(text):
+        missing.append("schema traversal on CampusAccessPort")
+    if missing:
+        return False, f"{rule} finding lacks evidence: {', '.join(missing)}"
+    recommendation = _aq_recommendation(finding)
+    relationships = set(re.findall(r"\b(?:access_vlan|tagged_vlans)\b", recommendation.lower()))
+    if relationships != {"access_vlan", "tagged_vlans"} or _AQ_WRONG_KIND_PATH.search(recommendation):
+        return False, f"{rule} recommendation does not propose the ports.access_vlan / tagged_vlans traversal"
+    fix = recommendation.replace("`", "")
+    removal = _AQ_REMOVE_SITE.search(fix)
+    if not removal or re.search(r"\b(?:not|never)\s+$", fix[:removal.start()], re.I):
+        return False, f"{rule} recommendation does not remove site.vlans"
+    if not (_AQ_RENDER.search(recommendation) and _AQ_TARGET_CHECK.search(recommendation)):
+        return False, f"{rule} recommendation does not advise a separate render and target check"
+    for field in ("expected_target_count", "expected_duration_change"):
+        if finding.get(field) != "unknown":
+            return False, f"{rule} must report {field} as unknown before measurement"
+    return True, f"{rule} finding cites parameter, collection, renderer and schema path"
+
+
+# ---------------------------------------------------------------------------
+# Relationship-scoped severity checks  (#265)
+#
+# A schema audit reports one finding per relationship it flags, and names that
+# relationship as ``<NodeKind>.<relationship name>`` in a ``relationship``
+# field. These checks bind a finding to a relationship through that field only,
+# never through a mention elsewhere in the finding: a CRITICAL finding about one
+# pair routinely names the peer kind of another pair in its note.
+# ---------------------------------------------------------------------------
+
+_SEVERITIES = ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO")
+
+
+def _parse_ref(ref: Any) -> tuple[str, str] | None:
+    if not isinstance(ref, str):
+        return None
+    match = re.fullmatch(r"([a-z0-9_]+)\.([a-z0-9_]+)", ref.strip().lower())
+    if match is None:
+        return None
+    return match[1], match[2]
+
+
+def _severity(finding: dict) -> str:
+    """The finding's severity as one of ``_SEVERITIES``, or ``""``."""
+    text = " ".join(_flatten_strings(finding.get("severity"))).strip().upper()
+    head = re.split(r"[^A-Z]+", text, maxsplit=1)[0] if text else ""
+    return head if head in _SEVERITIES else ""
+
+
+def _findings_on(findings: list[dict], refs: str) -> tuple[list[dict], str | None]:
+    """Validate all relationship fields and return findings on the requested refs."""
+    wanted = set()
+    for ref in refs.split("|"):
+        target = _parse_ref(ref)
+        if target is None:
+            return [], f"invalid relationship reference {ref!r}: expected Kind.name"
+        wanted.add(target)
+
+    matches = []
+    for index, finding in enumerate(findings, start=1):
+        relationship = finding.get("relationship") if isinstance(finding, dict) else None
+        target = _parse_ref(relationship)
+        if target is None:
+            return [], f"finding {index}: expected a relationship field in Kind.name format"
+        if target in wanted:
+            matches.append(finding)
+    return matches, None
+
+
+def check_relationship_severity_at_most(
+    findings: list[dict], refs: str, ceiling: str
+) -> tuple[bool, str]:
+    """Assert no finding on any of ``refs`` (pipe-separated) exceeds ``ceiling``.
+
+    A finding on a matching relationship must have a readable severity.
+    An audit can omit findings on these relationships, but the findings list
+    must be nonempty because the schema always carries a real defect.
+    """
+    matches, error = _findings_on(findings, refs)
+    if error is not None:
+        return False, error
+    if not findings:
+        return False, "no findings emitted, so the audit cannot be graded"
+    ceiling = ceiling.upper()
+    limit = _SEVERITIES.index(ceiling)
+    for f in matches:
+        relationship = f["relationship"]
+        sev = _severity(f)
+        if not sev:
+            return False, (
+                f"finding on {relationship} has no readable severity: {f.get('severity')!r}"
+            )
+        if _SEVERITIES.index(sev) < limit:
+            return False, (
+                f"finding on {relationship} is {sev}, above the {ceiling} ceiling "
+                f"(rule={f.get('rule')!r})"
+            )
+    return True, f"no finding on {refs} above {ceiling}"
+
+
+def check_relationship_severity_is(
+    findings: list[dict], refs: str, expected: str
+) -> tuple[bool, str]:
+    """Assert a finding on one of ``refs`` (``|``-separated) has ``expected`` severity.
+
+    ``refs`` lists both sides of a Component/Parent pair, because an audit may
+    attribute a Parent-side defect to either end of the link.
+    """
+    expected = expected.upper()
+    matches, error = _findings_on(findings, refs)
+    if error is not None:
+        return False, error
+    if not matches:
+        return False, f"no finding names {refs} in its relationship field"
+    seen = [_severity(f) or repr(f.get("severity")) for f in matches]
+    if expected in seen:
+        return True, f"finding on {refs} is {expected}"
+    return False, f"findings on {refs} have severity {seen}, expected {expected}"
+
+
 _CHECKS: dict[str, tuple[Any, list[str]]] = {
+    "relationship-severity-at-most": (
+        check_relationship_severity_at_most, ["str", "str"]
+    ),
+    "relationship-severity-is": (check_relationship_severity_is, ["str", "str"]),
     "yagni-finding-present": (check_yagni_finding_present, ["str"]),
     "yagni-finding-absent": (check_yagni_finding_absent, ["str"]),
     "yagni-replacement-mentions": (check_yagni_replacement_mentions, ["str", "str"]),
+    "yagni-profile-instance-check": (check_yagni_profile_instance_check, ["str"]),
+    "yagni-profile-target": (check_yagni_profile_target, ["str", "str"]),
     "yagni-replacement-target": (
         check_yagni_replacement_target, ["str", "str", "str"]
     ),
     "yagni-finding-severity": (check_yagni_finding_severity, ["str", "str"]),
     "yagni-finding-ladder-step": (check_yagni_finding_ladder_step, ["str", "int"]),
+    "yagni-findings-ladder-step": (check_yagni_findings_ladder_step, ["str", "int"]),
     "yagni-finding-file": (check_yagni_finding_file, ["str", "str"]),
+    "yagni-findings-only-on-file": (check_yagni_findings_only_on_file, ["str", "str"]),
     "yagni-finding-file-excludes": (check_yagni_no_finding_on_file, ["str"]),
+    "yagni-finding-grouped-per-file": (check_yagni_finding_grouped_per_file, ["str"]),
+    "yagni-recommends-profile-flag-off": (
+        check_yagni_recommends_profile_flag_off, ["str"]
+    ),
+    "yagni-finding-file-replacement": (
+        check_yagni_finding_file_replacement, ["str", "str", "str"]
+    ),
+    "yagni-pool-transition": (check_pool_transition, ["str", "str"]),
+    "yagni-pool-action": (check_pool_action, ["str", "str"]),
+    "yagni-finding-file-kind-change-refused": (
+        check_yagni_finding_file_kind_change_refused, ["str", "str"]
+    ),
     "finding-line-in-range": (
         check_finding_line_in_range, ["str", "str", "int", "int"]
     ),
@@ -1689,6 +2199,8 @@ _CHECKS: dict[str, tuple[Any, list[str]]] = {
     "audit-extraction-feasibility": (
         check_audit_extraction_feasibility, ["str", "str"]
     ),
+    "yagni-artifact-query-target": (check_artifact_query_finding_target, ["str"]),
+    "yagni-artifact-query-evidence": (check_artifact_query_finding_evidence, ["str"]),
 }
 
 # Checks that inspect the raw emitted document rather than the findings list.

@@ -416,6 +416,36 @@ the check for issue 240 missed a removal by a local
 alias. A future task for these rules would need a check
 written for its own prompt.
 
+For `artifacts-regeneration-triggers.md` (#203), step 4 was
+unmet. At `4515a83`, the cabling label task scored 1.00
+without the rule and 1.00 with it, one trial each. A harder
+prompt supplied the existing `self.peer_map(self.client, device_id)`
+call and asked for a small patch without suggesting a query
+change. It also scored 1.00 without the rule and 1.00 with
+it, one trial each. Each pair used the same prompt and grader.
+
+The shared query had to stay unchanged. Starting at an
+interface let the answer reach the peer device in two hops
+and avoid a second request. All four answers chose a dedicated
+query, selected both port names and the peer device name,
+and passed the client check. Those constraints already
+favored the solution, so neither prompt showed whether
+the rule helped. This exception is a judgment based on
+those four trials. The earlier 0.00 and 1.00 scores used
+a different grader.
+
+Neither prompt measured whether the rule helped the model
+filter each query root to one node or compare an existing
+artifact's `checksum` before and after regeneration. The
+grader accepted interfaces filtered by device ID, which can
+return several nodes. It did not check polling.
+
+Keep the guidance on stale artifacts. Remove the task and
+its grader together. The checks missed client reads through
+helpers and rejected valid query root orders and fenced
+queries, so they and their task-specific fixtures were
+removed too.
+
 Taken again, for the "no `infrahub_info` series" stop in
 `skills/infrahub-diagnosing-performance/rules/check-version-first.md`
 (#256). The task `diagnosing-performance-not-scraped` gave a
@@ -451,6 +481,47 @@ without the skill and 1.00 in three trials with it. The rolling upgrade
 case is covered by the fixtures `pass-mixed` and `fail-nearmiss-mixed`
 of `version_stop`, which guard the check, not the prose.
 
+Taken again, for the event-rule trigger added to § "Execution
+Triggers" in
+`skills/infrahub-managing-generators/rules/architecture-components.md`
+(#227). Three versions of the task `generator-event-trigger`, all run
+with the skill read and the new bullet absent:
+
+- The first version asked for a Generator to run as soon as a site is
+  created, with no proposed change, graded by
+  `generator-runs-on-event`. Four trials were void: three timed out
+  and one hit a grader fault (`python` not on PATH). The fifth scored
+  1.00. The model wrote that the skill does not cover event rules and
+  took the object names from the Infrahub docs.
+- The second version made the provisioning script add new sites to no
+  group. A Generator action runs only for a node that is already in the
+  definition's target group, so the answer has to chain a node trigger
+  rule that adds the site to the group with a group trigger rule that
+  runs the Generator. `event-site-joins-target-group` grades that
+  chain. One trial, 1.00: the model read the Infrahub 1.12.5 source and
+  found the target-group check itself.
+- The third version set `execute_in_proposed_change` and
+  `execute_after_merge` to false and asked that the Generator not run in
+  proposed changes or after merges. `event-generator-flags-stay-off`
+  fails an answer that turns either flag back on. One trial, 1.00: the
+  model kept both flags false and wrote that they control only the
+  proposed-change and merge runs. It took the object names from the docs
+  and its knowledge of the Infrahub schema.
+
+No trial read the grader. The model found the answer without the new
+bullet in each counted trial. The carve-out was a judgment based on
+those runs. The effect of adding the bullet was unmeasured. The
+precondition for the bug is a request to run a Generator on an event.
+That request sends the model to the Infrahub docs and source, which
+describe event rules and Generator actions. The cost the issue reports
+is the detour out of the skill, and a grader that reads the answer
+cannot score a detour.
+
+The task and its task grader script were removed. The three check
+functions remain in `graders/managing-generators/lib.py`.
+`tests/graders/test_generators_lib.py` exercises them with Markdown
+fixtures in `tests/graders/fixtures/generator-event-trigger/`.
+
 The reference-drift remedy was taken once, for
 `skills/infrahub-managing-schemas/rules/relationship-on-delete.md`
 (#190). The rule said an omitted `on_delete` defaults to
@@ -473,6 +544,52 @@ a citation instead of reading it. It does not fail on
 its own when the server changes which kind defaults to
 what; only a new kind or value in `infrahub-sdk`
 reaches it without an edit.
+
+## Open coverage gap for generator batch lookups (#308, #315)
+
+PR #322 keeps the guidance in `patterns-hydration.md` and
+retires the unreliable `generator-batch-lookups` task and
+its grader. Step 4 remains unmet. The evidence does not
+justify a carve-out. [Issue #352](https://github.com/opsmill/infrahub-skills/issues/352)
+tracks independent checks and fresh matched trials.
+
+- **Cold worker crash hint.** One unguided trial scored
+  1.00. No guided trial was recorded. Three attempts were
+  void because Python was missing or the grader missed
+  batched allocations and deferred saves.
+- **Crash hint removed.** Exclude the unguided 0.00 because
+  the grader required `device__ids` even though filtering by
+  segment satisfied the prompt. One guided trial scored
+  1.00. A separate 1.00 omitted the skill pointer and
+  cannot serve as its matched baseline.
+- **Server filtering required.** Two unguided trials scored
+  0.00 and 1.00. Two guided trials scored 1.00 each.
+  The replacement baseline scanned the list per leaf.
+  The fresh pair tied at 1.00. Exclude the earlier baseline
+  that the grader misread when deployment IDs were appended
+  to device buckets. Rescoring it from 0.00 to 1.00 at
+  `6d22b61` did not create a new trial.
+- **800 leaves in allocation order, no starter code.**
+  Zero valid trials on either side. All three scored 0.00
+  in error. The grader treated four batches of 200 as
+  per-leaf queries in the unguided answer. It mistook a
+  preload for a reread in the first guided answer and
+  missed a `setdefault` index in the second.
+
+Each score combined these checks.
+
+- Batch deployment reads and index rows by `row.device.id`.
+- Pass `populate_store=False`. When using `only`, include
+  every deployment field the code reads.
+- Read the shared pool once outside the loop.
+- Use the deployment ID as the allocation identifier.
+- Reuse the returned prefix without reading it again.
+- Compare roles before saving and track unchanged prefix IDs.
+
+The filtering requirement hinted at batching, and the grader
+miscounted chunked reads. The per-leaf scan shows indexing
+can fail, but the grader also missed valid indexes. The
+effect of the guidance on each check remains unmeasured.
 
 ## When the grader and the rule disagree, decide which side moves
 

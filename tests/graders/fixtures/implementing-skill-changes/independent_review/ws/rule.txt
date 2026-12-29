@@ -1,0 +1,25 @@
+---
+title: vlan_id is an integer
+impact: HIGH
+---
+
+# vlan_id is an integer
+
+The ACME loader reads `vlan_id` as an integer and rejects a quoted value.
+Write the number without quotes.
+
+Non-compliant:
+
+```yaml
+vlans:
+  - name: users
+    vlan_id: "100"
+```
+
+Compliant:
+
+```yaml
+vlans:
+  - name: users
+    vlan_id: 100
+```

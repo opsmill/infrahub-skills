@@ -1,0 +1,52 @@
+# feat: managing-checks: a targeted check's `targets` names a group, not a node kind
+
+**Skill**: acme-managing-checks
+**Type**: feature
+**Tracker search**: `targets`, `CoreStandardGroup`, `targeted check` in the tracker, open and closed: no report.
+
+## What was being attempted
+
+Twice this month, a session asked the agent to add a targeted check that
+validates every edge router (sessions on 2026-12-08 and 2026-12-15, both
+reviewed by the network automation team).
+
+## Rules consulted
+
+- `skills/acme-managing-checks/rules/registration-query-name.md`: covers the
+  `query` field of a `check_definitions` entry, not `targets`.
+- `skills/acme-managing-checks/rules/_sections.md`: the `registration-`
+  summary says a field that names the wrong thing loads without an error.
+
+## Where it went wrong
+
+Both times the agent wrote the node kind in `targets`:
+
+```yaml
+check_definitions:
+  - name: edge_router_bgp
+    file_path: checks/edge_router_bgp.py
+    class_name: EdgeRouterBgpCheck
+    query: edge_router_bgp
+    targets: DcimDevice
+```
+
+`targets` holds the name of a group (a `CoreStandardGroup`), here
+`edge_routers`. No group is named `DcimDevice`, so the repository loaded and
+the check never ran. Both proposed changes merged with no check result. The
+team found it a week later, when a router with no BGP peer reached
+production.
+
+## What finally worked
+
+`targets: edge_routers`, after creating the `edge_routers` group and adding
+the edge routers to it.
+
+## Proposed rule change
+
+A new rule in the `registration-` category of
+`skills/acme-managing-checks/`: `targets` names a group, never a node kind.
+A grader can parse the `.infrahub.yml` the agent writes and read the
+`targets` value of the new entry. Near miss: `targets` names the group, but
+on the entry of a different check.
+
+Impact: not set. I do not know where this sits next to the other rules.

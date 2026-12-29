@@ -1,0 +1,22 @@
+$ skillgrade --eval=menu-icon-names --trials=1 --output=skillgrade-out
+
+  skillgrade v0.5.0
+
+  eval      menu-icon-names
+  provider  local
+  agent     claude
+  trials    1
+  output    skillgrade-out/infrahub-skills
+
+  1/1 running agent ... done (98.2s)
+  1/1 grading ... done
+
+  menu-icon-names
+    trial 1  reward 0.67
+      deterministic  0.67  2/3 checks passed. Failed: icon-name-valid
+        ✓ apiversion-and-kind: apiVersion infrahub.app/v1, kind Menu
+        ✗ icon-name-valid: icon "mdi:router-wireless" is not a Material Design Icons name (item WirelessController)
+        ✓ name-and-namespace: every item has a name and a namespace
+
+  pass rate  0.00 (threshold 0.80)
+  results    skillgrade-out/infrahub-skills/results/menu-icon-names_2026-12-20T10-00-00-000Z.json

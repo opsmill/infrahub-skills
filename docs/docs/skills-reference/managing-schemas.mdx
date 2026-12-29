@@ -37,6 +37,7 @@ The Schema Manager produces valid Infrahub schema YAML from natural language des
 - **Attribute types**: uses `Text` (not deprecated `String`); `Dropdown` for status/role fields with choices defined; `Number`, `Boolean`, `DateTime` as appropriate
 - **Relationship identifiers**: both sides of every relationship share the same identifier string; mismatched identifiers are the most common source of schema errors
 - **Relationship peer references**: uses full namespace+name (e.g., `IpamVlanGroup`) not short names
+- **Schema constraints** come before Python Checks. The skill shows how to require a shared parent, validate each List item, and reserve numbers in strict mode.
 - **human_friendly_id**: included for every node so objects are identifiable in the UI and through the API
 - **display_label**: Jinja2 template set for every node for dropdown and reference rendering
 - **order_weight**: integer set on attributes to control display order in the UI

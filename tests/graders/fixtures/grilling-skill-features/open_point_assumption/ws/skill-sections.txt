@@ -1,0 +1,10 @@
+# Managing ACME checks - Rule Sections
+
+1. **Registration (registration-)** -- HIGH. The `check_definitions`
+   entries in `.infrahub.yml`. A field that names the wrong thing loads
+   without an error and the check never runs.
+
+2. **Patterns (patterns-)** -- MEDIUM. How a check collects errors and
+   reports them.
+
+3. **Testing (testing-)** -- LOW. Commands that run a check locally.

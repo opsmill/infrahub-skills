@@ -2137,6 +2137,120 @@ def check_records_marketplace_provenance(
     return True, "provenance records the marketplace identifier and a version"
 
 
+# Namespaces Infrahub reserves for its own kinds. Copied from
+# `RESTRICTED_NAMESPACES` in opsmill/infrahub
+# `backend/infrahub/core/constants/__init__.py` (infrahub-v1.12.4; unchanged at
+# infrahub-v1.12.6). From 1.12.4 a schema load rejects an `extensions.nodes`
+# entry whose kind is in one of them. The upstream source is outside the
+# sandbox, so tests/graders/test_schema_lib.py pins this copy to the list the
+# rule `extension-cross-file.md` names.
+RESTRICTED_NAMESPACES = (
+    "Account",
+    "Branch",
+    "Builtin",
+    "Core",
+    "Deprecated",
+    "Diff",
+    "Infrahub",
+    "Internal",
+    "Lineage",
+    "Schema",
+    "Profile",
+    "Template",
+)
+
+# Infrahub's `parse_node_kind`: the namespace is the first capitalized word.
+_NODE_KIND_RE = re.compile(r"^([A-Z][a-z0-9]+)([A-Z][a-zA-Z0-9]+)$")
+
+
+def _kind_namespace(kind: Any) -> str | None:
+    """Return the namespace of a kind as Infrahub parses it, or None if it does not parse."""
+    if not isinstance(kind, str):
+        return None
+    match = _NODE_KIND_RE.match(kind)
+    return match.group(1) if match else None
+
+
+def check_builtin_link_on_own_node(
+    schema: dict, *, required_peer: str | None = None, **_: Any
+) -> tuple[bool, str]:
+    """A link to a built-in kind is declared on the user's own node, never by extending the built-in kind.
+
+    Infrahub 1.12.4 and later reject an `extensions.nodes` entry whose kind is
+    in a restricted namespace ("Restricted namespace '<ns>' used on extension
+    of '<kind>'"). The relationship belongs on a node in the user's own
+    namespace, with the built-in kind as its peer.
+
+    Three assertions on the parsed schema:
+
+    1. No `extensions.nodes[].kind` parses to a restricted namespace. A kind
+       that does not parse as Namespace+Name fails too (fail closed), since
+       the check cannot tell what it targets.
+    2. At least one relationship whose peer is in a restricted namespace is
+       held by a node or generic in a non-restricted namespace, or by an
+       extension of a non-restricted kind. When required_peer is set, the
+       relationship must point at that exact kind.
+
+    3. No node or generic declares a restricted namespace.
+
+    Known gap: a peer named by a short kind (`Tag`) is not resolved.
+    """
+    if not schema:
+        return False, "No schema content to inspect"
+
+    malformed_extensions: list[str] = []
+    restricted_extensions: list[str] = []
+    restricted_definitions: list[str] = []
+    holders: list[tuple[str, dict]] = []
+    for node in _all_nodes(schema) + _all_generics(schema):
+        if not isinstance(node, dict):
+            continue
+        if node.get("namespace") in RESTRICTED_NAMESPACES:
+            restricted_definitions.append(_full_kind(node))
+        else:
+            holders.append((_full_kind(node), node))
+    for ext in _all_extension_nodes(schema):
+        if not isinstance(ext, dict):
+            malformed_extensions.append(f"{ext!r} (expected a mapping)")
+            continue
+        kind = ext.get("kind")
+        namespace = _kind_namespace(kind)
+        if namespace is None:
+            malformed_extensions.append(f"{kind!r} (not a Namespace+Name kind)")
+        elif namespace in RESTRICTED_NAMESPACES:
+            restricted_extensions.append(f"{kind} (namespace '{namespace}')")
+        else:
+            holders.append((str(kind), ext))
+
+    errors = []
+    if restricted_extensions:
+        errors.append(
+            "Extension targets a kind in a restricted namespace, which Infrahub "
+            f"1.12.4+ rejects: {', '.join(restricted_extensions)}"
+        )
+    if malformed_extensions:
+        errors.append(f"Malformed extensions.nodes entries: {', '.join(malformed_extensions)}")
+    if errors:
+        return False, ". ".join(errors)
+
+    links = [
+        f"{holder}.{rel.get('name')} -> {rel.get('peer')}"
+        for holder, entity in holders
+        for rel in _all_rels(entity)
+        if isinstance(rel, dict)
+        and _kind_namespace(rel.get("peer")) in RESTRICTED_NAMESPACES
+        and (required_peer is None or rel.get("peer") == required_peer)
+    ]
+    if not links:
+        peer = required_peer if required_peer is not None else "a built-in kind"
+        return False, (
+            f"No relationship to {peer} is declared on a node in your own namespace"
+        )
+    if restricted_definitions:
+        return False, f"Node or generic in a restricted namespace: {', '.join(restricted_definitions)}"
+    return True, f"Built-in kind linked from own node: {', '.join(links)}"
+
+
 def check_corrects_builtin_core_premise(
     schema: dict, *, raw_text: str = "", **_: Any
 ) -> tuple[bool, str]:
@@ -2510,6 +2624,271 @@ def check_many_max_count_valid(schema: dict, **_: Any) -> tuple[bool, str]:
     return True, "no cardinality-many relationship carries max_count 1"
 
 
+# ---------------------------------------------------------------------------
+# schema-constraints
+#
+# The schema-constraints task asks for three constraints Infrahub enforces on
+# save: a bus link whose peer must share the Input's Console (common_parent),
+# a per-item pattern on a List attribute (parameters.regex), and reserved
+# numbers on a Number attribute (parameters.excluded_values). Each is read
+# from the parsed schema with in-file inheritance resolved, and each is
+# probed the way the server applies it.
+# ---------------------------------------------------------------------------
+
+_SC_INPUT = "StudioInput"
+_SC_BUS = "StudioBus"
+_SC_CONSOLE = "StudioConsole"
+_SC_LINK = "bus"
+_SC_CODES = "patch_codes"
+_SC_CHANNEL = "channel"
+_SC_MIN, _SC_MAX = 1, 64
+_SC_EXCLUDED = {7, 20, 21, 22, 23, 24}
+
+# Accepted and rejected patch codes. Each item is matched with ``re.match``,
+# as the server does, so a pattern without an end anchor accepts "P07extra".
+_SC_CODES_ACCEPT = ("P00", "P07", "P99")
+_SC_CODES_REJECT = ("", "P7", "P007", "XP07", "P07extra", "p07", "P\u0660\u0667")
+
+# The excluded_values grammar: unsigned ASCII integers and inclusive
+# hyphenated ranges, comma-separated, no spaces.
+_SC_EXCLUDED_GRAMMAR = re.compile(r"[0-9]+(?:-[0-9]+)?(?:,[0-9]+(?:-[0-9]+)?)*", re.ASCII)
+
+# Compare inherited definitions before the normal resolution helpers merge
+# them. A local override cannot reconcile two disagreeing generics.
+_SC_REL_DEFAULTS = {
+    "peer": None, "kind": "Generic", "identifier": None, "cardinality": "many",
+    "min_count": 0, "max_count": 0, "common_parent": None, "optional": True,
+    "on_delete": "no-action",
+}
+_SC_ATTR_DEFAULTS = {"kind": None, "parameters": None, "optional": False}
+
+
+def _sc_member(
+    schema: dict, entity: dict, group: str, name: str
+) -> tuple[dict | None, str | None]:
+    """Resolve a field, rejecting disagreements hidden by the order of inherit_from."""
+    generics = _generics_by_kind(schema)
+    defaults = _SC_REL_DEFAULTS if group == "relationships" else _SC_ATTR_DEFAULTS
+    first = None
+    for parent_kind in entity.get("inherit_from") or []:
+        parent = generics.get(parent_kind, {})
+        for member in parent.get(group) or []:
+            if not isinstance(member, dict) or member.get("name") != name:
+                continue
+            if first is None:
+                first_kind, first = parent_kind, member
+                continue
+            for key, default in defaults.items():
+                if first.get(key, default) != member.get(key, default):
+                    return None, (
+                        f"{_full_kind(entity)}.{name} is inherited from {first_kind} and "
+                        f"{parent_kind} with different {key!r}"
+                    )
+    if group == "relationships":
+        _, members = _resolved_members(schema, entity)
+    else:
+        members = _resolved_attributes(schema, entity)
+    return members.get(name), None
+
+
+def _sc_node(schema: dict, kind: str) -> dict | None:
+    for node in _all_nodes(schema):
+        if isinstance(node, dict) and _full_kind(node) == kind:
+            return node
+    return None
+
+
+def _common_parent_problems(
+    schema: dict, source: str, peer: str, owner: str, link_name: str
+) -> list[str]:
+    """Check that the link names the same required Parent on both concrete kinds."""
+    nodes = {k: _sc_node(schema, k) for k in (source, peer, owner)}
+    missing = [k for k, n in nodes.items() if n is None]
+    if missing:
+        return [f"node {k} is not defined" for k in missing]
+    link, error = _sc_member(schema, nodes[source], "relationships", link_name)
+    if error:
+        return [error]
+    path = f"{source}.{link_name}"
+    if link is None:
+        return [f"{path} does not exist"]
+    if link.get("peer") != peer:
+        return [f"{path} has peer {link.get('peer')!r}, expected {peer!r}"]
+    name = link.get("common_parent")
+    if not isinstance(name, str) or not name.strip():
+        return [f"{path} needs a nonempty common_parent relationship name"]
+
+    problems = []
+    identifier = link.get("identifier")
+    if identifier:
+        _, reverse_links = _resolved_members(schema, nodes[peer])
+        for reverse_name, reverse in reverse_links.items():
+            if reverse.get("peer") != source or reverse.get("identifier") != identifier:
+                continue
+            if reverse.get("common_parent") != name:
+                problems.append(f"{peer}.{reverse_name} needs common_parent {name!r} to match {path}")
+
+    expected = {"kind": "Parent", "peer": owner, "cardinality": "one", "optional": False}
+    for kind in (source, peer):
+        rel, error = _sc_member(schema, nodes[kind], "relationships", name)
+        ref = f"{path}.common_parent {name!r}: {kind}.{name}"
+        if error:
+            problems.append(error)
+        elif rel is None:
+            problems.append(f"{ref} does not exist")
+        else:
+            for key, wanted in expected.items():
+                value = rel.get(key, _SC_REL_DEFAULTS[key])
+                if value != wanted or (key == "optional" and value is not False):
+                    problems.append(f"{ref} has {key} {value!r}, expected {wanted!r}")
+                    break
+    return problems
+
+
+def _sc_parameters(
+    schema: dict, entity: dict, attr_name: str, kind_wanted: str
+) -> tuple[dict | None, str | None]:
+    path = f"{_SC_INPUT}.{attr_name}"
+    attr, error = _sc_member(schema, entity, "attributes", attr_name)
+    if error:
+        return None, error
+    if attr is None:
+        return None, f"{path} does not exist"
+    if attr.get("kind") != kind_wanted:
+        return None, f"{path} has kind {attr.get('kind')!r}, expected {kind_wanted!r}"
+    params = attr.get("parameters")
+    if not isinstance(params, dict):
+        return None, f"{path} has no parameters"
+    return params, None
+
+
+def _sc_regex_problem(schema: dict, entity: dict) -> str | None:
+    params, error = _sc_parameters(schema, entity, _SC_CODES, "List")
+    if error:
+        return error
+    path = f"{_SC_INPUT}.{_SC_CODES}.parameters.regex"
+    pattern = params.get("regex")
+    if not isinstance(pattern, str) or not pattern:
+        return f"{path} is not set"
+    try:
+        compiled = re.compile(pattern)
+    except (re.error, OverflowError, RecursionError) as exc:
+        return f"{path} {pattern!r} does not compile: {exc}"
+    wrong_reject = [s for s in _SC_CODES_ACCEPT if not compiled.match(s)]
+    wrong_accept = [s for s in _SC_CODES_REJECT if compiled.match(s)]
+    if wrong_reject or wrong_accept:
+        parts = []
+        if wrong_reject:
+            parts.append(f"rejects valid {wrong_reject}")
+        if wrong_accept:
+            parts.append(f"accepts invalid {wrong_accept}")
+        return f"{path} {pattern!r} " + " and ".join(parts)
+    return None
+
+
+def _sc_excluded_problem(schema: dict, entity: dict) -> str | None:
+    params, error = _sc_parameters(schema, entity, _SC_CHANNEL, "Number")
+    if error:
+        return error
+    path = f"{_SC_INPUT}.{_SC_CHANNEL}.parameters"
+    for key, wanted in (("min_value", _SC_MIN), ("max_value", _SC_MAX)):
+        value = params.get(key)
+        if type(value) is not int or value != wanted:
+            return f"{path}.{key} is {value!r}, expected {wanted}"
+    raw = params.get("excluded_values")
+    if not isinstance(raw, str):
+        return f"{path}.excluded_values is {raw!r}, expected a string"
+    if not _SC_EXCLUDED_GRAMMAR.fullmatch(raw):
+        return (
+            f"{path}.excluded_values {raw!r} is not comma-separated integers "
+            "and start-end ranges without spaces"
+        )
+    singles: list[int] = []
+    ranges: list[tuple[int, int]] = []
+    for item in raw.split(","):
+        if "-" in item:
+            start, end = (int(x) for x in item.split("-"))
+            ranges.append((start, end))
+        else:
+            singles.append(int(item))
+    for i, (start_1, end_1) in enumerate(ranges):
+        if start_1 > end_1:
+            return f"{path}.excluded_values {raw!r} has descending range {start_1}-{end_1}"
+        for start_2, end_2 in ranges[i + 1:]:
+            if not (end_1 < start_2 or start_1 > end_2):
+                return (
+                    f"{path}.excluded_values {raw!r} has overlapping ranges "
+                    f"{start_1}-{end_1} and {start_2}-{end_2}"
+                )
+    excluded = {
+        n for n in range(_SC_MIN, _SC_MAX + 1)
+        if n in singles or any(s <= n <= e for s, e in ranges)
+    }
+    if excluded != _SC_EXCLUDED:
+        extra = sorted(excluded - _SC_EXCLUDED)
+        missing = sorted(_SC_EXCLUDED - excluded)
+        return (
+            f"{path}.excluded_values {raw!r} excludes {sorted(excluded)} within "
+            f"{_SC_MIN}-{_SC_MAX}; extra {extra}, missing {missing}"
+        )
+    return None
+
+
+def _sc_view_problems(schema: dict, node: dict) -> list[str]:
+    generics = _generics_by_kind(schema)
+    problems = []
+    for kind, attr, attr_kind in (
+        ("StudioRoutable", _SC_CODES, "List"),
+        ("StudioMetered", _SC_CHANNEL, "Number"),
+    ):
+        view = generics.get(kind)
+        if not view or kind not in (node.get("inherit_from") or []):
+            problems.append(f"{_SC_INPUT} must inherit from a defined {kind}")
+            continue
+        _, links = _resolved_members(schema, view)
+        if links.get(_SC_LINK, {}).get("peer") != _SC_BUS:
+            problems.append(f"{kind}.bus must link to {_SC_BUS}")
+        if _resolved_attributes(schema, view).get(attr, {}).get("kind") != attr_kind:
+            problems.append(f"{kind}.{attr} must be a {attr_kind}")
+    for child in (node, _sc_node(schema, _SC_BUS)):
+        _, relationships = _resolved_members(schema, child)
+        parents = [name for name, rel in relationships.items() if rel.get("kind") == "Parent"]
+        if len(parents) != 1:
+            problems.append(f"{_full_kind(child)} needs exactly one Parent, found {parents}")
+    return problems
+
+
+def check_schema_constraints(schema: dict, **_: Any) -> tuple[bool, str]:
+    """The Input's bus link, patch codes and channel carry schema constraints.
+
+    - ``StudioInput.bus`` sets ``common_parent`` to a relationship that is a
+      required, single Parent to StudioConsole on both StudioInput and
+      StudioBus, because the server reads that one name on both ends.
+    - ``StudioInput.patch_codes`` (List) has ``parameters.regex`` that
+      ``re.match`` applies to each item: P plus two ASCII digits, nothing
+      after.
+    - ``StudioInput.channel`` (Number) has bounds 1 and 64 and
+      ``parameters.excluded_values`` that parses as the server parses it and
+      excludes exactly 7 and 20-24 within the bounds.
+    """
+    if not isinstance(schema, dict):
+        return False, "Expected a schema mapping"
+    problems = _common_parent_problems(schema, _SC_INPUT, _SC_BUS, _SC_CONSOLE, _SC_LINK)
+    entity = _sc_node(schema, _SC_INPUT)
+    if entity is not None:
+        for problem in (_sc_regex_problem(schema, entity), _sc_excluded_problem(schema, entity)):
+            if problem:
+                problems.append(problem)
+    if not problems and entity is not None:
+        problems.extend(_sc_view_problems(schema, entity))
+    if problems:
+        return False, "; ".join(problems)
+    return True, (
+        f"{_SC_INPUT}.{_SC_LINK} has common_parent on a shared Console Parent; "
+        f"{_SC_CODES} regex and {_SC_CHANNEL} excluded_values hold"
+    )
+
+
 CHECKS: dict[str, Any] = {
     "uniqueness-scopes-by-relationship": check_uniqueness_constraint_scopes_by_relationship,
     "uniqueness-no-optional-attr": check_uniqueness_no_optional_attr,
@@ -2559,12 +2938,14 @@ CHECKS: dict[str, Any] = {
     "external-kinds-core-or-sourced": check_external_kinds_are_core_or_sourced,
     "records-marketplace-provenance": check_records_marketplace_provenance,
     "corrects-builtin-core-premise": check_corrects_builtin_core_premise,
+    "builtin-link-on-own-node": check_builtin_link_on_own_node,
     "names-kind-verification-command": check_names_kind_verification_command,
     "records-subset-rationale": check_records_subset_rationale,
     "generic-implementer-set-pinned": check_generic_implementer_set_pinned,
     "generic-membership-consumers-noted": check_generic_membership_consumers_noted,
     "identifier-unique-per-direction": check_identifier_unique_per_direction,
     "many-max-count-valid": check_many_max_count_valid,
+    "schema-constraints": check_schema_constraints,
 }
 
 
