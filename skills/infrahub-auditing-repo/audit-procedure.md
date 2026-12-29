@@ -598,6 +598,11 @@ finding applies, without `.md`, for example
 `artifact-target-inheritance`. A description in your
 own words does not tell the reader which rule to open.
 
+When a finding recommends `generate_profile: false`, include
+`"instance_check": "required before load"` in that finding.
+The replacement must tell the operator to check the running
+instance for existing Profile objects before loading the change.
+
 A finding about one registration in `.infrahub.yml`
 keeps `file: .infrahub.yml` and names the registration
 in an `entry` field: its `file_path` or

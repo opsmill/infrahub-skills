@@ -1212,11 +1212,68 @@ def _recommends_profile_flag_off(finding: dict) -> bool:
     return False
 
 
+_PROFILE_CLAUSE = re.compile(r"[.!?;:,\n]|\b(?:and|but|however|then)\b")
+_LOAD_ACTION = re.compile(r"\b(?:load(?:ing|ed)?|apply(?:ing)?|applied|deploy(?:ing|ed)?)\b")
+_CHECK_ACTION = re.compile(r"\b(?:check|inspect|query|review)(?:ing|s)?\b|\b(?:verify|verifying|validate|validating)\b")
+_DENIAL = re.compile(r"\b(?:not|never|avoid|unsafe|cannot|don't|mustn't|shouldn't|isn't|can't)\b")
+
+
+def _contradicts_instance_check(clause: str) -> bool:
+    """Compare the order of the actions and the polarity of each directive."""
+    load = _LOAD_ACTION.search(clause)
+    check = _CHECK_ACTION.search(clause)
+    if load and not _DENIAL.search(clause):
+        if check and re.search(r"\bafter\s+(?:the )?(?:schema )?$", clause[: load.start()]):
+            return True
+        timing = clause
+        if check:
+            timing = clause[: check.start()] if load.start() < check.start() else clause[load.start() :]
+        if re.search(r"\b(?:immediately|now|right away|straight away|at once|first)\b", timing):
+            return True
+        if check and load.start() < check.start() and re.search(
+            r"\b(?:before|without)\b", clause[load.end() : check.start()]
+        ):
+            return True
+    if not check or not re.search(r"\b(?:instance|profiles?|live|server)\b", clause):
+        return False
+
+    # A prohibition on loading is not a prohibition on checking.
+    if load and load.start() < check.start():
+        return False
+    before = clause[: check.start()]
+    after = clause[check.end() :]
+    skip = re.search(r"\b(?:skip|omit|bypass|forgo)\b", before)
+    if skip:
+        return not _DENIAL.search(before[: skip.start()])
+    if _DENIAL.search(before) or re.search(r"\bno\b", before):
+        return True
+    if re.search(r"\bnot (?:optional|unnecessary)\b", after):
+        return False
+    if re.search(r"\b(?:optional|unnecessary|not (?:required|needed|necessary))\b", after):
+        return True
+    return False
+
+
+def _has_conflicting_advice(finding: dict) -> bool:
+    for field in (*_PROFILE_FIX_FIELDS, "description"):
+        value = finding.get(field)
+        for entry in value if isinstance(value, list) else [value]:
+            if isinstance(entry, str):
+                text = entry.casefold().replace("’", "'")
+                # Keep the action attached to its introductory time clause.
+                text = re.sub(r"\b(after (?:loading|applying|deploying)[^,.;!?\n]*),", r"\1 ", text)
+                if any(_contradicts_instance_check(part) for part in _PROFILE_CLAUSE.split(text)):
+                    return True
+    return False
+
+
 def check_yagni_profile_instance_check(
     findings: list[dict], rule: str
 ) -> tuple[bool, str]:
     """Require a pre-load instance check in each proposed fix."""
     matches = _find_all(findings, rule)
+    if any(_has_conflicting_advice(f) for f in matches):
+        return False, f"{rule} advice contradicts the required pre-load instance check"
     if matches and all(
         f.get("instance_check") == "required before load" for f in matches
     ):

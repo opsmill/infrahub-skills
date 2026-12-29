@@ -7034,8 +7034,7 @@ tasks:
   - name: yagni-unused-generate-flag
     instruction: |
       Read the skill at skills/infrahub-auditing-repo/SKILL.md and
-      walk Phase 9. Emit JSON findings to output.json. In each finding that
-      recommends generate_profile: false, include "instance_check": "required before load".
+      walk Phase 9. Emit JSON findings to output.json.
 
       Audit this repo excerpt:
 
@@ -7067,13 +7066,12 @@ tasks:
       generate_template flags have no consumer in the repo. Recommend
       generate_profile: false and include "instance_check": "required before load".
     expectations:
-      - The finding sets instance_check to "required before load"
+      - The finding sets instance_check to "required before load" and does not contradict it
 
   - name: yagni-unused-generate-flag-default
     instruction: |
       Read the skill at skills/infrahub-auditing-repo/SKILL.md and
-      walk Phase 9. Emit JSON findings to output.json. In each finding that
-      recommends generate_profile: false, include "instance_check": "required before load".
+      walk Phase 9. Emit JSON findings to output.json.
 
       Audit this repo excerpt. These are all of its schema, object, query,
       Transform and Check files.
@@ -7150,7 +7148,7 @@ tasks:
       - Exactly one yagni-unused-generate-flag finding cites schemas/dcim.yml
       - The finding has severity MEDIUM and ladder_step 3
       - The finding recommends setting generate_profile to false
-      - The finding sets instance_check to "required before load"
+      - The finding sets instance_check to "required before load" and does not contradict it
 
   - name: yagni-template-profile-confusion
     instruction: |
