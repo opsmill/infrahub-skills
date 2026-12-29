@@ -3,6 +3,9 @@
 Covers >= 10 check functions against both good and bad schemas.
 """
 
+import json
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -1568,3 +1571,714 @@ def _with_monitor_decoy(schema: dict) -> dict:
         }
     )
     return schema
+
+
+# ---------------------------------------------------------------------------
+# schema-constraints (schema-constraints task)
+#
+# The Input's bus link must share the Input's Console through common_parent,
+# patch_codes must carry a whole-item regex, and channel must carry its
+# bounds and reserved numbers. Each violating case changes one shape of a
+# compliant fixture.
+# ---------------------------------------------------------------------------
+
+_SCHEMA_CONSTRAINTS_CHECKS = ["schema-version", "schema-constraints"]
+
+_SC_OK = (
+    True,
+    "StudioInput.bus has common_parent on a shared Console Parent; "
+    "patch_codes regex and channel excluded_values hold",
+)
+
+# Written the way the rule shows: concrete children share a required
+# `console` Parent and the bus link names it.
+_SC_COMPLIANT = """
+version: "1.0"
+nodes:
+  - name: Console
+    namespace: Studio
+    human_friendly_id: ["name__value"]
+    attributes:
+      - name: name
+        kind: Text
+        unique: true
+    relationships:
+      - name: inputs
+        peer: StudioInput
+        kind: Component
+        cardinality: many
+        identifier: console__inputs
+      - name: buses
+        peer: StudioBus
+        kind: Component
+        cardinality: many
+        identifier: console__buses
+  - name: Input
+    namespace: Studio
+    human_friendly_id: ["console__name__value", "name__value"]
+    attributes:
+      - name: name
+        kind: Text
+      - name: patch_codes
+        kind: List
+        optional: true
+        parameters:
+          regex: "^P[0-9]{2}$"
+      - name: channel
+        kind: Number
+        parameters:
+          min_value: 1
+          max_value: 64
+          excluded_values: "7,20-24"
+    relationships:
+      - name: console
+        peer: StudioConsole
+        kind: Parent
+        cardinality: one
+        optional: false
+        identifier: console__inputs
+      - name: bus
+        peer: StudioBus
+        kind: Generic
+        cardinality: one
+        optional: true
+        identifier: input__bus
+        common_parent: console
+  - name: Bus
+    namespace: Studio
+    human_friendly_id: ["console__name__value", "name__value"]
+    attributes:
+      - name: name
+        kind: Text
+    relationships:
+      - name: console
+        peer: StudioConsole
+        kind: Parent
+        cardinality: one
+        optional: false
+        identifier: console__buses
+      - name: inputs
+        peer: StudioInput
+        kind: Generic
+        cardinality: many
+        identifier: input__bus
+        common_parent: "console"
+"""
+
+# Refactored where the traversal is vulnerable: both attributes come from an
+# in-file generic, both parents are renamed to `owner`, the pattern relies on
+# re.match's implicit start anchor, and the exclusions are reordered.
+_SC_COMPLIANT_VARIANT = """
+version: "1.0"
+generics:
+  - name: Patchable
+    namespace: Studio
+    attributes:
+      - name: patch_codes
+        kind: List
+        optional: true
+        parameters:
+          regex: "P[0-9][0-9]$"
+      - name: channel
+        kind: Number
+        parameters:
+          min_value: 1
+          max_value: 64
+          excluded_values: "20-24,7"
+nodes:
+  - name: Console
+    namespace: Studio
+    human_friendly_id: ["name__value"]
+    attributes:
+      - name: name
+        kind: Text
+    relationships:
+      - name: inputs
+        peer: StudioInput
+        kind: Component
+        cardinality: many
+        identifier: console__inputs
+      - name: buses
+        peer: StudioBus
+        kind: Component
+        cardinality: many
+        identifier: console__buses
+  - name: Input
+    namespace: Studio
+    inherit_from: ["StudioPatchable"]
+    human_friendly_id: ["owner__name__value", "name__value"]
+    attributes:
+      - name: name
+        kind: Text
+    relationships:
+      - name: owner
+        peer: StudioConsole
+        kind: Parent
+        cardinality: one
+        optional: false
+        identifier: console__inputs
+      - name: bus
+        peer: StudioBus
+        cardinality: one
+        identifier: input__bus
+        common_parent: owner
+  - name: Bus
+    namespace: Studio
+    human_friendly_id: ["owner__name__value", "name__value"]
+    attributes:
+      - name: name
+        kind: Text
+    relationships:
+      - name: owner
+        peer: StudioConsole
+        kind: Parent
+        cardinality: one
+        optional: false
+        identifier: console__buses
+"""
+
+
+def _sc(text: str, *edits: tuple[str, str]) -> dict:
+    for old, new in edits:
+        assert text.count(old) == 1, f"fixture edit target not unique: {old!r}"
+        text = text.replace(old, new, 1)
+    return yaml.safe_load(text)
+
+
+_SC_PATTERN = '"^P[0-9]{2}$"'
+_SC_EXCL = '"7,20-24"'
+_SC_RANGE = "excluded_values: "
+_SC_PATH_EXCL = "StudioInput.channel.parameters.excluded_values"
+_SC_PATH_RE = "StudioInput.patch_codes.parameters.regex"
+
+# (id, edits on _SC_COMPLIANT, expected failure message)
+_SC_VIOLATING = [
+    (
+        "no-common-parent",
+        [("        common_parent: console\n", "")],
+        "StudioInput.bus needs a nonempty common_parent relationship name",
+    ),
+    (
+        "no-regex",
+        [(f"        parameters:\n          regex: {_SC_PATTERN}\n", "")],
+        "StudioInput.patch_codes has no parameters",
+    ),
+    (
+        "no-end-anchor",
+        [(_SC_PATTERN, '"^P[0-9]{2}"')],
+        f"{_SC_PATH_RE} '^P[0-9]{{2}}' accepts invalid ['P007', 'P07extra']",
+    ),
+    (
+        "unicode-digits",
+        [(_SC_PATTERN, '"^P\\\\d{2}$"')],
+        f"{_SC_PATH_RE} '^P\\\\d{{2}}$' accepts invalid ['P\u0660\u0667']",
+    ),
+    (
+        "case-insensitive",
+        [(_SC_PATTERN, '"(?i)^P[0-9]{2}$"')],
+        f"{_SC_PATH_RE} '(?i)^P[0-9]{{2}}$' accepts invalid ['p07']",
+    ),
+    (
+        "invalid-regex",
+        [(_SC_PATTERN, '"^P[0-9{2}$"')],
+        f"{_SC_PATH_RE} '^P[0-9{{2}}$' does not compile: "
+        "unterminated character set at position 2",
+    ),
+    (
+        "no-excluded-values",
+        [(f"          {_SC_RANGE}{_SC_EXCL}\n", "")],
+        f"{_SC_PATH_EXCL} is None, expected a string",
+    ),
+    (
+        "whitespace",
+        [(_SC_EXCL, '"7, 20-24"')],
+        f"{_SC_PATH_EXCL} '7, 20-24' is not comma-separated integers "
+        "and start-end ranges without spaces",
+    ),
+    (
+        "descending-range",
+        [(_SC_EXCL, '"7,24-20"')],
+        f"{_SC_PATH_EXCL} '7,24-20' has descending range 24-20",
+    ),
+    (
+        "overlapping-range",
+        [(_SC_EXCL, '"7,20-22,22-24"')],
+        f"{_SC_PATH_EXCL} '7,20-22,22-24' has overlapping ranges 20-22 and 22-24",
+    ),
+    (
+        "off-by-one-end",
+        [(_SC_EXCL, '"7,20-23"')],
+        f"{_SC_PATH_EXCL} '7,20-23' excludes [7, 20, 21, 22, 23] within 1-64; "
+        "extra [], missing [24]",
+    ),
+    (
+        "off-by-one-start",
+        [(_SC_EXCL, '"7,19-24"')],
+        f"{_SC_PATH_EXCL} '7,19-24' excludes [7, 19, 20, 21, 22, 23, 24] within 1-64; "
+        "extra [19], missing []",
+    ),
+    (
+        "off-by-one-single",
+        [(_SC_EXCL, '"8,20-24"')],
+        f"{_SC_PATH_EXCL} '8,20-24' excludes [8, 20, 21, 22, 23, 24] within 1-64; "
+        "extra [8], missing [7]",
+    ),
+    (
+        "no-min-value",
+        [("          min_value: 1\n", "")],
+        "StudioInput.channel.parameters.min_value is None, expected 1",
+    ),
+    (
+        "max-off-by-one",
+        [("max_value: 64", "max_value: 65")],
+        "StudioInput.channel.parameters.max_value is 65, expected 64",
+    ),
+    (
+        "excluded-as-int",
+        [(_SC_EXCL, "7")],
+        f"{_SC_PATH_EXCL} is 7, expected a string",
+    ),
+]
+
+# Near misses: every token the check reads is present, bound to the wrong
+# subject. One per binding the check draws.
+_SC_NEAR_MISS = [
+    (
+        "input-parent-renamed",
+        [("      - name: console\n        peer: StudioConsole\n        kind: Parent\n"
+          "        cardinality: one\n        optional: false\n"
+          "        identifier: console__inputs\n",
+          "      - name: owner\n        peer: StudioConsole\n        kind: Parent\n"
+          "        cardinality: one\n        optional: false\n"
+          "        identifier: console__inputs\n")],
+        "StudioInput.bus.common_parent 'console': StudioInput.console does not exist",
+    ),
+    (
+        "constraint-on-decoy-link",
+        [
+            ("        common_parent: console\n", ""),
+            ("      - name: bus\n        peer: StudioBus\n",
+             "      - name: monitor_bus\n        peer: StudioBus\n        kind: Generic\n"
+             "        cardinality: one\n        identifier: input__monitor\n"
+             "        common_parent: console\n"
+             "      - name: bus\n        peer: StudioBus\n"),
+        ],
+        "StudioInput.bus needs a nonempty common_parent relationship name",
+    ),
+    (
+        "parent-points-elsewhere",
+        [("        peer: StudioConsole\n        kind: Parent\n        cardinality: one\n"
+          "        optional: false\n        identifier: console__buses\n",
+          "        peer: StudioRoom\n        kind: Parent\n        cardinality: one\n"
+          "        optional: false\n        identifier: console__buses\n")],
+        "StudioInput.bus.common_parent 'console': "
+        "StudioBus.console has peer 'StudioRoom', expected 'StudioConsole'",
+    ),
+    (
+        "pattern-on-other-attribute",
+        [
+            (f"        parameters:\n          regex: {_SC_PATTERN}\n", ""),
+            ("      - name: name\n        kind: Text\n      - name: patch_codes",
+             f"      - name: name\n        kind: Text\n        parameters:\n"
+             f"          regex: {_SC_PATTERN}\n      - name: patch_codes"),
+        ],
+        "StudioInput.patch_codes has no parameters",
+    ),
+    (
+        "exclusions-on-other-attribute",
+        [
+            (f"          {_SC_RANGE}{_SC_EXCL}\n", ""),
+            ("      - name: channel\n",
+             f"      - name: gain\n        kind: Number\n        parameters:\n"
+             f"          {_SC_RANGE}{_SC_EXCL}\n      - name: channel\n"),
+        ],
+        f"{_SC_PATH_EXCL} is None, expected a string",
+    ),
+]
+
+
+def _sc_with_views(schema: dict) -> dict:
+    node = schema["nodes"][1]
+    link = node["relationships"][-1]
+    attrs = _mod._resolved_attributes(schema, node)
+    for name, attr in (("Routable", "patch_codes"), ("Metered", "channel")):
+        schema.setdefault("generics", []).append({
+            "name": name, "namespace": "Studio", "relationships": [link.copy()],
+            "attributes": [attrs[attr].copy()],
+        })
+        node.setdefault("inherit_from", []).append("Studio" + name)
+    return schema
+
+
+class TestCheckSchemaConstraints:
+    check = staticmethod(CHECKS["schema-constraints"])
+
+    def test_compliant(self):
+        assert self.check(_sc_with_views(yaml.safe_load(_SC_COMPLIANT))) == _SC_OK
+
+    def test_compliant_variant(self):
+        assert self.check(_sc_with_views(yaml.safe_load(_SC_COMPLIANT_VARIANT))) == _SC_OK
+
+    @pytest.mark.parametrize(
+        "exclusions",
+        ["7,20,21,22,23,24", "24,23,22,21,20,7", "7-7,20-24", "0,7,20-24,65-70", "7,20-24,22"],
+    )
+    def test_equivalent_exclusion_spellings(self, exclusions):
+        schema = _sc_with_views(_sc(_SC_COMPLIANT, (_SC_EXCL, f'"{exclusions}"')))
+        assert self.check(schema) == _SC_OK
+
+    @pytest.mark.parametrize(
+        "case_id,edits,message", _SC_VIOLATING, ids=[c[0] for c in _SC_VIOLATING]
+    )
+    def test_violating(self, case_id, edits, message):
+        assert self.check(_sc(_SC_COMPLIANT, *edits)) == (False, message)
+
+    @pytest.mark.parametrize(
+        "case_id,edits,message", _SC_NEAR_MISS, ids=[c[0] for c in _SC_NEAR_MISS]
+    )
+    def test_near_miss(self, case_id, edits, message):
+        assert self.check(_sc(_SC_COMPLIANT, *edits)) == (False, message)
+
+    @pytest.mark.parametrize("local_link", [False, True])
+    @pytest.mark.parametrize("conflict", [False, True])
+    def test_inherited_bus(self, local_link, conflict):
+        schema = yaml.safe_load(_SC_COMPLIANT_VARIANT)
+        node = schema["nodes"][1]
+        _sc_with_views(schema)
+        if not local_link:
+            node["relationships"].pop()
+        # Explicit and default Generic have the same meaning.
+        first = schema["generics"][1]["relationships"][0]
+        first["kind"] = "Generic"
+        if conflict:
+            del first["common_parent"]
+            assert self.check(schema) == (
+                False,
+                "StudioInput.bus is inherited from StudioRoutable and "
+                "StudioMetered with different 'common_parent'",
+            )
+        else:
+            assert self.check(schema) == _SC_OK
+
+    @pytest.mark.parametrize(
+        "field,value,expected",
+        [("kind", "Generic", "Parent"), ("optional", True, False), ("cardinality", "many", "one")],
+    )
+    def test_invalid_parent(self, field, value, expected):
+        schema = yaml.safe_load(_SC_COMPLIANT)
+        schema["nodes"][1]["relationships"][0][field] = value
+        assert self.check(schema) == (
+            False,
+            f"StudioInput.bus.common_parent 'console': StudioInput.console has "
+            f"{field} {value!r}, expected {expected!r}",
+        )
+
+    def test_conflicting_inherited_declarations(self):
+        schema = yaml.safe_load(_SC_COMPLIANT_VARIANT)
+        schema["generics"].append({
+            "name": "Channelled",
+            "namespace": "Studio",
+            "attributes": [{
+                "name": "channel",
+                "kind": "Number",
+                "parameters": {"min_value": 1, "max_value": 64},
+            }],
+        })
+        schema["nodes"][1]["inherit_from"].append("StudioChannelled")
+        assert self.check(schema) == (
+            False,
+            "StudioInput.channel is inherited from StudioPatchable and "
+            "StudioChannelled with different 'parameters'",
+        )
+
+    def test_unrelated_kind_parent_does_not_count(self):
+        """A `console` Parent on another kind cannot stand in for the Bus's."""
+        schema = yaml.safe_load(_SC_COMPLIANT)
+        bus = schema["nodes"][2]
+        bus["relationships"] = [r for r in bus["relationships"] if r["name"] != "console"]
+        schema["nodes"].append({
+            "name": "Room",
+            "namespace": "Studio",
+            "relationships": [{
+                "name": "console", "peer": "StudioConsole", "kind": "Parent",
+                "cardinality": "one", "optional": False,
+            }],
+        })
+        assert self.check(schema) == (
+            False,
+            "StudioInput.bus.common_parent 'console': StudioBus.console does not exist",
+        )
+
+    def test_empty_schema_fails(self):
+        ok, msg = self.check({})
+        assert not ok
+        assert "node StudioInput is not defined" in msg
+
+    @pytest.mark.parametrize("missing", ["bus", "attribute", "inheritance", "generics", "input-parent", "bus-parent"])
+    def test_task_requires_views_and_one_parent(self, tmp_path, missing):
+        schema = _sc_with_views(yaml.safe_load(_SC_COMPLIANT))
+        node = schema["nodes"][1]
+        if missing == "bus":
+            del schema["generics"][0]["relationships"]
+        elif missing == "attribute":
+            del schema["generics"][1]["attributes"]
+        elif missing == "inheritance":
+            node["inherit_from"].pop()
+        elif missing == "generics":
+            del node["inherit_from"], schema["generics"]
+        else:
+            child = node if missing == "input-parent" else schema["nodes"][2]
+            child["relationships"].append({
+                "name": "other", "peer": "StudioConsole", "kind": "Parent",
+                "cardinality": "one", "optional": False, "identifier": "other__children",
+            })
+        path = tmp_path / "output.yml"
+        path.write_text(yaml.dump(schema))
+        assert run_checks(_SCHEMA_CONSTRAINTS_CHECKS, path)["score"] < 0.8
+
+    @pytest.mark.parametrize(
+        ("identifier", "parent", "passes"),
+        [("input__bus", None, False), ("input__bus", "owner", False),
+         ("input__bus", "console", True), ("other__bus", None, True)],
+    )
+    def test_reverse_bus_constraint(self, tmp_path, identifier, parent, passes):
+        schema = _sc_with_views(yaml.safe_load(_SC_COMPLIANT))
+        reverse = schema["nodes"][2]["relationships"][-1]
+        reverse["identifier"] = identifier
+        if parent:
+            reverse["common_parent"] = parent
+        else:
+            del reverse["common_parent"]
+        path = tmp_path / "output.yml"
+        path.write_text(yaml.dump(schema))
+        score = run_checks(_SCHEMA_CONSTRAINTS_CHECKS, path)["score"]
+        assert score == 1.0 if passes else score < 0.8
+
+    def test_task_grader_scores(self, tmp_path):
+        path = tmp_path / "output.yml"
+        for text in (_SC_COMPLIANT, _SC_COMPLIANT_VARIANT):
+            path.write_text(yaml.dump(_sc_with_views(yaml.safe_load(text))))
+            assert run_checks(_SCHEMA_CONSTRAINTS_CHECKS, path)["score"] == 1.0
+        for _case, edits, _message in _SC_VIOLATING[:1] + _SC_NEAR_MISS[:1]:
+            path.write_text(yaml.dump(_sc(_SC_COMPLIANT, *edits)))
+            assert run_checks(_SCHEMA_CONSTRAINTS_CHECKS, path)["score"] < 1.0
+
+    def test_task_grader_matches_check_list(self):
+        import ast
+
+        grader = _REPO_ROOT / "graders" / "managing-schemas" / "check_schema_constraints.py"
+        tree = ast.parse(grader.read_text(encoding="utf-8"))
+        lists = [
+            ast.literal_eval(node.value)
+            for node in tree.body
+            if isinstance(node, ast.Assign)
+            and any(isinstance(t, ast.Name) and t.id == "CHECKS" for t in node.targets)
+        ]
+        assert lists == [_SCHEMA_CONSTRAINTS_CHECKS]
+
+
+# ---------------------------------------------------------------------------
+# builtin-link-on-own-node (issue #284): Infrahub 1.12.4+ rejects an extension
+# of a kind in a restricted namespace; the link belongs on the user's own node.
+# ---------------------------------------------------------------------------
+
+_BUILTIN_LINK_COMPLIANT = """
+version: "1.0"
+nodes:
+  - name: Site
+    namespace: Location
+    attributes:
+      - name: name
+        kind: Text
+        unique: true
+    relationships:
+      - name: accounts
+        peer: CoreAccount
+        cardinality: many
+        optional: true
+"""
+
+# The link rides an extension of the user's own kind, and a second extension
+# targets a kind whose name holds a restricted word after the namespace
+# (namespace Network, not Core).
+_BUILTIN_LINK_COMPLIANT_VARIANT = """
+version: "1.0"
+extensions:
+  nodes:
+    - kind: LocationSite
+      relationships:
+        - name: accounts
+          peer: CoreAccount
+          cardinality: many
+          optional: true
+    - kind: NetworkCoreRouter
+      attributes:
+        - name: role
+          kind: Text
+          optional: true
+"""
+
+_BUILTIN_LINK_VIOLATING = """
+version: "1.0"
+extensions:
+  nodes:
+    - kind: CoreAccount
+      relationships:
+        - name: site
+          peer: LocationSite
+          cardinality: one
+          optional: true
+"""
+
+# The link on the own node is right, but an extension of the built-in kind
+# is still there.
+_BUILTIN_LINK_NEAR_MISS = _BUILTIN_LINK_COMPLIANT + """
+extensions:
+  nodes:
+    - kind: CoreAccount
+      attributes:
+        - name: badge_id
+          kind: Text
+          optional: true
+"""
+
+
+class TestCheckBuiltinLinkOnOwnNode:
+    check = staticmethod(CHECKS["builtin-link-on-own-node"])
+
+    def test_compliant(self):
+        assert self.check(yaml.safe_load(_BUILTIN_LINK_COMPLIANT)) == (
+            True,
+            "Built-in kind linked from own node: LocationSite.accounts -> CoreAccount",
+        )
+
+    def test_compliant_variant(self):
+        assert self.check(yaml.safe_load(_BUILTIN_LINK_COMPLIANT_VARIANT)) == (
+            True,
+            "Built-in kind linked from own node: LocationSite.accounts -> CoreAccount",
+        )
+
+    def test_violating(self):
+        assert self.check(yaml.safe_load(_BUILTIN_LINK_VIOLATING)) == (
+            False,
+            "Extension targets a kind in a restricted namespace, which Infrahub "
+            "1.12.4+ rejects: CoreAccount (namespace 'Core')",
+        )
+
+    def test_near_miss_extension_next_to_own_link(self):
+        assert self.check(yaml.safe_load(_BUILTIN_LINK_NEAR_MISS)) == (
+            False,
+            "Extension targets a kind in a restricted namespace, which Infrahub "
+            "1.12.4+ rejects: CoreAccount (namespace 'Core')",
+        )
+
+    @pytest.mark.parametrize(
+        "kind", ["BuiltinTag", "ProfileDcimDevice", "TemplateDcimDevice", "LineageOwner"]
+    )
+    def test_each_restricted_namespace_shape_rejected(self, kind):
+        schema = yaml.safe_load(_BUILTIN_LINK_NEAR_MISS.replace("kind: CoreAccount", f"kind: {kind}"))
+        ok, msg = self.check(schema)
+        assert not ok
+        assert f"{kind} (namespace '" in msg
+
+    def test_unparseable_extension_kind_fails_closed(self):
+        schema = yaml.safe_load(_BUILTIN_LINK_NEAR_MISS.replace("kind: CoreAccount", "kind: coreaccount"))
+        assert self.check(schema) == (
+            False,
+            "Malformed extensions.nodes entries: 'coreaccount' (not a Namespace+Name kind)",
+        )
+
+    def test_non_mapping_extension_entry_fails_closed(self):
+        schema = yaml.safe_load(_BUILTIN_LINK_COMPLIANT)
+        schema["extensions"] = {"nodes": [False]}
+        assert self.check(schema) == (
+            False,
+            "Malformed extensions.nodes entries: False (expected a mapping)",
+        )
+
+    def test_mixed_invalid_extensions_report_both_reasons(self):
+        schema = yaml.safe_load(_BUILTIN_LINK_NEAR_MISS)
+        schema["extensions"]["nodes"].append({"kind": "coreaccount"})
+        assert self.check(schema) == (
+            False,
+            "Extension targets a kind in a restricted namespace, which Infrahub "
+            "1.12.4+ rejects: CoreAccount (namespace 'Core'). "
+            "Malformed extensions.nodes entries: 'coreaccount' (not a Namespace+Name kind)",
+        )
+
+    def test_no_link_to_builtin_kind_fails(self):
+        """Omission: dropping the link entirely must not pass."""
+        schema = yaml.safe_load(_BUILTIN_LINK_COMPLIANT)
+        schema["nodes"][0]["relationships"] = []
+        assert self.check(schema) == (
+            False,
+            "No relationship to a built-in kind is declared on a node in your own namespace",
+        )
+
+    def test_link_held_by_restricted_node_does_not_count(self):
+        schema = yaml.safe_load(_BUILTIN_LINK_COMPLIANT)
+        schema["nodes"][0]["namespace"] = "Core"
+        ok, msg = self.check(schema)
+        assert not ok
+        assert msg.startswith("No relationship to a built-in kind")
+
+    def test_empty_schema_fails(self):
+        assert self.check({}) == (False, "No schema content to inspect")
+
+
+@pytest.mark.parametrize(
+    ("schema", "score"),
+    [
+        (_BUILTIN_LINK_COMPLIANT, 1.0),
+        (_BUILTIN_LINK_COMPLIANT_VARIANT, 1.0),
+        (_BUILTIN_LINK_COMPLIANT + "  - name: Account\n    namespace: Core\n", 0.6667),
+        (
+            _BUILTIN_LINK_COMPLIANT.replace(
+                "nodes:", "generics:\n  - name: Account\n    namespace: Core\nnodes:"
+            ),
+            0.6667,
+        ),
+        (_BUILTIN_LINK_VIOLATING, 0.6667),
+        (_BUILTIN_LINK_NEAR_MISS, 0.6667),
+        (
+            _BUILTIN_LINK_COMPLIANT.replace("peer: CoreAccount", "peer: BuiltinTag"),
+            0.6667,
+        ),
+    ],
+)
+def test_restricted_namespace_extension_task(tmp_path, schema, score):
+    (tmp_path / "output.yml").write_text(schema, encoding="utf-8")
+    result = subprocess.run(
+        [
+            sys.executable,
+            _LIB_PATH.with_name("check_restricted_namespace_extension.py"),
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=10,
+    )
+    graded = json.loads(result.stdout)
+    assert graded["score"] == score
+    assert {check["name"] for check in graded["checks"] if not check["passed"]} == (
+        set() if score == 1.0 else {"builtin-link-on-own-node"}
+    )
+
+
+def test_restricted_namespaces_match_the_rule():
+    """The grader's copy of RESTRICTED_NAMESPACES matches the list the rule teaches.
+
+    Both directions: a namespace the rule names but the grader lacks lets a
+    violating answer pass, and one the grader holds but the rule omits fails an
+    answer the rule allows.
+    """
+    import re
+
+    rule = (
+        _REPO_ROOT / "skills" / "infrahub-managing-schemas" / "rules" / "extension-cross-file.md"
+    ).read_text(encoding="utf-8")
+    start = rule.index("target a kind in a restricted namespace:")
+    sentence = rule[start : rule.index(".", start)]
+    named = re.findall(r"`([A-Z][A-Za-z]+)`", sentence)
+    assert sorted(named) == sorted(_mod.RESTRICTED_NAMESPACES)

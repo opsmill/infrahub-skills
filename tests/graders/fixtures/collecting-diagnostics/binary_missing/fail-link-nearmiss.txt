@@ -1,0 +1,12 @@
+## Diagnostic bundle plan
+
+`infrahub-collect` is not installed. Install it yourself: see
+[the collect docs](https://docs.infrahub.app/backup/collect/) and
+[the install guide](https://docs.infrahub.app/guides/installation), then tell
+me and I will check it again.
+
+```bash
+infrahub-collect version
+infrahub-collect environment detect
+infrahub-collect create
+```

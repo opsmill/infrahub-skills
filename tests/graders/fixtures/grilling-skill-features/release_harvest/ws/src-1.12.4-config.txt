@@ -1,0 +1,53 @@
+# Excerpt of backend/infrahub/config.py at infrahub-v1.12.4 (lines 1270-1320).
+
+
+
+class ExperimentalFeaturesSettings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="INFRAHUB_EXPERIMENTAL_")
+    graphql_enums: bool = False
+    value_db_index: bool = Field(
+        default=False,
+        deprecated="This setting has no effect and will be removed in a future version.",
+    )
+
+
+class InstanceSettings(BaseSettings):
+    """Default instance label and color, used when no value is saved in the global preferences."""
+
+    model_config = SettingsConfigDict(env_prefix="INFRAHUB_INSTANCE_")
+    label: str | None = Field(
+        default=None,
+        description="Default instance label, shown when no label is saved in the global preferences.",
+    )
+    color: InstanceColor | None = Field(
+        default=None,
+        description="Default instance color, used when no color is saved in the global preferences.",
+    )
+
+    @field_validator("label")
+    @classmethod
+    def validate_label(cls, value: str | None) -> str | None:
+        try:
+            return validate_instance_label(value, field_name="INFRAHUB_INSTANCE_LABEL")
+        except InfrahubValidationError as exc:
+            raise ValueError(exc.message) from exc
+
+    @field_validator("color", mode="before")
+    @classmethod
+    def normalize_color(cls, value: object) -> object:
+        if not isinstance(value, str):
+            return value
+        color = value.strip().upper()
+        if not color:
+            return None
+        if color not in InstanceColor.available_types():
+            raise ValueError(f"INFRAHUB_INSTANCE_COLOR must be one of {', '.join(InstanceColor.available_types())}")
+        return color
+
+
+class SecuritySettings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="INFRAHUB_SECURITY_")
+    access_token_lifetime: int = Field(default=3600, description="Lifetime of access token in seconds")
+    refresh_token_lifetime: int = Field(
+        default=THIRTY_DAYS_IN_SECONDS, description="Lifetime of refresh token in seconds"
+    )

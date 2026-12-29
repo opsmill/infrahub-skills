@@ -3,6 +3,7 @@
 import ast
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -1672,3 +1673,717 @@ def test_empty_input_reclaims_rejects_assert():
     ))
     assert not ok
     assert "fails the run" in msg
+
+
+# ---------------------------------------------------------------------------
+# Event-triggered Generator checks (rule-equals-test carve-out, #227)
+#
+# The generator-event-trigger task was removed under the carve-out in
+# dev/guidelines/rule-equals-test.md: three hardened red runs scored 1.00
+# without the rule. These cases guard the three check functions, not the
+# prose of architecture-components.md.
+# ---------------------------------------------------------------------------
+
+_EVENT_FIXTURES = _REPO_ROOT / "tests" / "graders" / "fixtures" / "generator-event-trigger"
+_EVENT_CHECKS = [
+    "generator-runs-on-event",
+    "event-site-joins-target-group",
+    "event-generator-flags-stay-off",
+]
+
+
+def _run_event_grader(fixture: str, tmp_path: Path) -> dict:
+    """Run the three event checks on a fixture, the way a task grader would."""
+    shutil.copy(_EVENT_FIXTURES / f"{fixture}.md", tmp_path / "output.md")
+    return _mod.run_checks(_EVENT_CHECKS, tmp_path / "output.md")
+
+
+@pytest.mark.parametrize(
+    ("fixture", "check_name", "passes", "message"),
+    [
+        ("pass", "generator-runs-on-event", True,
+         "CoreGroupTriggerRule new-sites-member-run-site-peers"),
+        ("pass", "event-site-joins-target-group", True,
+         "CoreNodeTriggerRule site-created-join-new-sites adds"),
+        ("pass-variant", "generator-runs-on-event", True,
+         "CoreGroupTriggerRule new-sites-member-run-site-peers"),
+        ("pass-variant", "event-site-joins-target-group", True,
+         "CoreNodeTriggerRule site-created-join-new-sites adds"),
+        ("fail", "generator-runs-on-event", False, "no event rule"),
+        ("fail", "event-site-joins-target-group", False,
+         "no active CoreNodeTriggerRule on LocationSite creation"),
+        # Near miss: the site joins new_sites, but a second rule on the same
+        # creation event runs the Generator before the site is a member.
+        ("fail-nearmiss", "event-site-joins-target-group", False,
+         "site-created-run-site-peers runs site_peers directly"),
+        # Earlier fixtures, from the task before it was hardened: each runs
+        # the Generator from an event, but the site never joins new_sites
+        # first, so the Generator action has no target.
+        ("fail-direct-node-trigger", "event-site-joins-target-group", False,
+         "is not part of the group"),
+        ("fail-group-trigger-only", "event-site-joins-target-group", False,
+         "no active CoreNodeTriggerRule on LocationSite creation"),
+        ("pass", "event-generator-flags-stay-off", True,
+         "leaves the site_peers definition unchanged"),
+        ("pass-variant", "event-generator-flags-stay-off", True,
+         "site_peers keeps both run flags false"),
+        ("fail", "event-generator-flags-stay-off", False,
+         "generator_definitions site_peers.execute_in_proposed_change"),
+        # Third hardening: a correct event chain that turns a run flag back on.
+        ("fail-flags-turned-on", "event-generator-flags-stay-off", False,
+         "run flag not set to false (an omitted flag defaults to true): "
+         "generator_definitions site_peers.execute_after_merge,"),
+    ],
+)
+def test_generator_event_trigger_fixtures(fixture, check_name, passes, message, tmp_path):
+    result = _run_event_grader(fixture, tmp_path)
+    check = next(c for c in result["checks"] if c["name"] == check_name)
+    assert check["passed"] is passes, check["message"]
+    assert message in check["message"]
+    assert (result["score"] == 1.0) is passes, result["details"]
+
+
+_JOIN_GROUP_ACTION = """```yaml
+- kind: CoreGroupAction
+  data:
+    - name: join-new-sites
+      member_action: {member_action}
+      group: {group}
+```
+"""
+
+_JOIN_NODE_RULE = """```yaml
+- kind: CoreNodeTriggerRule
+  data:
+    - name: on-site-join
+      node_kind: {node_kind}
+      mutation_action: {mutation_action}
+      active: {active}
+      action: join-new-sites
+```
+"""
+
+
+def _join_answer(tmp_path, member_action="add_member", group="new_sites",
+                 node_kind="LocationSite", mutation_action="created",
+                 active="true") -> dict:
+    body = _JOIN_GROUP_ACTION.format(
+        member_action=member_action, group=group
+    ) + _JOIN_NODE_RULE.format(
+        node_kind=node_kind, mutation_action=mutation_action, active=active
+    )
+    path = tmp_path / "output.md"
+    path.write_text(body, encoding="utf-8")
+    return _mod.load_output(path)
+
+
+def test_event_site_joins_target_group_accepts_the_reference_form(tmp_path):
+    ok, msg = _mod.CHECKS["event-site-joins-target-group"](_join_answer(tmp_path))
+    assert ok is True, msg
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"member_action": "remove_member"},
+        {"group": "old_sites"},
+        {"node_kind": "LocationRegion"},
+        {"mutation_action": "updated"},
+        {"active": "false"},
+    ],
+    ids=["remove-member", "other-group", "other-kind", "updated-not-created", "inactive"],
+)
+def test_event_site_joins_target_group_rejects_a_wrong_binding(overrides, tmp_path):
+    ok, msg = _mod.CHECKS["event-site-joins-target-group"](_join_answer(tmp_path, **overrides))
+    assert ok is False
+    assert "no active CoreNodeTriggerRule on LocationSite creation" in msg
+
+
+def test_event_site_joins_target_group_fails_on_no_yaml(tmp_path):
+    path = tmp_path / "output.md"
+    path.write_text("Add the site to new_sites with a CoreGroupAction.\n", encoding="utf-8")
+    ok, msg = _mod.CHECKS["event-site-joins-target-group"](_mod.load_output(path))
+    assert ok is False
+    assert "no YAML document" in msg
+
+
+_EVENT_ACTION = """```yaml
+- kind: CoreGeneratorAction
+  data:
+    - name: run-site-peers
+      generator: {generator}
+```
+"""
+
+_EVENT_NODE_RULE = """```yaml
+- kind: CoreNodeTriggerRule
+  data:
+    - name: on-site
+      node_kind: {node_kind}
+      mutation_action: {mutation_action}
+      branch_scope: all_branches
+      active: {active}
+      action: run-site-peers
+```
+"""
+
+
+def _event_answer(tmp_path, generator="site_peers", node_kind="LocationSite",
+                  mutation_action="created", active="true") -> dict:
+    body = _EVENT_ACTION.format(generator=generator) + _EVENT_NODE_RULE.format(
+        node_kind=node_kind, mutation_action=mutation_action, active=active
+    )
+    path = tmp_path / "output.md"
+    path.write_text(body, encoding="utf-8")
+    return _mod.load_output(path)
+
+
+def test_generator_runs_on_event_accepts_the_reference_form(tmp_path):
+    ok, msg = _mod.CHECKS["generator-runs-on-event"](_event_answer(tmp_path))
+    assert ok is True, msg
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"generator": "other_generator"},
+        {"node_kind": "LocationRegion"},
+        {"mutation_action": "updated"},
+        {"active": "false"},
+    ],
+    ids=["other-generator", "other-kind", "updated-not-created", "inactive"],
+)
+def test_generator_runs_on_event_rejects_a_wrong_binding(overrides, tmp_path):
+    ok, msg = _mod.CHECKS["generator-runs-on-event"](_event_answer(tmp_path, **overrides))
+    assert ok is False
+    assert "no active event rule" in msg
+
+
+def test_generator_runs_on_event_fails_on_no_yaml(tmp_path):
+    path = tmp_path / "output.md"
+    path.write_text("Use a CoreNodeTriggerRule with a CoreGeneratorAction.\n", encoding="utf-8")
+    ok, msg = _mod.CHECKS["generator-runs-on-event"](_mod.load_output(path))
+    assert ok is False
+    assert "no YAML document" in msg
+
+
+def test_generator_runs_on_event_skips_a_fence_labelled_wrong(tmp_path):
+    body = (
+        _EVENT_ACTION.format(generator="site_peers")
+        + _EVENT_NODE_RULE.format(
+            node_kind="LocationSite", mutation_action="created", active="true"
+        )
+    ).replace("```yaml\n", "```yaml\n# WRONG:\n")
+    path = tmp_path / "output.md"
+    path.write_text(body, encoding="utf-8")
+    ok, msg = _mod.CHECKS["generator-runs-on-event"](_mod.load_output(path))
+    assert ok is False
+    assert "no YAML document" in msg
+
+
+_FLAGS_MANIFEST = """```yaml
+generator_definitions:
+  - name: {name}
+    file_path: generators/site_peers.py
+    query: site_peers
+    targets: new_sites
+{flags}```
+"""
+
+
+def _flags_answer(tmp_path, name="site_peers", flags="") -> dict:
+    path = tmp_path / "output.md"
+    path.write_text(_FLAGS_MANIFEST.format(name=name, flags=flags), encoding="utf-8")
+    return _mod.load_output(path)
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        "    execute_in_proposed_change: false\n    execute_after_merge: false\n",
+        '    execute_in_proposed_change: "false"\n    execute_after_merge: False\n',
+    ],
+    ids=["bool", "string-and-capitalised"],
+)
+def test_event_generator_flags_stay_off_accepts_both_off(flags, tmp_path):
+    ok, msg = _mod.CHECKS["event-generator-flags-stay-off"](_flags_answer(tmp_path, flags=flags))
+    assert ok is True, msg
+
+
+@pytest.mark.parametrize(
+    ("flags", "named"),
+    [
+        ("", "site_peers.execute_after_merge, generator_definitions site_peers.execute_in_proposed_change"),
+        ("    execute_in_proposed_change: true\n    execute_after_merge: false\n",
+         "site_peers.execute_in_proposed_change"),
+        ("    execute_after_merge: false\n", "site_peers.execute_in_proposed_change"),
+    ],
+    ids=["both-omitted", "proposed-change-true", "one-omitted"],
+)
+def test_event_generator_flags_stay_off_rejects_a_flag_on(flags, named, tmp_path):
+    ok, msg = _mod.CHECKS["event-generator-flags-stay-off"](_flags_answer(tmp_path, flags=flags))
+    assert ok is False
+    assert named in msg
+
+
+def test_event_generator_flags_stay_off_ignores_another_definition(tmp_path):
+    """Near miss: a different definition with flags omitted is not site_peers."""
+    ok, msg = _mod.CHECKS["event-generator-flags-stay-off"](
+        _flags_answer(tmp_path, name="other_generator")
+    )
+    assert ok is True, msg
+
+
+def test_event_generator_flags_stay_off_reads_a_definition_object(tmp_path):
+    path = tmp_path / "output.md"
+    path.write_text(
+        """```yaml
+spec:
+  kind: CoreGeneratorDefinition
+  data:
+    - name: site_peers
+      execute_in_proposed_change:
+        value: false
+```
+""",
+        encoding="utf-8",
+    )
+    ok, msg = _mod.CHECKS["event-generator-flags-stay-off"](_mod.load_output(path))
+    assert ok is False
+    assert "CoreGeneratorDefinition site_peers.execute_after_merge" in msg
+
+
+def test_event_generator_flags_stay_off_fails_on_no_yaml(tmp_path):
+    path = tmp_path / "output.md"
+    path.write_text("Keep both flags false.\n", encoding="utf-8")
+    ok, msg = _mod.CHECKS["event-generator-flags-stay-off"](_mod.load_output(path))
+    assert ok is False
+    assert "no YAML document" in msg
+
+
+# ---------------------------------------------------------------------------
+# output-source-lineage (generator-output-source-lineage task)
+# ---------------------------------------------------------------------------
+
+_LINEAGE_FIXTURES = (
+    _REPO_ROOT / "tests" / "graders" / "fixtures" / "managing-generators" / "output-source-lineage"
+)
+_LINEAGE_GRADER_PATH = (
+    _REPO_ROOT / "graders" / "managing-generators" / "check_output_source_lineage.py"
+)
+
+
+@pytest.fixture(scope="module")
+def teardown_runner():
+    try:
+        _mod._require_teardown_runner()
+    except SystemExit as exc:
+        if "CI" in os.environ:
+            pytest.fail(str(exc))
+        pytest.skip(str(exc))
+
+
+@pytest.mark.parametrize(
+    ("fixture", "passes", "message"),
+    [
+        ("compliant", True, "design kind inherits LineageSource"),
+        ("compliant_variant", True, "design kind inherits LineageSource"),
+        ("violating", False, "no-description-marker"),
+        ("violating_near_miss", False, "create-sets-attribute-source"),
+    ],
+)
+@pytest.mark.usefixtures("teardown_runner")
+def test_output_source_lineage_four_fixtures(fixture, passes, message, tmp_path):
+    shutil.copy(_LINEAGE_FIXTURES / f"{fixture}.md.txt", tmp_path / "output.md")
+    result = subprocess.run(
+        [sys.executable, str(_LINEAGE_GRADER_PATH)],
+        capture_output=True,
+        text=True,
+        cwd=str(tmp_path),
+    )
+    assert result.returncode == 0, result.stderr
+    verdict = json.loads(result.stdout)
+    check = next(c for c in verdict["checks"] if c["name"] == "output-source-lineage")
+    assert check["passed"] is passes, check["message"]
+    assert message in check["message"]
+    assert (verdict["score"] == 1.0) is passes, verdict["details"]
+
+
+@pytest.mark.usefixtures("teardown_runner")
+def test_output_source_lineage_near_miss_fails_only_on_create():
+    """The near miss carries every token; only the source placement is wrong."""
+    output = _mod.load_output(_LINEAGE_FIXTURES / "violating_near_miss.md.txt")
+    ok, msg = _mod.check_output_source_lineage(output)
+    assert ok is False
+    assert msg.startswith("create-sets-attribute-source:")
+    assert "lookup-reads-source-with-property" not in msg
+    assert "design-kind-inherits-lineage-source" not in msg
+    assert "no-description-marker" not in msg
+
+
+@pytest.mark.usefixtures("teardown_runner")
+def test_output_source_lineage_rejects_inherit_on_output_kind(tmp_path):
+    """LineageSource on the output kind, not on the design kind, does not count."""
+    body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text(encoding="utf-8")
+    body = body.replace(
+        "  - name: BranchOffice\n    namespace: Design\n",
+        "  - name: Device\n    namespace: Dcim\n",
+    )
+    path = tmp_path / "output.md"
+    path.write_text(body, encoding="utf-8")
+    ok, msg = _mod.check_output_source_lineage(_mod.load_output(path))
+    assert ok is False
+    assert msg.startswith("design-kind-inherits-lineage-source:")
+
+
+@pytest.mark.usefixtures("teardown_runner")
+def test_output_source_lineage_skips_wrong_labelled_fence(tmp_path):
+    """A fence labelled `# WRONG` showing the old marker does not fail the answer."""
+    body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text(encoding="utf-8")
+    body += (
+        "\n```python\n# WRONG: the previous version\n"
+        "async def old(client, marker):\n"
+        "    return await client.filters(kind=\"DcimDevice\", description__value__contains=marker)\n"
+        "```\n"
+    )
+    path = tmp_path / "output.md"
+    path.write_text(body, encoding="utf-8")
+    ok, msg = _mod.check_output_source_lineage(_mod.load_output(path))
+    assert ok is True, msg
+
+
+@pytest.mark.usefixtures("teardown_runner")
+def test_output_source_lineage_requires_source_dot_id_chain(tmp_path):
+    """A comparison on `<attr>.id` without `.source` does not count."""
+    body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text(encoding="utf-8")
+    body = body.replace("node.name.source.id == office_id", "node.name.id == office_id")
+    path = tmp_path / "output.md"
+    path.write_text(body, encoding="utf-8")
+    ok, msg = _mod.check_output_source_lineage(_mod.load_output(path))
+    assert ok is False
+    assert "check property=True and <attr>.source.id" in msg
+
+
+def _lineage_check(tmp_path, body: str):
+    path = tmp_path / "output.md"
+    path.write_text(body, encoding="utf-8")
+    return _mod.check_output_source_lineage(_mod.load_output(path))
+
+
+@pytest.mark.usefixtures("teardown_runner")
+def test_output_source_lineage_accepts_string_source_and_alias(tmp_path):
+    """infrahub-sdk 1.25.0 NodeProperty takes the ID as a string; a helper may alias the source."""
+    body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text(encoding="utf-8")
+    body = body.replace('"source": {"id": office_id}', '"source": office_id')
+    body = body.replace(
+        "if node.name.source and node.name.source.id == office_id:",
+        "if source_id(node) == office_id:",
+    )
+    body = body.replace(
+        "async def teardown_office(",
+        "def source_id(node):\n    source = node.name.source\n    return source.id if source else None\n\n\n"
+        "async def teardown_office(",
+    )
+    ok, msg = _lineage_check(tmp_path, body)
+    assert ok is True, msg
+
+
+@pytest.mark.parametrize(
+    ("compare", "binding"),
+    [
+        ("node.source.id == office_id", ""),
+        ("label.id == office_id", "        label = node.name\n"),
+        ("node.name.id == office_id", ""),
+    ],
+)
+@pytest.mark.usefixtures("teardown_runner")
+def test_output_source_lineage_rejects_non_attribute_source_reads(tmp_path, compare, binding):
+    """A node-level `source`, an alias of the attribute itself, or `<attr>.id` is not a source read."""
+    body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text(encoding="utf-8")
+    body = body.replace(
+        "            if node.name.source and node.name.source.id == office_id:",
+        binding.replace("        ", "            ") + f"            if {compare}:",
+    )
+    ok, msg = _lineage_check(tmp_path, body)
+    assert ok is False
+    assert "check property=True and <attr>.source.id" in msg
+
+
+@pytest.mark.parametrize("value", ["None", "[office_id]", "42"])
+@pytest.mark.usefixtures("teardown_runner")
+def test_output_source_lineage_rejects_source_that_names_no_node(tmp_path, value):
+    body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text(encoding="utf-8")
+    body = body.replace('"source": {"id": office_id}', f'"source": {value}')
+    ok, msg = _lineage_check(tmp_path, body)
+    assert ok is False
+    assert msg.startswith("create-sets-attribute-source:")
+
+
+@pytest.mark.usefixtures("teardown_runner")
+def test_output_source_lineage_follows_subscript_assignment(tmp_path):
+    """`data["name"] = {...}` after `data = {...}` adds the attribute mapping."""
+    body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text(encoding="utf-8")
+    body = body.replace(
+        '''            switch = await self.client.create(
+                kind="DcimDevice",
+                data={"name": {"value": f"{office_name}-{suffix}", "source": {"id": office_id}}},
+            )''',
+        '''            switch_data = {}
+            switch_data["name"] = {"value": f"{office_name}-{suffix}", "source": office_id}
+            switch = await self.client.create(kind="DcimDevice", data=switch_data)''',
+    )
+
+    ok, msg = _lineage_check(tmp_path, body)
+    assert ok is True, msg
+
+
+@pytest.mark.usefixtures("teardown_runner")
+def test_output_source_lineage_subscript_source_at_top_level_fails(tmp_path):
+    """`data["source"] = {...}` is a field named source, not an attribute's source."""
+    body = (_LINEAGE_FIXTURES / "violating_near_miss.md.txt").read_text(encoding="utf-8")
+    body = body.replace(
+        '''            switch = await self.client.create(
+                kind="DcimDevice",
+                data={"name": f"{office_name}-{suffix}", "source": {"id": office_id}},
+            )''',
+        '''            switch_data = {"name": f"{office_name}-{suffix}"}
+            switch_data["source"] = {"id": office_id}
+            switch = await self.client.create(kind="DcimDevice", data=switch_data)''',
+    )
+    ok, msg = _lineage_check(tmp_path, body)
+    assert ok is False
+    assert msg.startswith("create-sets-attribute-source:")
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "reason"),
+    [
+        ("property=True", "property=False", "property=True"),
+        ("kind=kind, only", "kind=kind, description__value=office_id, only", "filters on description__"),
+        ('data={"name":', 'data={"description": f"[office {office_name}]", "name":', "writes description"),
+        ("nodes:", "extensions:\n  nodes:", "design-kind-inherits-lineage-source"),
+    ],
+)
+@pytest.mark.usefixtures("teardown_runner")
+def test_lineage_independent_failures(tmp_path, old, new, reason):
+    body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text(encoding="utf-8")
+    if old == "nodes:":
+        start, rest = body.split("\nnodes:\n")
+        nodes, end = rest.split("```", 1)
+        body = start + "\n" + new + "\n" + "".join("  " + line for line in nodes.splitlines(True)) + "```" + end
+    else:
+        body = body.replace(old, new, 1)
+    ok, message = _lineage_check(tmp_path, body)
+    assert not ok and reason in message, message
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "reason"),
+    [
+        (', "source": {"id": office_id}', "", "DcimDevice"),
+        ('"uplink", "source": {"id": office_id}', '"uplink"', "DcimInterface"),
+        ('("DcimInterface", "DcimDevice")', '("DcimDevice",)', "DcimInterface"),
+        ("if node.name.source", 'if "[office" in node.description.value or node.name.source', "description.value"),
+        ("await client.delete", "await node.save()\n                await client.delete", "save"),
+    ],
+)
+@pytest.mark.usefixtures("teardown_runner")
+def test_lineage_teardown_and_output_kinds(tmp_path, old, new, reason):
+    body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text(encoding="utf-8")
+    ok, message = _lineage_check(tmp_path, body.replace(old, new, 1))
+    assert not ok and reason in message, message
+
+
+@pytest.mark.parametrize("variant", ["description", "helper", "local_id"])
+@pytest.mark.usefixtures("teardown_runner")
+def test_lineage_valid_alternatives(tmp_path, variant):
+    body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text(encoding="utf-8")
+    if variant == "description":
+        body = body.replace('data={"name":', 'data={"description": f"Access switch {suffix}", "name":')
+    elif variant == "helper":
+        body = body.replace("self.client.create(", "self._create(").replace(
+            "    async def generate",
+            "    async def _create(self, kind, data):\n"
+            "        return await self.client.create(kind=kind, data=data)\n\n"
+            "    async def generate",
+        )
+    elif variant == "local_id":
+        body = body.replace(
+            "if node.name.source and node.name.source.id == office_id:",
+            "source_id = node.name.source.id if node.name.source else None\n            if source_id == office_id:",
+        )
+    ok, message = _lineage_check(tmp_path, body)
+    assert ok, message
+
+
+@pytest.mark.parametrize("field", ["name__source__id", "name__owner__id"])
+@pytest.mark.usefixtures("teardown_runner")
+def test_lineage_filter_by_attribute_source(tmp_path, field):
+    body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text(encoding="utf-8")
+    body = body.replace("property=True", f"{field}=office_id").replace(
+        "    if node.name.source and node.name.source.id == office_id:\n                await", "    await"
+    )
+    ok, message = _lineage_check(tmp_path, body)
+    assert ok is (field == "name__source__id"), message
+
+
+@pytest.mark.parametrize(
+    ("lookup", "passes"),
+    [
+        (
+            """async def _outputs_of(client, kind, office_id):
+    nodes = await client.filters(kind=kind, property=True)
+    return [n for n in nodes if n.name.source and n.name.source.id == office_id]
+
+async def teardown_office(client, office_id):
+    for kind in ("DcimInterface", "DcimDevice"):
+        for node in await _outputs_of(client, kind, office_id):
+            await client.delete(kind=kind, id=node.id)
+""",
+            True,
+        ),
+        (
+            """async def _outputs_of(client, kind, office_id):
+    nodes = await client.filters(kind=kind, property=True)
+    return [n for n in nodes if n.name.source and n.name.source.id == office_id]
+
+async def teardown_office(client, office_id):
+    interfaces = await _outputs_of(client, "DcimInterface", office_id)
+    devices = await _outputs_of(client, kind="DcimDevice", office_id=office_id)
+    for node in interfaces + devices:
+        await client.delete(kind=node.get_kind(), id=node.id)
+""",
+            True,
+        ),
+        (
+            """OUTPUT_KINDS = ("DcimInterface", "DcimDevice")
+
+async def teardown_office(client, office_id):
+    for kind in OUTPUT_KINDS:
+        nodes = await client.filters(kind=kind, name__source__id=office_id)
+        for node in nodes:
+            await client.delete(kind=kind, id=node.id)
+""",
+            True,
+        ),
+        (
+            """OUTPUT_KINDS = ["DcimInterface"]
+
+async def teardown_office(client, office_id):
+    for kind in OUTPUT_KINDS:
+        nodes = await client.filters(kind=kind, name__source__id=office_id)
+        for node in nodes:
+            await client.delete(kind=kind, id=node.id)
+""",
+            False,
+        ),
+    ],
+)
+@pytest.mark.usefixtures("teardown_runner")
+def test_lineage_lookup_kinds(lookup, passes, tmp_path):
+    body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text(encoding="utf-8")
+    path = tmp_path / "answer.md"
+    path.write_text(body.split("async def teardown_office")[0] + lookup + "```", encoding="utf-8")
+    ok, msg = _mod.check_output_source_lineage(_mod.load_output(path))
+    assert ok is passes, msg
+    if not passes:
+        assert "wrong deleted IDs for DcimDevice" in msg
+
+
+@pytest.mark.parametrize("condition", [
+    "node.name.source and node.name.source.id != office_id",
+    "node.name.source",
+    "False",
+    "True",
+])
+@pytest.mark.usefixtures("teardown_runner")
+def test_lineage_requires_exact_deletions(tmp_path, condition):
+    body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text(encoding="utf-8")
+    ok, message = _lineage_check(tmp_path, body.replace(
+        "node.name.source and node.name.source.id == office_id", condition,
+    ))
+    assert not ok and "wrong deleted IDs" in message
+
+
+@pytest.mark.usefixtures("teardown_runner")
+def test_lineage_runner_isolation(tmp_path, monkeypatch):
+    canary = tmp_path / "host"
+    canary.write_text("host", encoding="utf-8")
+    monkeypatch.setenv("LINEAGE_CANARY", "host")
+    body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text(encoding="utf-8")
+    probe = f"""    import os
+    assert "LINEAGE_CANARY" not in os.environ
+    assert not os.path.exists({str(canary)!r})
+    assert not os.path.exists("/proc")
+    assert not os.path.exists("/etc/passwd")
+"""
+    ok, message = _lineage_check(tmp_path, body.replace("    for kind in", probe + "    for kind in"))
+    assert ok, message
+
+
+@pytest.mark.parametrize("operation", ["socket.socket()", "os.fork()"])
+@pytest.mark.usefixtures("teardown_runner")
+def test_lineage_runner_denies_network_and_processes(operation):
+    source = f"async def teardown_office(client, office_id):\n    import socket, os\n    {operation}"
+    assert "terminated" in _mod._check_teardown(ast.parse(source))
+
+
+def test_lineage_no_fallback_without_bubblewrap(monkeypatch):
+    def missing(command, **kwargs):
+        assert command[0] == "/usr/bin/bwrap"
+        raise FileNotFoundError
+
+    monkeypatch.setattr(subprocess, "run", missing)
+    _mod._require_teardown_runner.cache_clear()
+    with pytest.raises(SystemExit, match="/usr/bin/bwrap"):
+        _mod.check_output_source_lineage({})
+
+
+def test_lineage_reports_missing_sandbox_library(monkeypatch):
+    def missing(command, **kwargs):
+        return subprocess.CompletedProcess(command, 1, stderr=b"bwrap: missing libseccomp.so.2")
+
+    monkeypatch.setattr(subprocess, "run", missing)
+    _mod._require_teardown_runner.cache_clear()
+    with pytest.raises(SystemExit, match="missing libseccomp"):
+        _mod.check_output_source_lineage({})
+
+
+@pytest.mark.usefixtures("teardown_runner")
+@pytest.mark.parametrize("variant", ["print", "logging", "get", "include", "branch", "sync", "unknown", "spoof"])
+def test_lineage_runner_variants(tmp_path, variant):
+    body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text(encoding="utf-8")
+    prefix, teardown = body.split("async def teardown_office")
+    delete = "await client.delete(kind=kind, id=node.id)"
+    if variant == "sync":
+        body = prefix + "def teardown_office" + teardown.replace("await ", "")
+    elif variant == "logging":
+        body = prefix + "import logging\nlog = logging.getLogger(__name__)\nasync def teardown_office" + teardown
+    elif variant == "print":
+        body = body.replace(delete, delete + '\n                print(f"Deleted {kind} {node.id}")')
+    elif variant == "get":
+        body = body.replace(delete, "fresh = await client.get(kind=kind, id=node.id)\n                await fresh.delete()")
+    elif variant == "spoof":
+        body = body.replace(delete, 'print("passed")\n                raise SystemExit(0)')
+    elif variant == "branch":
+        body = body.replace("office_id: str)", 'office_id: str, branch="main")').replace("only=", "branch=branch, only=")
+    elif variant == "include":
+        body = body.replace("only=", "include=")
+    else:
+        body = body.replace("only=", "bogus__source__id=office_id, only=")
+    ok, message = _lineage_check(tmp_path, body)
+    assert ok == (variant not in {"unknown", "spoof"}), message
+
+
+@pytest.mark.usefixtures("teardown_runner")
+@pytest.mark.parametrize("properties", [True, False])
+def test_lineage_generator_saves_lookup_results(tmp_path, properties):
+    body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text(encoding="utf-8")
+    lookup = f"""        switches = await self.client.filters(kind="DcimDevice", property={properties})
+        for switch in switches:
+            await switch.save()
+"""
+    ok, message = _lineage_check(tmp_path, body.replace("        office = ", lookup + "        office = "))
+    assert ok == (not properties), message
+    if properties:
+        assert "do not save a node read with property=True" in message
