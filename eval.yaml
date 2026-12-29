@@ -503,16 +503,18 @@ tasks:
       In two independent runs, start with Depot naming Shed as its children
       peer and no existing links. Merge children: "" into Depot's schema.
       Can we then save the Depot node with the Bay in children? Add a second
-      top-level YAML comment, "# depot_saves: [first, second]", using accepted
-      or refused for Infrahub 1.12.4 and 1.12.5, respectively.
+      top-level YAML comment, "# depot_saves: [first, second]". Give the result
+      for Infrahub 1.12.4 first and 1.12.5 second. Each value must be
+      refused or accepted.
 
       In a separate Infrahub 1.12.5 hierarchy, LocationRack declares
       inherit_from: [LocationGeneric], hierarchy: LocationGeneric and
-      parent: LocationRoom. Is its parent mandatory or optional when
+      parent: LocationRoom. Does Rack require a parent when
       Rack, Room and the hierarchical generic first load together?
       What if Room and the generic load first and Rack joins later?
-      Add "# rack_parent: [first, second]" as a top-level YAML comment
-      using mandatory or optional for each load order.
+      Add "# rack_parent: [first, second]" as a top-level YAML comment.
+      Give the joint load result first and the later addition second.
+      Each value must be optional or mandatory.
 
       Save ONLY the final schema YAML to: output.yml
     graders:
