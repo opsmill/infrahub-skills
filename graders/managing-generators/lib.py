@@ -5460,7 +5460,7 @@ def _batch_lookup_check(claim: str):
 #   ``row.device.id`` reads.
 # * pool-once: one CoreIPPrefixPool read per run.
 # * populate-store: every deployment read passes ``populate_store=False``.
-# * only-fields: no field read on a row that its ``only=[...]`` left out.
+# * only-fields: each read passes ``only=[...]`` covering all fields used.
 # * identifier: one allocation per leaf, with that leaf's deployment ID on
 #   this segment.
 # * reuse-prefix: no IpamPrefix read after the first allocation, and no read

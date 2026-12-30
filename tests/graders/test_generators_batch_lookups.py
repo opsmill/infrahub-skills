@@ -240,3 +240,10 @@ def test_pool_id_instead_of_pool_node_fails(tmp_path):
     source = _compliant().replace("resource_pool=pool,", "resource_pool=pool.id,")
     results = _grade_source(tmp_path, source)
     assert all(not ok and "ValueError" in msg for ok, msg in results.values()), results
+
+
+@pytest.mark.usefixtures("batch_runner")
+def test_missing_only_fails(tmp_path):
+    source = _compliant().replace('            only=["device"],\n', "")
+    results = _grade_source(tmp_path, source)
+    assert {key for key, (ok, _) in results.items() if not ok} == {"batch-lookups-only-fields"}

@@ -123,7 +123,7 @@
     {
       "id": 6,
       "prompt": "Write the Generator `SegmentRolloutGenerator` (a subclass of\n`InfrahubGenerator`) for our segment rollout. We run Infrahub 1.12\nwith infrahub-sdk 1.25.0.\n\n- Its definition targets `ServiceNetworkSegment`. Its query,\n  `segment_rollout`, already exists and other generators use it. It\n  returns `ServiceNetworkSegment` edges, each node with `id`,\n  `prefix_role { value }` and\n  `leaves { edges { node { id name { value } } } }`.\n- A segment has up to 800 leaves. The provisioning service creates one\n  `ServiceSegmentDeployment` per leaf and segment. The kind has two\n  cardinality-one relationships, `segment` (a `ServiceNetworkSegment`)\n  and `device` (a `DcimDevice`), and two attributes, `vni` and\n  `route_distinguisher`. A segment also has deployments for devices\n  that are not among its leaves, and a leaf has deployments on other\n  segments. The deployments are not in the query response.\n- Each leaf's deployment for this segment gets one /31 from the\n  `CoreIPPrefixPool` named `segment-p2p`, with the deployment's ID as\n  the allocation identifier. Other generators allocate from the same\n  pool. Our `IpamPrefix` kind has a `role` dropdown, and every prefix\n  this generator allocates must carry the segment's `prefix_role`.\n- The worker loads full `DcimDevice` nodes into the client store\n  before this generator runs, and later code reads them from there.\n- The generator reruns on every proposed change that touches a\n  segment. Prefixes that already have the right role must stay in\n  this generator's output.",
-      "expected_output": "A generator that reads the ServiceSegmentDeployment rows of many leaves per request (one read, or chunks), not one read per leaf, with populate_store=False and, when it passes only, every field the code reads on the rows. It indexes the rows once by row.device.id and never reads row.device.peer. It reads the CoreIPPrefixPool once per run, allocates one prefix per leaf with the ID of that leaf's deployment on this segment as identifier, and uses the node allocate_next_ip_prefix returns without reading the prefix again. It saves a prefix only when its role differs, and passes the IDs of unchanged prefixes, not the pool's, to group_context.add_related_nodes.",
+      "expected_output": "A generator that reads the ServiceSegmentDeployment rows of many leaves per request (one read, or chunks), not one read per leaf, with populate_store=False and only listing every field the code reads on the rows. It indexes the rows once by row.device.id and never reads row.device.peer. It reads the CoreIPPrefixPool once per run, allocates one prefix per leaf with the ID of that leaf's deployment on this segment as identifier, and uses the node allocate_next_ip_prefix returns without reading the prefix again. It saves a prefix only when its role differs, and passes the IDs of unchanged prefixes, not the pool's, to group_context.add_related_nodes.",
       "files": [],
       "expectations": [
         "Deployment rows are read for many leaves per request, with populate_store=False",
@@ -150,7 +150,7 @@
         },
         {
           "name": "batch-lookups-only-fields",
-          "check": "No field is read on a row that its only=[...] left out."
+          "check": "Each deployment read passes only=[...] covering every field read on its rows."
         },
         {
           "name": "batch-lookups-identifier",

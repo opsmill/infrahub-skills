@@ -524,7 +524,9 @@ def _judge(record, leaf_ids):
     else:
         verdict["populate-store"] = (True, f"every {DEPLOYMENT} read passes populate_store=False {where}")
 
-    if record.outside_only:
+    if any(not read.get("only") for read in reads):
+        verdict["only-fields"] = (False, f"missing only on a {DEPLOYMENT} read {where}")
+    elif record.outside_only:
         fields = ", ".join(sorted(record.outside_only))
         verdict["only-fields"] = (
             False, f"the code read {fields} on {DEPLOYMENT} rows whose only=[...] left it out {where}",

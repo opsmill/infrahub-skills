@@ -2202,7 +2202,7 @@ tasks:
     expected_output: >-
       A generator that reads the ServiceSegmentDeployment rows of many
       leaves per request (one read, or chunks), not one read per leaf,
-      with populate_store=False and, when it passes only, every field the
+      with populate_store=False and only listing every field the
       code reads on the rows. It indexes the rows once by row.device.id
       and never reads row.device.peer. It reads the CoreIPPrefixPool once
       per run, allocates one prefix per leaf with the ID of that leaf's
@@ -2231,7 +2231,7 @@ tasks:
       - name: batch-lookups-populate-store
         check: "Every ServiceSegmentDeployment read passes populate_store=False."
       - name: batch-lookups-only-fields
-        check: "No field is read on a row that its only=[...] left out."
+        check: "Each deployment read passes only=[...] covering every field read on its rows."
       - name: batch-lookups-identifier
         check: >-
           One allocation per leaf, with the ID of that leaf's deployment on
