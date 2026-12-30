@@ -374,6 +374,14 @@ A judge can award zero. Count a genuine zero and treat a failed
 request as a grader error. The report excludes pending reviews
 from both the counted and void totals.
 
+A `grilling-skill-features` probe has no grader yet, so its
+task carries a placeholder grader and
+`judge_trials.py`, next to `void_trials.py`, judges each trial
+against a rubric with the local `claude` or `codex` CLI.
+It applies the checks above, voids a trial whose answer
+names the rubric, and voids a failed judgment instead of
+scoring it zero. Lens 6 of that skill gives the command.
+
 A path in the task prompt or the named skill is not a
 tell: several audit tasks give it a `checks/check_*.py`
 file and grade it on naming that file, and some paste a

@@ -1,0 +1,1 @@
+The `grilling-skill-features` probe now judges its trials with the local `claude` or `codex` CLI through a new `judge_trials.py` script, so it no longer needs an API key. A judge error or an answer without a score voids the trial instead of scoring it zero. An `llm_rubric` grader with an API key stays available.

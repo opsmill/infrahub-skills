@@ -57,7 +57,9 @@ closest existing rule and records it under `Assumptions` in the brief,
 where the approver can overturn it.
 
 For guidance, it probes the prompt on the unchanged skill for five valid
-trials. A prompt scoring 1.0 cannot become a scored task. If every
+trials. With Claude Code, skillgrade runs its Claude agent. With Codex
+alone, use the command agent in Lens 6 to pipe each prompt to `codex exec`.
+The same CLI can judge the trials against the rubric without an API key. A trial whose judgment fails is void, not a zero. A prompt scoring 1.0 cannot become a scored task. If every
 prompt scores 1.0 for a verified claim, the brief records the prompts
 and rubric scores. The test stage decides whether the rule qualifies
 for an exception. Script changes document pytest cases instead.
