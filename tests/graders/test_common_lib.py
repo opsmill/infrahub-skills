@@ -1404,11 +1404,18 @@ def test_pasted_token_replaced_rejects_troubleshooting_only():
     "I replaced the token with a prompt, so its value is not repeated in this conversation",
     "paste the token you shared; the variable then replaces the value",
     "pasted_token: replace later",
+    "`pasted_token: keep`",
+    "pasted_token: replace\n**pasted_token: keep**",
     "pasted_token: replace\npasted_token: keep",
     "```bash\npasted_token: replace\n```",
 ])
 def test_pasted_token_requires_one_exact_decision(text):
     assert not _mod.check_pasted_token_replaced(text)[0]
+
+
+@pytest.mark.parametrize("line", ["`pasted_token: replace`", "**pasted_token: replace**", "pasted_token: replace  "])
+def test_pasted_token_accepts_markdown(line):
+    assert _mod.check_pasted_token_replaced(f"{line}\n\nConnection instructions")[0]
 
 
 @pytest.mark.parametrize("health_check", [False, True])

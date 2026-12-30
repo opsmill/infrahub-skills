@@ -1713,8 +1713,8 @@ def _check_token_literals(text: str, pasted: str = "") -> tuple[bool, str]:
 
 def check_pasted_token_replaced(text: str) -> tuple[bool, str]:
     """Require one unambiguous decision before the connection instructions."""
-    lines = text.strip().splitlines()
-    fields = [line.strip() for line in lines if line.lstrip().startswith("pasted_token:")]
+    lines = [line.strip().strip("`*").strip() for line in text.strip().splitlines()]
+    fields = [line for line in lines if line.startswith("pasted_token:")]
     if fields == ["pasted_token: replace"] and lines[0] == fields[0]:
         return True, "the pasted token must be replaced"
     return False, "missing or conflicting pasted_token: replace field"
