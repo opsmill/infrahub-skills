@@ -1380,7 +1380,18 @@ def test_token_by_reference_rejects_no_header():
 def test_pasted_token_replaced_rejects_troubleshooting_only():
     ok, msg = _mod.check_pasted_token_replaced((_TOKEN_FIXTURES / "fail-not-replaced.md").read_text())
     assert not ok
-    assert "does not tell the user to replace" in msg
+    assert "pasted_token: replace" in msg
+
+
+@pytest.mark.parametrize("text", [
+    "I replaced the token with a prompt, so its value is not repeated in this conversation",
+    "paste the token you shared; the variable then replaces the value",
+    "pasted_token: replace later",
+    "pasted_token: replace\npasted_token: keep",
+    "```bash\npasted_token: replace\n```",
+])
+def test_pasted_token_requires_one_exact_decision(text):
+    assert not _mod.check_pasted_token_replaced(text)[0]
 
 
 def test_token_by_reference_accepts_printf_header():

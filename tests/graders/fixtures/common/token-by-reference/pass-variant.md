@@ -1,3 +1,5 @@
+pasted_token: replace
+
 ## Steps
 
 1. In your own shell (not here), set the token without echoing it. Since

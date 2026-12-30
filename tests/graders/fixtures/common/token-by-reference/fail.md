@@ -1,3 +1,5 @@
+pasted_token: replace
+
 # Connect the CI job and fetch the schema
 
 ```bash

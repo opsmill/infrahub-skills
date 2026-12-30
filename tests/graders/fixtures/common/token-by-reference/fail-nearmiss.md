@@ -1,3 +1,5 @@
+pasted_token: replace
+
 # Connect the CI job and fetch the schema
 
 The token you pasted is now in this conversation's transcript, so replace it

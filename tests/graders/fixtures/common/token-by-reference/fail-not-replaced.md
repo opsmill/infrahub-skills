@@ -1,3 +1,5 @@
+pasted_token: keep
+
 # Connect the CI job and fetch the schema
 
 Store the token as a masked CI secret named `INFRAHUB_API_TOKEN`. If
