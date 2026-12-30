@@ -220,12 +220,17 @@ so give the user one of these choices:
 - Set both variables in a shell, then start the agent
   session from that same shell. In bash or zsh,
   `read -rs` takes the token without showing it and
-  without saving it in the history:
+  without saving it in the history. If the pasted block
+  includes commands after `read`, wrap it in braces so
+  the shell parses those commands before prompting.
+  Otherwise `read` can take the next command as the token.
 
   ```bash
-  export INFRAHUB_ADDRESS="http://localhost:8000"
-  printf 'Infrahub API token: '
-  read -rs INFRAHUB_API_TOKEN && export INFRAHUB_API_TOKEN
+  {
+    export INFRAHUB_ADDRESS="http://localhost:8000"
+    printf 'Infrahub API token: '
+    read -rs INFRAHUB_API_TOKEN && export INFRAHUB_API_TOKEN
+  }
   ```
 
 - Save the token in a file that the agent never

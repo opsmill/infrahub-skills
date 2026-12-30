@@ -4,8 +4,10 @@
    you shared it in the chat, revoke that token and use a new one:
 
    ```bash
-   read -rs INFRAHUB_API_TOKEN && export INFRAHUB_API_TOKEN
-   export INFRAHUB_ADDRESS=https://infrahub.acme-lab.net
+   {
+     read -rs INFRAHUB_API_TOKEN && export INFRAHUB_API_TOKEN
+     export INFRAHUB_ADDRESS=https://infrahub.acme-lab.net
+   }
    ```
 
 2. Fetch the schema:

@@ -10,6 +10,7 @@ import importlib.util
 import subprocess
 import sys
 from pathlib import Path
+from textwrap import dedent
 
 import pytest
 
@@ -1445,3 +1446,17 @@ def test_token_by_reference_accepts_token_read_from_file(tmp_path):
         check=True,
     )
     assert result.stdout == "X-INFRAHUB-KEY: dummy-key\n"
+
+
+def test_grouped_read_consumes_token_after_pasted_commands():
+    fixture = (_TOKEN_FIXTURES / "pass-variant.md").read_text()
+    block = dedent(fixture.split("```bash\n", 1)[1].split("```", 1)[0])
+    result = subprocess.run(
+        ["bash", "-s"],
+        input=block + 'dummy-key\necho "$INFRAHUB_API_TOKEN $INFRAHUB_ADDRESS"\n',
+        env={},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout == "dummy-key https://infrahub.acme-lab.net\n"
