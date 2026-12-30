@@ -5376,20 +5376,20 @@ _BATCH_LOOKUP_PROBE = """
 from infrahub_sdk.generator import InfrahubGenerator
 
 
-class SegmentRolloutGenerator(InfrahubGenerator):
+class WirelessSubnetGenerator(InfrahubGenerator):
     async def generate(self, data):
-        segment = data["ServiceNetworkSegment"]["edges"][0]["node"]
-        role = segment["prefix_role"]["value"]
-        leaf_ids = [edge["node"]["id"] for edge in segment["leaves"]["edges"]]
+        network = data["WirelessNetwork"]["edges"][0]["node"]
+        role = network["client_role"]["value"]
+        controller_ids = [edge["node"]["id"] for edge in network["controllers"]["edges"]]
         rows = await self.client.filters(
-            kind="ServiceSegmentDeployment", device__ids=leaf_ids, segment__ids=[segment["id"]],
+            kind="WirelessDeployment", device__ids=controller_ids, network__ids=[network["id"]],
             only=["device"], populate_store=False,
         )
         by_device = {row.device.id: row for row in rows}
-        pool = await self.client.get(kind="CoreIPPrefixPool", name__value="segment-p2p")
-        for leaf_id in leaf_ids:
+        pool = await self.client.get(kind="CoreIPPrefixPool", name__value="wifi-clients")
+        for controller_id in controller_ids:
             prefix = await self.client.allocate_next_ip_prefix(
-                resource_pool=pool, identifier=by_device[leaf_id].id, prefix_length=31
+                resource_pool=pool, identifier="wifi-" + by_device[controller_id].id, prefix_length=24
             )
             if prefix.role.value != role:
                 prefix.role.value = role
@@ -5453,16 +5453,16 @@ def _batch_lookup_check(claim: str):
 
 # One assertion per claim, all served by one run of the answer:
 #
-# * batched-reads: ServiceSegmentDeployment reads stay at or below one per 20
-#   leaves (chunks pass, one read per leaf fails).
+# * batched-reads: WirelessDeployment reads stay at or below one per 20
+#   controllers (chunks pass, one read per controller fails).
 # * index-by-id: no ``row.device.peer`` / ``.get()``, and no scan of the rows
-#   per leaf: the stub counts iterations over each returned row list and
+#   per controller: the stub counts iterations over each returned row list and
 #   ``row.device.id`` reads.
 # * pool-once: one CoreIPPrefixPool read per run.
 # * populate-store: every deployment read passes ``populate_store=False``.
 # * only-fields: each read passes ``only=[...]`` covering all fields used.
-# * identifier: one allocation per leaf, with that leaf's deployment ID on
-#   this segment.
+# * identifier: one allocation per controller, with wifi- followed by that controller's deployment ID on
+#   this network.
 # * reuse-prefix: no IpamPrefix read after the first allocation, and no read
 #   by the ID of an allocated prefix.
 # * save-on-change: exactly the prefixes whose role differed are saved, with
@@ -5478,7 +5478,7 @@ def _batch_lookup_check(claim: str):
 # Known shapes it does not score: a generator that is not an
 # InfrahubGenerator subclass; imports of project modules other than
 # ``infrahub_sdk`` (they are dropped, so a name they define is missing); a
-# per-leaf scan over a copy of the rows rather than the returned list;
+# per-controller scan over a copy of the rows rather than the returned list;
 # tracking IDs of shared inputs other than the pool; and an answer written
 # to overwrite the runner's own functions, since it runs in the same process.
 BATCH_LOOKUP_CHECKS = {f"batch-lookups-{claim}": _batch_lookup_check(claim) for claim in _BATCH_LOOKUP_CLAIMS}

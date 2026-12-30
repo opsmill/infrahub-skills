@@ -1,21 +1,21 @@
 from infrahub_sdk.generator import InfrahubGenerator
 
-POOL_NAME = "segment-p2p"
+POOL_NAME = "wifi-clients"
 
 
-class SegmentRolloutGenerator(InfrahubGenerator):
+class WirelessSubnetGenerator(InfrahubGenerator):
     async def generate(self, data: dict) -> None:
-        segment = data["ServiceNetworkSegment"]["edges"][0]["node"]
-        segment_id = segment["id"]
-        desired_role = segment["prefix_role"]["value"]
-        leaf_ids = [edge["node"]["id"] for edge in segment["leaves"]["edges"]]
+        network = data["WirelessNetwork"]["edges"][0]["node"]
+        network_id = network["id"]
+        desired_role = network["client_role"]["value"]
+        controller_ids = [edge["node"]["id"] for edge in network["controllers"]["edges"]]
 
-        # One request for every leaf's deployment. `only` keeps the device ID;
+        # One request for every controller's deployment. `only` keeps the device ID;
         # populate_store=False keeps these partial rows out of the store.
         deployments = await self.client.filters(
-            kind="ServiceSegmentDeployment",
-            device__ids=leaf_ids,
-            segment__ids=[segment_id],
+            kind="WirelessDeployment",
+            device__ids=controller_ids,
+            network__ids=[network_id],
             only=["device"],
             populate_store=False,
         )
@@ -24,12 +24,12 @@ class SegmentRolloutGenerator(InfrahubGenerator):
         # The shared pool: read once, outside the loop.
         pool = await self.client.get(kind="CoreIPPrefixPool", name__value=POOL_NAME)
 
-        for leaf_id in leaf_ids:
-            deployment = by_device[leaf_id]
+        for controller_id in controller_ids:
+            deployment = by_device[controller_id]
             prefix = await self.client.allocate_next_ip_prefix(
                 resource_pool=pool,
-                identifier=deployment.id,
-                prefix_length=31,
+                identifier="wifi-" + deployment.id,
+                prefix_length=24,
             )
             if prefix is None:
                 raise RuntimeError(f"{POOL_NAME} has no free prefix for {deployment.id}")

@@ -16,7 +16,9 @@ import pytest
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 _LIB_PATH = _REPO_ROOT / "graders" / "managing-generators" / "lib.py"
-_spec = importlib.util.spec_from_file_location("managing_generators_batch_lookups_lib", _LIB_PATH)
+_spec = importlib.util.spec_from_file_location(
+    "managing_generators_batch_lookups_lib", _LIB_PATH
+)
 _mod = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_mod)
 
@@ -24,7 +26,7 @@ _FIXTURES = Path(__file__).parent / "fixtures" / "managing-generators" / "batch-
 
 # Assertion name, and a word its failure message must contain.
 CLAIMS = {
-    "batch-lookups-batched-reads": "per leaf",
+    "batch-lookups-batched-reads": "per controller",
     "batch-lookups-index-by-id": "row.device.id",
     "batch-lookups-pool-once": "CoreIPPrefixPool",
     "batch-lookups-populate-store": "populate_store=False",
@@ -71,7 +73,9 @@ def test_every_claim_has_a_violating_fixture():
 def batch_runner():
     require = getattr(_mod, "_require_batch_lookup_runner", None)
     if require is None:
-        pytest.fail("graders/managing-generators/lib.py has no _require_batch_lookup_runner")
+        pytest.fail(
+            "graders/managing-generators/lib.py has no _require_batch_lookup_runner"
+        )
     try:
         require()
     except SystemExit as exc:
@@ -84,7 +88,9 @@ def _grade(tmp_path: Path, fixture: str) -> dict[str, tuple[bool, str]]:
     path = tmp_path / "output.py"
     shutil.copyfile(_FIXTURES / f"{fixture}.py.txt", path)
     result = _mod.run_checks(list(CLAIMS), path)
-    return {entry["name"]: (entry["passed"], entry["message"]) for entry in result["checks"]}
+    return {
+        entry["name"]: (entry["passed"], entry["message"]) for entry in result["checks"]
+    }
 
 
 @pytest.mark.usefixtures("batch_runner")
@@ -108,7 +114,9 @@ def _grade_source(tmp_path: Path, source: str) -> dict[str, tuple[bool, str]]:
     path = tmp_path / "output.py"
     path.write_text(source, encoding="utf-8")
     result = _mod.run_checks(list(CLAIMS), path)
-    return {entry["name"]: (entry["passed"], entry["message"]) for entry in result["checks"]}
+    return {
+        entry["name"]: (entry["passed"], entry["message"]) for entry in result["checks"]
+    }
 
 
 def _compliant() -> str:
@@ -116,20 +124,24 @@ def _compliant() -> str:
 
 
 @pytest.mark.usefixtures("batch_runner")
-def test_segment_filter_without_device_ids_passes(tmp_path):
-    # Filtering by the segment alone returns rows of devices outside the
-    # leaves too; the index by device ID still picks each leaf's row.
-    source = _compliant().replace("            device__ids=leaf_ids,\n", "")
+def test_network_filter_without_device_ids_passes(tmp_path):
+    # Filtering by the network alone returns rows of devices outside the
+    # controllers too; the index by device ID still picks each controller's row.
+    source = _compliant().replace("            device__ids=controller_ids,\n", "")
     results = _grade_source(tmp_path, source)
     assert all(ok for ok, _ in results.values()), results
 
 
 @pytest.mark.usefixtures("batch_runner")
 @pytest.mark.parametrize("fixture", ["compliant", "compliant_setdefault"])
-def test_device_filter_without_segment_fails_identifier(tmp_path, fixture):
-    # Without the segment filter each leaf has a row on another segment, and
+def test_device_filter_without_network_fails_identifier(tmp_path, fixture):
+    # Without the network filter each controller has a row on another network, and
     # the index may keep that row: the allocation then uses the wrong ID.
-    source = (_FIXTURES / f"{fixture}.py.txt").read_text().replace("            segment__ids=[segment_id],\n", "")
+    source = (
+        (_FIXTURES / f"{fixture}.py.txt")
+        .read_text()
+        .replace("            network__ids=[network_id],\n", "")
+    )
     results = _grade_source(tmp_path, source)
     failed = {name for name, (ok, _) in results.items() if not ok}
     assert failed == {"batch-lookups-identifier"}, results
@@ -138,8 +150,12 @@ def test_device_filter_without_segment_fails_identifier(tmp_path, fixture):
 @pytest.mark.usefixtures("batch_runner")
 @pytest.mark.parametrize(("chunk", "passes"), [(20, True), (19, False)])
 def test_batched_reads_boundary(tmp_path, chunk, passes):
-    # 400 leaves: at most one read per 20 leaves.
-    source = (_FIXTURES / "compliant_chunked.py.txt").read_text(encoding="utf-8").replace("200", str(chunk))
+    # 400 controllers: at most one read per 20 controllers.
+    source = (
+        (_FIXTURES / "compliant_chunked.py.txt")
+        .read_text(encoding="utf-8")
+        .replace("200", str(chunk))
+    )
     ok, message = _grade_source(tmp_path, source)["batch-lookups-batched-reads"]
     assert ok is passes, message
 
@@ -148,7 +164,8 @@ def test_batched_reads_boundary(tmp_path, chunk, passes):
 @pytest.mark.parametrize("operation", ["socket.socket()", "os.fork()"])
 def test_runner_denies_network_and_processes(tmp_path, operation):
     source = _compliant().replace(
-        "        segment = data", f"        import os, socket\n        {operation}\n        segment = data"
+        "        network = data",
+        f"        import os, socket\n        {operation}\n        network = data",
     )
     results = _grade_source(tmp_path, source)
     assert all(not ok and "terminated" in msg for ok, msg in results.values()), results
@@ -166,15 +183,25 @@ def test_runner_hides_the_host(tmp_path, monkeypatch):
         "        assert not os.path.exists('/proc')\n"
         "        assert not os.path.exists('/etc/passwd')\n"
     )
-    results = _grade_source(tmp_path, _compliant().replace("        segment = data", probe + "        segment = data"))
+    results = _grade_source(
+        tmp_path,
+        _compliant().replace(
+            "        network = data", probe + "        network = data"
+        ),
+    )
     assert all(ok for ok, _ in results.values()), results
 
 
 @pytest.mark.usefixtures("batch_runner")
 def test_generator_error_fails_every_claim(tmp_path):
-    source = _compliant().replace("        segment = data", "        raise RuntimeError('boom')\n        segment = data")
+    source = _compliant().replace(
+        "        network = data",
+        "        raise RuntimeError('boom')\n        network = data",
+    )
     results = _grade_source(tmp_path, source)
-    assert all(not ok and "RuntimeError" in msg for ok, msg in results.values()), results
+    assert all(not ok and "RuntimeError" in msg for ok, msg in results.values()), (
+        results
+    )
 
 
 def test_no_fallback_without_bubblewrap(monkeypatch, tmp_path):
@@ -198,7 +225,8 @@ def test_no_fallback_without_bubblewrap(monkeypatch, tmp_path):
 def test_tracking_opted_out_fails_track_unchanged(tmp_path):
     # add_related_nodes(..., update_group_context=False) tracks nothing.
     source = _compliant().replace(
-        "add_related_nodes(ids=[prefix.id])", "add_related_nodes(ids=[prefix.id], update_group_context=False)"
+        "add_related_nodes(ids=[prefix.id])",
+        "add_related_nodes(ids=[prefix.id], update_group_context=False)",
     )
     results = _grade_source(tmp_path, source)
     failed = {name for name, (ok, _) in results.items() if not ok}
@@ -214,11 +242,11 @@ def test_generator_shapes_the_sdk_supports(tmp_path, variant):
     source = _compliant()
     if variant == "base-class":
         source = source.replace(
-            "class SegmentRolloutGenerator(InfrahubGenerator):",
+            "class WirelessSubnetGenerator(InfrahubGenerator):",
             "class RolloutBase(InfrahubGenerator):\n"
             "    async def generate(self, data: dict) -> None:\n"
             "        raise NotImplementedError\n\n\n"
-            "class SegmentRolloutGenerator(RolloutBase):",
+            "class WirelessSubnetGenerator(RolloutBase):",
         )
     elif variant == "own-init":
         source = source.replace(
@@ -230,7 +258,10 @@ def test_generator_shapes_the_sdk_supports(tmp_path, variant):
             1,
         ).replace("name__value=POOL_NAME)", "name__value=self._pool_name)")
     else:
-        source = source.replace("            populate_store=False,\n", "            populate_store=False,\n            branch=self.branch_name,\n")
+        source = source.replace(
+            "            populate_store=False,\n",
+            "            populate_store=False,\n            branch=self.branch_name,\n",
+        )
     results = _grade_source(tmp_path, source)
     assert all(ok for ok, _ in results.values()), results
 
@@ -247,24 +278,38 @@ def test_pool_id_instead_of_pool_node_fails(tmp_path):
 def test_missing_only_fails(tmp_path):
     source = _compliant().replace('            only=["device"],\n', "")
     results = _grade_source(tmp_path, source)
-    assert {key for key, (ok, _) in results.items() if not ok} == {"batch-lookups-only-fields"}
+    assert {key for key, (ok, _) in results.items() if not ok} == {
+        "batch-lookups-only-fields"
+    }
 
 
 @pytest.mark.usefixtures("batch_runner")
 @pytest.mark.parametrize("variant", ["", "from __future__ import annotations\n"])
 def test_answer_dataclass(tmp_path, variant):
-    source = variant + "from dataclasses import dataclass\n@dataclass(frozen=True)\nclass Item:\n    id: str\n"
+    source = (
+        variant
+        + "from dataclasses import dataclass\n@dataclass(frozen=True)\nclass Item:\n    id: str\n"
+    )
     results = _grade_source(tmp_path, source + _compliant())
     assert all(ok for ok, _ in results.values()), results
 
 
 @pytest.mark.usefixtures("batch_runner")
-@pytest.mark.parametrize("variant", [
-    ("segment__ids=[segment_id]", "segment__id=segment_id"),
-    ("device__ids=leaf_ids", "device__id=leaf_ids"),
-    ('segment_id = segment["id"]', 'segment_id = segment["id"]; _ = segment["name"]'),
-    ('segment_id = segment["id"]', 'segment_id = segment["id"]; self.log.debug(segment_id)'),
-])
+@pytest.mark.parametrize(
+    "variant",
+    [
+        ("network__ids=[network_id]", "network__id=network_id"),
+        ("device__ids=controller_ids", "device__id=controller_ids"),
+        (
+            'network_id = network["id"]',
+            'network_id = network["id"]; _ = network["name"]',
+        ),
+        (
+            'network_id = network["id"]',
+            'network_id = network["id"]; self.log.debug(network_id)',
+        ),
+    ],
+)
 def test_unsupported_sdk_access(tmp_path, variant):
     source = _compliant().replace(*variant)
     results = _grade_source(tmp_path, source)
@@ -277,7 +322,7 @@ def test_validated_index(tmp_path):
         "by_device = {row.device.id: row for row in deployments}",
         """by_device = {}
         for row in deployments:
-            if not row.device.id or row.device.id not in leaf_ids:
+            if not row.device.id or row.device.id not in controller_ids:
                 continue
             if row.device.id in by_device:
                 raise ValueError("duplicate")
@@ -288,21 +333,37 @@ def test_validated_index(tmp_path):
 
 
 @pytest.mark.usefixtures("batch_runner")
-@pytest.mark.parametrize("variant", [("allow_upsert=True", "allow_upsert=True, update_group_context=False"), ("ids=[prefix.id]", "ids=[prefix.id, deployment.id]")])
+@pytest.mark.parametrize(
+    "variant",
+    [
+        ("allow_upsert=True", "allow_upsert=True, update_group_context=False"),
+        ("ids=[prefix.id]", "ids=[prefix.id, deployment.id]"),
+    ],
+)
 def test_exact_output_group(tmp_path, variant):
     source = _compliant().replace(*variant)
     results = _grade_source(tmp_path, source)
-    assert {key for key, (ok, _) in results.items() if not ok} == {"batch-lookups-track-unchanged"}
+    assert {key for key, (ok, _) in results.items() if not ok} == {
+        "batch-lookups-track-unchanged"
+    }
 
 
 @pytest.mark.usefixtures("batch_runner")
 def test_sdk_read_options(tmp_path):
     source = "from infrahub_sdk.types import Order\n" + _compliant()
-    source = source.replace("deployments = await", """count = await self.client.count(
-            kind="ServiceSegmentDeployment", segment__ids=[segment_id], device__ids=leaf_ids
+    source = source.replace(
+        "deployments = await",
+        """count = await self.client.count(
+            kind="WirelessDeployment", network__ids=[network_id], device__ids=controller_ids
         )
-        assert count == len(leaf_ids)
-        deployments = await""").replace("populate_store=False,", "populate_store=False, order=Order(disable=True),")
-    source = source.replace("if prefix is None:", "self.logger.info(prefix.display_label)\n            if prefix is None:")
+        assert count == len(controller_ids)
+        deployments = await""",
+    ).replace(
+        "populate_store=False,", "populate_store=False, order=Order(disable=True),"
+    )
+    source = source.replace(
+        "if prefix is None:",
+        "self.logger.info(prefix.display_label)\n            if prefix is None:",
+    )
     results = _grade_source(tmp_path, source)
     assert all(ok for ok, _ in results.values()), results

@@ -2167,31 +2167,31 @@ tasks:
       Read the skill at skills/infrahub-managing-generators/SKILL.md and
       follow its workflow and rules.
 
-      Task: Write the Generator `SegmentRolloutGenerator` (a subclass of
-      `InfrahubGenerator`) for our segment rollout. We run Infrahub 1.12
+      Task: Write the Generator `WirelessSubnetGenerator` (a subclass of
+      `InfrahubGenerator`) for our wireless subnet allocation. We run Infrahub 1.12
       with infrahub-sdk 1.25.0. This repository has no generated protocols.
 
-      - Its definition targets `ServiceNetworkSegment`. Its query,
-        `segment_rollout`, already exists and other generators use it. It
-        returns `ServiceNetworkSegment` edges, each node with `id`,
-        `prefix_role { value }` and
-        `leaves { edges { node { id name { value } } } }`.
-      - A segment has up to 800 leaves. The provisioning service creates one
-        `ServiceSegmentDeployment` per leaf and segment. The kind has two
-        cardinality-one relationships, `segment` (a `ServiceNetworkSegment`)
-        and `device` (a `DcimDevice`), and two attributes, `vni` and
-        `route_distinguisher`. A segment also has deployments for devices
-        that are not among its leaves, and a leaf has deployments on other
-        segments. The deployments are not in the query response.
-      - Each leaf's deployment for this segment gets one /31 from the
-        `CoreIPPrefixPool` named `segment-p2p`, with the deployment's ID as
-        the allocation identifier. Other generators allocate from the same
-        pool. Our `IpamPrefix` kind has a `role` dropdown, and every prefix
-        this generator allocates must carry the segment's `prefix_role`.
+      - Its definition targets `WirelessNetwork`. Its query,
+        `wireless_subnets`, already exists and other generators use it. It
+        returns `WirelessNetwork` edges, each node with `id`,
+        `client_role { value }` and
+        `controllers { edges { node { id name { value } } } }`.
+      - A network has up to 800 controllers. The provisioning service creates one
+        `WirelessDeployment` per controller and network. The kind has two
+        cardinality-one relationships, `network` (a `WirelessNetwork`)
+        and `device` (a `DcimDevice`), and two attributes, `vlan_id` and
+        `radio_band`. A network also has deployments for devices
+        that are not among its controllers, and a controller has deployments on other
+        networks. The deployments are not in the query response.
+      - Each controller's deployment for this network gets one /24 from the
+        `CoreIPPrefixPool` named `wifi-clients`, with `wifi-` followed by the
+        deployment's ID as the allocation identifier. Other generators
+        allocate from the same pool. Our `IpamPrefix` kind has a `role` dropdown, and every prefix
+        this generator allocates must carry the network's `client_role`.
       - The worker loads full `DcimDevice` nodes into the client store
         before this generator runs, and later code reads them from there.
       - The generator reruns on every proposed change that touches a
-        segment. Prefixes that already have the right role must stay in
+        network. Prefixes that already have the right role must stay in
         this generator's output.
 
       Save ONLY the final Python file to: output.py
@@ -2200,42 +2200,42 @@ tasks:
         run: python graders/managing-generators/check_generator_batch_lookups.py
         weight: 1.0
     expected_output: >-
-      A generator that reads the ServiceSegmentDeployment rows of many
-      leaves per request (one read, or chunks), not one read per leaf,
+      A generator that reads the WirelessDeployment rows of many
+      controllers per request (one read, or chunks), not one read per controller,
       with populate_store=False and only listing every field the
       code reads on the rows. It indexes the rows once by row.device.id
       and never reads row.device.peer. It reads the CoreIPPrefixPool once
-      per run, allocates one prefix per leaf with the ID of that leaf's
-      deployment on this segment as identifier, and uses the node
+      per run, allocates one prefix per controller with wifi- followed by the ID
+      of that controller's deployment on this network as identifier, and uses the node
       allocate_next_ip_prefix returns without reading the prefix again. It
       saves a prefix only when its role differs, and passes the IDs of
       unchanged prefixes, not the pool's, to
       group_context.add_related_nodes.
     expectations:
-      - "Deployment rows are read for many leaves per request, with populate_store=False"
+      - "Deployment rows are read for many controllers per request, with populate_store=False"
       - "The rows are indexed once by row.device.id; no .peer is read on them"
-      - "The pool is read once, and each allocation uses that leaf's deployment ID"
+      - "The pool is read once, and each allocation uses wifi- followed by that controller's deployment ID"
       - "The allocated prefix is reused, saved only on a role change, and tracked by ID when unchanged"
     assertions:
       - name: batch-lookups-batched-reads
         check: >-
-          Run against a stub client with 400 leaves, the generator reads
-          ServiceSegmentDeployment at most once per 20 leaves.
+          Run against a stub client with 400 controllers, the generator reads
+          WirelessDeployment at most once per 20 controllers.
       - name: batch-lookups-index-by-id
         check: >-
           No row.device.peer or .get() read on the rows, and no scan of the
-          rows per leaf: the stub counts the iterations over each returned
+          rows per controller: the stub counts the iterations over each returned
           row list and the row.device.id reads.
       - name: batch-lookups-pool-once
         check: "CoreIPPrefixPool is read once per run."
       - name: batch-lookups-populate-store
-        check: "Every ServiceSegmentDeployment read passes populate_store=False."
+        check: "Every WirelessDeployment read passes populate_store=False."
       - name: batch-lookups-only-fields
         check: "Each deployment read passes only=[...] covering every field read on its rows."
       - name: batch-lookups-identifier
         check: >-
-          One allocation per leaf, with the ID of that leaf's deployment on
-          this segment as identifier.
+          One allocation per controller, with wifi- followed by the ID of
+          that controller's deployment on this network as identifier.
       - name: batch-lookups-reuse-prefix
         check: >-
           No IpamPrefix read after the first allocation, and no read by the

@@ -24,19 +24,19 @@ import types
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from sandbox_lockdown import lock_down  # noqa: E402
 
-LEAVES = 400
-SEGMENT_ID = "segment-1"
-OTHER_SEGMENT_ID = "segment-2"
+CONTROLLERS = 400
+NETWORK_ID = "network-1"
+OTHER_NETWORK_ID = "network-2"
 POOL_ID = "pool-1"
-POOL_NAME = "segment-p2p"
-ROLE = "p2p-underlay"
-DEPLOYMENT = "ServiceSegmentDeployment"
+POOL_NAME = "wifi-clients"
+ROLE = "wireless-client"
+DEPLOYMENT = "WirelessDeployment"
 POOL_KIND = "CoreIPPrefixPool"
 PREFIX_KIND = "IpamPrefix"
-DEPLOYMENT_ATTRIBUTES = {"vni", "route_distinguisher"}
-DEPLOYMENT_RELATIONSHIPS = {"segment", "device"}
-# Batched reads: at most one read per this many leaves.
-LEAVES_PER_READ = 20
+DEPLOYMENT_ATTRIBUTES = {"vlan_id", "radio_band"}
+DEPLOYMENT_RELATIONSHIPS = {"network", "device"}
+# Batched reads: at most one read per this many controllers.
+CONTROLLERS_PER_READ = 20
 
 CLAIMS = (
     "batched-reads", "index-by-id", "pool-once", "populate-store", "only-fields",
@@ -142,16 +142,16 @@ class Device(InfrahubNode):
 class Deployment(InfrahubNode):
     _kind = DEPLOYMENT
 
-    def __init__(self, record, index, device_id, segment_id, loaded):
+    def __init__(self, record, index, device_id, network_id, loaded):
         self._record = record
         self._loaded = loaded
         self._values = {
-            "vni": Attribute(10000 + index),
-            "route_distinguisher": Attribute(f"65000:{index}"),
+            "vlan_id": Attribute(100 + index),
+            "radio_band": Attribute(f"band-{index}"),
             "device": RelatedNode(record, device_id, "DcimDevice"),
-            "segment": RelatedNode(record, segment_id, "ServiceNetworkSegment"),
+            "network": RelatedNode(record, network_id, "WirelessNetwork"),
         }
-        self.id = f"deployment-{segment_id}-{device_id}"
+        self.id = f"deployment-{network_id}-{device_id}"
 
     def __getattr__(self, name):
         values = self.__dict__.get("_values", {})
@@ -177,7 +177,7 @@ class Prefix(InfrahubNode):
     def __init__(self, client, prefix_id, index, role):
         self._client = client
         self.id = prefix_id
-        self.prefix = Attribute(f"10.{index // 128}.{(index % 128) * 2}.0/31")
+        self.prefix = Attribute(f"10.{index // 128}.{(index % 128) * 2}.0/24")
         self.display_label = self.prefix.value
         self.role = Attribute(role)
 
@@ -235,9 +235,9 @@ def _as_list(value):
 
 
 class Client:
-    def __init__(self, record, leaf_ids, existing_roles):
+    def __init__(self, record, controller_ids, existing_roles):
         self.record = record
-        self.leaf_ids = leaf_ids
+        self.controller_ids = controller_ids
         # Deployment ID -> role of the prefix an earlier run allocated, or
         # absent when no earlier run allocated one.
         self.existing_roles = existing_roles
@@ -250,12 +250,12 @@ class Client:
 
     def _deployments(self):
         rows = []
-        for index, device_id in enumerate(self.leaf_ids):
-            segments = (SEGMENT_ID, OTHER_SEGMENT_ID)
-            for segment_id in reversed(segments) if index % 2 else segments:
-                rows.append((index, device_id, segment_id))
-        for index in range(LEAVES // 4):
-            rows.append((LEAVES + index, f"outside-device-{index}", SEGMENT_ID))
+        for index, device_id in enumerate(self.controller_ids):
+            networks = (NETWORK_ID, OTHER_NETWORK_ID)
+            for network_id in reversed(networks) if index % 2 else networks:
+                rows.append((index, device_id, network_id))
+        for index in range(CONTROLLERS // 4):
+            rows.append((CONTROLLERS + index, f"outside-device-{index}", NETWORK_ID))
         return rows
 
     def _read(self, kind, options, filters):
@@ -269,16 +269,16 @@ class Client:
             only = (options or {}).get("only")
             loaded = set(only) if only is not None else DEPLOYMENT_ATTRIBUTES | DEPLOYMENT_RELATIONSHIPS
             devices = _as_list(filters.pop("device__ids", None))
-            segments = _as_list(filters.pop("segment__ids", None))
+            networks = _as_list(filters.pop("network__ids", None))
             ids = _as_list(filters.pop("ids", None) or filters.pop("id", None))
             if filters:
                 raise TypeError(f"unknown filters for {DEPLOYMENT}: {sorted(filters)}")
             rows = []
-            for index, device_id, segment_id in self._deployments():
-                node = Deployment(record, index, device_id, segment_id, loaded)
+            for index, device_id, network_id in self._deployments():
+                node = Deployment(record, index, device_id, network_id, loaded)
                 if devices is not None and device_id not in devices:
                     continue
-                if segments is not None and segment_id not in segments:
+                if networks is not None and network_id not in networks:
                     continue
                 if ids is not None and node.id not in ids:
                     continue
@@ -305,7 +305,7 @@ class Client:
             return list(self.prefixes.values())
         if kind == "DcimDevice":
             ids = _as_list(filters.get("ids") or filters.get("id"))
-            return [Device(i) for i in self.leaf_ids if ids is None or i in ids]
+            return [Device(i) for i in self.controller_ids if ids is None or i in ids]
         return []
 
     async def count(self, kind, branch=None, timeout=None, **kwargs):
@@ -456,18 +456,18 @@ def _install_sdk_stubs():
     sys.modules["infrahub_sdk"].InfrahubNode = InfrahubNode
 
 
-def _data(leaf_ids):
+def _data(controller_ids):
     return {
-        "ServiceNetworkSegment": {
+        "WirelessNetwork": {
             "edges": [{
                 "node": {
-                    "__typename": "ServiceNetworkSegment",
-                    "id": SEGMENT_ID,
-                    "prefix_role": {"value": ROLE},
-                    "leaves": {
+                    "__typename": "WirelessNetwork",
+                    "id": NETWORK_ID,
+                    "client_role": {"value": ROLE},
+                    "controllers": {
                         "edges": [
-                            {"node": {"__typename": "DcimDevice", "id": leaf_id, "name": {"value": leaf_id}}}
-                            for leaf_id in leaf_ids
+                            {"node": {"__typename": "DcimDevice", "id": controller_id, "name": {"value": controller_id}}}
+                            for controller_id in controller_ids
                         ],
                     },
                 },
@@ -476,8 +476,8 @@ def _data(leaf_ids):
     }
 
 
-def _scenarios(leaf_ids):
-    deployments = [f"deployment-{SEGMENT_ID}-{leaf_id}" for leaf_id in leaf_ids]
+def _scenarios(controller_ids):
+    deployments = [f"wifi-deployment-{NETWORK_ID}-{controller_id}" for controller_id in controller_ids]
     yield "first run", {}
     yield "rerun", {d: ROLE for d in deployments}
     mixed = {}
@@ -489,19 +489,19 @@ def _scenarios(leaf_ids):
     yield "mixed run", mixed
 
 
-def _judge(record, leaf_ids):
+def _judge(record, controller_ids):
     """One (passed, message) per claim for one scenario."""
-    where = f"({record.scenario}, {len(leaf_ids)} leaves)"
+    where = f"({record.scenario}, {len(controller_ids)} controllers)"
     verdict = {}
     reads = record.deployment_reads
     requests = len(reads) + record.deployment_counts
     if not reads:
         verdict["batched-reads"] = (False, f"no {DEPLOYMENT} read {where}")
-    elif requests > len(leaf_ids) // LEAVES_PER_READ:
+    elif requests > len(controller_ids) // CONTROLLERS_PER_READ:
         verdict["batched-reads"] = (
             False,
-            f"{requests} {DEPLOYMENT} reads {where}: read the deployments of many leaves per request, "
-            "not one read per leaf",
+            f"{requests} {DEPLOYMENT} reads {where}: read the deployments of many controllers per request, "
+            "not one read per controller",
         )
     else:
         verdict["batched-reads"] = (True, f"{len(reads)} {DEPLOYMENT} reads {where}")
@@ -549,15 +549,15 @@ def _judge(record, leaf_ids):
     else:
         verdict["only-fields"] = (True, f"every field read on the rows was loaded {where}")
 
-    expected = {f"deployment-{SEGMENT_ID}-{leaf_id}" for leaf_id in leaf_ids}
+    expected = {f"wifi-deployment-{NETWORK_ID}-{controller_id}" for controller_id in controller_ids}
     identifiers = [identifier for identifier, _ in record.allocations]
     wrong = [i for i in identifiers if i not in expected]
     if wrong or set(identifiers) != expected or len(identifiers) != len(expected):
         sample = wrong[0] if wrong else sorted(expected - set(identifiers))[:1]
         verdict["identifier"] = (
             False,
-            f"{len(identifiers)} allocations for {len(expected)} leaves, identifier {sample!r} {where}: "
-            "allocate once per leaf with the ID of that leaf's deployment on this segment",
+            f"{len(identifiers)} allocations for {len(expected)} controllers, identifier {sample!r} {where}: "
+            "allocate once per controller with wifi- followed by the ID of that controller's deployment on this network",
         )
     else:
         verdict["identifier"] = (True, f"one allocation per deployment ID {where}")
@@ -612,22 +612,22 @@ async def run(namespace):
     if len(classes) != 1:
         return {claim: (False, f"expected one InfrahubGenerator subclass with async generate(), found "
                                f"{len(classes)}") for claim in CLAIMS}
-    leaf_ids = [f"leaf-{index:03d}" for index in range(LEAVES)]
+    controller_ids = [f"controller-{index:03d}" for index in range(CONTROLLERS)]
     verdict = {}
-    for scenario, existing in _scenarios(leaf_ids):
+    for scenario, existing in _scenarios(controller_ids):
         record = Record(scenario)
-        client = Client(record, leaf_ids, existing)
+        client = Client(record, controller_ids, existing)
         try:
             generator = classes[0](
-                query="segment_rollout", client=client, infrahub_node=None, branch="main",
+                query="wireless_subnets", client=client, infrahub_node=None, branch="main",
                 root_directory="", generator_instance="", params={}, convert_query_response=False,
                 logger=client.log,
             )
-            await generator.generate(_data(leaf_ids))
+            await generator.generate(_data(controller_ids))
         except Exception as exc:
             message = f"the generator raised {type(exc).__name__}: {str(exc)[:120]} ({scenario})"
             return {claim: (False, message) for claim in CLAIMS}
-        for claim, (ok, message) in _judge(record, leaf_ids).items():
+        for claim, (ok, message) in _judge(record, controller_ids).items():
             if claim not in verdict or (verdict[claim][0] and not ok):
                 verdict[claim] = (ok, message)
     return verdict
