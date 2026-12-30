@@ -22,7 +22,10 @@ infrahubctl schema export --branch main ./schema-export
 
 Without `infrahubctl`, send a `GET` request to
 `/api/schema?branch=main` on the Infrahub server, with
-the API token in the `X-INFRAHUB-KEY` header, and read
+the header `X-INFRAHUB-KEY: $INFRAHUB_API_TOKEN` (never
+the token value itself, see
+[rules/connectivity-server-check.md](rules/connectivity-server-check.md)
+step 3), and read
 the node you need from the `nodes` list in the JSON
 response. GraphQL introspection on `/graphql` also works.
 Five seconds of introspection beats fifteen

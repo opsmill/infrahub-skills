@@ -74,8 +74,12 @@ all the kinds you need.
    `infrahubctl` is unavailable (e.g., CI, a
    different server than the configured one). Send a
    `GET` request to `/api/schema?branch=<name>` on the
-   Infrahub server, with the API token in the
-   `X-INFRAHUB-KEY` header. Read each target kind from
+   Infrahub server, with the header
+   `X-INFRAHUB-KEY: $INFRAHUB_API_TOKEN`. Refer to the
+   variable, never to the token value, and have the
+   user set it as
+   [../../infrahub-common/rules/connectivity-server-check.md](../../infrahub-common/rules/connectivity-server-check.md)
+   step 3 shows. Read each target kind from
    the `nodes` list in the JSON response. If you save
    the response, use a temporary file outside the
    repository and delete it afterwards, so it never

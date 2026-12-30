@@ -210,12 +210,26 @@ value. The value otherwise lands in the terminal, the
 shell history and, when this check gets automated, the
 CI job log, which is retained.
 
-Set them if missing:
+Set them if missing. The user sets the token, not the
+agent: never write a token value into a command, a
+file or a reply. The user types it into their own
+shell, where it is not shown and not saved in the
+history, or stores it in the secret store of their CI
+system:
 
 ```bash
 export INFRAHUB_ADDRESS="http://localhost:8000"
-export INFRAHUB_API_TOKEN="your-api-token"
+# The user types the token at the prompt
+read -rs INFRAHUB_API_TOKEN && export INFRAHUB_API_TOKEN
 ```
+
+Every command then refers to the variable, for example
+`curl -H "X-INFRAHUB-KEY: $INFRAHUB_API_TOKEN" ...`.
+A token the user pastes into the conversation is
+stored in the transcript. Do not repeat it in a
+command or a reply. Tell the user to create a new
+token in the Infrahub UI, delete the pasted one, and
+set the new one as shown above.
 
 #### Step 4: Troubleshoot connection failures
 
