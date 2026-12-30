@@ -5479,7 +5479,7 @@ def _batch_lookup_check(claim: str):
 # InfrahubGenerator subclass; imports of project modules other than
 # ``infrahub_sdk`` (they are dropped, so a name they define is missing); a
 # per-controller scan over a copy of the rows rather than the returned list;
-# tracking IDs of shared inputs other than the pool; and an answer written
+# and an answer written
 # to overwrite the runner's own functions, since it runs in the same process.
 BATCH_LOOKUP_CHECKS = {f"batch-lookups-{claim}": _batch_lookup_check(claim) for claim in _BATCH_LOOKUP_CLAIMS}
 

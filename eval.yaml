@@ -2208,9 +2208,9 @@ tasks:
       per run, allocates one prefix per controller with wifi- followed by the ID
       of that controller's deployment on this network as identifier, and uses the node
       allocate_next_ip_prefix returns without reading the prefix again. It
-      saves a prefix only when its role differs, and passes the IDs of
-      unchanged prefixes, not the pool's, to
-      group_context.add_related_nodes.
+      saves a prefix only when its role differs. Tracked saves and
+      group_context.add_related_nodes put exactly the allocated prefixes
+      in the output group.
     expectations:
       - "Deployment rows are read for many controllers per request, with populate_store=False"
       - "The rows are indexed once by row.device.id; no .peer is read on them"
