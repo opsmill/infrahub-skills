@@ -86,7 +86,7 @@ turns the kind off until it is needed.
   `generate_profile: false` on the node. An unused
   `generate_template: true` on the same node can still be
   reported.
-- Nodes in a schema file that the repo shows was pulled from the
+- Nodes and generics in a schema file that the repo shows was pulled from the
   Marketplace, for example with a
   `# Pulled with: infrahubctl marketplace get ...` comment.
   [`yagni-reuse-existing-marketplace-schema`](yagni-reuse-existing-marketplace-schema.md)

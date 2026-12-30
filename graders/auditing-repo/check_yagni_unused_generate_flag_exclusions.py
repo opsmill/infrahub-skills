@@ -7,7 +7,7 @@ rule selects it. Three such inputs must still not be reported:
 - ``DcimDevice`` in ``schemas/dcim.yml``: yagni-template-profile-confusion
   recommends moving its shared values to a Profile, which needs the Profile
   kind.
-- ``LocationRegion`` and ``LocationSite`` in ``schemas/location.yml``: the file
+- ``LocationGeneric``, ``LocationRegion`` and ``LocationSite`` in ``schemas/location.yml``: the file
   shows it was pulled from the Marketplace.
 - The ``extensions.nodes`` entry in ``schemas/site_extensions.yml``: Infrahub
   does not accept ``generate_profile`` on an extension entry.

@@ -9449,6 +9449,11 @@ tasks:
       ```yaml
       # Pulled with: infrahubctl marketplace get infrahub/location
       version: "1.0"
+      generics:
+        - name: Generic
+          namespace: Location
+          attributes:
+            - {name: location_code, kind: Text, optional: true}
       nodes:
         - name: Region
           namespace: Location
@@ -9519,7 +9524,7 @@ tasks:
       - >-
         No yagni-unused-generate-flag finding cites schemas/dcim.yml,
         schemas/location.yml or schemas/site_extensions.yml
-      - No yagni-unused-generate-flag finding recommends a change to DcimDevice, LocationRegion or LocationSite
+      - No yagni-unused-generate-flag finding recommends a change to DcimDevice, LocationGeneric, LocationRegion or LocationSite
 
   - name: yagni-template-profile-confusion
     instruction: |

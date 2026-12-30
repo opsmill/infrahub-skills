@@ -22,7 +22,12 @@ from pathlib import Path
 import pytest
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent.parent
-_GRADER = _REPO_ROOT / "graders" / "auditing-repo" / "check_yagni_unused_generate_flag_exclusions.py"
+_GRADER = (
+    _REPO_ROOT
+    / "graders"
+    / "auditing-repo"
+    / "check_yagni_unused_generate_flag_exclusions.py"
+)
 
 RULE = "yagni-unused-generate-flag"
 
@@ -127,7 +132,11 @@ FAIL_NEAR_MISS_FILE = [
 def _grade(tmp_path: Path, payload) -> dict:
     (tmp_path / "output.json").write_text(json.dumps(payload), encoding="utf-8")
     proc = subprocess.run(
-        [sys.executable, str(_GRADER)], cwd=tmp_path, capture_output=True, text=True, check=True
+        [sys.executable, str(_GRADER)],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=True,
     )
     return json.loads(proc.stdout)
 
@@ -147,7 +156,10 @@ def test_accepts(tmp_path, payload):
     [
         (FAIL, f"yagni-findings-only-on-file:{RULE}:schemas/operations.yml"),
         (FAIL_NEAR_MISS, f"yagni-only-kind:{RULE}:OpsChangeWindow"),
-        (FAIL_NEAR_MISS_FILE, f"yagni-findings-only-on-file:{RULE}:schemas/operations.yml"),
+        (
+            FAIL_NEAR_MISS_FILE,
+            f"yagni-findings-only-on-file:{RULE}:schemas/operations.yml",
+        ),
     ],
     ids=["fail", "fail-nearmiss-kind", "fail-nearmiss-file"],
 )
@@ -170,11 +182,23 @@ def test_rejects_empty_answer(tmp_path):
 
 def test_accepts_explanation_of_retained_profile(tmp_path):
     explanation = " DcimDevice keeps its Profile kind because it needs a Profile."
-    finding = {**_LOCAL_FINDING, "replacement": _LOCAL_FINDING["replacement"] + explanation}
+    finding = {
+        **_LOCAL_FINDING,
+        "replacement": _LOCAL_FINDING["replacement"] + explanation,
+    }
     assert _grade(tmp_path, [finding])["score"] == 1.0
 
 
-@pytest.mark.parametrize("kinds", [None, [], "OpsChangeWindow", ["OpsChangeWindow", "DcimDevice"]])
+@pytest.mark.parametrize(
+    "kinds",
+    [
+        None,
+        [],
+        "OpsChangeWindow",
+        ["OpsChangeWindow", "DcimDevice"],
+        ["OpsChangeWindow", "LocationGeneric"],
+    ],
+)
 def test_checks_every_target_list(tmp_path, kinds):
     later = {**_LOCAL_FINDING, "kinds": kinds}
     result = _grade(tmp_path, [_LOCAL_FINDING, later])
