@@ -284,3 +284,11 @@ def test_validated_index(tmp_path):
     )
     results = _grade_source(tmp_path, source)
     assert all(ok for ok, _ in results.values()), results
+
+
+@pytest.mark.usefixtures("batch_runner")
+@pytest.mark.parametrize("variant", [("allow_upsert=True", "allow_upsert=True, update_group_context=False"), ("ids=[prefix.id]", "ids=[prefix.id, deployment.id]")])
+def test_exact_output_group(tmp_path, variant):
+    source = _compliant().replace(*variant)
+    results = _grade_source(tmp_path, source)
+    assert {key for key, (ok, _) in results.items() if not ok} == {"batch-lookups-track-unchanged"}

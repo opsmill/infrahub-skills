@@ -572,17 +572,14 @@ def _judge(record, leaf_ids):
         )
 
     tracked = set(record.tracked) | {node_id for _, node_id, _, by_save in saved if by_save}
-    untracked = unchanged - tracked
-    if POOL_ID in tracked:
-        verdict["track-unchanged"] = (False, f"add_related_nodes got the pool ID {where}: track outputs only")
-    elif untracked:
+    if tracked != allocated:
         verdict["track-unchanged"] = (
             False,
-            f"{len(untracked)} unchanged prefixes missing from add_related_nodes {where}: "
-            "a skipped save drops them from the run's group",
+            f"{len(allocated - tracked)} allocated prefixes missing and "
+            f"{len(tracked - allocated)} unrelated IDs after saves and add_related_nodes {where}",
         )
     else:
-        verdict["track-unchanged"] = (True, f"unchanged prefixes tracked {where}")
+        verdict["track-unchanged"] = (True, f"exactly the allocated prefixes tracked {where}")
     return verdict
 
 

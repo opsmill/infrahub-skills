@@ -166,7 +166,7 @@
         },
         {
           "name": "batch-lookups-track-unchanged",
-          "check": "Every unchanged prefix reaches the run's group, through group_context.add_related_nodes or a tracked save, and the pool ID does not."
+          "check": "The run's group contains exactly the allocated prefixes, tracked through group_context.add_related_nodes or a tracked save."
         }
       ]
     },

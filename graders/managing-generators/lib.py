@@ -5469,9 +5469,7 @@ def _batch_lookup_check(claim: str):
 #   the new role; deferred saves (a list, ``create_batch``) count.
 #   ``allow_upsert`` is not scored: the allocated prefix already exists, so
 #   ``save()`` updates it either way (infrahub-sdk 1.25.0 ``InfrahubNode.save``).
-# * track-unchanged: every unchanged prefix reaches the run's group, through
-#   ``group_context.add_related_nodes`` or a tracked save, and the pool ID
-#   does not.
+# * track-unchanged: saves and add_related_nodes track exactly the allocated prefixes.
 #
 # Requirements: those of ``generator-output-source-lineage`` (x86-64 Linux,
 # user namespaces, /usr/bin/bwrap, /usr/bin/python3, libseccomp.so.2). The
