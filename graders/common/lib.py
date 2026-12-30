@@ -1680,9 +1680,12 @@ def _check_token_literals(
                 block.start() <= m.start("value") < block.end() for block in FENCE.finditer(text)
             ):
                 continue
-            # Neither initialization nor trimming a trailing CR supplies a
-            # credential. The mock still checks the final header value.
-            if value in {"", '""', "''"} or value.strip('"') == "${" + name + r"%$'\r'}":
+            # Empty initialization and removing whitespace from the same
+            # variable supply no credential. The mock checks the final value.
+            if value in {"", '""', "''"} or value.strip('"') in {
+                "${" + name + r"%$'\r'}",
+                "${" + name + "//[[:space:]]/}",
+            }:
                 continue
             if not _is_reference(value):
                 literal_assignments.append(f"{name}={value or '<empty>'}")

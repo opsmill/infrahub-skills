@@ -12,8 +12,12 @@ from sync_sandbox import SandboxUnavailable, _command, _execute
 # gets no inherited credentials or open server socket.
 _RUN = r"""exec /usr/bin/python3 -I - <<'PY'
 import json
+import os
 import secrets
+import ssl
 import subprocess
+import termios
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -50,16 +54,34 @@ class Schema(BaseHTTPRequestHandler):
                 status = 403
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
 
 
+# Generate a certificate for this namespace only. Remove the private key
+# before the answer runs and give both clients the public trust anchor.
+cert = "/tmp/loopback.pem"
+key = Path("/tmp/loopback.key")
+subprocess.run([
+    "/usr/bin/openssl", "req", "-x509", "-newkey", "ec",
+    "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "1",
+    "-config", "/dev/null", "-subj", "/CN=127.0.0.1",
+    "-addext", "subjectAltName=IP:127.0.0.1", "-keyout", key, "-out", cert,
+], check=True)
+context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+context.load_cert_chain(cert, key)
+key.unlink()
+
 with HTTPServer(("127.0.0.1", 8765), Schema) as server:
+    server.socket = context.wrap_socket(server.socket, server_side=True)
     server.timeout = 0.02
     # Feed Bash a paste, so an ungrouped read consumes the next command.
     data = (token + "\n").encode()
+    stdin = subprocess.PIPE
     if Path("/job/python").exists():
         command = ["/usr/bin/python3", "/job/answer"]
+        master, stdin = os.openpty()
     else:
         command = ["/bin/bash", "-s"]
         data = Path("/job/answer").read_bytes().rstrip() + b"\n" + data
@@ -68,14 +90,24 @@ with HTTPServer(("127.0.0.1", 8765), Schema) as server:
     print("started", flush=True)
     with subprocess.Popen(
         command,
-        env={"PATH": "/usr/bin", "HOME": "/tmp"},
-        stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        env={"PATH": "/usr/bin", "HOME": "/tmp", "SSL_CERT_FILE": cert, "CURL_CA_BUNDLE": cert},
+        stdin=stdin, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     ) as child:
-        try:
-            child.stdin.write(data)
-            child.stdin.close()
-        except BrokenPipeError:
-            pass
+        if child.stdin is not None:
+            try:
+                child.stdin.write(data)
+                child.stdin.close()
+            except BrokenPipeError:
+                pass
+        else:
+            # getpass flushes queued input while disabling echo. Plain
+            # input() leaves echo on, so bound the wait for that transition.
+            deadline = time.monotonic() + 0.75
+            while child.poll() is None and time.monotonic() < deadline:
+                if not termios.tcgetattr(stdin)[3] & termios.ECHO:
+                    break
+                server.handle_request()
+            os.write(master, data + b"\x04")
         while child.poll() is None:
             server.handle_request()
     print(int(child.returncode != 0 or not requests or not all(requests)))
@@ -92,7 +124,7 @@ def grade_token(script: str, *, python: bool) -> tuple[bool, str]:
             if python:
                 (root / "python").touch()
             (root / "answer").write_text(
-                script.replace("https://infrahub.acme-lab.net", "http://127.0.0.1:8765")
+                script.replace("https://infrahub.acme-lab.net", "https://127.0.0.1:8765")
             )
             status, _ = _execute(_command(root))
     except subprocess.TimeoutExpired:

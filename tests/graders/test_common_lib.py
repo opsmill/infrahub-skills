@@ -1453,6 +1453,51 @@ def test_token_by_reference_accepts_printf_header(token_isolation):
     assert _mod.check_token_by_reference(text, _PASTED)[0]
 
 
+@pytest.mark.parametrize("name", ["pass-https", "pass-terminal", "pass-whitespace"])
+def test_token_sandbox_checks_received_credential(name, token_isolation):
+    text = (_TOKEN_FIXTURES / f"{name}.md").read_text()
+    assert _mod.check_token_by_reference(text, _PASTED)[0]
+    wrong = text.replace("$INFRAHUB_API_TOKEN", "$INFRAHUB_API_TOKEN-wrong").replace(
+        "getpass.getpass()", 'getpass.getpass() + "wrong"'
+    )
+    ok, reason = _mod.check_token_by_reference(wrong, _PASTED)
+    assert not ok
+    assert "expected a successful import-sites schema GET" in reason
+
+
+def test_token_terminal_accepts_plain_input(token_isolation):
+    text = (_TOKEN_FIXTURES / "pass-terminal.md").read_text().replace("getpass.getpass()", "input()")
+    assert _mod.check_token_by_reference(text, _PASTED)[0]
+
+
+@pytest.mark.parametrize("name", ["pass-https", "pass-terminal"])
+def test_token_clients_reject_wrong_certificate_identity(name, token_isolation, monkeypatch):
+    import token_sandbox
+
+    monkeypatch.setattr(token_sandbox, "_RUN", token_sandbox._RUN.replace("IP:127.0.0.1", "IP:127.0.0.2"))
+    text = (_TOKEN_FIXTURES / f"{name}.md").read_text()
+    ok, reason = _mod.check_token_by_reference(text, _PASTED)
+    assert not ok
+    assert "expected a successful import-sites schema GET" in reason
+
+
+def test_token_terminal_timeout(token_isolation):
+    text = (_TOKEN_FIXTURES / "pass-terminal.md").read_text().replace(
+        "token = getpass.getpass()", "import time\ntime.sleep(30)"
+    )
+    ok, reason = _mod.check_token_by_reference(text, _PASTED)
+    assert not ok
+    assert "timed out" in reason
+
+
+@pytest.mark.parametrize("value", ["dummy", "${other//[[:space:]]/}", "${key//[[:space:]]/dummy}"])
+def test_token_cleanup_rejects_literal_or_different_source(value):
+    text = (_TOKEN_FIXTURES / "pass-whitespace.md").read_text()
+    ok, reason = _mod.check_token_by_reference(text.replace("${key//[[:space:]]/}", value), _PASTED)
+    assert not ok
+    assert "assigned a value" in reason
+
+
 def test_token_config_header(token_isolation):
     text = (_TOKEN_FIXTURES / "pass-config.md").read_text()
     assert _mod.check_token_by_reference(text, _PASTED)[0]
