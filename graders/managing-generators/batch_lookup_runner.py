@@ -489,7 +489,7 @@ def _judge(record, leaf_ids):
         verdict["batched-reads"] = (True, f"{len(reads)} {DEPLOYMENT} reads {where}")
 
     scans = record.row_iterations > 3 * max(len(reads), 1) + 5
-    id_reads = record.relationship_id_reads > 3 * max(record.deployment_rows, 1) + 10
+    id_reads = record.relationship_id_reads > 20 * max(record.deployment_rows, 1) + 10
     if record.peer_reads:
         verdict["index-by-id"] = (
             False,

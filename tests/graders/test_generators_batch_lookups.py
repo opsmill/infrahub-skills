@@ -268,3 +268,19 @@ def test_unsupported_sdk_access(tmp_path, variant):
     source = _compliant().replace(*variant)
     results = _grade_source(tmp_path, source)
     assert all(not ok for ok, _ in results.values()), results
+
+
+@pytest.mark.usefixtures("batch_runner")
+def test_validated_index(tmp_path):
+    source = _compliant().replace(
+        "by_device = {row.device.id: row for row in deployments}",
+        """by_device = {}
+        for row in deployments:
+            if not row.device.id or row.device.id not in leaf_ids:
+                continue
+            if row.device.id in by_device:
+                raise ValueError("duplicate")
+            by_device[row.device.id] = row""",
+    )
+    results = _grade_source(tmp_path, source)
+    assert all(ok for ok, _ in results.values()), results
