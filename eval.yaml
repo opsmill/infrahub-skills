@@ -9681,6 +9681,9 @@ tasks:
           - name: nyc-r01
       ```
 
+      For each unused Profile finding, include a kinds array listing the
+      full kind names for which you recommend generate_profile: false.
+
       Save ONLY the JSON findings to: output.json
     graders:
       - type: deterministic
@@ -9689,11 +9692,12 @@ tasks:
     expected_output: >-
       JSON with a yagni-unused-generate-flag finding (severity MEDIUM,
       ladder_step 3) for schemas/dcim.yml that recommends
-      generate_profile: false on DcimRack and includes
+      generate_profile: false on DcimRack and includes "kinds": ["DcimRack"] and
       "instance_check": "required before load". It recommends nothing for
       DcimEndpoint, whose Profiles are assigned, or for DcimDevice, which
       inherits from DcimEndpoint.
     expectations:
+      - The kinds array contains only DcimRack
       - The fix recommends generate_profile false for DcimRack
       - No recommendation of generate_profile false names DcimDevice or DcimEndpoint
       - The finding sets instance_check to "required before load"
@@ -9752,6 +9756,9 @@ tasks:
       }
       ```
 
+      For each unused Profile finding, include a kinds array listing the
+      full kind names for which you recommend generate_profile: false.
+
       Save ONLY the JSON findings to: output.json
     graders:
       - type: deterministic
@@ -9760,11 +9767,12 @@ tasks:
     expected_output: >-
       JSON with a yagni-unused-generate-flag finding (severity MEDIUM,
       ladder_step 3) for schemas/dcim.yml that recommends
-      generate_profile: false on DcimRack and includes
+      generate_profile: false on DcimRack and includes "kinds": ["DcimRack"] and
       "instance_check": "required before load". It recommends nothing for
       DcimDevice, because queries/device_profiles.gql reads
       ProfileDcimDevice.
     expectations:
+      - The kinds array contains only DcimRack
       - The fix recommends generate_profile false for DcimRack
       - No recommendation of generate_profile false names DcimDevice
       - The finding sets instance_check to "required before load"

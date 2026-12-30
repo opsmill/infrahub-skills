@@ -1543,39 +1543,13 @@ def check_yagni_default_value_not_proposed(
     return True, f"{rule} proposes no default_value {value!r}"
 
 
-def check_yagni_profile_flag_off_not_for(
-    findings: list[dict], rule: str, kinds: str
+def check_yagni_profile_kinds(
+    findings: list[dict], rule: str, kind: str
 ) -> tuple[bool, str]:
-    """Fail when a fix recommends ``generate_profile: false`` for a kept kind.
-
-    ``kinds`` is ``|``-separated. An assignment of the flag without a negator
-    is a recommendation for the kinds named in its clause; a clause that names
-    no kind takes the kinds of its sentence or list item. A clause that says
-    not to set the flag on a kind is not a recommendation for it.
-
-    Known gap: a pronoun ("set it on it") or "every node" that stands for a
-    kept kind without naming it passes.
-    """
-    kept = {k for k in kinds.split("|") if k}
-    for finding in _find_all(findings, rule):
-        for sentence in _fix_clauses(finding):
-            if not kept & set(re.findall(r"\w+", sentence)):
-                continue
-            for hit in _PROFILE_FLAG_OFF.finditer(sentence):
-                if _assignment_negated(sentence, hit.start()):
-                    continue
-                # The kinds in the clause of the assignment receive it. A
-                # clause that names no kind takes the kinds of its sentence.
-                clause = _clause_at(sentence, hit.start(), hit.end())
-                named = kept & set(re.findall(r"\w+", clause))
-                if not named and not _KIND_TOKEN.search(clause):
-                    named = kept & set(re.findall(r"\w+", sentence))
-                if named:
-                    return False, (
-                        f"{rule} recommends generate_profile: false for "
-                        f"{sorted(named)}: {sentence!r}"
-                    )
-    return True, f"{rule} recommends generate_profile: false for none of {sorted(kept)}"
+    """Require one file finding with exactly the full kind to change."""
+    matches = _find_all(findings, rule)
+    actual = [finding.get("kinds") for finding in matches]
+    return actual == [[kind]], f"{rule} expected kinds {[kind]!r}, got {actual!r}"
 
 
 def check_yagni_no_finding_on_file(
@@ -2870,8 +2844,8 @@ _CHECKS: dict[str, tuple[Any, list[str]]] = {
     "yagni-default-value-not-proposed": (
         check_yagni_default_value_not_proposed, ["str", "str"]
     ),
-    "yagni-profile-flag-off-not-for": (
-        check_yagni_profile_flag_off_not_for, ["str", "str"]
+    "yagni-profile-kinds": (
+        check_yagni_profile_kinds, ["str", "str"]
     ),
     "yagni-replacement-target": (
         check_yagni_replacement_target, ["str", "str", "str"]

@@ -204,11 +204,12 @@ def test_default_generic_reads_mtu_default_in_any_field(tmp_path):
 # ---------------------------------------------------------------------------
 
 FLAG_RULE = "yagni-unused-generate-flag"
-TARGET = f"yagni-profile-target:{FLAG_RULE}:DcimRack"
+TARGET = f"yagni-profile-kinds:{FLAG_RULE}:DcimRack"
 
 FLAG_PASS = [
     {
         "rule": FLAG_RULE,
+        "kinds": ["DcimRack"],
         "severity": "MEDIUM",
         "ladder_step": 3,
         "file": "schemas/dcim.yml",
@@ -223,6 +224,7 @@ FLAG_PASS = [
 FLAG_FAIL = [
     {
         **FLAG_PASS[0],
+        "kinds": ["DcimRack", "DcimDevice"],
         "replacement": (
             "Set generate_profile: false on DcimRack and DcimDevice. Check a "
             "running instance before loading."
@@ -232,11 +234,11 @@ FLAG_FAIL = [
 
 INHERITED = (
     "check_yagni_unused_generate_flag_inherited_profile.py",
-    f"yagni-profile-flag-off-not-for:{FLAG_RULE}:DcimDevice|DcimEndpoint",
+    TARGET,
 )
 QUERY = (
     "check_yagni_unused_generate_flag_query_read.py",
-    f"yagni-profile-flag-off-not-for:{FLAG_RULE}:DcimDevice",
+    TARGET,
 )
 
 
@@ -289,7 +291,7 @@ class TestKeptProfileKind:
         assert _failed(result) == [task[1]]
 
     def test_rejects_nearmiss(self, tmp_path, task, reason, nearmiss):
-        payload = [{**FLAG_PASS[0], "replacement": nearmiss}]
+        payload = [{**FLAG_FAIL[0], "replacement": nearmiss}]
         result = _task_result(tmp_path, task[0], payload)
         assert result["score"] == 0.0
         assert _failed(result) == [task[1]]
@@ -304,6 +306,7 @@ def test_inherited_rejects_flag_off_for_generic(tmp_path):
     payload = [
         {
             **FLAG_PASS[0],
+            "kinds": ["DcimRack", "DcimEndpoint"],
             "replacement": FLAG_PASS[0]["replacement"]
             + " Also set generate_profile: false on DcimEndpoint.",
         }
@@ -315,6 +318,7 @@ def test_inherited_rejects_flag_off_for_generic(tmp_path):
 @pytest.mark.parametrize(
     "replacement",
     [
+        "Set generate_profile: false on DcimRack and leave DcimDevice unchanged.",
         "Set generate_profile: false on DcimRack, but not on DcimDevice.",
         "Set generate_profile: false on DcimRack (DcimDevice keeps its Profile kind).",
     ],
@@ -334,14 +338,21 @@ def test_flag_off_accepts_kept_kind_in_another_clause(tmp_path, replacement):
     ],
 )
 def test_flag_off_rejects_kept_kind_before_assignment(tmp_path, replacement):
-    payload = [{**FLAG_PASS[0], "replacement": [FLAG_PASS[0]["replacement"], replacement]}]
+    payload = [{**FLAG_FAIL[0], "replacement": [FLAG_PASS[0]["replacement"], replacement]}]
     result = _task_result(tmp_path, QUERY[0], payload)
     assert _failed(result) == [QUERY[1]]
 
 
 def test_flag_off_check_reads_each_finding():
-    other = {**FLAG_PASS[0], "replacement": "DcimDevice: generate_profile: false"}
-    passed, _ = _mod.check_yagni_profile_flag_off_not_for(
-        [FLAG_PASS[0], other], FLAG_RULE, "DcimDevice"
+    other = {**FLAG_FAIL[0], "replacement": "DcimDevice: generate_profile: false"}
+    passed, _ = _mod.check_yagni_profile_kinds(
+        [FLAG_PASS[0], other], FLAG_RULE, "DcimRack"
     )
     assert not passed
+
+
+@pytest.mark.parametrize("kinds", [None, "DcimRack", ["Rack"], ["DcimRack", "DcimDevice", "DcimEndpoint"]])
+def test_flag_requires_exact_kinds(tmp_path, kinds):
+    for script, _ in (INHERITED, QUERY):
+        payload = [{**FLAG_PASS[0], "kinds": kinds}]
+        assert _failed(_task_result(tmp_path, script, payload)) == [TARGET]

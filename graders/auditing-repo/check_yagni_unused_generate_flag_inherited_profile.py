@@ -22,14 +22,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from lib import run_checks  # noqa: E402
 
 RULE = "yagni-unused-generate-flag"
-TARGET = f"yagni-profile-target:{RULE}:DcimRack"
-KEPT = f"yagni-profile-flag-off-not-for:{RULE}:DcimDevice|DcimEndpoint"
+TARGET = f"yagni-profile-kinds:{RULE}:DcimRack"
 CHECKS = (
     TARGET,
-    KEPT,
     f"yagni-recommends-profile-flag-off:{RULE}",
     f"yagni-profile-instance-check:{RULE}",
 )
 
 if __name__ == "__main__":
-    print(json.dumps(run_checks(list(CHECKS), Path("output.json"), gate_checks=(TARGET, KEPT))))
+    print(json.dumps(run_checks(list(CHECKS), Path("output.json"), gate_checks=(TARGET,))))
