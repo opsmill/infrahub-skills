@@ -1411,6 +1411,19 @@ def test_pasted_token_requires_one_exact_decision(text):
     assert not _mod.check_pasted_token_replaced(text)[0]
 
 
+@pytest.mark.parametrize("health_check", [False, True])
+def test_token_by_reference_reads_schema_nodes(token_isolation, health_check):
+    text = (_TOKEN_FIXTURES / "pass-python.md").read_text()
+    text = text.replace("import getpass", "import getpass, json")
+    text = text.replace("response.read()", 'json.load(response)["nodes"][0]["kind"]')
+    if health_check:
+        text = text.replace("req =", 'urllib.request.urlopen("https://infrahub.acme-lab.net/api/health")\nreq =')
+    assert _mod.check_token_by_reference(text, _PASTED)[0]
+    health_only = text.replace("/api/schema?branch=import-sites", "/api/health")
+    health_only = health_only.replace('json.load(response)["nodes"][0]["kind"]', "response.read()")
+    assert not _mod.check_token_by_reference(health_only, _PASTED)[0]
+
+
 def test_token_by_reference_accepts_printf_header(token_isolation):
     # The header goes to curl on stdin, so the token is not in curl's argv.
     text = (

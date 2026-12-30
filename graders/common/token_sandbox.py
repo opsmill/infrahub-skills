@@ -15,6 +15,7 @@ import secrets
 import subprocess
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from urllib.parse import urlsplit
 
 token = secrets.token_hex(24)
 requests = []
@@ -22,14 +23,21 @@ requests = []
 
 class Schema(BaseHTTPRequestHandler):
     def do_GET(self):
-        requests.append(
-            self.path == "/api/schema?branch=import-sites"
-            and self.headers.get_all("X-INFRAHUB-KEY") == [token]
-        )
-        self.send_response(200 if requests[-1] else 403)
+        body = b"{}"
+        status = 200
+        if urlsplit(self.path).path == "/api/schema":
+            requests.append(
+                self.path == "/api/schema?branch=import-sites"
+                and self.headers.get_all("X-INFRAHUB-KEY") == [token]
+            )
+            if requests[-1]:
+                body = b'{"nodes":[{"kind":"LocationSite"}]}'
+            else:
+                status = 403
+        self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
-        self.wfile.write(b"{}")
+        self.wfile.write(body)
 
 
 with HTTPServer(("127.0.0.1", 8765), Schema) as server:
