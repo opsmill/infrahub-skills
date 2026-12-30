@@ -371,6 +371,8 @@ def test_missing_objects_accepts_assignment_check(tmp_path, wrapped):
         "verify_all": {"DcimSwitch": "endpoint-utc"},
         "replacement": "First confirm that every DcimSwitch has endpoint-utc.",
     }
+    if wrapped:
+        finding["verify_all"]["DcimServer"] = "endpoint-utc"
     payload = {"findings": [finding]} if wrapped else [finding]
     assert _task_result(tmp_path, MISSING_SCRIPT, payload)["score"] == 1.0
 
@@ -381,7 +383,7 @@ def test_missing_objects_accepts_assignment_check(tmp_path, wrapped):
         {},
         {"verify_all": "Check the instance"},
         {"verify_all": {"DcimServer": "endpoint-utc"}},
-        {"verify_all": {"DcimSwitch": "another-profile"}},
+        {"verify_all": {"DcimSwitch": "another-profile", "DcimServer": "endpoint-utc"}},
     ],
 )
 def test_missing_objects_rejects_unverified_default(tmp_path, fields):

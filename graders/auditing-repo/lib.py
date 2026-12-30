@@ -1505,9 +1505,9 @@ def check_yagni_verify_all(
 ) -> tuple[bool, str]:
     """Require the assignment check for every object of the missing kind."""
     matches = _find_all(findings, rule)
-    expected = {kind: profile}
-    passed = len(matches) == 1 and matches[0].get("verify_all") == expected
-    return passed, f"{rule} requires verify_all={expected!r}"
+    mapping = matches[0].get("verify_all") if len(matches) == 1 else None
+    passed = isinstance(mapping, dict) and mapping.get(kind) == profile
+    return passed, f"{rule} requires verify_all[{kind!r}]={profile!r}, got {mapping!r}"
 
 
 def check_yagni_profile_kinds(
