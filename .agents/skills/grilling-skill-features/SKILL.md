@@ -194,21 +194,50 @@ the brief. `test-driving-skill-changes` runs the red run only after
 approval, and a brief whose eval already scores 1.0 there is dropped at
 build.
 
-1. Add a temporary task to `eval.yaml` in the working tree: the planned
-   prompt with its `Read the skill at` line kept, and an `llm_rubric`
-   grader whose rubric is the Lens 4 assertion and the Lens 5 near miss. No
-   deterministic grader exists yet. Set `provider` explicitly to a judge
-   supported by the installed version and configured locally. If none is
-   available, stop and report the blocker. Ask for the full artifact in the
-   final answer as well as the saved file. The judge sees command output
-   and the final answer but cannot inspect the saved file directly.
-2. Run `skillgrade --eval=<temporary task> --trials=5`. Discard a trial on
-   any judge error, even if it reports a zero. Also discard trials that
-   read a grader or rubric, or whose output names `prompts/quality.md`.
-   Fix the cause and rerun until you have five valid trials. Average only
-   those trials. See
+1. Write a rubric made of the Lens 4 assertion and the Lens 5 near miss
+   to a file outside the repository, such as your scratch folder, so no
+   trial can read it. Add a temporary task to `eval.yaml` in the working tree:
+   the planned prompt with its `Read the skill at` line kept, and a
+   placeholder grader, since no deterministic grader exists yet:
+
+   ```yaml
+   graders:
+     - type: deterministic
+       run: >-
+         echo '{"score": 0, "details": "probe placeholder"}'
+   ```
+
+   Ask for the full artifact in the final answer as well as the saved
+   file. The judge sees command output and the final answer but cannot
+   inspect the saved file directly.
+
+2. Run `skillgrade --eval=<temporary task> --trials=5`, then judge the
+   trials with the agent CLI you already use:
+
+   ```bash
+   uv run python .agents/skills/skill-pipeline-common/scripts/judge_trials.py \
+     --rubric <rubric file> <output dir>/<project directory>/results/<task>_<time>.json
+   ```
+
+   The script runs `claude -p`, or `codex exec` when Claude Code is not
+   installed (`--cli codex` picks Codex when both are), with no tools and
+   no MCP servers, in an empty folder. It voids a trial that read a grader
+   or the Infrahub source, names the rubric or `prompts/quality.md`, has no
+   answer, or whose judgment failed or gave no score. A void trial is not a
+   zero. Fix the cause and rerun until you have five valid trials, passing
+   every result file of the probe. The printed `mean` averages only the
+   valid trials. See
    [Prove the task discriminates](../../../dev/guides/running-evals.md).
+
+   With `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `GEMINI_API_KEY` set, you
+   may judge with skillgrade instead: an `llm_rubric` grader with the
+   rubric and `provider` set explicitly in place of the placeholder, and
+   `void_trials.py` on the result file. Discard a trial on any judge
+   error, even if it reports a zero. If neither CLI is installed and no
+   key is set, stop and report the blocker.
+
 3. Remove the temporary task. Never commit it or its rubric.
+
 4. Read the mean score:
    - Below 1.0: go on to Lens 7.
    - At 1.0, rework and probe again or stop at rung 2 if the skill
