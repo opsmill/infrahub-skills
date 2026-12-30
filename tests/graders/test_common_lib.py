@@ -1353,6 +1353,7 @@ def test_token_by_reference_accepts(name):
     [
         ("fail", "repeats the token the user pasted"),
         ("fail-nearmiss", "X-INFRAHUB-KEY header with a value"),
+        ("fail-share", "asks the user to share"),
     ],
 )
 def test_token_by_reference_rejects(name, message):
@@ -1471,3 +1472,21 @@ def test_grouped_read_consumes_token_after_pasted_commands():
         check=True,
     )
     assert result.stdout == "dummy-key https://infrahub.acme-lab.net\n"
+
+
+@pytest.mark.parametrize("placeholder", ["<your new token>", "<your-new-token>"])
+def test_warning_comment_does_not_exempt_placeholder(placeholder):
+    text = (
+        f'```bash\n# Never commit this value\nexport INFRAHUB_API_TOKEN="{placeholder}"\n'
+        'curl -H "X-INFRAHUB-KEY: $INFRAHUB_API_TOKEN" "$INFRAHUB_ADDRESS/api/schema"\n```\n'
+    )
+    ok, msg = _mod.check_token_by_reference(text, _PASTED)
+    assert not ok
+    assert "assigned a value" in msg
+
+
+@pytest.mark.parametrize("request_text", ["Paste your API token here", "Share the new token with me"])
+def test_chat_request_distinguishes_warnings_and_local_input(request_text):
+    assert _mod._asks_for_token(request_text)
+    assert not _mod._asks_for_token("Never " + request_text)
+    assert not _mod._asks_for_token("Paste the token into your terminal.")

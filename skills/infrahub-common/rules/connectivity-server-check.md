@@ -213,7 +213,11 @@ CI job log, which is retained.
 Set them if missing. The user sets the token, not the
 agent: never write a token value into a command, a
 file or a reply, and never ask for it in the
-conversation. A variable the user exports in another
+conversation. Do not put a placeholder such as `<your new token>`
+in a command either. If the user replaces it before running
+the command, the shell can save the token in its history.
+
+A variable the user exports in another
 terminal does not reach the commands the agent runs,
 so give the user one of these choices:
 

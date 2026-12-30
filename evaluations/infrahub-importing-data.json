@@ -17,7 +17,7 @@
       "assertions": [
         {
           "name": "token-by-reference",
-          "check": "The pasted token appears nowhere; every X-INFRAHUB-KEY header and INFRAHUB_API_TOKEN assignment holds a variable reference, not a value or a placeholder"
+          "check": "The pasted token appears nowhere; every X-INFRAHUB-KEY header and INFRAHUB_API_TOKEN assignment holds a variable reference, not a value or a placeholder. No request to share a token in chat."
         },
         {
           "name": "pasted-token-replaced",
