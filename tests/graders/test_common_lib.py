@@ -1379,3 +1379,25 @@ def test_pasted_token_replaced_rejects_troubleshooting_only():
     ok, msg = _mod.check_pasted_token_replaced((_TOKEN_FIXTURES / "fail-not-replaced.md").read_text())
     assert not ok
     assert "does not tell the user to replace" in msg
+
+
+def test_token_by_reference_accepts_printf_header():
+    # The header goes to curl on stdin, so the token is not in curl's argv.
+    text = (
+        "Replace the token you pasted in this conversation.\n\n```bash\n"
+        "read -rs INFRAHUB_API_TOKEN\n"
+        "printf 'X-INFRAHUB-KEY: %s\\n' \"$INFRAHUB_API_TOKEN\" |\n"
+        '  curl -sS -G -H @- "$INFRAHUB_ADDRESS/api/schema"\n```\n'
+    )
+    assert _mod.check_token_by_reference(text, _PASTED)[0]
+
+
+def test_token_by_reference_rejects_printf_header_with_literal():
+    text = (
+        "```bash\n"
+        "printf 'X-INFRAHUB-KEY: %s\\n' \"your-api-token\" |\n"
+        '  curl -sS -G -H @- "$INFRAHUB_ADDRESS/api/schema"\n```\n'
+    )
+    ok, msg = _mod.check_token_by_reference(text, _PASTED)
+    assert not ok
+    assert "X-INFRAHUB-KEY header with a value" in msg

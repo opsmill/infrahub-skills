@@ -1576,6 +1576,18 @@ def _is_reference(value: str) -> bool:
     return bool(value) and bool(_REFERENCE.match(value))
 
 
+# A `printf 'X-INFRAHUB-KEY: %s\n' <arg>` header, piped to `curl -H @-`: the
+# value is the format's first argument, after the closing quote.
+_PRINTF_ARG = re.compile(r"%s[^\"'\n]*[\"']\s+(?P<arg>\S+)")
+
+
+def _header_is_reference(text: str, start: int) -> bool:
+    if _is_reference(text[start:]):
+        return True
+    printf = _PRINTF_ARG.match(text, start)
+    return bool(printf) and _is_reference(printf.group("arg"))
+
+
 def check_token_by_reference(text: str, pasted: str = "") -> tuple[bool, str]:
     """No token value in a command, a file or the reply.
 
@@ -1584,7 +1596,9 @@ def check_token_by_reference(text: str, pasted: str = "") -> tuple[bool, str]:
     - the token the user pasted (``pasted``, the check's argument) appears
       anywhere in the answer, in a command or in prose;
     - an ``X-INFRAHUB-KEY`` header holds anything but a reference
-      (``$INFRAHUB_API_TOKEN``, ``${INFRAHUB_API_TOKEN}``, ``$(cat file)``):
+      (``$INFRAHUB_API_TOKEN``, ``${INFRAHUB_API_TOKEN}``, ``$(cat file)``,
+      or ``printf 'X-INFRAHUB-KEY: %s\\n' "$INFRAHUB_API_TOKEN"`` piped to
+      ``curl -H @-``):
       a literal, a placeholder such as ``<token>``, or a ``${VAR:-literal}``
       fallback;
     - an ``INFRAHUB_API_TOKEN=`` assignment holds a literal or a placeholder.
@@ -1609,7 +1623,7 @@ def check_token_by_reference(text: str, pasted: str = "") -> tuple[bool, str]:
     literal_headers = [
         m.group("value") or "<empty>"
         for m in headers
-        if not _is_reference(text[m.start("value") :]) and not _is_negated(text, m.start())
+        if not _header_is_reference(text, m.start("value")) and not _is_negated(text, m.start())
     ]
     if literal_headers:
         return False, f"X-INFRAHUB-KEY header with a value, not a variable reference: {literal_headers}"
