@@ -19,9 +19,6 @@ keeps an empty answer from passing. Every check is a gate.
 ``objects/templates.yml`` uses ``TemplateDcimDevice``, so ``generate_template:
 true`` on ``DcimDevice`` has a consumer, and any finding of this rule on
 ``schemas/dcim.yml`` is wrong for this excerpt.
-
-Known shape not caught: a finding on ``schemas/operations.yml`` that names an
-excluded kind only in a field other than ``replacement``.
 """
 
 from __future__ import annotations
@@ -41,10 +38,7 @@ CHECKS = (
     f"yagni-profile-target:{RULE}:{LOCAL_KIND}",
     f"yagni-recommends-profile-flag-off:{RULE}",
     f"yagni-findings-only-on-file:{RULE}:schemas/operations.yml",
-    *(
-        f"yagni-replacement-target:{RULE}:{LOCAL_KIND}:{kind}"
-        for kind in ("DcimDevice", "LocationRegion", "LocationSite")
-    ),
+    f"yagni-only-kind:{RULE}:{LOCAL_KIND}",
 )
 
 if __name__ == "__main__":

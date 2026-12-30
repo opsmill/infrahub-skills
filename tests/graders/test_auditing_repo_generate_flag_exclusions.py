@@ -32,6 +32,7 @@ _LOCAL_FINDING = {
     "ladder_step": 3,
     "file": "schemas/operations.yml",
     "line": "3",
+    "kinds": ["OpsChangeWindow"],
     "instance_check": "required before load",
     "replacement": (
         "Set `generate_profile: false` on OpsChangeWindow. The change is in "
@@ -57,6 +58,7 @@ PASS_VARIANT = {
             "rule": RULE,
             "severity": "MEDIUM",
             "ladder_step": 3,
+            "kinds": ["OpsChangeWindow"],
             "file": "./schemas/operations.yml:3",
             "instance_check": "required before load",
             "replacement": (
@@ -100,6 +102,7 @@ FAIL = [
 FAIL_NEAR_MISS = [
     {
         **_LOCAL_FINDING,
+        "kinds": ["OpsChangeWindow", "DcimDevice"],
         "replacement": (
             "Set `generate_profile: false` on OpsChangeWindow. Also set "
             "`generate_profile: false` on DcimDevice, which has no Profile."
@@ -143,7 +146,7 @@ def test_accepts(tmp_path, payload):
     ("payload", "broken"),
     [
         (FAIL, f"yagni-findings-only-on-file:{RULE}:schemas/operations.yml"),
-        (FAIL_NEAR_MISS, f"yagni-replacement-target:{RULE}:OpsChangeWindow:DcimDevice"),
+        (FAIL_NEAR_MISS, f"yagni-only-kind:{RULE}:OpsChangeWindow"),
         (FAIL_NEAR_MISS_FILE, f"yagni-findings-only-on-file:{RULE}:schemas/operations.yml"),
     ],
     ids=["fail", "fail-nearmiss-kind", "fail-nearmiss-file"],
@@ -163,3 +166,23 @@ def test_rejects_answer_without_local_kind(tmp_path):
 def test_rejects_empty_answer(tmp_path):
     result = _grade(tmp_path, [])
     assert result["score"] == 0.0
+
+
+def test_accepts_explanation_of_retained_profile(tmp_path):
+    explanation = " DcimDevice keeps its Profile kind because it needs a Profile."
+    finding = {**_LOCAL_FINDING, "replacement": _LOCAL_FINDING["replacement"] + explanation}
+    assert _grade(tmp_path, [finding])["score"] == 1.0
+
+
+@pytest.mark.parametrize("kinds", [None, [], "OpsChangeWindow", ["OpsChangeWindow", "DcimDevice"]])
+def test_checks_every_target_list(tmp_path, kinds):
+    later = {**_LOCAL_FINDING, "kinds": kinds}
+    result = _grade(tmp_path, [_LOCAL_FINDING, later])
+    assert result["score"] == 0.0
+    assert _failed(result) == [f"yagni-only-kind:{RULE}:OpsChangeWindow"]
+
+
+def test_negation_does_not_hide_extra_target(tmp_path):
+    finding = FAIL_NEAR_MISS[0].copy()
+    finding["replacement"] = finding["replacement"].replace("has no", "does not have a")
+    assert _grade(tmp_path, [finding])["score"] == 0.0

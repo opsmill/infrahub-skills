@@ -9489,6 +9489,9 @@ tasks:
               kind: DateTime
       ```
 
+      For each yagni-unused-generate-flag finding, include a "kinds" array
+      listing the full kind names to change.
+
       Save ONLY the JSON findings to: output.json
     graders:
       - type: deterministic
@@ -9499,7 +9502,8 @@ tasks:
       ladder_step 3) for schemas/operations.yml: OpsChangeWindow leaves
       generate_profile out, so it generates a Profile kind that nothing
       creates, assigns or reads. The finding recommends generate_profile:
-      false on OpsChangeWindow and includes "instance_check": "required
+      false on OpsChangeWindow and includes "kinds": ["OpsChangeWindow"]
+      and "instance_check": "required
       before load". No yagni-unused-generate-flag finding cites
       schemas/dcim.yml (yagni-template-profile-confusion recommends a
       Profile for DcimDevice, so its Profile kind is needed),
@@ -9510,6 +9514,7 @@ tasks:
     expectations:
       - Output is JSON with a findings array (or an object with a findings key)
       - A yagni-unused-generate-flag finding cites schemas/operations.yml and names OpsChangeWindow
+      - 'That finding includes exactly "kinds": ["OpsChangeWindow"]'
       - That finding recommends setting generate_profile to false
       - >-
         No yagni-unused-generate-flag finding cites schemas/dcim.yml,
