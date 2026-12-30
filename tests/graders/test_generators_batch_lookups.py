@@ -125,10 +125,11 @@ def test_segment_filter_without_device_ids_passes(tmp_path):
 
 
 @pytest.mark.usefixtures("batch_runner")
-def test_device_filter_without_segment_fails_identifier(tmp_path):
+@pytest.mark.parametrize("fixture", ["compliant", "compliant_setdefault"])
+def test_device_filter_without_segment_fails_identifier(tmp_path, fixture):
     # Without the segment filter each leaf has a row on another segment, and
     # the index may keep that row: the allocation then uses the wrong ID.
-    source = _compliant().replace("            segment__ids=[segment_id],\n", "")
+    source = (_FIXTURES / f"{fixture}.py.txt").read_text().replace("            segment__ids=[segment_id],\n", "")
     results = _grade_source(tmp_path, source)
     failed = {name for name, (ok, _) in results.items() if not ok}
     assert failed == {"batch-lookups-identifier"}, results

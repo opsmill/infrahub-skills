@@ -251,8 +251,9 @@ class Client:
     def _deployments(self):
         rows = []
         for index, device_id in enumerate(self.leaf_ids):
-            rows.append((index, device_id, SEGMENT_ID))
-            rows.append((index, device_id, OTHER_SEGMENT_ID))
+            segments = (SEGMENT_ID, OTHER_SEGMENT_ID)
+            for segment_id in reversed(segments) if index % 2 else segments:
+                rows.append((index, device_id, segment_id))
         for index in range(LEAVES // 4):
             rows.append((LEAVES + index, f"outside-device-{index}", SEGMENT_ID))
         return rows
