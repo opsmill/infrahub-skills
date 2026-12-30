@@ -28,10 +28,8 @@ For every trial the script:
    final answer. The placeholder grader's result is left out.
 3. Runs the judge CLI in a new, empty temporary folder, with the prompt on
    stdin. Claude runs without tools. Codex retains some tools in a read-only sandbox.
-4. Parses the answer as skillgrade's `parseResponse` does. Where skillgrade
-   falls back to a score of 0 (judge error, no score in the answer), this
-   script voids the trial (`judge-error`), because a failed judgment is not a
-   zero.
+4. Accepts one JSON object with a numeric score from 0 to 1. Invalid
+   judgments void the trial (`judge-error`).
 
 `--cli auto` (the default) uses `claude` when it is installed and `codex`
 otherwise. Pass `--cli` to choose when both are installed.
@@ -52,7 +50,6 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable
 import json
-import math
 import os
 from pathlib import Path
 import re
@@ -135,51 +132,27 @@ def build_prompt(rubric: str, session_log: list[dict]) -> str:
     return PROMPT_TEMPLATE.format(rubric=rubric, transcript="\n\n".join(sections))
 
 
-_JS_FLOAT = re.compile(r"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?")
+def _unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise JudgeError("duplicate field in judge answer")
+    return fields
 
 
-def _js_parse_float(value: object) -> float | None:
-    """Return JavaScript's parseFloat(value), or None where it gives NaN."""
-    if isinstance(value, bool) or value is None:
-        return None
-    if isinstance(value, (int, float)):
-        return None if math.isnan(value) else float(value)
-    match = _JS_FLOAT.match(str(value).lstrip())
-    return float(match.group(0)) if match else None
-
-
-def _clamp(score: float) -> float:
-    return max(0.0, min(1.0, score))
+def _invalid_constant(value: str) -> None:
+    raise JudgeError(f"invalid JSON constant: {value}")
 
 
 def parse_response(text: str) -> tuple[float, str]:
-    """Parse a judge answer as skillgrade's parseResponse does; raise JudgeError without a score."""
-    cleaned = re.sub(r"```(?:json)?\s*", "", text).replace("```", "").strip()
-    match = re.search(r"\{.*\}", cleaned, re.DOTALL)
-    if match:
-        try:
-            parsed = json.loads(match.group(0))
-        except json.JSONDecodeError:
-            score_match = re.search(r'"score"\s*:\s*([\d.]+)', match.group(0))
-            score = _js_parse_float(score_match.group(1)) if score_match else None
-            if score is not None:
-                reasoning = re.search(r'"reasoning"\s*:\s*"([^"]*)', match.group(0))
-                return _clamp(score), (
-                    reasoning.group(1) + "... (response truncated)"
-                    if reasoning
-                    else "Score extracted from incomplete LLM response"
-                )
-        else:
-            score = _js_parse_float(parsed.get("score")) if isinstance(parsed, dict) else None
-            if score is None:
-                raise JudgeError(f"no score in the judge answer: {text[:200]}")
-            return _clamp(score), parsed.get("reasoning") or "No reasoning provided"
-    score_match = re.search(r'"score"\s*:\s*([\d.]+)|score[:\s]+(\d+\.?\d*)', text, re.IGNORECASE)
-    if score_match:
-        score = _js_parse_float(score_match.group(1) or score_match.group(2))
-        if score is not None:
-            return _clamp(score), "Score extracted from malformed LLM response"
-    raise JudgeError(f"Failed to parse LLM response: {text[:200]}")
+    """Accept only a complete JSON object with a numeric score in [0, 1]."""
+    try:
+        parsed = json.loads(text, object_pairs_hook=_unique_fields, parse_constant=_invalid_constant)
+    except (ValueError, RecursionError) as exc:
+        raise JudgeError("invalid JSON in judge answer") from exc
+    score = parsed.get("score") if isinstance(parsed, dict) else None
+    if isinstance(score, bool) or not isinstance(score, (int, float)) or not 0 <= score <= 1:
+        raise JudgeError("expected a numeric score between 0 and 1")
+    return float(score), parsed.get("reasoning") or "No reasoning provided"
 
 
 def choose_cli(requested: str, which: Callable[[str], str | None] | None = None) -> str:

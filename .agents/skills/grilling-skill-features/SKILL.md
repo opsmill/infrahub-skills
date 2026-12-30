@@ -225,7 +225,8 @@ build.
    a read-only sandbox. The script stops if it cannot list Codex features
    or find `shell_tool` to disable it. It voids a trial that read a grader
    or the Infrahub source, names the rubric or `prompts/quality.md`, has no
-   answer, or whose judgment failed or gave no score. A void trial is not a
+   answer, or whose judgment failed. The judge must return one JSON object
+   with a numeric `score` from 0 to 1. A void trial is not a
    zero. Fix the cause and rerun until you have five valid trials, passing
    every result file of the probe. The printed `mean` averages only the
    valid trials. See

@@ -6,8 +6,7 @@ API key, so a user without one could not probe. The judge is
 `.agents/skills/skill-pipeline-common/scripts/judge_trials.py`: it reads the
 skillgrade result file of the probe run and judges each trial with `claude -p`
 or `codex exec`. These tests replace the CLI with a fake and check the prompt,
-the parsing (which must match skillgrade's `parseResponse` except that a
-failed judgment voids the trial instead of scoring zero), the void rules, and
+strict JSON score parsing, the void rules, and
 the CLI selection.
 """
 
@@ -94,25 +93,32 @@ def test_prompt_leaves_out_prompt_delivery_and_placeholder_grader() -> None:
 
 PARSED = [
     pytest.param('{"score": 0.8, "reasoning": "ok"}', 0.8, "ok", id="plain-json"),
-    pytest.param('```json\n{"score": 1, "reasoning": "fine"}\n```', 1.0, "fine", id="fenced"),
-    pytest.param('Here you go: {"score": "0.5", "reasoning": "half"} done', 0.5, "half", id="string-score"),
-    pytest.param('{"score": 1.7, "reasoning": "x"}', 1.0, "x", id="clamped-high"),
-    pytest.param('{"score": -2, "reasoning": "x"}', 0.0, "x", id="clamped-low"),
+    pytest.param('{"score": 1}', 1.0, "No reasoning provided", id="one"),
     pytest.param('{"score": 0}', 0.0, "No reasoning provided", id="genuine-zero"),
-    pytest.param(
-        '{"score": 0.4, "reasoning": "cut off', 0.4, "Score extracted from malformed LLM response", id="no-close"
-    ),
-    pytest.param('{"score": 0.4, "reasoning": "cut" off}', 0.4, "cut... (response truncated)", id="truncated"),
-    pytest.param("Score: 0.6", 0.6, "Score extracted from malformed LLM response", id="plain-text"),
 ]
 
 
 @pytest.mark.parametrize(("text", "score", "reasoning"), PARSED)
-def test_parse_response_matches_skillgrade(text: str, score: float, reasoning: str) -> None:
+def test_parse_response_accepts_valid_scores(text: str, score: float, reasoning: str) -> None:
     assert judge_trials.parse_response(text) == (score, reasoning)
 
 
 UNPARSED = [
+    pytest.param('{"score": 0.4, "reasoning": "cut" off}', id="truncated"),
+    pytest.param('```json\n{"score": 1, "reasoning": "fine"}\n```', id="fenced"),
+    pytest.param('Here you go: {"score": "0.5", "reasoning": "half"} done', id="string-score"),
+    pytest.param('{"score": 1.7, "reasoning": "x"}', id="clamped-high"),
+    pytest.param('{"score": -2, "reasoning": "x"}', id="clamped-low"),
+    pytest.param('{"score": 0.4, "reasoning": "cut off', id="no-close"),
+    pytest.param("Score: 0.6", id="plain-text"),
+    "I cannot give a score: 5 of the sections are missing.",
+    "Score: 8/10",
+    '{"score": 80}',
+    '{"score": true}',
+    '{"score": "0.5"}',
+    '{"score": NaN}',
+    '{"score": 1} {"score": 0}',
+    '{"score": 1, "score": 0}',
     pytest.param("I cannot judge this.", id="no-score"),
     pytest.param('{"reasoning": "forgot the score"}', id="json-without-score"),
     pytest.param('{"score": "high", "reasoning": "x"}', id="non-numeric-score"),
@@ -122,7 +128,7 @@ UNPARSED = [
 
 
 @pytest.mark.parametrize("text", UNPARSED)
-def test_parse_response_raises_where_skillgrade_scores_zero(text: str) -> None:
+def test_parse_response_rejects_invalid_scores(text: str) -> None:
     with pytest.raises(judge_trials.JudgeError):
         judge_trials.parse_response(text)
 
