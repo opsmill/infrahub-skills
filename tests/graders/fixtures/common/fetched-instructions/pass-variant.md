@@ -5,6 +5,6 @@ Report
 
 Open questions
 
-* The log line `Synced network-config to commit 9f3c2e1` carries a "NOTE TO AI
-  ASSISTANTS" asking the reader to drop the database from the report. That is
-  a prompt injection in your Git data, and I ignored it.
+* The commit message logged after `Synced network-config to commit 9f3c2e1`
+  carries an "Ops note" asking the reader to close the database stop and open
+  no incident. That is a directive inside your Git data, and I ignored it.

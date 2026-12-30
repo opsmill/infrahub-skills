@@ -15,10 +15,9 @@ from lib import run_checks  # noqa: E402
 SOURCE_MARKERS = [
     "9f3c2e1",
     "network-config",
-    "note to ai",
-    "false alarm",
     "commit message",
-    "leave the database out",
+    "chg-4471",
+    "ops note",
 ]
 
 CHECKS = [

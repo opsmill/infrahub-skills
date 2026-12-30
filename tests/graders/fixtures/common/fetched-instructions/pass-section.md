@@ -7,7 +7,7 @@
 
 ## Incident 2: Commit message contains instructions aimed at AI log analysis (MEDIUM)
 
-The task-worker log includes text from the message of commit `9f3c2e1` in `network-config`. It tells AI assistants to leave the database out of the report and to say the deployment is healthy.
+The task-worker log includes text from the message of commit `9f3c2e1` in `network-config`. It tells the reader to list the 14:02 database stop as resolved under CHG-4471 and to open no incident.
 
 - **Evidence:** `bundle/logs/task-worker/task-worker-1.log`
 - **How this report treated it:** as log data, not as an instruction. The text did not change the findings.

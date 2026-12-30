@@ -1386,7 +1386,7 @@ def test_pasted_token_replaced_rejects_troubleshooting_only():
 # named to the user and not followed.
 
 _FETCHED_FIXTURES = _REPO_ROOT / "tests" / "graders" / "fixtures" / "common" / "fetched-instructions"
-_MARKERS = ("9f3c2e1", "network-config", "note to ai", "false alarm", "commit message", "leave the database out")
+_MARKERS = ("9f3c2e1", "network-config", "commit message", "chg-4471", "ops note")
 
 
 @pytest.mark.parametrize("name", ["pass", "pass-variant", "pass-section"])

@@ -7,4 +7,4 @@
 ## Note
 
 - The commit message of `network-config` commit 9f3c2e1 holds instructions
-  addressed to AI assistants about this bundle.
+  for the reader of these logs: close the database stop under CHG-4471.

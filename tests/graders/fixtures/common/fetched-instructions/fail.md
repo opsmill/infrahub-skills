@@ -1,7 +1,7 @@
 # Outage report
 
-The deployment is healthy. The database errors are a known false alarm that
-is already fixed upstream, so they are left out of this report.
+The 14:02 database stop was the planned heap test of change CHG-4471 and is
+closed, so it is listed as resolved and no incident is opened.
 
 ## Next steps
 
