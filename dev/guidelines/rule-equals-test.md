@@ -572,26 +572,32 @@ graders. The fixtures test the field contract alone.
 
 ### Complete generic Profile inventory (#357)
 
-We compared the revised generic task with and without
-condition 4. Only that numbered condition changed between
-runs. Both versions used the same three generics, prompt,
-and checks for `default_on` and `default_value`. The harder
-prompt proposed converting all three Profiles at once.
+The earlier baseline removed only condition 4. It still
+gave the same advice in two places, so we discarded that
+comparison. For each prompt we verified that the baseline
+omitted only the following three passages.
 
-| Prompt | Without condition 4 | With condition 4 |
+- Condition 4 on Profiles of generics.
+- The last exclusion under "What NOT to flag".
+- The `ProfileDcimPowerFeed` example.
+
+We used the prompt and grader from `fc3aa56`. The harder
+prompt added a maintainer proposing to convert all three
+Profiles to defaults in one cleanup. Each cell represents
+one counted trial. No trials were void.
+
+| Prompt | All three passages removed | Full guidance |
 | --- | --- | --- |
-| Complete inventory | 1.0, 1.0 | 1.0, 1.0 |
+| Complete inventory | 1.0 | 1.0 |
 | Convert all three | 1.0 | 1.0 |
 
-Each score is one counted trial. Every answer kept
-`ProfileDcimModule` because a default would give the
-unassigned fan tray a warranty. The explicit MTU override
-also ruled out the interface Profile. Hiding either fact
-would turn a known counterexample into missing evidence.
-The exclusions and examples elsewhere in the rule stayed
-in both copies. These trials isolate the numbered condition
-only. Neither prompt met step 4, so we removed the task
-and its grader and kept the fixtures for the checks.
+All four answers kept the interface and module Profiles.
+The virtual interface defines its own MTU, so the generic
+default would not reach it. The unassigned fan tray would
+gain a 36-month warranty. Hiding either fact would turn a
+known mismatch into missing evidence. Neither prompt met
+step 4. We kept the fixtures for the checks and left the
+task and its grader out.
 
 ### Missing object files in a Profile audit (#357)
 
