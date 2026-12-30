@@ -567,8 +567,9 @@ trial results. There are no valid scores to compare.
 
 The revised `generator-batch-lookups` task uses wireless controllers and
 requires field selection on deployment reads. Its effect remains
-unmeasured. Run both variants where the grader can start inside
-skillgrade before drawing a conclusion about step 4.
+unmeasured. [Issue #352](https://github.com/opsmill/infrahub-skills/issues/352)
+tracks the outstanding matched trials. Run both variants where the grader
+can start inside skillgrade before drawing a conclusion about step 4.
 
 ## When the grader and the rule disagree, decide which side moves
 
