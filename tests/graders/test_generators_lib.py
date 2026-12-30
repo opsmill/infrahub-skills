@@ -3,7 +3,6 @@
 import ast
 import importlib.util
 import json
-import os
 import shutil
 import subprocess
 import sys
@@ -2302,12 +2301,7 @@ _LINEAGE_GRADER_PATH = (
 
 @pytest.fixture(scope="module")
 def teardown_runner():
-    try:
-        _mod._require_teardown_runner()
-    except SystemExit as exc:
-        if "CI" in os.environ:
-            pytest.fail(str(exc))
-        pytest.skip(str(exc))
+    _mod._sandbox.require_in_tests(_mod._require_teardown_runner)
 
 
 @pytest.mark.parametrize(
@@ -2334,6 +2328,15 @@ def test_output_source_lineage_four_fixtures(fixture, passes, message, tmp_path)
     assert check["passed"] is passes, check["message"]
     assert message in check["message"]
     assert (verdict["score"] == 1.0) is passes, verdict["details"]
+
+
+@pytest.mark.usefixtures("teardown_runner")
+def test_output_source_lineage_accepts_progress_output():
+    body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text()
+    raw = body.replace("for node in nodes:", 'for node in nodes:\n            print("progress" * 256)')
+    assert raw != body
+    ok, message = _mod.check_output_source_lineage({"raw": raw})
+    assert ok, message
 
 
 @pytest.mark.usefixtures("teardown_runner")
@@ -2662,17 +2665,18 @@ def test_lineage_no_fallback_without_bubblewrap(monkeypatch):
 
     monkeypatch.setattr(subprocess, "run", missing)
     _mod._require_teardown_runner.cache_clear()
-    with pytest.raises(SystemExit, match="/usr/bin/bwrap"):
+    with pytest.raises(_mod.SandboxUnavailable, match="/usr/bin/bwrap"):
         _mod.check_output_source_lineage({})
 
 
 def test_lineage_reports_missing_sandbox_library(monkeypatch):
     def missing(command, **kwargs):
-        return subprocess.CompletedProcess(command, 1, stderr=b"bwrap: missing libseccomp.so.2")
+        kwargs["stderr"].write(b"bwrap: missing libseccomp.so.2")
+        return subprocess.CompletedProcess(command, 1)
 
     monkeypatch.setattr(subprocess, "run", missing)
     _mod._require_teardown_runner.cache_clear()
-    with pytest.raises(SystemExit, match="missing libseccomp"):
+    with pytest.raises(_mod.SandboxUnavailable, match="missing libseccomp"):
         _mod.check_output_source_lineage({})
 
 

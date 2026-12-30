@@ -20,18 +20,44 @@ files are generated, never hand-edited.
 npm i -g skillgrade
 ```
 
-The `common-schema-load-waits-for-sync` grader and its pytest cases
-need Linux with unprivileged user namespaces, Bubblewrap, Bash and jq.
-On Ubuntu, run `sudo apt-get install bubblewrap jq`. Each scenario runs
-in a new namespace with stub commands, no network, a read-only runtime
-and a private temporary directory. If isolation cannot start, the
-grader raises an error and leaves the answer unscored.
+### Grader sandbox requirements
 
-The shared module commit grader and its tests run each check twice
-in Bubblewrap. Use an x86-64 Ubuntu runner with user namespaces,
-system Python 3, `bubblewrap` and `libseccomp2`. A failed sandbox probe stops
-grading without a score and skips tests that need isolation. After
-the probe succeeds, a terminated candidate fails the import check.
+Four graders run the candidate answer in Bubblewrap:
+`check-shared-module-stock-image`, `generator-output-source-lineage`,
+`common-schema-load-waits-for-sync`, and
+`transform-artifact-regen-one-target`. They and their pytest cases need:
+
+- Linux with unprivileged user namespaces enabled
+- x86-64 and Debian-style library paths (`/lib/x86_64-linux-gnu`) for the
+  shared module, teardown and regeneration graders only
+- Bubblewrap at `/usr/bin/bwrap`
+- system Python 3 at `/usr/bin/python3` and `libseccomp2` for the
+  managing-checks and managing-generators runners
+- Bash and jq for the schema-load sync scenarios
+- a standalone Python runtime installed by uv for the regeneration runner
+
+On Ubuntu, run `sudo apt-get install bubblewrap jq libseccomp2`.
+
+`graders/common/bwrap_sandbox.py` builds the shared isolation options of
+the `bwrap` command, launches the `bwrap` process, and defines
+`SandboxUnavailable`. Each grader keeps its own mounts, environment
+variables, resource limits, and startup check:
+
+- the managing-checks and managing-generators graders run a known correct
+  answer
+- the regeneration grader starts its interpreter
+- the schema-load sync runner prints a `started` line before the candidate
+  answer runs
+
+When the startup check fails, or the `bwrap` process cannot be launched,
+the grader raises `SandboxUnavailable` with the error Bubblewrap printed
+(or the launch error), and the candidate answer gets no score. After the
+startup check passes, a candidate answer that fails, times out, or is
+stopped is scored as a failed check.
+
+Tests that need the sandbox call `bwrap_sandbox.require_in_tests`. They
+skip when the sandbox cannot start and `CI` is not set. When `CI` is set,
+they fail with the startup message, because CI installs the requirements.
 
 ## Syncing eval.yaml → evaluations/*.json
 
@@ -49,19 +75,6 @@ run sync-evals automatically, so missing this step
 silently desynchronizes the two formats.
 
 ## Running Evals Locally
-
-The `transform-artifact-regen-one-target` grader runs Python answers inside
-Bubblewrap. Use x86-64 Linux with Debian-style library paths, user namespaces
-enabled, and a standalone Python runtime installed by uv. Install the
-`bubblewrap` package at `/usr/bin/bwrap`. If the sandbox cannot start,
-the grader raises an error and pytest skips the sandbox-dependent cases.
-
-The `generator-output-source-lineage` grader needs x86-64 Linux with
-user namespaces enabled, Bubblewrap at `/usr/bin/bwrap`, system Python
-at `/usr/bin/python3`, and libseccomp.so.2 in the Debian multiarch
-library layout. It runs a known correct teardown once per process.
-If that fails, grading stops before scoring and reports the sandbox
-error. Tests that need the sandbox skip on unsupported hosts.
 
 Run evals from the project root, through `uv run`:
 

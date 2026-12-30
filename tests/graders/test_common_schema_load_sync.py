@@ -22,7 +22,6 @@ fallthrough, loop exhaustion and reading only the first edge.
 
 import ast
 import json
-import os
 import re
 import importlib.util
 import sys
@@ -61,17 +60,15 @@ def _task_checks() -> list[str]:
 
 @pytest.fixture
 def require_isolation(monkeypatch):
-    """Skip sandbox calls only on local machines without isolation."""
-    if "CI" in os.environ:
-        return
+    """Skip sandbox calls only on local machines without isolation; fail them in CI."""
+    import bwrap_sandbox
 
     grade_waits = _mod.grade_waits
 
     def local_grade(script):
-        try:
-            return grade_waits(script)
-        except _mod.IsolationUnavailable as exc:
-            pytest.skip(str(exc))
+        result = []
+        bwrap_sandbox.require_in_tests(lambda: result.append(grade_waits(script)))
+        return result[0]
 
     monkeypatch.setattr(_mod, "grade_waits", local_grade)
 
@@ -605,7 +602,7 @@ def test_unavailable_isolation_never_scores_or_runs_on_host(monkeypatch, tmp_pat
         raise FileNotFoundError("missing bwrap")
 
     monkeypatch.setattr(sync_sandbox.subprocess, "run", unavailable)
-    with pytest.raises(sync_sandbox.IsolationUnavailable, match="missing bwrap"):
+    with pytest.raises(sync_sandbox.SandboxUnavailable, match="missing bwrap"):
         _mod.run_checks(_task_checks(), answer)
     assert not marker.exists()
 
@@ -636,7 +633,7 @@ def test_blocked_namespaces_are_an_infrastructure_error(monkeypatch):
     import sync_sandbox
 
     monkeypatch.setattr(sync_sandbox, "_command", lambda root: ["/usr/bin/false"])
-    with pytest.raises(sync_sandbox.IsolationUnavailable, match="startup failed"):
+    with pytest.raises(sync_sandbox.SandboxUnavailable, match="startup failed"):
         _mod.check_schema_load_safe_wait((_FIXTURES / "pass.md").read_text())
 
 
