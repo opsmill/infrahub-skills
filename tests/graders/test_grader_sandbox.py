@@ -73,10 +73,14 @@ def test_grader_runs_in_sandbox(sandbox: Path, task: str, run: str) -> None:
     An empty trial is the one input every grader must handle, so it is the
     cheapest way to reach each script's `__main__` without a fixture per task.
     """
-    if task == "generator-output-source-lineage":
+    probes = {
+        "generator-output-source-lineage": "_require_teardown_runner",
+        "generator-batch-lookups": "_require_batch_lookup_runner",
+    }
+    if task in probes:
         grader = runpy.run_path(str(sandbox / "graders" / "managing-generators" / "lib.py"))
         try:
-            grader["_require_teardown_runner"]()
+            grader[probes[task]]()
         except SystemExit as exc:
             if "CI" in os.environ:
                 pytest.fail(str(exc))
