@@ -115,9 +115,10 @@ that operators re-tune centrally. One constant value is a
 ## Finding shape
 
 Emit one finding per over-modeled Profile:
-`{ "rule": "yagni-profile-over-default", "severity": "MEDIUM", "ladder_step": 2, "file": "<schema or profile file>", "line": "<n>", "replacement": "<default_value on the node or generic, and the Profile to drop>" }`
+`{ "rule": "yagni-profile-over-default", "severity": "MEDIUM", "ladder_step": 2, "file": "<schema or profile file>", "line": "<n>", "default_on": "<Kind.attribute>", "default_value": "<value>", "replacement": "<default_value on the node or generic, and the Profile to drop>" }`
 
-The `replacement` names the node or generic that receives the
+Put the full kind and attribute in `default_on` and the proposed
+schema value in `default_value`. The `replacement` names the node or generic that receives the
 `default_value`. The schema load that adds a `default_value`
 runs no data migration, because its
 [update mode is `allowed`][default-value-update], so it rewrites

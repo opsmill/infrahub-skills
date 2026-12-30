@@ -1467,25 +1467,6 @@ def _assignment_negated(sentence: str, start: int) -> bool:
     return bool(_FLAG_OFF_NEGATION.search(governing))
 
 
-# A clause ends at a comma, a colon, a parenthesis, a dash, or a relative
-# pronoun, so "on DcimEndpoint, which DcimServer inherits" keeps the
-# inheriting node out of the clause that holds the assignment.
-_CLAUSE_SPLIT = re.compile(r"[,:;()\u2014]|\s-\s|\b(?:which|that|but|while)\b", re.IGNORECASE)
-_KIND_TOKEN = re.compile(r"\b[A-Z][a-z]+[A-Z]\w*\b")
-
-
-def _clause_at(sentence: str, start: int, end: int) -> str:
-    """The clause of ``sentence`` that holds the span ``start:end``.
-
-    The span itself may hold a colon (``default_value: UTC``), so the
-    clause is the text from the last boundary before the span to the first
-    boundary after it.
-    """
-    before = _CLAUSE_SPLIT.split(sentence[:start])[-1]
-    after = _CLAUSE_SPLIT.split(sentence[end:])[0]
-    return before + sentence[start:end] + after
-
-
 def _default_value_pattern(value: str) -> re.Pattern[str]:
     """``default_value: <value>`` in YAML, Python, or prose, quoted or not."""
     return re.compile(
@@ -1497,37 +1478,13 @@ def _default_value_pattern(value: str) -> re.Pattern[str]:
 
 
 def check_yagni_default_value_on_kind(
-    findings: list[dict], rule: str, kind: str, value: str, excluded: str
+    findings: list[dict], rule: str, target: str, value: str
 ) -> tuple[bool, str]:
-    """Require a fix that puts ``default_value: <value>`` on ``kind``.
-
-    The proposed default has to sit in the same clause as the complete kind
-    name, so ``ProfileDcimEndpoint`` does not stand for ``DcimEndpoint``. That
-    clause must not name any of the ``excluded`` kinds (``|``-separated):
-    a default on the inheriting nodes is a different change from a default on
-    the generic, even when a later clause names the generic. When the clause
-    names the kind nowhere, the sentence must name it and no excluded kind.
-
-    Known gaps: a default written without the ``default_value`` key ("default
-    to UTC") fails, and a pronoun that stands for an excluded kind passes.
-    """
-    others = {k for k in excluded.split("|") if k}
-    pattern = _default_value_pattern(value)
+    """Bind the proposed attribute and value to the same finding."""
     for finding in _find_all(findings, rule):
-        for sentence in _fix_clauses(finding):
-            for hit in pattern.finditer(sentence):
-                if _assignment_negated(sentence, hit.start()):
-                    continue
-                # The kind in the clause of the assignment, with no excluded
-                # kind there; or, when that clause names no kind, the kind
-                # in the sentence with no excluded kind anywhere in it.
-                clause = set(re.findall(r"\w+", _clause_at(sentence, hit.start(), hit.end())))
-                whole = set(re.findall(r"\w+", sentence))
-                if kind in clause and not clause & others:
-                    return True, f"{rule} proposes default_value {value!r} on {kind}"
-                if kind in whole and not whole & others:
-                    return True, f"{rule} proposes default_value {value!r} on {kind}"
-    return False, f"{rule} does not propose default_value {value!r} on {kind} alone"
+        if finding.get("default_on") == target and finding.get("default_value") == value:
+            return True, f"{rule} proposes {value!r} on {target}"
+    return False, f"{rule} requires default_on={target!r} and default_value={value!r}"
 
 
 def check_yagni_default_value_not_proposed(
@@ -2839,7 +2796,7 @@ _CHECKS: dict[str, tuple[Any, list[str]]] = {
     "yagni-profile-instance-check": (check_yagni_profile_instance_check, ["str"]),
     "yagni-profile-target": (check_yagni_profile_target, ["str", "str"]),
     "yagni-default-value-on-kind": (
-        check_yagni_default_value_on_kind, ["str", "str", "str", "str"]
+        check_yagni_default_value_on_kind, ["str", "str", "str"]
     ),
     "yagni-default-value-not-proposed": (
         check_yagni_default_value_not_proposed, ["str", "str"]

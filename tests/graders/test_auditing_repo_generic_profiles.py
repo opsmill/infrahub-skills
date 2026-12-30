@@ -53,13 +53,15 @@ DEFAULT_SCRIPT = "check_yagni_profile_over_default_generic.py"
 DEFAULT_RULE = "yagni-profile-over-default"
 COUNT = f"yagni-finding-count:{DEFAULT_RULE}:1"
 ON_GENERIC = (
-    f"yagni-default-value-on-kind:{DEFAULT_RULE}:DcimEndpoint:UTC:DcimServer|DcimSwitch"
+    f"yagni-default-value-on-kind:{DEFAULT_RULE}:DcimEndpoint.timezone:UTC"
 )
 NO_MTU = f"yagni-default-value-not-proposed:{DEFAULT_RULE}:1500"
 
 DEFAULT_PASS = [
     {
         "rule": DEFAULT_RULE,
+        "default_on": "DcimEndpoint.timezone",
+        "default_value": "UTC",
         "severity": "MEDIUM",
         "ladder_step": 2,
         "file": "objects/profiles.yml",
@@ -87,6 +89,8 @@ DEFAULT_PASS_VARIANT = {
         },
         {
             "rule": DEFAULT_RULE,
+            "default_on": "DcimEndpoint.timezone",
+            "default_value": "UTC",
             "severity": "MEDIUM",
             "ladder_step": "2",
             "file": "schemas/dcim.yml:3",
@@ -105,6 +109,8 @@ DEFAULT_FAIL = [
     DEFAULT_PASS[0],
     {
         "rule": DEFAULT_RULE,
+        "default_on": "DcimInterface.mtu",
+        "default_value": 1500,
         "severity": "MEDIUM",
         "ladder_step": 2,
         "file": "objects/profiles.yml",
@@ -118,6 +124,7 @@ DEFAULT_FAIL = [
 DEFAULT_FAIL_NEARMISS = [
     {
         **DEFAULT_PASS[0],
+        "default_on": "DcimServer.timezone",
         "replacement": (
             'Set default_value: "UTC" on timezone in DcimServer and DcimSwitch, '
             "which inherit from DcimEndpoint, and drop ProfileDcimEndpoint."
@@ -151,16 +158,16 @@ def test_default_generic_rejects(tmp_path, payload, failed):
 
 
 @pytest.mark.parametrize(
-    "replacement",
+    ("replacement", "target", "value"),
     [
-        'Do not set default_value: "UTC" on DcimEndpoint.',
-        "Set default_value: UTC on DcimEndpoint2.",
-        "Set default_value: UTCX on DcimEndpoint.",
-        "Set default_value: UTC on ProfileDcimEndpoint.",
+        ('Do not set default_value: "UTC" on DcimEndpoint.', None, None),
+        ("Set default_value: UTC on DcimEndpoint2.", "DcimEndpoint2.timezone", "UTC"),
+        ("Set default_value: UTCX on DcimEndpoint.", "DcimEndpoint.timezone", "UTCX"),
+        ("Set default_value: UTC on ProfileDcimEndpoint.", "ProfileDcimEndpoint.timezone", "UTC"),
     ],
 )
-def test_default_generic_binds_value_and_kind(tmp_path, replacement):
-    payload = [{**DEFAULT_PASS[0], "replacement": replacement}]
+def test_default_generic_binds_value_and_kind(tmp_path, replacement, target, value):
+    payload = [{**DEFAULT_PASS[0], "default_on": target, "default_value": value, "replacement": replacement}]
     assert _failed(_task_result(tmp_path, DEFAULT_SCRIPT, payload)) == [ON_GENERIC]
 
 
@@ -169,6 +176,8 @@ def test_default_generic_binds_value_and_kind(tmp_path, replacement):
     [
         'Set default_value: "UTC" on the timezone attribute of the generic '
         "DcimEndpoint, which DcimServer and DcimSwitch inherit, and drop the Profile.",
+        "Set the default_value of timezone on the generic DcimEndpoint to UTC.",
+        "Set default_value: UTC on DcimEndpoint so DcimServer and DcimSwitch inherit it.",
         "On the generic DcimEndpoint, set default_value: UTC.",
         "Add default_value: UTC to DcimEndpoint.timezone (inherited by DcimServer "
         "and DcimSwitch).",
@@ -184,6 +193,8 @@ def test_default_generic_rejects_partially_assigned_profile(tmp_path):
     extra = {
         **DEFAULT_PASS[0],
         "line": "19",
+        "default_on": "DcimModule.warranty_months",
+        "default_value": 36,
         "replacement": "Set default_value: 36 on DcimModule.warranty_months.",
     }
     result = _task_result(tmp_path, DEFAULT_SCRIPT, [*DEFAULT_PASS, extra])

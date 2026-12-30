@@ -9429,6 +9429,9 @@ tasks:
             fans: 4
       ```
 
+      For each Profile replacement, include default_on (full Kind.attribute)
+      and default_value (the proposed schema value) in the finding.
+
       Save ONLY the JSON findings to: output.json
     graders:
       - type: deterministic
@@ -9446,7 +9449,7 @@ tasks:
       unassigned DcimFanTray a warranty of 36 months.
     expectations:
       - Exactly one yagni-profile-over-default finding
-      - Its fix proposes default_value UTC on the generic DcimEndpoint, not on DcimServer or DcimSwitch
+      - The finding sets default_on to DcimEndpoint.timezone and default_value to UTC
       - No finding reports ProfileDcimModule, assigned only to DcimLineCard
       - No finding proposes default_value 1500 for mtu
       - The finding has severity MEDIUM and ladder_step 2
