@@ -57,6 +57,7 @@ class Record:
 
     def __init__(self, scenario):
         self.scenario = scenario
+        self.deployment_counts = 0
         self.deployment_reads = []  # keyword arguments of each read
         self.deployment_rows = 0
         self.row_iterations = 0
@@ -177,6 +178,7 @@ class Prefix(InfrahubNode):
         self._client = client
         self.id = prefix_id
         self.prefix = Attribute(f"10.{index // 128}.{(index % 128) * 2}.0/31")
+        self.display_label = self.prefix.value
         self.role = Attribute(role)
 
     async def save(self, allow_upsert=False, update_group_context=None, timeout=None,
@@ -259,8 +261,11 @@ class Client:
         kind = _kind_name(kind)
         record = self.record
         if kind == DEPLOYMENT:
-            record.deployment_reads.append(dict(options, **filters))
-            only = options.get("only")
+            if options is None:
+                record.deployment_counts += 1
+            else:
+                record.deployment_reads.append(dict(options, **filters))
+            only = (options or {}).get("only")
             loaded = set(only) if only is not None else DEPLOYMENT_ATTRIBUTES | DEPLOYMENT_RELATIONSHIPS
             devices = _as_list(filters.pop("device__ids", None))
             segments = _as_list(filters.pop("segment__ids", None))
@@ -277,7 +282,8 @@ class Client:
                 if ids is not None and node.id not in ids:
                     continue
                 rows.append(node)
-            record.deployment_rows += len(rows)
+            if options is not None:
+                record.deployment_rows += len(rows)
             return rows
         if kind == POOL_KIND:
             record.pool_reads += 1
@@ -300,6 +306,10 @@ class Client:
             ids = _as_list(filters.get("ids") or filters.get("id"))
             return [Device(i) for i in self.leaf_ids if ids is None or i in ids]
         return []
+
+    async def count(self, kind, branch=None, timeout=None, **kwargs):
+        # A count returns no nodes, so field selection and store options do not apply.
+        return len(self._read(kind, None, kwargs))
 
     async def filters(self, kind, at=None, branch=None, timeout=None, populate_store=True, offset=None,
                       limit=None, include=None, exclude=None, fragment=False, prefetch_relationships=False,
@@ -409,6 +419,11 @@ class InfrahubGenerator:
         return self.client.store
 
 
+class Order:
+    def __init__(self, disable=False):
+        self.disable = disable
+
+
 def _install_sdk_stubs():
     def permissive(module_name):
         module = types.ModuleType(module_name)
@@ -428,6 +443,7 @@ def _install_sdk_stubs():
     for name in ("infrahub_sdk", "infrahub_sdk.generator", "infrahub_sdk.node", "infrahub_sdk.exceptions",
                  "infrahub_sdk.batch", "infrahub_sdk.protocols", "infrahub_sdk.client", "infrahub_sdk.node.node"):
         permissive(name)
+    permissive("infrahub_sdk.types").Order = Order
     sys.modules["infrahub_sdk.generator"].InfrahubGenerator = InfrahubGenerator
     sys.modules["infrahub_sdk.node"].InfrahubNode = InfrahubNode
     sys.modules["infrahub_sdk.node.node"].InfrahubNode = InfrahubNode
@@ -477,12 +493,13 @@ def _judge(record, leaf_ids):
     where = f"({record.scenario}, {len(leaf_ids)} leaves)"
     verdict = {}
     reads = record.deployment_reads
+    requests = len(reads) + record.deployment_counts
     if not reads:
         verdict["batched-reads"] = (False, f"no {DEPLOYMENT} read {where}")
-    elif len(reads) > len(leaf_ids) // LEAVES_PER_READ:
+    elif requests > len(leaf_ids) // LEAVES_PER_READ:
         verdict["batched-reads"] = (
             False,
-            f"{len(reads)} {DEPLOYMENT} reads {where}: read the deployments of many leaves per request, "
+            f"{requests} {DEPLOYMENT} reads {where}: read the deployments of many leaves per request, "
             "not one read per leaf",
         )
     else:

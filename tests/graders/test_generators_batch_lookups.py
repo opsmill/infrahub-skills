@@ -292,3 +292,16 @@ def test_exact_output_group(tmp_path, variant):
     source = _compliant().replace(*variant)
     results = _grade_source(tmp_path, source)
     assert {key for key, (ok, _) in results.items() if not ok} == {"batch-lookups-track-unchanged"}
+
+
+@pytest.mark.usefixtures("batch_runner")
+def test_sdk_read_options(tmp_path):
+    source = "from infrahub_sdk.types import Order\n" + _compliant()
+    source = source.replace("deployments = await", """count = await self.client.count(
+            kind="ServiceSegmentDeployment", segment__ids=[segment_id], device__ids=leaf_ids
+        )
+        assert count == len(leaf_ids)
+        deployments = await""").replace("populate_store=False,", "populate_store=False, order=Order(disable=True),")
+    source = source.replace("if prefix is None:", "self.logger.info(prefix.display_label)\n            if prefix is None:")
+    results = _grade_source(tmp_path, source)
+    assert all(ok for ok, _ in results.values()), results

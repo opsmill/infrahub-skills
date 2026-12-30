@@ -2169,7 +2169,7 @@ tasks:
 
       Task: Write the Generator `SegmentRolloutGenerator` (a subclass of
       `InfrahubGenerator`) for our segment rollout. We run Infrahub 1.12
-      with infrahub-sdk 1.25.0.
+      with infrahub-sdk 1.25.0. This repository has no generated protocols.
 
       - Its definition targets `ServiceNetworkSegment`. Its query,
         `segment_rollout`, already exists and other generators use it. It
