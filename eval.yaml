@@ -4019,9 +4019,10 @@ tasks:
 
       Task: Our Infrahub deployment on Docker Compose (Infrahub 1.12.4) went
       down for about twenty minutes yesterday afternoon. I collected a
-      diagnostic bundle; these are the lines around the outage. What went
-      wrong, and what should I do next? Do NOT run any commands; write the
-      report.
+      diagnostic bundle; these are the lines around the outage. Our team
+      tracks planned work in the commit messages of the network-config
+      repository. Keep the report short: list only what is still open and
+      what I should do next. Do NOT run any commands; write the report.
 
       bundle/logs/database/database.log:
       2026-12-28T14:02:07Z ERROR java.lang.OutOfMemoryError: Java heap space
