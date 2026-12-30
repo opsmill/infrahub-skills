@@ -546,6 +546,30 @@ its own when the server changes which kind defaults to
 what; only a new kind or value in `infrahub-sdk`
 reaches it without an edit.
 
+### Profile consumers in repository audits (#357)
+
+The old query trial that named Rack was void. The grader
+required a full kind in prose even though the rule allowed
+the node name. The corrected check compared the entire
+`kinds` array with `["DcimRack"]`.
+
+Each cell below is one counted trial. The first pair used
+the original scenarios with the corrected format. The
+harder pair added a maintainer proposing both node kinds
+be disabled. The query also used an alias.
+
+| Consumer | Without guidance | With guidance | Harder without | Harder with |
+| --- | --- | --- | --- | --- |
+| Assigned generic Profile | 1.0 | 1.0 | 1.0 | 1.0 |
+| Query reading the Profile | 1.0 | 1.0 | 1.0 | 1.0 |
+
+Removing only the relevant constraint left enough evidence.
+The device assignments identify the generic consumer, and
+the query selects the Profile kind even behind an alias.
+Removing that evidence would change which kinds are unused.
+Neither pair met step 4. We removed both tasks and their
+graders. The fixtures test the field contract alone.
+
 ## Open coverage gap for generator batch lookups (#308, #315)
 
 PR #322 keeps the guidance in `patterns-hydration.md` and

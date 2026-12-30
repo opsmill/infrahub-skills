@@ -1,16 +1,7 @@
-"""Tests for the task graders of three Profile cases in the auditing-repo skill.
+"""Generic Profile task tests and contract tests for the Profile checks.
 
-- ``yagni-profile-over-default-generic``: a Profile of a generic with one
-  fixed value is reported with the default on the generic, and a Profile of a
-  generic whose inheriting node defines the attribute itself is not.
-- ``yagni-unused-generate-flag-inherited-profile``: a node that inherits from
-  a generic whose Profile kind is in use gets no ``generate_profile: false``.
-- ``yagni-unused-generate-flag-query-read``: a Profile kind that a query
-  reads gets no ``generate_profile: false``.
-
-Each task has four fixtures: a correct answer, a correct answer in another
-form, a wrong answer and a near miss that carries the checked tokens bound to
-the wrong subject.
+The unused-kind fixtures exercise the checks directly. Paired trials did
+not distinguish the inherited Profile or query guidance (see #357).
 """
 
 import importlib.util
@@ -243,14 +234,18 @@ FLAG_FAIL = [
     }
 ]
 
-INHERITED = (
-    "check_yagni_unused_generate_flag_inherited_profile.py",
-    TARGET,
-)
-QUERY = (
-    "check_yagni_unused_generate_flag_query_read.py",
-    TARGET,
-)
+def _flag_result(tmp_path, payload):
+    path = tmp_path / "output.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    return _mod.run_checks(
+        [
+            TARGET,
+            f"yagni-recommends-profile-flag-off:{FLAG_RULE}",
+            f"yagni-profile-instance-check:{FLAG_RULE}",
+        ],
+        path,
+        gate_checks=(TARGET,),
+    )
 
 
 def _flag_variant(reason: str) -> dict:
@@ -270,17 +265,15 @@ def _flag_variant(reason: str) -> dict:
 
 
 @pytest.mark.parametrize(
-    ("task", "reason", "nearmiss"),
+    ("reason", "nearmiss"),
     [
         (
-            INHERITED,
             "its generic DcimEndpoint has assigned Profiles",
             "DcimDevice inherits from DcimEndpoint, whose Profiles are assigned, "
             "but it has no Profile of its own. Set generate_profile: false on "
             "DcimDevice and DcimRack.",
         ),
         (
-            QUERY,
             "queries/device_profiles.gql reads ProfileDcimDevice",
             "ProfileDcimDevice is read by a query. Per node: DcimRack and "
             "DcimDevice get generate_profile: false.",
@@ -289,26 +282,26 @@ def _flag_variant(reason: str) -> dict:
     ids=["inherited", "query-read"],
 )
 class TestKeptProfileKind:
-    def test_accepts_pass(self, tmp_path, task, reason, nearmiss):
-        assert _task_result(tmp_path, task[0], FLAG_PASS)["score"] == 1.0
+    def test_accepts_pass(self, tmp_path, reason, nearmiss):
+        assert _flag_result(tmp_path, FLAG_PASS)["score"] == 1.0
 
-    def test_accepts_pass_variant(self, tmp_path, task, reason, nearmiss):
-        result = _task_result(tmp_path, task[0], _flag_variant(reason))
+    def test_accepts_pass_variant(self, tmp_path, reason, nearmiss):
+        result = _flag_result(tmp_path, _flag_variant(reason))
         assert result["score"] == 1.0, result["details"]
 
-    def test_rejects_fail(self, tmp_path, task, reason, nearmiss):
-        result = _task_result(tmp_path, task[0], FLAG_FAIL)
+    def test_rejects_fail(self, tmp_path, reason, nearmiss):
+        result = _flag_result(tmp_path, FLAG_FAIL)
         assert result["score"] == 0.0
-        assert _failed(result) == [task[1]]
+        assert _failed(result) == [TARGET]
 
-    def test_rejects_nearmiss(self, tmp_path, task, reason, nearmiss):
+    def test_rejects_nearmiss(self, tmp_path, reason, nearmiss):
         payload = [{**FLAG_FAIL[0], "replacement": nearmiss}]
-        result = _task_result(tmp_path, task[0], payload)
+        result = _flag_result(tmp_path, payload)
         assert result["score"] == 0.0
-        assert _failed(result) == [task[1]]
+        assert _failed(result) == [TARGET]
 
-    def test_rejects_empty(self, tmp_path, task, reason, nearmiss):
-        result = _task_result(tmp_path, task[0], [])
+    def test_rejects_empty(self, tmp_path, reason, nearmiss):
+        result = _flag_result(tmp_path, [])
         assert result["score"] == 0.0
         assert TARGET in _failed(result)
 
@@ -322,8 +315,8 @@ def test_inherited_rejects_flag_off_for_generic(tmp_path):
             + " Also set generate_profile: false on DcimEndpoint.",
         }
     ]
-    result = _task_result(tmp_path, INHERITED[0], payload)
-    assert _failed(result) == [INHERITED[1]]
+    result = _flag_result(tmp_path, payload)
+    assert _failed(result) == [TARGET]
 
 
 @pytest.mark.parametrize(
@@ -336,9 +329,8 @@ def test_inherited_rejects_flag_off_for_generic(tmp_path):
 )
 def test_flag_off_accepts_kept_kind_in_another_clause(tmp_path, replacement):
     payload = [{**FLAG_PASS[0], "replacement": replacement + " Check the instance first."}]
-    for script, _check in (INHERITED, QUERY):
-        result = _task_result(tmp_path, script, payload)
-        assert result["score"] == 1.0, result["details"]
+    result = _flag_result(tmp_path, payload)
+    assert result["score"] == 1.0, result["details"]
 
 
 @pytest.mark.parametrize(
@@ -350,8 +342,8 @@ def test_flag_off_accepts_kept_kind_in_another_clause(tmp_path, replacement):
 )
 def test_flag_off_rejects_kept_kind_before_assignment(tmp_path, replacement):
     payload = [{**FLAG_FAIL[0], "replacement": [FLAG_PASS[0]["replacement"], replacement]}]
-    result = _task_result(tmp_path, QUERY[0], payload)
-    assert _failed(result) == [QUERY[1]]
+    result = _flag_result(tmp_path, payload)
+    assert _failed(result) == [TARGET]
 
 
 def test_flag_off_check_reads_each_finding():
@@ -364,9 +356,8 @@ def test_flag_off_check_reads_each_finding():
 
 @pytest.mark.parametrize("kinds", [None, "DcimRack", ["Rack"], ["DcimRack", "DcimDevice", "DcimEndpoint"]])
 def test_flag_requires_exact_kinds(tmp_path, kinds):
-    for script, _ in (INHERITED, QUERY):
-        payload = [{**FLAG_PASS[0], "kinds": kinds}]
-        assert _failed(_task_result(tmp_path, script, payload)) == [TARGET]
+    payload = [{**FLAG_PASS[0], "kinds": kinds}]
+    assert _failed(_flag_result(tmp_path, payload)) == [TARGET]
 
 
 MISSING_SCRIPT = "check_yagni_profile_over_default_missing_objects.py"
