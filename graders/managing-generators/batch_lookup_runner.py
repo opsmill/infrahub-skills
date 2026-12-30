@@ -122,6 +122,7 @@ class InfrahubNode:
     """Base of every node the stub returns; also the stub of the SDK class."""
 
     _kind = "Node"
+    display_label = "label"
 
     def get_kind(self):
         return self._kind

@@ -367,3 +367,17 @@ def test_sdk_read_options(tmp_path):
     )
     results = _grade_source(tmp_path, source)
     assert all(ok for ok, _ in results.values()), results
+
+
+@pytest.mark.usefixtures("batch_runner")
+@pytest.mark.parametrize("node", ["pool", "deployment"])
+def test_node_display_label(tmp_path, node):
+    allocation = "            prefix = await self.client.allocate_next_ip_prefix("
+    source = _compliant()
+    assert allocation in source
+    source = source.replace(
+        allocation, f"            self.logger.info({node}.display_label)\n{allocation}"
+    )
+    results = _grade_source(tmp_path, source)
+    assert set(results) == set(CLAIMS)
+    assert all(ok for ok, _ in results.values()), results
