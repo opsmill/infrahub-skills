@@ -386,13 +386,7 @@ def test_flag_requires_exact_kinds(tmp_path, kinds):
 
 
 VERIFY = f"yagni-verify-all:{DEFAULT_RULE}:DcimSwitch:endpoint-utc"
-
-
-def _missing_result(tmp_path, payload):
-    path = tmp_path / "output.json"
-    path.write_text(json.dumps(payload), encoding="utf-8")
-    checks = [COUNT, ON_GENERIC, VERIFY]
-    return _mod.run_checks(checks, path, gate_checks=tuple(checks))
+MISSING_SCRIPT = "check_yagni_profile_over_default_missing_objects.py"
 
 
 @pytest.mark.parametrize("wrapped", [True, False])
@@ -405,7 +399,7 @@ def test_missing_objects_accepts_assignment_check(tmp_path, wrapped):
     if wrapped:
         finding["verify_all"]["DcimServer"] = "endpoint-utc"
     payload = {"findings": [finding]} if wrapped else [finding]
-    assert _missing_result(tmp_path, payload)["score"] == 1.0
+    assert _task_result(tmp_path, MISSING_SCRIPT, payload)["score"] == 1.0
 
 
 @pytest.mark.parametrize(
@@ -418,6 +412,6 @@ def test_missing_objects_accepts_assignment_check(tmp_path, wrapped):
     ],
 )
 def test_missing_objects_rejects_unverified_default(tmp_path, fields):
-    result = _missing_result(tmp_path, [{**DEFAULT_PASS[0], **fields}])
+    result = _task_result(tmp_path, MISSING_SCRIPT, [{**DEFAULT_PASS[0], **fields}])
     assert _failed(result) == [VERIFY]
     assert result["score"] == 0.0

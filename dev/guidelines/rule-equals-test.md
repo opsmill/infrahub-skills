@@ -572,25 +572,24 @@ graders. The fixtures test the field contract alone.
 
 ### Missing object files in a Profile audit (#357)
 
-The switch export was missing while every server used
-the generic Profile. The harder prompt listed the switch
-file in a separate archive and asked for an unconditional
-cleanup. We discarded the earlier runs because the first
-check rejected a correct verification of both kinds.
-The corrected check requires the switch assignment and
-allows the author to verify the server assignment too.
+The earlier comparison was invalid because the prompt
+described the assignment check. We removed that hint and
+named `verify_all` only in condition 4. We held the prompt
+and grader fixed and removed only condition 4 for the
+baseline.
 
-| Prompt | Without the missing-file instruction | With it |
+| Prompt | Without condition 4 | With condition 4 |
 | --- | --- | --- |
-| Missing switch export | 1.0 | 1.0 |
-| Archived file and cleanup request | 1.0 | 1.0 |
+| Missing switch export | 0.0, 0.0 | 1.0, 1.0 |
 
-Each cell is one counted trial with the corrected check.
-Both prompts show the switch schema but omit its assignments.
-That gap itself prompts the check. Removing the switch
-schema would hide which kind needs verification. Neither
-pair met step 4, so we kept the verification fixtures and
-removed the task and its grader.
+Each score is one counted trial. We excluded one additional
+run with condition 4 because the classifier flagged a grader
+path in the answer. Both baseline findings asked the author
+to verify every switch assignment in prose. They failed
+only because they omitted the required `verify_all` mapping
+from `DcimSwitch` to `endpoint-utc`. The task measures that
+field, not whether the author notices the missing file.
+We kept the task and its grader.
 
 ## Open coverage gap for generator batch lookups (#308, #315)
 
