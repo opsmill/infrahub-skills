@@ -220,8 +220,10 @@ build.
    ```
 
    The script runs `claude -p`, or `codex exec` when Claude Code is not
-   installed (`--cli codex` picks Codex when both are), with no tools and
-   no MCP servers, in an empty folder. It voids a trial that read a grader
+   installed (`--cli codex` picks Codex when both are). Both start in an
+   empty folder. Claude runs without tools. Codex retains some tools in
+   a read-only sandbox. The script stops if it cannot list Codex features
+   or find `shell_tool` to disable it. It voids a trial that read a grader
    or the Infrahub source, names the rubric or `prompts/quality.md`, has no
    answer, or whose judgment failed or gave no score. A void trial is not a
    zero. Fix the cause and rerun until you have five valid trials, passing

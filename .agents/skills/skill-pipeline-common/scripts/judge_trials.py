@@ -27,7 +27,7 @@ For every trial the script:
    rubric, the task instruction, every command with its output, and the
    final answer. The placeholder grader's result is left out.
 3. Runs the judge CLI in a new, empty temporary folder, with the prompt on
-   stdin, no tools and no MCP servers, so it judges only the text it is given.
+   stdin. Claude runs without tools. Codex retains some tools in a read-only sandbox.
 4. Parses the answer as skillgrade's `parseResponse` does. Where skillgrade
    falls back to a score of 0 (judge error, no score in the answer), this
    script voids the trial (`judge-error`), because a failed judgment is not a
@@ -198,7 +198,12 @@ def choose_cli(requested: str, which: Callable[[str], str | None] | None = None)
 def codex_features(run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run) -> set[str]:
     """Return the feature names the installed codex lists."""
     listed = run(["codex", "features", "list"], capture_output=True, text=True, timeout=60, check=False)
-    return {line.split()[0] for line in listed.stdout.splitlines() if line.strip()}
+    if listed.returncode:
+        raise LookupError(f"codex features list exited {listed.returncode}")
+    features = {line.split()[0] for line in listed.stdout.splitlines() if line.strip()}
+    if "shell_tool" not in features:
+        raise LookupError("codex features list did not include shell_tool")
+    return features
 
 
 def judge_command(cli: str, folder: Path, answer_file: Path, model: str | None, features: set[str]) -> list[str]:
@@ -318,10 +323,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         rubric = args.rubric.read_text()
         cli = choose_cli(args.cli)
-    except (OSError, LookupError) as exc:
+        features = codex_features() if cli == "codex" else set()
+    except (OSError, LookupError, subprocess.TimeoutExpired) as exc:
         print(f"judge_trials.py: {exc}", file=sys.stderr)
         return 2
-    features = codex_features() if cli == "codex" else set()
 
     def judge(prompt: str) -> str:
         return run_judge(cli, prompt, args.model, args.timeout, features)

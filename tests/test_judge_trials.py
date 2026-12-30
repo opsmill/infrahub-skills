@@ -311,3 +311,20 @@ def test_main_exits_2_without_a_judge_cli(tmp_path: Path, monkeypatch) -> None:
     rubric.write_text("R")
     monkeypatch.setattr(judge_trials.shutil, "which", lambda name: None)
     assert judge_trials.main(["--rubric", str(rubric), str(_result_file(tmp_path, [_trial("a")]))]) == 2
+
+
+@pytest.mark.parametrize(("status", "output"), [(1, "shell_tool stable true"), (0, "apps stable true"), (0, "")])
+def test_main_stops_without_verified_shell_feature(tmp_path: Path, monkeypatch, capsys, status: int, output: str) -> None:
+    rubric = tmp_path / "rubric.md"
+    rubric.write_text("R")
+    results = _result_file(tmp_path, [_trial("a")])
+    monkeypatch.setattr(judge_trials.shutil, "which", lambda name: name)
+
+    def fake(cmd, **kwargs):
+        assert cmd == ["codex", "features", "list"]
+        return subprocess.CompletedProcess(cmd, status, stdout=output, stderr="")
+
+    monkeypatch.setattr(judge_trials, "run_judge", lambda *args: pytest.fail("judge started"))
+    monkeypatch.setattr(judge_trials, "codex_features", lambda discover=judge_trials.codex_features: discover(fake))
+    assert judge_trials.main(["--rubric", str(rubric), "--cli", "codex", str(results)]) == 2
+    assert "codex features list" in capsys.readouterr().err
