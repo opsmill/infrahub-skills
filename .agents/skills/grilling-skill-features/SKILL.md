@@ -233,7 +233,8 @@ build.
    may judge with skillgrade instead: an `llm_rubric` grader with the
    rubric and `provider` set explicitly in place of the placeholder, and
    `void_trials.py` on the result file. Discard a trial on any judge
-   error, even if it reports a zero. If neither CLI is installed and no
+   error, even if it reports a zero. Also discard any trial whose output
+   names `prompts/quality.md`. If neither CLI is installed and no
    key is set, stop and report the blocker.
 
 3. Remove the temporary task. Never commit it or its rubric.
