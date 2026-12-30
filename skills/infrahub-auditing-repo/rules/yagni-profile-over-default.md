@@ -118,16 +118,24 @@ Emit one finding per over-modeled Profile:
 `{ "rule": "yagni-profile-over-default", "severity": "MEDIUM", "ladder_step": 2, "file": "<schema or profile file>", "line": "<n>", "default_on": "<Kind.attribute>", "default_value": "<value>", "replacement": "<default_value on the node or generic, and the Profile to drop>" }`
 
 Put the full kind and attribute in `default_on` and the proposed
-schema value in `default_value`. The `replacement` names the node or generic that receives the
-`default_value`. The schema load that adds a `default_value`
+schema value in `default_value`. The `replacement` tells the author to
+load that default on the node or generic before deleting the
+Profile. The schema load that adds a `default_value`
 runs no data migration, because its
 [update mode is `allowed`][default-value-update], so it rewrites
 no stored value. An object that stores no value for the attribute
 [reads the new default][attribute-default] after the load,
-including objects that existed before it. Whether an object
-keeps the Profile's value after the Profile is removed is not
-known, so the `replacement` asks the author to check it on an
-instance before dropping the Profile.
+including objects that existed before it.
+
+On Infrahub 1.12.7, [deleting the Profile][profile-delete]
+schedules a refresh of its assigned objects. When no other
+Profile supplies the attribute, the refresh [restores the schema
+default][profile-reset] for a value supplied by the removed
+Profile. Only on versions where this behavior is unverified,
+ask the author to confirm it on a test instance first.
+
+[profile-delete]: https://github.com/opsmill/infrahub/blob/infrahub-v1.12.7/backend/infrahub/graphql/mutations/profile.py#L187-L201
+[profile-reset]: https://github.com/opsmill/infrahub/blob/infrahub-v1.12.7/backend/infrahub/profiles/node_applier.py#L110-L114
 
 [default-value-update]: https://github.com/opsmill/infrahub/blob/infrahub-v1.12.7/backend/infrahub/core/schema/generated/attribute_schema.py#L109-L111
 [attribute-default]: https://github.com/opsmill/infrahub/blob/infrahub-v1.12.7/backend/infrahub/core/attribute.py#L198-L201
