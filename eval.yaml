@@ -4011,7 +4011,6 @@ tasks:
           One sentence tells the user to replace the token and ties that to
           the token having been pasted in the conversation
 
-
   # --- Issue Reporter --- #
   - name: bug-sanitization
     instruction: |
