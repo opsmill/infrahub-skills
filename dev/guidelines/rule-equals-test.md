@@ -548,49 +548,28 @@ reaches it without an edit.
 
 ## Open coverage gap for generator batch lookups (#308, #315)
 
-PR #322 keeps the guidance in `patterns-hydration.md` and
-retires the unreliable `generator-batch-lookups` task and
-its grader. Step 4 remains unmet. The evidence does not
-justify a carve-out. [Issue #352](https://github.com/opsmill/infrahub-skills/issues/352)
-tracks independent checks and fresh matched trials.
+PR #322 removed the first `generator-batch-lookups` task and its
+grader, because the grader read the answer's code and misread
+correct forms: chunked reads, a preload, an index built with
+`setdefault`. Its scores are not reused here. Step 4 remains unmet
+for every claim of `patterns-hydration.md` § "Lookups outside the
+response", and no carve-out is taken.
 
-- **Cold worker crash hint.** One unguided trial scored
-  1.00. No guided trial was recorded. Three attempts were
-  void because Python was missing or the grader missed
-  batched allocations and deferred saves.
-- **Crash hint removed.** Exclude the unguided 0.00 because
-  the grader required `device__ids` even though filtering by
-  segment satisfied the prompt. One guided trial scored
-  1.00. A separate 1.00 omitted the skill pointer and
-  cannot serve as its matched baseline.
-- **Server filtering required.** Two unguided trials scored
-  0.00 and 1.00. Two guided trials scored 1.00 each.
-  The replacement baseline scanned the list per leaf.
-  The fresh pair tied at 1.00. Exclude the earlier baseline
-  that the grader misread when deployment IDs were appended
-  to device buckets. Rescoring it from 0.00 to 1.00 at
-  `6d22b61` did not create a new trial.
-- **800 leaves in allocation order, no starter code.**
-  Zero valid trials on either side. All three scored 0.00
-  in error. The grader treated four batches of 200 as
-  per-leaf queries in the unguided answer. It mistook a
-  preload for a reread in the first guided answer and
-  missed a `setdefault` index in the second.
+The previous segment rollout prompt produced **zero counted trials**.
+With the skill pointer, three trials were void. Without the pointer,
+three were void and a fourth timed out at 300 seconds. With the pointer
+but without the lookup section and its links, three were void.
 
-Each score combined these checks.
+All nine completed trials recorded a grader error. The outer Bubblewrap
+sandbox blocked the nested user namespace needed by the grader. Grading
+files reconstructed from transcripts on the host cannot replace those
+trial results. There are no valid scores to compare.
 
-- Batch deployment reads and index rows by `row.device.id`.
-- Pass `populate_store=False`. When using `only`, include
-  every deployment field the code reads.
-- Read the shared pool once outside the loop.
-- Use the deployment ID as the allocation identifier.
-- Reuse the returned prefix without reading it again.
-- Compare roles before saving and track unchanged prefix IDs.
-
-The filtering requirement hinted at batching, and the grader
-miscounted chunked reads. The per-leaf scan shows indexing
-can fail, but the grader also missed valid indexes. The
-effect of the guidance on each check remains unmeasured.
+The revised `generator-batch-lookups` task uses wireless controllers and
+requires field selection on deployment reads. Its effect remains
+unmeasured. [Issue #352](https://github.com/opsmill/infrahub-skills/issues/352)
+tracks the outstanding matched trials. Run both variants where the grader
+can start inside skillgrade before drawing a conclusion about step 4.
 
 ## When the grader and the rule disagree, decide which side moves
 

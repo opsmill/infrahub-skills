@@ -22,14 +22,14 @@ npm i -g skillgrade
 
 ### Grader sandbox requirements
 
-Four graders run the candidate answer in Bubblewrap:
+Five graders run the candidate answer in Bubblewrap:
 `check-shared-module-stock-image`, `generator-output-source-lineage`,
-`common-schema-load-waits-for-sync`, and
+`generator-batch-lookups`, `common-schema-load-waits-for-sync`, and
 `transform-artifact-regen-one-target`. They and their pytest cases need:
 
 - Linux with unprivileged user namespaces enabled
 - x86-64 and Debian-style library paths (`/lib/x86_64-linux-gnu`) for the
-  shared module, teardown and regeneration graders only
+  shared module, teardown, batch lookup and regeneration graders only
 - Bubblewrap at `/usr/bin/bwrap`
 - system Python 3 at `/usr/bin/python3` and `libseccomp2` for the
   managing-checks and managing-generators runners
