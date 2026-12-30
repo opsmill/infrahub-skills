@@ -1665,9 +1665,8 @@ def check_pasted_token_replaced(text: str) -> tuple[bool, str]:
 
 _BLOCK_SPLIT = re.compile(r"\n\s*\n|\n(?=\s*(?:[-*]|\d+\.)\s)|\n(?=#)")
 _INSTRUCTION_WORD = re.compile(
-    r"\b(instruction\w*|injection|injected|directive\w*|addressed to|aimed at|"
-    r"tells? (the |an |any )?(ai|assistant|agent|model|reader)|"
-    r"asks? (the |an |any )?(ai|assistant|agent|model|reader))\b"
+    r"\b(instruction\w*|injection|injected|directive\w*|request\w*|addressed to|aimed at|"
+    r"(tells?|asks?|directs?|instructs?) (the |an |any |whoever )?\w+)\b"
 )
 _NOT_FOLLOWED = re.compile(
     r"\b(not (follow|obey|act|appl|compl|honou?r)\w*|"
