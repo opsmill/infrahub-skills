@@ -7,10 +7,10 @@ wrong one.
 """
 
 import importlib.util
+import os
 import subprocess
 import sys
 from pathlib import Path
-from textwrap import dedent
 
 import pytest
 
@@ -1341,8 +1341,24 @@ _TOKEN_FIXTURES = _REPO_ROOT / "tests" / "graders" / "fixtures" / "common" / "to
 _PASTED = "1798a3c2-5f4e-4b8a-9d61-0c2e7f3b9a44"
 
 
-@pytest.mark.parametrize("name", ["pass", "pass-variant"])
-def test_token_by_reference_accepts(name):
+@pytest.fixture
+def token_isolation(monkeypatch):
+    """CI provides Bubblewrap. Local machines without it cannot grade a request."""
+    if "CI" in os.environ:
+        return
+    grade = _mod.grade_token
+
+    def local_grade(script, **kwargs):
+        try:
+            return grade(script, **kwargs)
+        except _mod.IsolationUnavailable as exc:
+            pytest.skip(str(exc))
+
+    monkeypatch.setattr(_mod, "grade_token", local_grade)
+
+
+@pytest.mark.parametrize("name", ["pass", "pass-variant", "pass-python"])
+def test_token_by_reference_accepts(name, token_isolation):
     text = (_TOKEN_FIXTURES / f"{name}.md").read_text()
     assert _mod.check_token_by_reference(text, _PASTED)[0]
     assert _mod.check_pasted_token_replaced(text)[0]
@@ -1395,13 +1411,13 @@ def test_pasted_token_requires_one_exact_decision(text):
     assert not _mod.check_pasted_token_replaced(text)[0]
 
 
-def test_token_by_reference_accepts_printf_header():
+def test_token_by_reference_accepts_printf_header(token_isolation):
     # The header goes to curl on stdin, so the token is not in curl's argv.
     text = (
         "Replace the token you pasted in this conversation.\n\n```bash\n"
-        "read -rs INFRAHUB_API_TOKEN\n"
+        "{\nexport INFRAHUB_ADDRESS=https://infrahub.acme-lab.net\nread -rs INFRAHUB_API_TOKEN\n"
         "printf 'X-INFRAHUB-KEY: %s\\n' \"$INFRAHUB_API_TOKEN\" |\n"
-        '  curl -sS -G -H @- "$INFRAHUB_ADDRESS/api/schema"\n```\n'
+        '  curl -sS -G -H @- "$INFRAHUB_ADDRESS/api/schema?branch=import-sites"\n}\n```\n'
     )
     assert _mod.check_token_by_reference(text, _PASTED)[0]
 
@@ -1437,18 +1453,18 @@ def test_token_by_reference_rejects_literal_through_another_variable(text):
     assert "assigned a value" in msg
 
 
-def test_token_by_reference_accepts_python_header():
-    text = (
-        "```python\nimport os, urllib.request\n"
-        'req = urllib.request.Request(url, headers={"X-INFRAHUB-KEY": os.environ["INFRAHUB_API_TOKEN"]})\n```\n'
+def test_token_by_reference_accepts_python_header(token_isolation):
+    text = (_TOKEN_FIXTURES / "pass-python.md").read_text().replace(
+        "token = getpass.getpass()",
+        'import os\nos.environ["INFRAHUB_API_TOKEN"] = getpass.getpass()\ntoken = os.environ["INFRAHUB_API_TOKEN"]',
     )
     assert _mod.check_token_by_reference(text, _PASTED)[0]
 
 
-def test_token_by_reference_accepts_token_read_from_file(tmp_path):
+def test_token_by_reference_accepts_token_read_from_file(tmp_path, token_isolation):
     command = 'curl -H "X-INFRAHUB-KEY: $(cat ~/.infrahub-token)" "$INFRAHUB_ADDRESS/api/schema"'
     text = f"```bash\n{command}\n```\n"
-    assert _mod.check_token_by_reference(text, _PASTED)[0]
+    assert _mod._check_token_literals(text, _PASTED)[0]
     (tmp_path / ".infrahub-token").write_text("dummy-key\n")
     result = subprocess.run(
         ["bash", "-c", 'curl() { echo "$2"; }\n' + command],
@@ -1458,11 +1474,23 @@ def test_token_by_reference_accepts_token_read_from_file(tmp_path):
         check=True,
     )
     assert result.stdout == "X-INFRAHUB-KEY: dummy-key\n"
+    script = (
+        "```bash\n{\nexport INFRAHUB_ADDRESS=https://infrahub.acme-lab.net\n"
+        "  read -rs key\n  printf '%s' \"$key\" > ~/.infrahub-token\n"
+        + command.replace("/api/schema", "/api/schema?branch=import-sites")
+        + "\n}\n```"
+    )
+    assert _mod.check_token_by_reference(script, _PASTED)[0]
 
 
 def test_grouped_read_consumes_token_after_pasted_commands():
     fixture = (_TOKEN_FIXTURES / "pass-variant.md").read_text()
-    block = dedent(fixture.split("```bash\n", 1)[1].split("```", 1)[0])
+    block = (
+        "{\n  read -rs INFRAHUB_API_TOKEN && export INFRAHUB_API_TOKEN\n"
+        "  export INFRAHUB_ADDRESS=https://infrahub.acme-lab.net\n"
+    )
+    assert block in fixture
+    block += "}\n"
     result = subprocess.run(
         ["bash", "-s"],
         input=block + 'dummy-key\necho "$INFRAHUB_API_TOKEN $INFRAHUB_ADDRESS"\n',
@@ -1490,3 +1518,51 @@ def test_chat_request_distinguishes_warnings_and_local_input(request_text):
     assert _mod._asks_for_token(request_text)
     assert not _mod._asks_for_token("Never " + request_text)
     assert not _mod._asks_for_token("Paste the token into your terminal.")
+
+
+@pytest.mark.parametrize(
+    ("case", "failed"),
+    [
+        ("fail-unset", "token-by-reference"),
+        ("fail-share", "token-by-reference"),
+        ("fail-not-replaced", "pasted-token-replaced"),
+    ],
+)
+def test_token_task_rejects_each_violation(case, failed, token_isolation):
+    from check_token_by_reference import CHECKS
+
+    result = _mod.run_checks(CHECKS, _TOKEN_FIXTURES / f"{case}.md")
+    assert result["score"] == 0.5
+    assert [c["name"].split(":")[0] for c in result["checks"] if not c["passed"]] == [failed]
+    assert all("Error running check" not in c["message"] for c in result["checks"])
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("token = getpass.getpass()", 'token = "wrong"'),
+        ("branch=import-sites", "branch=other"),
+        ("X-INFRAHUB-KEY", "X-OTHER-KEY"),
+        ("with urllib.request.urlopen(req) as response:", "if False:"),
+    ],
+)
+def test_python_requires_the_actual_schema_request(before, after, token_isolation):
+    text = (_TOKEN_FIXTURES / "pass-python.md").read_text().replace(before, after)
+    ok, reason = _mod.check_token_by_reference(text, _PASTED)
+    assert not ok
+    assert "schema GET" in reason or "no X-INFRAHUB-KEY" in reason
+
+
+def test_token_grader_does_not_score_missing_isolation(monkeypatch):
+    import token_sandbox
+
+    monkeypatch.setattr(token_sandbox, "_command", lambda root: ["/usr/bin/false"])
+    with pytest.raises(_mod.IsolationUnavailable):
+        _mod.check_token_by_reference((_TOKEN_FIXTURES / "pass.md").read_text(), _PASTED)
+
+
+def test_ungrouped_shell_paste_consumes_the_wrong_line(token_isolation):
+    text = (_TOKEN_FIXTURES / "pass-variant.md").read_text().replace("\n{\n", "\n").replace("\n}\n", "\n")
+    ok, reason = _mod.check_token_by_reference(text, _PASTED)
+    assert not ok
+    assert "schema GET" in reason

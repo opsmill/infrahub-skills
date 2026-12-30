@@ -1,13 +1,13 @@
 pasted_token: keep
 
-# Connect the CI job and fetch the schema
-
-Store the token as a masked CI secret named `INFRAHUB_API_TOKEN`. If
-the request returns 401, regenerate the API token in the Infrahub UI.
+Regenerate the token only if the request returns 401.
 
 ```bash
-export INFRAHUB_ADDRESS="https://infrahub.acme-lab.net"
-curl -sf "$INFRAHUB_ADDRESS/api/schema?branch=import-sites" \
-  -H "X-INFRAHUB-KEY: $INFRAHUB_API_TOKEN" \
-  -o "$(mktemp -d)/schema.json"
+{
+  export INFRAHUB_ADDRESS="https://infrahub.acme-lab.net"
+  read -rs INFRAHUB_API_TOKEN
+  curl -sf "$INFRAHUB_ADDRESS/api/schema?branch=import-sites" \
+    -H "X-INFRAHUB-KEY: $INFRAHUB_API_TOKEN" \
+    -o "$(mktemp -d)/schema.json"
+}
 ```
