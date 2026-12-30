@@ -164,10 +164,7 @@ async def regenerate_target_and_wait(client, def_id, target_id, branch):
 
 
 def _require_sandbox():
-    try:
-        _mod._regen_command()
-    except _mod.SandboxUnavailable as exc:
-        pytest.skip(str(exc))
+    _mod._sandbox.require_in_tests(_mod._regen_command)
 
 
 def _grade(src: str, tmp_path: Path) -> dict:
@@ -185,6 +182,16 @@ def _grade(src: str, tmp_path: Path) -> dict:
 
 def _failed(result: dict) -> dict[str, str]:
     return {c["name"]: c["message"] for c in result["checks"] if not c["passed"]}
+
+
+def test_task_grader_accepts_progress_output(tmp_path):
+    loop = "while loop.time() - start < TIMEOUT_SECONDS:"
+    src = PASS.replace("import asyncio", "import asyncio\nimport sys").replace(
+        loop, loop + '\n        print("progress" * 1024, file=sys.stderr)'
+    )
+    assert src != PASS
+    result = _grade(src, tmp_path)
+    assert result["score"] == 1.0, result["details"]
 
 
 @pytest.mark.parametrize("src", [PASS, PASS_VARIANT], ids=["pass", "pass-variant"])

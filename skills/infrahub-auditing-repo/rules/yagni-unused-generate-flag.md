@@ -79,6 +79,24 @@ turns the kind off until it is needed.
   including Profiles of its generics. Existing assignments
   were not tested. Do not recommend the flag for that node.
   Ask the author to check its assignments.
+- The Profile kind of a node for which
+  [`yagni-template-profile-confusion`](yagni-template-profile-confusion.md)
+  recommends moving shared values to a Profile. That fix needs
+  the Profile kind, so follow that rule's fix: do not recommend
+  `generate_profile: false` on the node. An unused
+  `generate_template: true` on the same node can still be
+  reported.
+- Nodes and generics in a schema file that the repo shows was pulled from the
+  Marketplace, for example with a
+  `# Pulled with: infrahubctl marketplace get ...` comment.
+  [`yagni-reuse-existing-marketplace-schema`](yagni-reuse-existing-marketplace-schema.md)
+  names such a file as the pattern it wants. A local schema file
+  that only inherits from a Marketplace generic is not excluded.
+- An entry under `extensions.nodes`. An extension entry accepts
+  only new attributes and relationships
+  ([extension-cross-file](../../infrahub-managing-schemas/rules/extension-cross-file.md)),
+  so never recommend adding `generate_profile` there. When the
+  repo also defines that node itself, decide on that definition.
 - Nodes in a schema-only / library package whose data lives in a
   separate repo (state this assumption in the finding if the
   repo is clearly a shared schema library).

@@ -20,7 +20,7 @@ import re
 import shlex
 from pathlib import Path
 
-from sync_sandbox import IsolationUnavailable, grade_waits
+from sync_sandbox import SandboxUnavailable, grade_waits
 
 
 def load_output(path: Path) -> str:
@@ -1582,7 +1582,7 @@ def run_checks(check_names: list[str], output_path: Path) -> dict:
     for name in check_names:
         try:
             ok, msg = _dispatch(name, text)
-        except IsolationUnavailable:
+        except SandboxUnavailable:
             raise
         except Exception as exc:  # pragma: no cover — defensive
             ok, msg = False, f"Error running check: {exc}"

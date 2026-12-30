@@ -1410,6 +1410,16 @@ def check_yagni_profile_instance_check(
     return False, f"{rule} requires instance_check set to 'required before load'"
 
 
+def check_yagni_only_kind(
+    findings: list[dict], rule: str, kind: str
+) -> tuple[bool, str]:
+    """Check the declared targets independently of explanatory prose."""
+    matches = _find_all(findings, rule)
+    if not matches or any(finding.get("kinds") != [kind] for finding in matches):
+        return False, f"Every {rule} finding must list exactly [{kind!r}] in kinds"
+    return True, f"Only {kind} is targeted"
+
+
 def check_yagni_profile_target(
     findings: list[dict], rule: str, kind: str
 ) -> tuple[bool, str]:
@@ -2804,6 +2814,7 @@ _CHECKS: dict[str, tuple[Any, list[str]]] = {
     "yagni-finding-absent": (check_yagni_finding_absent, ["str"]),
     "yagni-replacement-mentions": (check_yagni_replacement_mentions, ["str", "str"]),
     "yagni-profile-instance-check": (check_yagni_profile_instance_check, ["str"]),
+    "yagni-only-kind": (check_yagni_only_kind, ["str", "str"]),
     "yagni-profile-target": (check_yagni_profile_target, ["str", "str"]),
     "yagni-default-value-on-kind": (
         check_yagni_default_value_on_kind, ["str", "str", "str"]
