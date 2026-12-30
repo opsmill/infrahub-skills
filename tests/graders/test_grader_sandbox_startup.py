@@ -96,6 +96,8 @@ def _start_managing_generators(tmp_path: Path, monkeypatch) -> None:
 
 
 def _start_common(tmp_path: Path, monkeypatch) -> None:
+    # The thread count normally comes from Linux /usr/bin/ps.
+    monkeypatch.setattr(subprocess, "check_output", lambda *args, **kwargs: b"1\n")
     mod = _load("startup_common_lib", _GRADERS / "common" / "lib.py")
     mod.run_checks(
         ["schema-load-safe-wait"],
