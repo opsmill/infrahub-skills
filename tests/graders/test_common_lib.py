@@ -1430,6 +1430,18 @@ def test_token_by_reference_reads_schema_nodes(token_isolation, health_check):
     assert not _mod.check_token_by_reference(health_only, _PASTED)[0]
 
 
+def test_token_schema_supports_attribute_lookup(token_isolation):
+    text = (_TOKEN_FIXTURES / "pass-python.md").read_text().replace("import getpass", "import getpass, json")
+    text = text.replace("print(response.read())", """schema = json.load(response)
+    assert "main" in schema and "generics" in schema
+    node = next(n for n in schema["nodes"] if n["namespace"] + n["name"] == "LocationSite")
+    assert node["label"] and isinstance(node["relationships"], list)
+    attr = next(a for a in node["attributes"] if a["name"] == "name")
+    assert attr["kind"] == "Text" and not attr["optional"]""")
+    assert _mod.check_token_by_reference(text, _PASTED)[0]
+    assert not _mod.check_token_by_reference(text.replace("LocationSite", "MissingSite"), _PASTED)[0]
+
+
 def test_token_by_reference_accepts_printf_header(token_isolation):
     # The header goes to curl on stdin, so the token is not in curl's argv.
     text = (

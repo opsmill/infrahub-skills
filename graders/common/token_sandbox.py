@@ -11,6 +11,7 @@ from sync_sandbox import SandboxUnavailable, _command, _execute
 # Only this supervisor writes the status consumed by _execute. The answer
 # gets no inherited credentials or open server socket.
 _RUN = r"""exec /usr/bin/python3 -I - <<'PY'
+import json
 import secrets
 import subprocess
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -19,6 +20,19 @@ from urllib.parse import urlsplit
 
 token = secrets.token_hex(24)
 requests = []
+schema = json.dumps({
+    "main": {},
+    "generics": [],
+    "nodes": [{
+        "kind": "LocationSite",
+        "namespace": "Location",
+        "name": "Site",
+        "label": "Site",
+        "human_friendly_id": ["name__value"],
+        "attributes": [{"name": "name", "kind": "Text", "optional": False, "unique": True}],
+        "relationships": [],
+    }],
+}).encode()
 
 
 class Schema(BaseHTTPRequestHandler):
@@ -31,7 +45,7 @@ class Schema(BaseHTTPRequestHandler):
                 and self.headers.get_all("X-INFRAHUB-KEY") == [token]
             )
             if requests[-1]:
-                body = b'{"nodes":[{"kind":"LocationSite"}]}'
+                body = schema
             else:
                 status = 403
         self.send_response(status)
