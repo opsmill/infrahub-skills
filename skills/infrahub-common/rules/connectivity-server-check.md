@@ -231,8 +231,10 @@ so give the user one of these choices:
 - Save the token in a file that the agent never
   opens, and let each command read it:
   `INFRAHUB_API_TOKEN="$(cat ~/.infrahub-token)" infrahubctl info`.
+
 - For a CI job, keep the token in the secret store of
   the CI system.
+
 - Run the commands themselves in their own terminal.
 
 Every command refers to the variable, for example
