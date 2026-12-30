@@ -624,9 +624,11 @@ async def run(namespace):
 async def main(source):
     # The event loop already owns its wakeup socketpair before the lock-down.
     lock_down(memory=256 << 20, cpu=8, output=16384)
-    namespace = {"__name__": "answer"}
+    module = types.ModuleType("answer")
+    sys.modules["answer"] = module
+    namespace = module.__dict__
     try:
-        exec(source, namespace)
+        exec(compile(source, "output.py", "exec", dont_inherit=True), namespace)
     except Exception as exc:
         message = f"the answer does not load: {type(exc).__name__}: {str(exc)[:120]}"
         return {claim: (False, message) for claim in CLAIMS}

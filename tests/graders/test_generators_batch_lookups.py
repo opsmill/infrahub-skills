@@ -247,3 +247,11 @@ def test_missing_only_fails(tmp_path):
     source = _compliant().replace('            only=["device"],\n', "")
     results = _grade_source(tmp_path, source)
     assert {key for key, (ok, _) in results.items() if not ok} == {"batch-lookups-only-fields"}
+
+
+@pytest.mark.usefixtures("batch_runner")
+@pytest.mark.parametrize("variant", ["", "from __future__ import annotations\n"])
+def test_answer_dataclass(tmp_path, variant):
+    source = variant + "from dataclasses import dataclass\n@dataclass(frozen=True)\nclass Item:\n    id: str\n"
+    results = _grade_source(tmp_path, source + _compliant())
+    assert all(ok for ok, _ in results.values()), results
