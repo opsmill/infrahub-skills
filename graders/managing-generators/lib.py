@@ -5197,7 +5197,9 @@ def _check_teardown(tree: ast.Module, *, preflight: bool = False) -> str | None:
         )
     else:
         try:
-            result = _sandbox.run(command, timeout=5, input=source.encode(), stdout_limit=1024)
+            result = _sandbox.run(
+                command, timeout=5, input=source.encode(), stdout_limit=1024, keep_stderr=False
+            )
         except subprocess.TimeoutExpired:
             return unavailable
         if result.returncode:

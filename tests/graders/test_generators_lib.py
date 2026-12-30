@@ -2331,6 +2331,15 @@ def test_output_source_lineage_four_fixtures(fixture, passes, message, tmp_path)
 
 
 @pytest.mark.usefixtures("teardown_runner")
+def test_output_source_lineage_accepts_progress_output():
+    body = (_LINEAGE_FIXTURES / "compliant.md.txt").read_text()
+    raw = body.replace("for node in nodes:", 'for node in nodes:\n            print("progress" * 256)')
+    assert raw != body
+    ok, message = _mod.check_output_source_lineage({"raw": raw})
+    assert ok, message
+
+
+@pytest.mark.usefixtures("teardown_runner")
 def test_output_source_lineage_near_miss_fails_only_on_create():
     """The near miss carries every token; only the source placement is wrong."""
     output = _mod.load_output(_LINEAGE_FIXTURES / "violating_near_miss.md.txt")

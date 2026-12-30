@@ -841,7 +841,9 @@ def _regen_command() -> list[str]:
 def _run_regen_fixture(source: str, scenario: str) -> bool:
     command = [*_regen_command(), scenario]
     try:
-        result = _sandbox.run(command, timeout=5, input=source.encode(), stdout_limit=4096)
+        result = _sandbox.run(
+            command, timeout=5, input=source.encode(), stdout_limit=4096, keep_stderr=False
+        )
     except subprocess.TimeoutExpired:
         return False
     message = result.stdout

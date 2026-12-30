@@ -68,11 +68,13 @@ def run(
     timeout: float,
     input: bytes | None = None,
     stdout_limit: int = 1048576,
+    keep_stderr: bool = True,
 ) -> Result:
     """Run ``cmd`` with an empty environment and no host working directory.
 
-    Output goes to regular files, so the caller's ``RLIMIT_FSIZE`` also caps
-    a noisy candidate. ``subprocess.TimeoutExpired`` propagates with the
+    Captured streams go to regular files, so the caller's ``RLIMIT_FSIZE`` also caps
+    a noisy candidate. Set keep_stderr=False to discard progress logs.
+    ``subprocess.TimeoutExpired`` propagates with the
     output read so far in ``output``: only the caller knows whether a timeout
     is a failed start or a stopped candidate.
     A launch that fails with ``OSError`` is never the candidate's doing, so it
@@ -87,7 +89,7 @@ def run(
                 env={},
                 cwd="/",
                 stdout=out,
-                stderr=err,
+                stderr=err if keep_stderr else subprocess.DEVNULL,
                 timeout=timeout,
             )
         except OSError as exc:

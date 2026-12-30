@@ -184,6 +184,16 @@ def _failed(result: dict) -> dict[str, str]:
     return {c["name"]: c["message"] for c in result["checks"] if not c["passed"]}
 
 
+def test_task_grader_accepts_progress_output(tmp_path):
+    loop = "while loop.time() - start < TIMEOUT_SECONDS:"
+    src = PASS.replace("import asyncio", "import asyncio\nimport sys").replace(
+        loop, loop + '\n        print("progress" * 1024, file=sys.stderr)'
+    )
+    assert src != PASS
+    result = _grade(src, tmp_path)
+    assert result["score"] == 1.0, result["details"]
+
+
 @pytest.mark.parametrize("src", [PASS, PASS_VARIANT], ids=["pass", "pass-variant"])
 def test_task_grader_accepts(src, tmp_path):
     result = _grade(src, tmp_path)
