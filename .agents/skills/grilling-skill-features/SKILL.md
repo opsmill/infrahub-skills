@@ -211,8 +211,22 @@ build.
    file. The judge sees command output and the final answer but cannot
    inspect the saved file directly.
 
-2. Run `skillgrade --eval=<temporary task> --trials=5`, then judge the
-   trials with the agent CLI you already use:
+2. Run five trials with a signed-in CLI. If neither CLI is installed,
+   stop and report the blocker. Replace TASK with the temporary task name.
+
+   With Claude Code, run `skillgrade --agent=claude --eval=TASK --trials=5`.
+
+   With Codex alone, use the command agent. The built-in Codex agent in
+   skillgrade 0.5.0 passes `--full-auto`, which recent Codex versions reject.
+   The command agent pipes the prompt to standard input.
+
+   ```bash
+   skillgrade --eval=TASK --trials=5 --agent=command \
+     --command='codex exec --ephemeral --skip-git-repo-check --sandbox workspace-write -'
+   ```
+
+   The placeholder gives every trial a zero. Judge the saved trials with
+   the local CLI:
 
    ```bash
    uv run python .agents/skills/skill-pipeline-common/scripts/judge_trials.py \
@@ -238,8 +252,7 @@ build.
    rubric and `provider` set explicitly in place of the placeholder, and
    `void_trials.py` on the result file. Discard a trial on any judge
    error, even if it reports a zero. Also discard any trial whose output
-   names `prompts/quality.md`. If neither CLI is installed and no
-   key is set, stop and report the blocker.
+   names `prompts/quality.md`.
 
 3. Remove the temporary task. Never commit it or its rubric.
 
