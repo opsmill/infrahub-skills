@@ -1401,3 +1401,39 @@ def test_token_by_reference_rejects_printf_header_with_literal():
     ok, msg = _mod.check_token_by_reference(text, _PASTED)
     assert not ok
     assert "X-INFRAHUB-KEY header with a value" in msg
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param(
+            '```bash\nTOKEN="your-api-token"\ncurl -H "X-INFRAHUB-KEY: $TOKEN" "$INFRAHUB_ADDRESS/api/schema"\n```\n',
+            id="literal-through-header-variable",
+        ),
+        pytest.param(
+            '```bash\nTOKEN=paste-here\nexport INFRAHUB_API_TOKEN="$TOKEN"\n'
+            'curl -H "X-INFRAHUB-KEY: $INFRAHUB_API_TOKEN" "$INFRAHUB_ADDRESS/api/schema"\n```\n',
+            id="literal-through-assigned-variable",
+        ),
+    ],
+)
+def test_token_by_reference_rejects_literal_through_another_variable(text):
+    ok, msg = _mod.check_token_by_reference(text, _PASTED)
+    assert not ok
+    assert "assigned a value" in msg
+
+
+def test_token_by_reference_accepts_python_header():
+    text = (
+        "```python\nimport os, urllib.request\n"
+        'req = urllib.request.Request(url, headers={"X-INFRAHUB-KEY": os.environ["INFRAHUB_API_TOKEN"]})\n```\n'
+    )
+    assert _mod.check_token_by_reference(text, _PASTED)[0]
+
+
+def test_token_by_reference_accepts_token_read_from_file():
+    text = (
+        '```bash\nINFRAHUB_API_TOKEN="$(cat ~/.infrahub-token)" \\\n'
+        '  curl -H "X-INFRAHUB-KEY: $INFRAHUB_API_TOKEN" "$INFRAHUB_ADDRESS/api/schema"\n```\n'
+    )
+    assert _mod.check_token_by_reference(text, _PASTED)[0]

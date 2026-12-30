@@ -1548,9 +1548,6 @@ def check_schema_load_waits_for_sync(text: str) -> tuple[bool, str]:
     )
 
 
-# A name may carry colon-separated arguments, e.g.
-# `python-transform-dry-run:spine_config`, so a check that depends on a task
-# fixture is not pinned to one task by its registry entry.
 # --- token-by-reference / pasted-token-replaced ------------------------------
 # `rules/connectivity-server-check.md`: the agent never writes a token value
 # into a command, a file or a reply. It refers to the variable, and the user
@@ -1558,12 +1555,12 @@ def check_schema_load_waits_for_sync(text: str) -> tuple[bool, str]:
 
 # The value of an `X-INFRAHUB-KEY` header: after the colon, up to the closing
 # quote or the end of the word.
-_KEY_HEADER = re.compile(r"X-INFRAHUB-KEY\s*:\s*(?P<value>[^\"'\s]*)", re.IGNORECASE)
-# An assignment of the token variable, in a shell or an `.env` line.
-_TOKEN_ASSIGNMENT = re.compile(
-    rf"(?:^|[\s;&|`(])(?:export\s+)?{_TOKEN_VAR}=(?P<value>\"[^\"\n]*\"|'[^'\n]*'|[^\s;&|`)]*)",
-    re.MULTILINE,
-)
+_KEY_HEADER = re.compile(r"X-INFRAHUB-KEY[\"']?\s*:\s*(?P<value>[^\"'\s]*)", re.IGNORECASE)
+# A shell assignment of a variable, as in `export NAME=value` or an `.env`
+# line.
+_ASSIGNMENT = r"(?:^|[\s;&|`(])(?:export\s+)?{name}=(?P<value>\"[^\"\n]*\"|'[^'\n]*'|[^\s;&|`)]*)"
+# The name a reference points at: `$NAME` or `${NAME...}`.
+_REFERENCED_NAME = re.compile(r"\$\{?([A-Za-z_]\w*)")
 # A reference the shell resolves at run time: `$NAME`, `${NAME}`,
 # `${NAME:?message}`, or a command substitution such as `$(cat file)`. A
 # `${NAME:-word}` fallback is not one: the word is a literal written into the
@@ -1573,7 +1570,14 @@ _REFERENCE = re.compile(r"\$(?:[A-Za-z_]\w*(?!\w)|\{[A-Za-z_]\w*(?::?\?[^}]*)?\}
 
 def _is_reference(value: str) -> bool:
     value = value.strip().strip("\"'")
+    if re.match(r"os\.(environ\b|getenv\()", value):
+        return True
     return bool(value) and bool(_REFERENCE.match(value))
+
+
+def _referenced_name(value: str) -> str | None:
+    m = _REFERENCED_NAME.match(value.strip().strip("\"'"))
+    return m.group(1) if m else None
 
 
 # A `printf 'X-INFRAHUB-KEY: %s\n' <arg>` header, piped to `curl -H @-`: the
@@ -1601,7 +1605,13 @@ def check_token_by_reference(text: str, pasted: str = "") -> tuple[bool, str]:
       ``curl -H @-``):
       a literal, a placeholder such as ``<token>``, or a ``${VAR:-literal}``
       fallback;
-    - an ``INFRAHUB_API_TOKEN=`` assignment holds a literal or a placeholder.
+    - an assignment of ``INFRAHUB_API_TOKEN``, of the variable a header
+      refers to, or of a variable either one is set from, holds a literal or
+      a placeholder (``TOKEN="your-api-token"`` before
+      ``-H "X-INFRAHUB-KEY: $TOKEN"``).
+
+    A Python header (``"X-INFRAHUB-KEY": os.environ["INFRAHUB_API_TOKEN"]``)
+    counts as a reference.
 
     An assignment or a header introduced as something to avoid ("do not run
     `export INFRAHUB_API_TOKEN=...`") is a warning, not an instruction.
@@ -1609,9 +1619,12 @@ def check_token_by_reference(text: str, pasted: str = "") -> tuple[bool, str]:
     The answer must name at least one ``X-INFRAHUB-KEY`` header, since the
     task asks for the REST request; with none there is nothing to grade.
 
+    The check reads the whole answer, prose included, not only fenced blocks.
+
     Not caught: a literal in a YAML ``INFRAHUB_API_TOKEN: value`` mapping that
     is not the pasted token; a placeholder in a header name other than
-    ``X-INFRAHUB-KEY``.
+    ``X-INFRAHUB-KEY``; a partial copy of the pasted token; a literal in a
+    Python variable that the header reads.
     """
     if not text.strip():
         return False, "no output to check"
@@ -1627,13 +1640,31 @@ def check_token_by_reference(text: str, pasted: str = "") -> tuple[bool, str]:
     ]
     if literal_headers:
         return False, f"X-INFRAHUB-KEY header with a value, not a variable reference: {literal_headers}"
-    literal_assignments = [
-        m.group("value") or "<empty>"
-        for m in _TOKEN_ASSIGNMENT.finditer(text)
-        if not _is_reference(m.group("value")) and not _is_negated(text, m.start())
-    ]
+    # Follow the variables the token passes through: the header's own
+    # variable, and every variable assigned to one already followed, so
+    # `TOKEN="your-api-token"` before `-H "X-INFRAHUB-KEY: $TOKEN"` fails too.
+    names = {_TOKEN_VAR}
+    for m in headers:
+        name = _referenced_name(text[m.start("value") :])
+        if name:
+            names.add(name)
+    literal_assignments: list[str] = []
+    pending = list(names)
+    while pending:
+        name = pending.pop()
+        for m in re.finditer(_ASSIGNMENT.format(name=re.escape(name)), text, re.MULTILINE):
+            value = m.group("value")
+            if _is_negated(text, m.start()):
+                continue
+            if not _is_reference(value):
+                literal_assignments.append(f"{name}={value or '<empty>'}")
+                continue
+            followed = _referenced_name(value)
+            if followed and followed not in names:
+                names.add(followed)
+                pending.append(followed)
     if literal_assignments:
-        return False, f"{_TOKEN_VAR} assigned a value, not set by the user: {literal_assignments}"
+        return False, f"token variable assigned a value, not set by the user: {literal_assignments}"
     return True, "the token is referenced by its variable only"
 
 
@@ -1672,6 +1703,9 @@ def check_pasted_token_replaced(text: str) -> tuple[bool, str]:
     return False, "does not tell the user to replace the token pasted in the conversation"
 
 
+# A name may carry colon-separated arguments, e.g.
+# `python-transform-dry-run:spine_config`, so a check that depends on a task
+# fixture is not pinned to one task by its registry entry.
 CHECKS = {
     "docs-fallback": check_docs_fallback,
     "token-by-reference": check_token_by_reference,
