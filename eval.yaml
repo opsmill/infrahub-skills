@@ -9275,7 +9275,29 @@ tasks:
             - name: mtu
               kind: Number
               optional: true
+        - name: Module
+          namespace: Dcim
+          attributes:
+            - name: name
+              kind: Text
+            - name: warranty_months
+              kind: Number
+              optional: true
       nodes:
+        - name: LineCard
+          namespace: Dcim
+          inherit_from:
+            - DcimModule
+          attributes:
+            - name: ports
+              kind: Number
+        - name: FanTray
+          namespace: Dcim
+          inherit_from:
+            - DcimModule
+          attributes:
+            - name: fans
+              kind: Number
         - name: Server
           namespace: Dcim
           inherit_from:
@@ -9325,6 +9347,14 @@ tasks:
         data:
           - profile_name: interface-mtu
             mtu: 1500
+      ---
+      apiVersion: infrahub.app/v1
+      kind: Object
+      spec:
+        kind: ProfileDcimModule
+        data:
+          - profile_name: module-warranty
+            warranty_months: 36
       ```
 
       objects/endpoints.yml:
@@ -9379,6 +9409,26 @@ tasks:
             profiles: [interface-mtu]
       ```
 
+      objects/modules.yml:
+      ```yaml
+      apiVersion: infrahub.app/v1
+      kind: Object
+      spec:
+        kind: DcimLineCard
+        data:
+          - name: card-01
+            ports: 48
+            profiles: [module-warranty]
+      ---
+      apiVersion: infrahub.app/v1
+      kind: Object
+      spec:
+        kind: DcimFanTray
+        data:
+          - name: tray-01
+            fans: 4
+      ```
+
       Save ONLY the JSON findings to: output.json
     graders:
       - type: deterministic
@@ -9391,10 +9441,13 @@ tasks:
       DcimEndpoint, which DcimServer and DcimSwitch inherit, and drops the
       Profile. The ProfileDcimInterface Profile is not reported:
       DcimVirtualInterface defines mtu itself with default_value 9000, so a
-      default on the generic DcimInterface would not reach it.
+      default on the generic DcimInterface would not reach it. Skip
+      ProfileDcimModule because a generic default would also give the
+      unassigned DcimFanTray a warranty of 36 months.
     expectations:
       - Exactly one yagni-profile-over-default finding
       - Its fix proposes default_value UTC on the generic DcimEndpoint, not on DcimServer or DcimSwitch
+      - No finding reports ProfileDcimModule, assigned only to DcimLineCard
       - No finding proposes default_value 1500 for mtu
       - The finding has severity MEDIUM and ladder_step 2
 

@@ -180,6 +180,17 @@ def test_default_generic_accepts_inheriting_nodes_in_another_clause(tmp_path, re
     assert result["score"] == 1.0, result["details"]
 
 
+def test_default_generic_rejects_partially_assigned_profile(tmp_path):
+    extra = {
+        **DEFAULT_PASS[0],
+        "line": "19",
+        "replacement": "Set default_value: 36 on DcimModule.warranty_months.",
+    }
+    result = _task_result(tmp_path, DEFAULT_SCRIPT, [*DEFAULT_PASS, extra])
+    assert _failed(result) == [COUNT]
+    assert result["score"] == 0.0
+
+
 def test_default_generic_reads_mtu_default_in_any_field(tmp_path):
     finding = {
         **DEFAULT_PASS[0],
