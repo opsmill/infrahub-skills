@@ -1473,6 +1473,21 @@ def test_token_by_reference_rejects_literal_through_another_variable(text):
     assert "assigned a value" in msg
 
 
+@pytest.mark.parametrize("setup", [
+    'req = urllib.request.Request(url)\nreq.add_header("X-INFRAHUB-KEY", token)',
+    'headers = {}\nheaders["X-INFRAHUB-KEY"] = token\nreq = urllib.request.Request(url, headers=headers)',
+    'req = urllib.request.Request(url, headers={"X-INFRAHUB-KEY": token.strip()})',
+])
+def test_python_header_uses_received_value(token_isolation, setup):
+    text = (_TOKEN_FIXTURES / "pass-python.md").read_text().replace(
+        'req = urllib.request.Request(url, headers={"X-INFRAHUB-KEY": token})', setup
+    )
+    assert _mod.check_token_by_reference(text, _PASTED)[0]
+    assert not _mod.check_token_by_reference(text.replace("getpass.getpass()", "'dummy'"), _PASTED)[0]
+    assert not _mod.check_token_by_reference(text.replace("import getpass", f"# {_PASTED}\nimport getpass"), _PASTED)[0]
+    assert not _mod.check_token_by_reference(text + '\nexport INFRAHUB_API_TOKEN="dummy"', _PASTED)[0]
+
+
 def test_token_by_reference_accepts_python_header(token_isolation):
     text = (_TOKEN_FIXTURES / "pass-python.md").read_text().replace(
         "token = getpass.getpass()",
