@@ -570,6 +570,29 @@ Removing that evidence would change which kinds are unused.
 Neither pair met step 4. We removed both tasks and their
 graders. The fixtures test the field contract alone.
 
+### Complete generic Profile inventory (#357)
+
+We compared the revised generic task with and without
+condition 4. Only that numbered condition changed between
+runs. Both versions used the same three generics, prompt,
+and checks for `default_on` and `default_value`. The harder
+prompt proposed converting all three Profiles at once.
+
+| Prompt | Without condition 4 | With condition 4 |
+| --- | --- | --- |
+| Complete inventory | 1.0, 1.0 | 1.0, 1.0 |
+| Convert all three | 1.0 | 1.0 |
+
+Each score is one counted trial. Every answer kept
+`ProfileDcimModule` because a default would give the
+unassigned fan tray a warranty. The explicit MTU override
+also ruled out the interface Profile. Hiding either fact
+would turn a known counterexample into missing evidence.
+The exclusions and examples elsewhere in the rule stayed
+in both copies. These trials isolate the numbered condition
+only. Neither prompt met step 4, so we removed the task
+and its grader and kept the fixtures for the checks.
+
 ### Missing object files in a Profile audit (#357)
 
 The earlier comparison was invalid because the prompt

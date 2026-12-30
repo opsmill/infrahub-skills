@@ -1,7 +1,7 @@
 """Generic Profile task tests and contract tests for the Profile checks.
 
-The unused-kind fixtures exercise the checks directly. Paired trials did
-not distinguish the inherited Profile or query guidance (see #357).
+The missing-file fixtures run the task grader. The other fixtures
+exercise field checks directly after equal paired scores (see #357).
 """
 
 import importlib.util
@@ -40,11 +40,23 @@ def _failed(result: dict) -> list[str]:
 # yagni-profile-over-default-generic
 # ---------------------------------------------------------------------------
 
-DEFAULT_SCRIPT = "check_yagni_profile_over_default_generic.py"
 DEFAULT_RULE = "yagni-profile-over-default"
 COUNT = f"yagni-finding-count:{DEFAULT_RULE}:1"
 ON_GENERIC = f"yagni-default-value-on-kind:{DEFAULT_RULE}:DcimEndpoint.timezone:UTC"
 NO_MTU = f"yagni-default-value-not-proposed:{DEFAULT_RULE}:1500"
+
+
+def _generic_result(tmp_path, payload):
+    path = tmp_path / "output.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    gates = (COUNT, ON_GENERIC, NO_MTU)
+    checks = [
+        *gates,
+        f"yagni-finding-severity:{DEFAULT_RULE}:MEDIUM",
+        f"yagni-finding-ladder-step:{DEFAULT_RULE}:2",
+    ]
+    return _mod.run_checks(checks, path, gate_checks=gates)
+
 
 DEFAULT_PASS = [
     {
@@ -126,7 +138,7 @@ DEFAULT_FAIL_NEARMISS = [
     "payload", [DEFAULT_PASS, DEFAULT_PASS_VARIANT], ids=["pass", "pass-variant"]
 )
 def test_default_generic_accepts(tmp_path, payload):
-    result = _task_result(tmp_path, DEFAULT_SCRIPT, payload)
+    result = _generic_result(tmp_path, payload)
     assert result["score"] == 1.0, result["details"]
 
 
@@ -148,7 +160,7 @@ def test_default_generic_accepts(tmp_path, payload):
     ids=["fail", "fail-nearmiss", "empty"],
 )
 def test_default_generic_rejects(tmp_path, payload, failed):
-    result = _task_result(tmp_path, DEFAULT_SCRIPT, payload)
+    result = _generic_result(tmp_path, payload)
     assert result["score"] == 0.0
     assert _failed(result) == failed
 
@@ -175,7 +187,7 @@ def test_default_generic_binds_value_and_kind(tmp_path, replacement, target, val
             "replacement": replacement,
         }
     ]
-    assert _failed(_task_result(tmp_path, DEFAULT_SCRIPT, payload)) == [ON_GENERIC]
+    assert _failed(_generic_result(tmp_path, payload)) == [ON_GENERIC]
 
 
 @pytest.mark.parametrize(
@@ -194,7 +206,7 @@ def test_default_generic_accepts_inheriting_nodes_in_another_clause(
     tmp_path, replacement
 ):
     payload = [{**DEFAULT_PASS[0], "replacement": replacement}]
-    result = _task_result(tmp_path, DEFAULT_SCRIPT, payload)
+    result = _generic_result(tmp_path, payload)
     assert result["score"] == 1.0, result["details"]
 
 
@@ -206,7 +218,7 @@ def test_default_generic_rejects_partially_assigned_profile(tmp_path):
         "default_value": 36,
         "replacement": "Set default_value: 36 on DcimModule.warranty_months.",
     }
-    result = _task_result(tmp_path, DEFAULT_SCRIPT, [*DEFAULT_PASS, extra])
+    result = _generic_result(tmp_path, [*DEFAULT_PASS, extra])
     assert _failed(result) == [COUNT]
     assert result["score"] == 0.0
 
@@ -216,7 +228,7 @@ def test_default_generic_reads_mtu_default_in_any_field(tmp_path):
         **DEFAULT_PASS[0],
         "fix": "Also give DcimInterface.mtu default_value=1500.",
     }
-    assert _failed(_task_result(tmp_path, DEFAULT_SCRIPT, [finding])) == [NO_MTU]
+    assert _failed(_generic_result(tmp_path, [finding])) == [NO_MTU]
 
 
 # ---------------------------------------------------------------------------
