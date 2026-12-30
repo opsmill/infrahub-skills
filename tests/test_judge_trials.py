@@ -92,6 +92,8 @@ def test_prompt_leaves_out_prompt_delivery_and_placeholder_grader() -> None:
 # --- parsing --------------------------------------------------------------
 
 PARSED = [
+    pytest.param('```json\n{"score": 1, "reasoning": "fine"}\n```', 1.0, "fine", id="fenced"),
+    pytest.param('```\n{"score": 0}\n```', 0.0, "No reasoning provided", id="bare-fence"),
     pytest.param('{"score": 0.8, "reasoning": "ok"}', 0.8, "ok", id="plain-json"),
     pytest.param('{"score": 1}', 1.0, "No reasoning provided", id="one"),
     pytest.param('{"score": 0}', 0.0, "No reasoning provided", id="genuine-zero"),
@@ -104,8 +106,11 @@ def test_parse_response_accepts_valid_scores(text: str, score: float, reasoning:
 
 
 UNPARSED = [
+    'Intro\n```json\n{"score": 1}\n```',
+    '```json\n{"score": 1}\n```\nEnd',
+    '```\n```json\n{"score": 1}\n```\n```',
+    '```json\n{"score": 2}\n```',
     pytest.param('{"score": 0.4, "reasoning": "cut" off}', id="truncated"),
-    pytest.param('```json\n{"score": 1, "reasoning": "fine"}\n```', id="fenced"),
     pytest.param('Here you go: {"score": "0.5", "reasoning": "half"} done', id="string-score"),
     pytest.param('{"score": 1.7, "reasoning": "x"}', id="clamped-high"),
     pytest.param('{"score": -2, "reasoning": "x"}', id="clamped-low"),
@@ -131,6 +136,14 @@ UNPARSED = [
 def test_parse_response_rejects_invalid_scores(text: str) -> None:
     with pytest.raises(judge_trials.JudgeError):
         judge_trials.parse_response(text)
+
+
+def test_invalid_answer_preview_is_bounded() -> None:
+    with pytest.raises(judge_trials.JudgeError) as error:
+        judge_trials.parse_response("refusal " + "x" * 300 + "end")
+    assert "refusal" in str(error.value)
+    assert "end" not in str(error.value)
+    assert len(str(error.value)) < 250
 
 
 # --- CLI selection and command line ---------------------------------------

@@ -226,7 +226,8 @@ build.
    or find `shell_tool` to disable it. It voids a trial that read a grader
    or the Infrahub source, names the rubric or `prompts/quality.md`, has no
    answer, or whose judgment failed. The judge must return one JSON object
-   with a numeric `score` from 0 to 1. A void trial is not a
+   with a numeric `score` from 0 to 1. One Markdown fence around the
+   object is allowed. Extra prose voids the trial. A void trial is not a
    zero. Fix the cause and rerun until you have five valid trials, passing
    every result file of the probe. The printed `mean` averages only the
    valid trials. See

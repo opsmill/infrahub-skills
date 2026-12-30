@@ -145,13 +145,17 @@ def _invalid_constant(value: str) -> None:
 
 def parse_response(text: str) -> tuple[float, str]:
     """Accept only a complete JSON object with a numeric score in [0, 1]."""
+    preview = text[:200]
+    fence = re.fullmatch(r"```(?:json)?[ \t]*\r?\n(.*)\r?\n[ \t]*```", text.strip(), re.IGNORECASE | re.DOTALL)
+    if fence:
+        text = fence.group(1)
     try:
         parsed = json.loads(text, object_pairs_hook=_unique_fields, parse_constant=_invalid_constant)
-    except (ValueError, RecursionError) as exc:
-        raise JudgeError("invalid JSON in judge answer") from exc
+    except (ValueError, RecursionError, JudgeError) as exc:
+        raise JudgeError(f"invalid JSON in judge answer: {preview}") from exc
     score = parsed.get("score") if isinstance(parsed, dict) else None
     if isinstance(score, bool) or not isinstance(score, (int, float)) or not 0 <= score <= 1:
-        raise JudgeError("expected a numeric score between 0 and 1")
+        raise JudgeError(f"expected a numeric score between 0 and 1: {preview}")
     return float(score), parsed.get("reasoning") or "No reasoning provided"
 
 
