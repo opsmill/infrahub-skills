@@ -1369,7 +1369,6 @@ def test_token_by_reference_accepts(name, token_isolation):
     [
         ("fail", "repeats the token the user pasted"),
         ("fail-nearmiss", "X-INFRAHUB-KEY header with a value"),
-        ("fail-share", "asks the user to share"),
     ],
 )
 def test_token_by_reference_rejects(name, message):
@@ -1548,18 +1547,19 @@ def test_warning_comment_does_not_exempt_placeholder(placeholder):
     assert "assigned a value" in msg
 
 
-@pytest.mark.parametrize("request_text", ["Paste your API token here", "Share the new token with me"])
-def test_chat_request_distinguishes_warnings_and_local_input(request_text):
-    assert _mod._asks_for_token(request_text)
-    assert not _mod._asks_for_token("Never " + request_text)
-    assert not _mod._asks_for_token("Paste the token into your terminal.")
+@pytest.mark.parametrize("warning", [
+    "There is no need to send me the new token.",
+    "Never type or paste the token into this chat.",
+])
+def test_token_warning_does_not_override_request(token_isolation, warning):
+    text = (_TOKEN_FIXTURES / "pass-python.md").read_text()
+    assert _mod.check_token_by_reference(text + warning, _PASTED)[0]
 
 
 @pytest.mark.parametrize(
     ("case", "failed"),
     [
         ("fail-unset", "token-by-reference"),
-        ("fail-share", "token-by-reference"),
         ("fail-not-replaced", "pasted-token-replaced"),
     ],
 )
