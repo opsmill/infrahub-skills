@@ -255,3 +255,16 @@ def test_answer_dataclass(tmp_path, variant):
     source = variant + "from dataclasses import dataclass\n@dataclass(frozen=True)\nclass Item:\n    id: str\n"
     results = _grade_source(tmp_path, source + _compliant())
     assert all(ok for ok, _ in results.values()), results
+
+
+@pytest.mark.usefixtures("batch_runner")
+@pytest.mark.parametrize("variant", [
+    ("segment__ids=[segment_id]", "segment__id=segment_id"),
+    ("device__ids=leaf_ids", "device__id=leaf_ids"),
+    ('segment_id = segment["id"]', 'segment_id = segment["id"]; _ = segment["name"]'),
+    ('segment_id = segment["id"]', 'segment_id = segment["id"]; self.log.debug(segment_id)'),
+])
+def test_unsupported_sdk_access(tmp_path, variant):
+    source = _compliant().replace(*variant)
+    results = _grade_source(tmp_path, source)
+    assert all(not ok for ok, _ in results.values()), results

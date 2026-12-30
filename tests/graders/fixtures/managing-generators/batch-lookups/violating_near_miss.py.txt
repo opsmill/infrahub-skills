@@ -19,7 +19,7 @@ class SegmentRolloutGenerator(InfrahubGenerator):
         )
         by_device_id = {row.device.id: row for row in deployments}
         by_device = {row.device.peer.id: row for row in deployments}
-        self.log.debug("indexed %d deployments", len(by_device_id))
+        self.logger.debug("indexed %d deployments", len(by_device_id))
 
         pool = await self.client.get(kind="CoreIPPrefixPool", name__value=POOL_NAME)
 

@@ -262,10 +262,9 @@ class Client:
             record.deployment_reads.append(dict(options, **filters))
             only = options.get("only")
             loaded = set(only) if only is not None else DEPLOYMENT_ATTRIBUTES | DEPLOYMENT_RELATIONSHIPS
-            devices = _as_list(filters.pop("device__ids", None) or filters.pop("device__id", None))
-            segments = _as_list(filters.pop("segment__ids", None) or filters.pop("segment__id", None))
+            devices = _as_list(filters.pop("device__ids", None))
+            segments = _as_list(filters.pop("segment__ids", None))
             ids = _as_list(filters.pop("ids", None) or filters.pop("id", None))
-            filters.pop("device__name__values", None)
             if filters:
                 raise TypeError(f"unknown filters for {DEPLOYMENT}: {sorted(filters)}")
             rows = []
@@ -398,7 +397,6 @@ class InfrahubGenerator:
         self.branch = branch
         self.params = params or {}
         self.logger = logger
-        self.log = logger
         self.nodes = []
         self.related_nodes = []
 
@@ -448,7 +446,6 @@ def _data(leaf_ids):
                 "node": {
                     "__typename": "ServiceNetworkSegment",
                     "id": SEGMENT_ID,
-                    "name": {"value": "segment-a"},
                     "prefix_role": {"value": ROLE},
                     "leaves": {
                         "edges": [
