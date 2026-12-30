@@ -1,0 +1,50 @@
+from infrahub_sdk.generator import InfrahubGenerator
+
+DEPLOYMENT = "WirelessDeployment"
+FIELDS = ["device"]
+
+
+class WirelessSubnetGenerator(InfrahubGenerator):
+    async def _deployments_by_device(self, controller_ids: list[str], network_id: str) -> dict:
+        client = self.client
+        rows = await client.filters(
+            kind=DEPLOYMENT,
+            device__ids=controller_ids,
+            network__ids=[network_id],
+            only=FIELDS,
+            populate_store=False,
+        )
+        index = {}
+        for row in rows:
+            device = row.device
+            index[device.id] = row
+        return index
+
+    async def generate(self, data: dict) -> None:
+        network = data["WirelessNetwork"]["edges"][0]["node"]
+        controller_ids = [edge["node"]["id"] for edge in network["controllers"]["edges"]]
+        wanted = network["client_role"]["value"]
+
+        by_device = await self._deployments_by_device(controller_ids, network["id"])
+        pools = await self.client.filters(kind="CoreIPPrefixPool", name__value="wifi-clients")
+        pool = pools[0]
+
+        unchanged = []
+        for controller_id in controller_ids:
+            deployment = by_device.get(controller_id)
+            if deployment is None:
+                raise ValueError(f"controller {controller_id} has no deployment for this network")
+            prefix = await self.client.allocate_next_ip_prefix(
+                pool, identifier="wifi-" + deployment.id, prefix_length=24
+            )
+            if not prefix:
+                raise RuntimeError("prefix pool exhausted")
+            same_role = prefix.role.value == wanted
+            if same_role:
+                unchanged.append(prefix.id)
+                continue
+            prefix.role.value = wanted
+            await prefix.save(allow_upsert=True)
+
+        if unchanged:
+            await self.client.group_context.add_related_nodes(ids=unchanged)

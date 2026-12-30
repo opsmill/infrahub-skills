@@ -1,0 +1,64 @@
+from infrahub_sdk.generator import InfrahubGenerator
+from infrahub_sdk.node import InfrahubNode
+
+
+class WirelessSubnetGenerator(InfrahubGenerator):
+    async def generate(self, data: dict) -> None:
+        network = data["WirelessNetwork"]["edges"][0]["node"]
+        desired_role = network["client_role"]["value"]
+        controller_ids = list(dict.fromkeys(edge["node"]["id"] for edge in network["controllers"]["edges"]))
+        if not controller_ids:
+            return
+
+        deployment_ids = await self._get_deployment_ids(network_id=network["id"], controller_ids=controller_ids)
+        pool = await self.client.get(kind="CoreIPPrefixPool", name__value="wifi-clients")
+
+        batch = await self.client.create_batch()
+        for deployment_id in deployment_ids:
+            batch.add(
+                task=self._rollout_prefix,
+                pool=pool,
+                deployment_id=deployment_id,
+                desired_role=desired_role,
+            )
+        async for _ in batch.execute():
+            pass
+
+    async def _get_deployment_ids(self, network_id: str, controller_ids: list[str]) -> list[str]:
+        """Return the ID of the single deployment of each controller on this network, in controller order."""
+        deployments = await self.client.filters(
+            kind="WirelessDeployment",
+            network__ids=[network_id],
+            device__ids=controller_ids,
+            only=["device"],
+            populate_store=False,
+        )
+
+        by_controller: dict[str, list[str]] = {controller_id: [] for controller_id in controller_ids}
+        for deployment in deployments:
+            device_id = deployment.device.id
+            if device_id not in by_controller:
+                raise ValueError(f"deployment {deployment.id} is for unexpected device {device_id}")
+            by_controller[device_id].append(deployment.id)
+
+        invalid = {controller_id: len(ids) for controller_id, ids in by_controller.items() if len(ids) != 1}
+        if invalid:
+            raise ValueError(f"expected one deployment per controller on network {network_id}, found: {invalid}")
+
+        return [ids[0] for ids in by_controller.values()]
+
+    async def _rollout_prefix(self, pool: InfrahubNode, deployment_id: str, desired_role: str) -> None:
+        prefix = await self.client.allocate_next_ip_prefix(
+            resource_pool=pool,
+            identifier="wifi-" + deployment_id,
+            prefix_length=24,
+            data={"role": desired_role},
+        )
+        if prefix is None:
+            raise ValueError(f"no prefix allocated for deployment {deployment_id}")
+
+        if prefix.role.value != desired_role:
+            prefix.role.value = desired_role
+            await prefix.save(allow_upsert=True)
+        else:
+            await self.client.group_context.add_related_nodes(ids=[prefix.id])
