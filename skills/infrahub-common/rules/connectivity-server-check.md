@@ -229,15 +229,19 @@ so give the user one of these choices:
   ```
 
 - Save the token in a file that the agent never
-  opens, and let each command read it:
+  opens, and let each command read it. For example, use
   `INFRAHUB_API_TOKEN="$(cat ~/.infrahub-token)" infrahubctl info`.
+  For curl, read the file directly in the header:
+  `curl -H "X-INFRAHUB-KEY: $(cat ~/.infrahub-token)" "$INFRAHUB_ADDRESS/api/schema"`.
+  The shell expands the header before applying a variable
+  assignment on the same command.
 
 - For a CI job, keep the token in the secret store of
   the CI system.
 
 - Run the commands themselves in their own terminal.
 
-Every command refers to the variable, for example
+When the token is already exported, use
 `curl -H "X-INFRAHUB-KEY: $INFRAHUB_API_TOKEN" ...`.
 A token the user pastes into the conversation is
 stored in the transcript. Do not repeat it in a

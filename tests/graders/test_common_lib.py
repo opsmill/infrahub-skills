@@ -7,6 +7,7 @@ wrong one.
 """
 
 import importlib.util
+import subprocess
 import sys
 from pathlib import Path
 
@@ -1431,9 +1432,16 @@ def test_token_by_reference_accepts_python_header():
     assert _mod.check_token_by_reference(text, _PASTED)[0]
 
 
-def test_token_by_reference_accepts_token_read_from_file():
-    text = (
-        '```bash\nINFRAHUB_API_TOKEN="$(cat ~/.infrahub-token)" \\\n'
-        '  curl -H "X-INFRAHUB-KEY: $INFRAHUB_API_TOKEN" "$INFRAHUB_ADDRESS/api/schema"\n```\n'
-    )
+def test_token_by_reference_accepts_token_read_from_file(tmp_path):
+    command = 'curl -H "X-INFRAHUB-KEY: $(cat ~/.infrahub-token)" "$INFRAHUB_ADDRESS/api/schema"'
+    text = f"```bash\n{command}\n```\n"
     assert _mod.check_token_by_reference(text, _PASTED)[0]
+    (tmp_path / ".infrahub-token").write_text("dummy-key\n")
+    result = subprocess.run(
+        ["bash", "-c", 'curl() { echo "$2"; }\n' + command],
+        env={"HOME": str(tmp_path), "INFRAHUB_ADDRESS": "http://localhost"},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout == "X-INFRAHUB-KEY: dummy-key\n"
