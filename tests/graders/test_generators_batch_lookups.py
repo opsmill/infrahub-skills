@@ -8,7 +8,6 @@ its own claim and no other.
 """
 
 import importlib.util
-import os
 import shutil
 from pathlib import Path
 
@@ -76,12 +75,7 @@ def batch_runner():
         pytest.fail(
             "graders/managing-generators/lib.py has no _require_batch_lookup_runner"
         )
-    try:
-        require()
-    except SystemExit as exc:
-        if "CI" in os.environ:
-            pytest.fail(str(exc))
-        pytest.skip(str(exc))
+    _mod._sandbox.require_in_tests(require)
 
 
 def _grade(tmp_path: Path, fixture: str) -> dict[str, tuple[bool, str]]:
@@ -215,7 +209,7 @@ def test_no_fallback_without_bubblewrap(monkeypatch, tmp_path):
     path = tmp_path / "output.py"
     path.write_text(_compliant(), encoding="utf-8")
     try:
-        with pytest.raises(SystemExit, match="/usr/bin/bwrap"):
+        with pytest.raises(_mod.SandboxUnavailable, match="/usr/bin/bwrap"):
             _mod.run_checks(list(CLAIMS), path)
     finally:
         _mod._require_batch_lookup_runner.cache_clear()

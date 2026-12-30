@@ -52,7 +52,6 @@ import json
 import re
 import subprocess
 import sys
-import tempfile
 from functools import cache
 from pathlib import Path
 from typing import Any, Iterator
@@ -5127,6 +5126,24 @@ def _output_kinds(call: ast.Call, tree: ast.Module) -> set[str]:
     return kinds
 
 
+def _load_bwrap_sandbox():
+    """graders/common/bwrap_sandbox.py, loaded once per process under one name."""
+    if "bwrap_sandbox" not in sys.modules:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "bwrap_sandbox", Path(__file__).resolve().parent.parent / "common" / "bwrap_sandbox.py"
+        )
+        module = importlib.util.module_from_spec(spec)
+        sys.modules["bwrap_sandbox"] = module
+        spec.loader.exec_module(module)
+    return sys.modules["bwrap_sandbox"]
+
+
+_sandbox = _load_bwrap_sandbox()
+SandboxUnavailable = _sandbox.SandboxUnavailable
+
+
 @cache
 def _require_teardown_runner() -> None:
     """Check isolation with trusted code once, before scoring any answer."""
@@ -5139,7 +5156,7 @@ async def teardown_office(client, office_id):
                 await client.delete(kind=kind, id=node.id)
 """)
     if error := _check_teardown(probe, preflight=True):
-        raise SystemExit(f"Teardown sandbox self-test failed: {error}")
+        raise SandboxUnavailable(f"Teardown sandbox self-test failed: {error}")
 
 
 def _isolated_source(tree: ast.Module, *, keep: tuple[str, ...] = ()) -> str:
@@ -5173,15 +5190,13 @@ def _run_isolated(
 
     The runner reads the source on stdin and prints its verdict. Returns the
     verdict, or None when the runner did not finish. On ``preflight``, a
-    runner that cannot start raises ``SystemExit``, so grading stops without
-    a score.
+    runner that cannot start raises ``SandboxUnavailable``, so grading stops
+    without a score.
     """
-    here = Path(__file__).parent
+    here = Path(__file__).resolve().parent
     python = "/usr/bin/python3"
     stdlib = "/usr/lib/" + Path(python).resolve().name
-    command = [
-        "/usr/bin/bwrap", "--unshare-all", "--unshare-user", "--disable-userns",
-        "--die-with-parent", "--new-session", "--clearenv", "--cap-drop", "ALL",
+    options = [
         "--ro-bind", python, "/python", "--ro-bind", stdlib, stdlib,
         "--ro-bind", str(here / runner_name), "/runner.py",
         "--ro-bind", str(here / "sandbox_lockdown.py"), "/sandbox_lockdown.py",
@@ -5192,25 +5207,23 @@ def _run_isolated(
         "libexpat.so.1", "libffi.so.8", "libseccomp.so.2", "libssl.so.3", "libcrypto.so.3",
     ):
         path = "/lib/x86_64-linux-gnu/" + library
-        command.extend(["--ro-bind", path, path])
-    command.extend(["--remount-ro", "/", "--", "/python", "-ISB", "/runner.py"])
-    try:
-        with tempfile.TemporaryFile() as result:
-            process = subprocess.run(
-                command, input=source.encode(), env={}, cwd="/", timeout=timeout,
-                stdout=result, stderr=subprocess.PIPE if preflight else subprocess.DEVNULL,
+        options.extend(["--ro-bind", path, path])
+    command = _sandbox.command(options, ["/python", "-ISB", "/runner.py"])
+    if preflight:
+        result = _sandbox.require_start(
+            command, timeout=timeout, input=source.encode(), what=what,
+            accept=lambda result: result.returncode == 0,
+        )
+    else:
+        try:
+            result = _sandbox.run(
+                command, timeout=timeout, input=source.encode(), stdout_limit=limit, keep_stderr=False
             )
-            if process.returncode:
-                if preflight:
-                    detail = process.stderr.decode(errors="replace").strip() or f"exit {process.returncode}"
-                    raise SystemExit(f"{what} (bwrap, Python, libseccomp): {detail}")
-                return None
-            result.seek(0)
-            return result.read(limit).strip()
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        if preflight:
-            raise SystemExit(f"{what} /usr/bin/bwrap: {exc}") from exc
-        return None
+        except subprocess.TimeoutExpired:
+            return None
+        if result.returncode:
+            return None
+    return result.stdout[:limit].strip()
 
 
 def _check_teardown(tree: ast.Module, *, preflight: bool = False) -> str | None:
@@ -5433,7 +5446,7 @@ def _require_batch_lookup_runner() -> None:
     failed = {c: m for c, (ok, m) in _batch_lookup_verdict(_BATCH_LOOKUP_PROBE).items() if not ok}
     if failed:
         _batch_lookup_verdicts.pop(_BATCH_LOOKUP_PROBE, None)
-        raise SystemExit(f"Batch lookup sandbox self-test failed: {failed}")
+        raise SandboxUnavailable(f"Batch lookup sandbox self-test failed: {failed}")
 
 
 def _batch_lookup_check(claim: str):
@@ -5576,6 +5589,8 @@ def run_checks(check_names: list[str], output_path: Path) -> dict:
                 ok, msg = fn(output)
             else:
                 ok, msg = fn(tree, raw_text=raw)
+        except SandboxUnavailable:
+            raise
         except Exception as exc:  # defensive — never let one check crash all
             ok, msg = False, f"Error running check: {exc}"
 

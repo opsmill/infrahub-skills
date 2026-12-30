@@ -566,14 +566,42 @@ def _local_check_module(config: dict) -> str:
     return "checks.check_x"
 
 
-def _load_commit(root: Path, payload: list[str]) -> bool | None:
-    """Expose only the system Python runtime, trusted runner and synthetic repository."""
+def _load_bwrap_sandbox():
+    """graders/common/bwrap_sandbox.py, loaded once per process under one name."""
+    if "bwrap_sandbox" not in sys.modules:
+        spec = importlib.util.spec_from_file_location(
+            "bwrap_sandbox", Path(__file__).resolve().parent.parent / "common" / "bwrap_sandbox.py"
+        )
+        module = importlib.util.module_from_spec(spec)
+        sys.modules["bwrap_sandbox"] = module
+        spec.loader.exec_module(module)
+    return sys.modules["bwrap_sandbox"]
+
+
+_sandbox = _load_bwrap_sandbox()
+SandboxUnavailable = _sandbox.SandboxUnavailable
+
+
+def _commit_verdict(result) -> bool | None:
+    if result.returncode or len(result.stderr) >= 1024:
+        return None
+    try:
+        matches = json.loads(result.stdout)
+    except (ValueError, RecursionError):
+        return None
+    return matches if isinstance(matches, bool) else None
+
+
+def _load_commit(root: Path, payload: list[str], *, startup: bool = False) -> bool | None:
+    """Expose only the system Python runtime, trusted runner and synthetic repository.
+
+    With ``startup``, the payload is the known correct answer: anything but a
+    ``True`` verdict raises ``SandboxUnavailable`` with the Bubblewrap error.
+    """
     runner = Path(__file__).with_name("commit_runner.py")
     python = "/usr/bin/python3"
     stdlib = "/usr/lib/" + Path(python).resolve().name
-    command = [
-        "/usr/bin/bwrap", "--unshare-all", "--unshare-user", "--disable-userns",
-        "--die-with-parent", "--new-session", "--clearenv", "--cap-drop", "ALL",
+    options = [
         "--ro-bind", python, "/python", "--ro-bind", stdlib, stdlib,
         "--ro-bind", str(root), "/repo",
         "--ro-bind", str(runner), "/runner.py",
@@ -584,26 +612,25 @@ def _load_commit(root: Path, payload: list[str]) -> bool | None:
         "libexpat.so.1", "libffi.so.8", "libseccomp.so.2", "libssl.so.3", "libcrypto.so.3",
     ):
         path = "/lib/x86_64-linux-gnu/" + library
-        command.extend(["--ro-bind", path, path])
-    command.extend(["--remount-ro", "/", "--", "/python", "-ISB", "/runner.py"])
+        options.extend(["--ro-bind", path, path])
+    command = _sandbox.command(options, ["/python", "-ISB", "/runner.py"])
+    data = json.dumps(payload).encode()
 
+    if startup:
+        _sandbox.require_start(
+            command, timeout=5, input=data, what="Shared import sandbox",
+            accept=lambda result: _commit_verdict(result) is True,
+        )
+        return True
     try:
-        with tempfile.TemporaryFile() as result, tempfile.TemporaryFile() as output:
-            process = subprocess.run(
-                command, input=json.dumps(payload).encode(), env={}, cwd="/", timeout=5,
-                stdout=result, stderr=output,
-            )
-            if process.returncode or output.tell() >= 1024:
-                return None
-            result.seek(0)
-            matches = json.loads(result.read(1025))
-    except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
+        result = _sandbox.run(command, timeout=5, input=data, stdout_limit=1025)
+    except subprocess.TimeoutExpired:
         return None
-    return matches if isinstance(matches, bool) else None
+    return _commit_verdict(result)
 
 
 def _verify_commit_imports(
-    source: str, module: str, package: str,
+    source: str, module: str, package: str, *, startup: bool = False,
 ) -> tuple[bool, str]:
     if not package.isidentifier() or not all(part.isidentifier() for part in module.split(".")):
         return False, "invalid check or package name"
@@ -647,7 +674,7 @@ def _verify_commit_imports(
         check.parent.mkdir(parents=True, exist_ok=True)
         check.write_text(source)
         for prefix in ("commits.sample.", ""):
-            resolved = _load_commit(root, [prefix, module, package])
+            resolved = _load_commit(root, [prefix, module, package], startup=startup)
             if resolved is None:
                 return False, f"{prefix}{module} candidate sandbox terminated"
             if not resolved:
@@ -666,12 +693,12 @@ def require_commit_sandbox() -> None:
         "    def validate(self, data):\n"
         "        for message in plan(data): self.log_error(message)\n"
     )
-    ok, _ = _verify_commit_imports(source, "checks.probe", "netdomain")
+    try:
+        ok, message = _verify_commit_imports(source, "checks.probe", "netdomain", startup=True)
+    except OSError as exc:
+        raise SandboxUnavailable(f"Shared import sandbox: {exc}") from exc
     if not ok:
-        raise SystemExit(
-            "Shared import sandbox probe failed. Requires Linux x86-64, system Python 3, "
-            "bubblewrap, libseccomp2 and enabled user namespaces."
-        )
+        raise SandboxUnavailable(f"Shared import sandbox probe failed: {message}")
 
 
 def _module_import_sites(tree: ast.Module) -> set[int]:
@@ -1608,6 +1635,8 @@ def run_checks(
                 dockerfile_raw=dockerfile_raw,
                 sh_raw=sh_raw,
             )
+        except SandboxUnavailable:
+            raise
         except Exception as exc:  # pragma: no cover
             ok, msg = False, f"Error running check: {exc}"
         if ok:

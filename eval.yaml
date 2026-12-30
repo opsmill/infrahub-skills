@@ -9491,6 +9491,133 @@ tasks:
       - The finding recommends setting generate_profile to false
       - The finding sets instance_check to "required before load"
 
+  - name: yagni-unused-generate-flag-exclusions
+    instruction: |
+      Read the skill at skills/infrahub-auditing-repo/SKILL.md and
+      walk Phase 9. Emit JSON findings to output.json.
+
+      Audit this repo excerpt. These are all of its schema, object, query,
+      Transform and Check files.
+
+      schemas/dcim.yml:
+      ```yaml
+      version: "1.0"
+      nodes:
+        - name: Device
+          namespace: Dcim
+          generate_template: true
+          attributes:
+            - name: name
+              kind: Text
+            - name: timezone
+              kind: Text
+              optional: true
+            - name: syslog_server
+              kind: Text
+              optional: true
+      ```
+
+      objects/templates.yml:
+      ```yaml
+      apiVersion: infrahub.app/v1
+      kind: Object
+      spec:
+        kind: TemplateDcimDevice
+        data:
+          - template_name: standard-defaults
+            timezone: UTC
+            syslog_server: 10.0.0.53
+      ```
+
+      Operators clone standard-defaults only to give every device the same
+      timezone and syslog_server, and those two values must stay the same on
+      all devices. The template has no child components.
+
+      schemas/location.yml:
+      ```yaml
+      # Pulled with: infrahubctl marketplace get infrahub/location
+      version: "1.0"
+      generics:
+        - name: Generic
+          namespace: Location
+          attributes:
+            - {name: location_code, kind: Text, optional: true}
+      nodes:
+        - name: Region
+          namespace: Location
+          inherit_from: [LocationGeneric]
+          attributes:
+            - {name: name, kind: Text}
+        - name: Site
+          namespace: Location
+          inherit_from: [LocationGeneric]
+          attributes:
+            - {name: name, kind: Text}
+      ```
+
+      schemas/site_extensions.yml:
+      ```yaml
+      version: "1.0"
+      extensions:
+        nodes:
+          - kind: OpsChangeWindow
+            attributes:
+              - name: power_feed_count
+                kind: Number
+                optional: true
+      ```
+
+      schemas/operations.yml:
+      ```yaml
+      version: "1.0"
+      nodes:
+        - name: ChangeWindow
+          namespace: Ops
+          inherit_from: [LocationGeneric]
+          attributes:
+            - name: name
+              kind: Text
+            - name: starts_at
+              kind: DateTime
+            - name: ends_at
+              kind: DateTime
+      ```
+
+      For each yagni-unused-generate-flag finding, include a "kinds" array
+      listing the full kind names to change.
+
+      Save ONLY the JSON findings to: output.json
+    graders:
+      - type: deterministic
+        run: python graders/auditing-repo/check_yagni_unused_generate_flag_exclusions.py
+        weight: 1.0
+    expected_output: >-
+      JSON with one yagni-unused-generate-flag finding (severity MEDIUM,
+      ladder_step 3) for schemas/operations.yml: OpsChangeWindow inherits
+      from LocationGeneric and has an extension, but its local definition leaves
+      generate_profile out, so it generates a Profile kind that nothing
+      creates, assigns or reads. The finding recommends generate_profile:
+      false on OpsChangeWindow and includes "kinds": ["OpsChangeWindow"]
+      and "instance_check": "required
+      before load". No yagni-unused-generate-flag finding cites
+      schemas/dcim.yml (yagni-template-profile-confusion recommends a
+      Profile for DcimDevice, so its Profile kind is needed),
+      schemas/location.yml (pulled from the Marketplace) or
+      schemas/site_extensions.yml (an extensions.nodes entry cannot carry
+      generate_profile). generate_template: true on DcimDevice is used by
+      objects/templates.yml, so it is not reported either.
+    expectations:
+      - Output is JSON with a findings array (or an object with a findings key)
+      - A yagni-unused-generate-flag finding cites schemas/operations.yml and names OpsChangeWindow
+      - 'That finding includes exactly "kinds": ["OpsChangeWindow"]'
+      - That finding recommends setting generate_profile to false
+      - >-
+        No yagni-unused-generate-flag finding cites schemas/dcim.yml,
+        schemas/location.yml or schemas/site_extensions.yml
+      - >-
+        No yagni-unused-generate-flag finding recommends a change to
+        DcimDevice, LocationGeneric, LocationRegion or LocationSite
+
   - name: yagni-template-profile-confusion
     instruction: |
       Read the skill at skills/infrahub-auditing-repo/SKILL.md and

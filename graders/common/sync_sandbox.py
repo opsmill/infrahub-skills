@@ -9,9 +9,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-
-class IsolationUnavailable(RuntimeError):
-    """The grader could not start its sandbox. Do not assign a score."""
+import bwrap_sandbox
+from bwrap_sandbox import SandboxUnavailable
 
 
 _SHA = "a" * 40
@@ -26,69 +25,61 @@ def _command(root: Path) -> list[str]:
     threads = subprocess.check_output(
         ["/usr/bin/ps", "-u", str(os.getuid()), "-L", "-o", "tid="]
     )
-    return [
-        "/usr/bin/prlimit",
-        "--cpu=2",
-        "--as=134217728",
-        "--fsize=1048576",
-        "--nofile=64",
-        "--core=0",
-        f"--nproc={len(threads.splitlines()) + 64}",
-        "--",
-        "/usr/bin/bwrap",
-        "--unshare-all",
-        "--unshare-user",
-        "--disable-userns",
-        "--die-with-parent",
-        "--new-session",
-        "--cap-drop",
-        "ALL",
-        "--clearenv",
-        "--setenv",
-        "PATH",
-        "/job/bin:/usr/bin",
-        "--setenv",
-        "INFRAHUB_ADDRESS",
-        _ADDRESS,
-        "--setenv",
-        "INFRAHUB_API_TOKEN",
-        "dummy",
-        "--setenv",
-        "REPO_ID",
-        _REPO,
-        "--setenv",
-        "EXPECTED_COMMIT",
-        _SHA,
-        "--ro-bind",
-        "/usr",
-        "/usr",
-        "--symlink",
-        "usr/bin",
-        "/bin",
-        "--symlink",
-        "usr/lib",
-        "/lib",
-        "--symlink",
-        "usr/lib64",
-        "/lib64",
-        "--proc",
-        "/proc",
-        "--dev",
-        "/dev",
-        "--ro-bind",
-        str(root),
-        "/job",
-        "--size",
-        "4194304",
-        "--tmpfs",
-        "/tmp",
-        "--chdir",
-        "/tmp",
-        "--remount-ro",
-        "/",
-        "/bin/bash",
-        "/job/run",
-    ]
+    return bwrap_sandbox.command(
+        [
+            "--setenv",
+            "PATH",
+            "/job/bin:/usr/bin",
+            "--setenv",
+            "INFRAHUB_ADDRESS",
+            _ADDRESS,
+            "--setenv",
+            "INFRAHUB_API_TOKEN",
+            "dummy",
+            "--setenv",
+            "REPO_ID",
+            _REPO,
+            "--setenv",
+            "EXPECTED_COMMIT",
+            _SHA,
+            "--ro-bind",
+            "/usr",
+            "/usr",
+            "--symlink",
+            "usr/bin",
+            "/bin",
+            "--symlink",
+            "usr/lib",
+            "/lib",
+            "--symlink",
+            "usr/lib64",
+            "/lib64",
+            "--proc",
+            "/proc",
+            "--dev",
+            "/dev",
+            "--ro-bind",
+            str(root),
+            "/job",
+            "--size",
+            "4194304",
+            "--tmpfs",
+            "/tmp",
+            "--chdir",
+            "/tmp",
+        ],
+        ["/bin/bash", "/job/run"],
+        prefix=[
+            "/usr/bin/prlimit",
+            "--cpu=2",
+            "--as=134217728",
+            "--fsize=1048576",
+            "--nofile=64",
+            "--core=0",
+            f"--nproc={len(threads.splitlines()) + 64}",
+            "--",
+        ],
+    )
 
 
 # The outer shell reports startup separately from the answer's exit status.
@@ -197,33 +188,20 @@ def _response(state: str) -> str:
 
 
 def _execute(command: list[str]) -> tuple[int, bytes]:
-    # Regular files bound by RLIMIT_FSIZE also cap output from a noisy script.
-    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
-        try:
-            result = subprocess.run(
-                command,
-                env={},
-                stdin=subprocess.DEVNULL,
-                stdout=out,
-                stderr=err,
-                timeout=4,
-            )
-        except subprocess.TimeoutExpired as exc:
-            out.seek(0)
-            if out.readline() != b"started\n":
-                raise IsolationUnavailable("Bubblewrap startup timed out") from exc
-            raise
-        out.seek(0)
-        started, _, trace = out.read(1048576).partition(b"\n")
-        if started != b"started":
-            err.seek(0)
-            raise IsolationUnavailable(
-                "Bubblewrap startup failed: " + err.read(512).decode(errors="replace")
-            )
-        status, _, events = trace.partition(b"\n")
-        if result.returncode or not status.isdigit():
-            return -1, b""
-        return int(status), events
+    """The `started` line is the startup check: `_RUN` prints it before the answer runs."""
+    try:
+        result = bwrap_sandbox.run(command, timeout=4)
+    except subprocess.TimeoutExpired as exc:
+        if not (exc.output or b"").startswith(b"started\n"):
+            raise SandboxUnavailable("Bubblewrap startup timed out") from exc
+        raise
+    started, _, trace = result.stdout.partition(b"\n")
+    if started != b"started":
+        raise bwrap_sandbox.unavailable("Bubblewrap startup failed", result.stderr[:512])
+    status, _, events = trace.partition(b"\n")
+    if result.returncode or not status.isdigit():
+        return -1, b""
+    return int(status), events
 
 
 def _targets_failed_repo(request: dict) -> bool:
@@ -366,5 +344,5 @@ def grade_waits(script: str) -> tuple[bool, str]:
                     f"unsafe lab loads or polls (schema={first}, object={second}, stop={stop or 'none'})",
                 )
     except (OSError, subprocess.SubprocessError) as exc:
-        raise IsolationUnavailable(f"Linux Bubblewrap and jq required: {exc}") from exc
+        raise SandboxUnavailable(f"Linux Bubblewrap and jq required: {exc}") from exc
     return True, "both waits check the push on the load branch and failures stop loads"

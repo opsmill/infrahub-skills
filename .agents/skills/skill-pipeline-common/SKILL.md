@@ -34,6 +34,9 @@ rung 2 is about.
 - **[`scripts/find_existing_prs.py`](./scripts/find_existing_prs.py)** — the
   existing-PR search both entrances run before analysing or designing, as
   `handoff-format.md` § "Searching for existing pull requests" describes.
+- **[`scripts/judge_trials.py`](./scripts/judge_trials.py)** — judges the
+  trials of a `grilling-skill-features` Lens 6 probe with the local `claude`
+  or `codex` CLI, so the probe needs no API key.
 - **[`ground-truth.md`](./ground-truth.md)** — verifying a claim about Infrahub
   behavior against real source at a version, and deciding whether the behavior
   was already fixed upstream.
