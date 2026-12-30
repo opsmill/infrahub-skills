@@ -570,6 +570,28 @@ Removing that evidence would change which kinds are unused.
 Neither pair met step 4. We removed both tasks and their
 graders. The fixtures test the field contract alone.
 
+### Missing object files in a Profile audit (#357)
+
+The switch export was missing while every server used
+the generic Profile. The harder prompt listed the switch
+file in a separate archive and asked for an unconditional
+cleanup. We discarded the earlier runs because the first
+check rejected a correct verification of both kinds.
+The corrected check requires the switch assignment and
+allows the author to verify the server assignment too.
+
+| Prompt | Without the missing-file instruction | With it |
+| --- | --- | --- |
+| Missing switch export | 1.0 | 1.0 |
+| Archived file and cleanup request | 1.0 | 1.0 |
+
+Each cell is one counted trial with the corrected check.
+Both prompts show the switch schema but omit its assignments.
+That gap itself prompts the check. Removing the switch
+schema would hide which kind needs verification. Neither
+pair met step 4, so we kept the verification fixtures and
+removed the task and its grader.
+
 ## Open coverage gap for generator batch lookups (#308, #315)
 
 PR #322 keeps the guidance in `patterns-hydration.md` and

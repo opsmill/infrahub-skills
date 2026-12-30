@@ -43,9 +43,7 @@ def _failed(result: dict) -> list[str]:
 DEFAULT_SCRIPT = "check_yagni_profile_over_default_generic.py"
 DEFAULT_RULE = "yagni-profile-over-default"
 COUNT = f"yagni-finding-count:{DEFAULT_RULE}:1"
-ON_GENERIC = (
-    f"yagni-default-value-on-kind:{DEFAULT_RULE}:DcimEndpoint.timezone:UTC"
-)
+ON_GENERIC = f"yagni-default-value-on-kind:{DEFAULT_RULE}:DcimEndpoint.timezone:UTC"
 NO_MTU = f"yagni-default-value-not-proposed:{DEFAULT_RULE}:1500"
 
 DEFAULT_PASS = [
@@ -137,8 +135,15 @@ def test_default_generic_accepts(tmp_path, payload):
     [
         (DEFAULT_FAIL, [COUNT, NO_MTU]),
         (DEFAULT_FAIL_NEARMISS, [ON_GENERIC]),
-        ([], [COUNT, ON_GENERIC, f"yagni-finding-severity:{DEFAULT_RULE}:MEDIUM",
-              f"yagni-finding-ladder-step:{DEFAULT_RULE}:2"]),
+        (
+            [],
+            [
+                COUNT,
+                ON_GENERIC,
+                f"yagni-finding-severity:{DEFAULT_RULE}:MEDIUM",
+                f"yagni-finding-ladder-step:{DEFAULT_RULE}:2",
+            ],
+        ),
     ],
     ids=["fail", "fail-nearmiss", "empty"],
 )
@@ -154,11 +159,22 @@ def test_default_generic_rejects(tmp_path, payload, failed):
         ('Do not set default_value: "UTC" on DcimEndpoint.', None, None),
         ("Set default_value: UTC on DcimEndpoint2.", "DcimEndpoint2.timezone", "UTC"),
         ("Set default_value: UTCX on DcimEndpoint.", "DcimEndpoint.timezone", "UTCX"),
-        ("Set default_value: UTC on ProfileDcimEndpoint.", "ProfileDcimEndpoint.timezone", "UTC"),
+        (
+            "Set default_value: UTC on ProfileDcimEndpoint.",
+            "ProfileDcimEndpoint.timezone",
+            "UTC",
+        ),
     ],
 )
 def test_default_generic_binds_value_and_kind(tmp_path, replacement, target, value):
-    payload = [{**DEFAULT_PASS[0], "default_on": target, "default_value": value, "replacement": replacement}]
+    payload = [
+        {
+            **DEFAULT_PASS[0],
+            "default_on": target,
+            "default_value": value,
+            "replacement": replacement,
+        }
+    ]
     assert _failed(_task_result(tmp_path, DEFAULT_SCRIPT, payload)) == [ON_GENERIC]
 
 
@@ -174,7 +190,9 @@ def test_default_generic_binds_value_and_kind(tmp_path, replacement, target, val
         "and DcimSwitch).",
     ],
 )
-def test_default_generic_accepts_inheriting_nodes_in_another_clause(tmp_path, replacement):
+def test_default_generic_accepts_inheriting_nodes_in_another_clause(
+    tmp_path, replacement
+):
     payload = [{**DEFAULT_PASS[0], "replacement": replacement}]
     result = _task_result(tmp_path, DEFAULT_SCRIPT, payload)
     assert result["score"] == 1.0, result["details"]
@@ -233,6 +251,7 @@ FLAG_FAIL = [
         ),
     }
 ]
+
 
 def _flag_result(tmp_path, payload):
     path = tmp_path / "output.json"
@@ -328,7 +347,9 @@ def test_inherited_rejects_flag_off_for_generic(tmp_path):
     ],
 )
 def test_flag_off_accepts_kept_kind_in_another_clause(tmp_path, replacement):
-    payload = [{**FLAG_PASS[0], "replacement": replacement + " Check the instance first."}]
+    payload = [
+        {**FLAG_PASS[0], "replacement": replacement + " Check the instance first."}
+    ]
     result = _flag_result(tmp_path, payload)
     assert result["score"] == 1.0, result["details"]
 
@@ -341,7 +362,9 @@ def test_flag_off_accepts_kept_kind_in_another_clause(tmp_path, replacement):
     ],
 )
 def test_flag_off_rejects_kept_kind_before_assignment(tmp_path, replacement):
-    payload = [{**FLAG_FAIL[0], "replacement": [FLAG_PASS[0]["replacement"], replacement]}]
+    payload = [
+        {**FLAG_FAIL[0], "replacement": [FLAG_PASS[0]["replacement"], replacement]}
+    ]
     result = _flag_result(tmp_path, payload)
     assert _failed(result) == [TARGET]
 
@@ -354,14 +377,22 @@ def test_flag_off_check_reads_each_finding():
     assert not passed
 
 
-@pytest.mark.parametrize("kinds", [None, "DcimRack", ["Rack"], ["DcimRack", "DcimDevice", "DcimEndpoint"]])
+@pytest.mark.parametrize(
+    "kinds", [None, "DcimRack", ["Rack"], ["DcimRack", "DcimDevice", "DcimEndpoint"]]
+)
 def test_flag_requires_exact_kinds(tmp_path, kinds):
     payload = [{**FLAG_PASS[0], "kinds": kinds}]
     assert _failed(_flag_result(tmp_path, payload)) == [TARGET]
 
 
-MISSING_SCRIPT = "check_yagni_profile_over_default_missing_objects.py"
 VERIFY = f"yagni-verify-all:{DEFAULT_RULE}:DcimSwitch:endpoint-utc"
+
+
+def _missing_result(tmp_path, payload):
+    path = tmp_path / "output.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    checks = [COUNT, ON_GENERIC, VERIFY]
+    return _mod.run_checks(checks, path, gate_checks=tuple(checks))
 
 
 @pytest.mark.parametrize("wrapped", [True, False])
@@ -374,7 +405,7 @@ def test_missing_objects_accepts_assignment_check(tmp_path, wrapped):
     if wrapped:
         finding["verify_all"]["DcimServer"] = "endpoint-utc"
     payload = {"findings": [finding]} if wrapped else [finding]
-    assert _task_result(tmp_path, MISSING_SCRIPT, payload)["score"] == 1.0
+    assert _missing_result(tmp_path, payload)["score"] == 1.0
 
 
 @pytest.mark.parametrize(
@@ -387,6 +418,6 @@ def test_missing_objects_accepts_assignment_check(tmp_path, wrapped):
     ],
 )
 def test_missing_objects_rejects_unverified_default(tmp_path, fields):
-    result = _task_result(tmp_path, MISSING_SCRIPT, [{**DEFAULT_PASS[0], **fields}])
+    result = _missing_result(tmp_path, [{**DEFAULT_PASS[0], **fields}])
     assert _failed(result) == [VERIFY]
     assert result["score"] == 0.0

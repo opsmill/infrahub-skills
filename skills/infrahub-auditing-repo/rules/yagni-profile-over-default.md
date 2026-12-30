@@ -71,10 +71,7 @@ that operators re-tune centrally. One constant value is a
    report the Profile. When the repository does not show them,
    for example because an inheriting node's schema or its object
    files are missing, report the Profile and name in the finding
-   what the author must check. For missing object files, include
-   `verify_all` in the finding. Map each missing kind to the
-   Profile name the author must confirm on every object before
-   replacing the Profile, e.g. `{"DcimSensor": "poll-fast"}`.
+   what the author must check.
 
 [inherit-from-interface]: https://github.com/opsmill/infrahub/blob/infrahub-v1.12.7/backend/infrahub/core/schema/node_inheritance_handler.py#L42-L46
 
@@ -119,6 +116,9 @@ that operators re-tune centrally. One constant value is a
 
 Emit one finding per over-modeled Profile:
 `{ "rule": "yagni-profile-over-default", "severity": "MEDIUM", "ladder_step": 2, "file": "<schema or profile file>", "line": "<n>", "default_on": "<Kind.attribute>", "default_value": "<value>", "replacement": "<default_value on the node or generic, and the Profile to drop>" }`
+
+For an assignment check, include `verify_all` mapping each kind
+to the Profile name required on every object.
 
 Put the full kind and attribute in `default_on` and the proposed
 schema value in `default_value`. The `replacement` tells the author to
