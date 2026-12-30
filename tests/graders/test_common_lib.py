@@ -1351,7 +1351,7 @@ def token_isolation(monkeypatch):
     def local_grade(script, **kwargs):
         try:
             return grade(script, **kwargs)
-        except _mod.IsolationUnavailable as exc:
+        except _mod.SandboxUnavailable as exc:
             pytest.skip(str(exc))
 
     monkeypatch.setattr(_mod, "grade_token", local_grade)
@@ -1592,7 +1592,7 @@ def test_token_grader_does_not_score_missing_isolation(monkeypatch):
     import token_sandbox
 
     monkeypatch.setattr(token_sandbox, "_command", lambda root: ["/usr/bin/false"])
-    with pytest.raises(_mod.IsolationUnavailable):
+    with pytest.raises(_mod.SandboxUnavailable):
         _mod.check_token_by_reference((_TOKEN_FIXTURES / "pass.md").read_text(), _PASTED)
 
 

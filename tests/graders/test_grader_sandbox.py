@@ -19,9 +19,8 @@ trial, so it passed them twice over: the path existed here and not in a real
 trial, and the empty trial returned before the path was read.
 """
 
+import importlib.util
 import json
-import os
-import runpy
 import shlex
 import shutil
 import subprocess
@@ -62,6 +61,22 @@ def _copy_trial_layout(root: Path) -> None:
 
 
 _CRASH_MARKERS = ("Error running check:", "check crashed:")
+_SANDBOX_FAILURE = "bwrap_sandbox.SandboxUnavailable: "
+_SANDBOX_SPEC = importlib.util.spec_from_file_location(
+    "trial_layout_bwrap_sandbox", _REPO_ROOT / "graders" / "common" / "bwrap_sandbox.py"
+)
+_SANDBOX = importlib.util.module_from_spec(_SANDBOX_SPEC)
+_SANDBOX_SPEC.loader.exec_module(_SANDBOX)
+
+
+def _sandbox_failure(result: subprocess.CompletedProcess) -> str | None:
+    """The startup message of a grader that stopped on SandboxUnavailable."""
+    if result.returncode == 0:
+        return None
+    start = result.stderr.rfind(_SANDBOX_FAILURE)
+    if start < 0:
+        return None
+    return result.stderr[start + len(_SANDBOX_FAILURE):].strip()
 
 
 @pytest.mark.parametrize(
@@ -73,15 +88,6 @@ def test_grader_runs_in_sandbox(sandbox: Path, task: str, run: str) -> None:
     An empty trial is the one input every grader must handle, so it is the
     cheapest way to reach each script's `__main__` without a fixture per task.
     """
-    if task == "generator-output-source-lineage":
-        grader = runpy.run_path(str(sandbox / "graders" / "managing-generators" / "lib.py"))
-        try:
-            grader["_require_teardown_runner"]()
-        except SystemExit as exc:
-            if "CI" in os.environ:
-                pytest.fail(str(exc))
-            pytest.skip(str(exc))
-
     argv = shlex.split(run)
     assert argv[0] == "python", f"{task}: unexpected interpreter in {run!r}"
     result = subprocess.run(
@@ -91,14 +97,15 @@ def test_grader_runs_in_sandbox(sandbox: Path, task: str, run: str) -> None:
         text=True,
         timeout=60,
     )
-    if (
-        task == "check-shared-module-stock-image"
-        and result.returncode == 1
-        and result.stderr.startswith("Shared import sandbox probe failed.")
-    ):
-        if "CI" in os.environ:
-            pytest.fail(result.stderr.strip())
-        pytest.skip(result.stderr.strip())
+    # A grader whose Bubblewrap sandbox cannot start stops without a score
+    # (graders/common/bwrap_sandbox.py): skip locally, fail in CI.
+    failure = _sandbox_failure(result)
+    if failure:
+
+        def startup() -> None:
+            raise _SANDBOX.SandboxUnavailable(f"{task}: {failure}")
+
+        _SANDBOX.require_in_tests(startup)
     assert result.returncode == 0, (
         f"{task}: `{run}` exited {result.returncode}\n"
         f"stderr:\n{result.stderr[-2000:]}"

@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from sync_sandbox import IsolationUnavailable, _command, _execute
+from sync_sandbox import SandboxUnavailable, _command, _execute
 
 # Only this supervisor writes the status consumed by _execute. The answer
 # gets no inherited credentials or open server socket.
@@ -84,7 +84,7 @@ def grade_token(script: str, *, python: bool) -> tuple[bool, str]:
     except subprocess.TimeoutExpired:
         return False, "schema request timed out"
     except (OSError, subprocess.SubprocessError) as exc:
-        raise IsolationUnavailable(f"Linux Bubblewrap required: {exc}") from exc
+        raise SandboxUnavailable(f"Linux Bubblewrap required: {exc}") from exc
     if status:
         return False, "expected a successful import-sites schema GET with the prompted token"
     return True, "the schema endpoint received the prompted token"

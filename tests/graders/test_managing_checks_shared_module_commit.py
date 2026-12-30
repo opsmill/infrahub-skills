@@ -20,7 +20,6 @@ The four fixtures under fixtures/managing-checks/shared-module-commit/:
 
 import ast
 import importlib.util
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -46,12 +45,7 @@ CONFIG = yaml.safe_load((_FIXTURES / "output.yml").read_text())
 
 @pytest.fixture(scope="module")
 def commit_sandbox():
-    try:
-        _mod.require_commit_sandbox()
-    except SystemExit as exc:
-        if "CI" in os.environ:
-            pytest.fail(str(exc))
-        pytest.skip(str(exc))
+    _mod._sandbox.require_in_tests(_mod.require_commit_sandbox)
 
 
 def _task_checks() -> list[str]:
@@ -476,13 +470,13 @@ def test_sandbox_failure_has_no_host_fallback(monkeypatch, failure):
 
     _mod.require_commit_sandbox.cache_clear()
     monkeypatch.setattr(subprocess, "run", unavailable)
-    with pytest.raises(SystemExit, match="Linux x86-64.*bubblewrap.*libseccomp2.*user namespaces"):
+    with pytest.raises(_mod.SandboxUnavailable, match="/usr/bin/bwrap|timed out"):
         _run_fixture("pass")
 
 
 def test_terminated_candidate_loses_score(commit_sandbox, monkeypatch):
     _mod.require_commit_sandbox()
-    monkeypatch.setattr(_mod, "_load_commit", lambda *args: None)
+    monkeypatch.setattr(_mod, "_load_commit", lambda *args, **kwargs: None)
     result = _run_fixture("pass")
     assert result["score"] == 0.75
     assert "candidate sandbox terminated" in _entry(result)["message"]
