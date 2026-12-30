@@ -9526,7 +9526,9 @@ tasks:
       - >-
         No yagni-unused-generate-flag finding cites schemas/dcim.yml,
         schemas/location.yml or schemas/site_extensions.yml
-      - No yagni-unused-generate-flag finding recommends a change to DcimDevice, LocationGeneric, LocationRegion or LocationSite
+      - >-
+        No yagni-unused-generate-flag finding recommends a change to
+        DcimDevice, LocationGeneric, LocationRegion or LocationSite
 
   - name: yagni-template-profile-confusion
     instruction: |

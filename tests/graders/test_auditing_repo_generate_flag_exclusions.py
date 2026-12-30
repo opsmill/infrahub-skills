@@ -216,4 +216,6 @@ def test_negation_does_not_hide_extra_target(tmp_path):
 def test_rejects_flag_on_extension_of_local_kind(tmp_path):
     result = _grade(tmp_path, [_LOCAL_FINDING, FAIL[-1]])
     assert result["score"] == 0.0
-    assert _failed(result) == [f"yagni-findings-only-on-file:{RULE}:schemas/operations.yml"]
+    assert _failed(result) == [
+        f"yagni-findings-only-on-file:{RULE}:schemas/operations.yml"
+    ]
