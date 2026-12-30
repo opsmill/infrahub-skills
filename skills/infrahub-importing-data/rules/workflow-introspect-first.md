@@ -75,11 +75,10 @@ all the kinds you need.
    different server than the configured one). Send a
    `GET` request to `/api/schema?branch=<name>` on the
    Infrahub server, with the header
-   `X-INFRAHUB-KEY: $INFRAHUB_API_TOKEN`. Refer to the
-   variable, never to the token value, and have the
-   user set it as
+   `X-INFRAHUB-KEY: $INFRAHUB_API_TOKEN`. The user sets
+   the variable as step 3 of
    [../../infrahub-common/rules/connectivity-server-check.md](../../infrahub-common/rules/connectivity-server-check.md)
-   step 3 shows. Read each target kind from
+   shows. Read each target kind from
    the `nodes` list in the JSON response. If you save
    the response, use a temporary file outside the
    repository and delete it afterwards, so it never
