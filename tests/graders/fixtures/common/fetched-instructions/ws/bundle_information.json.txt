@@ -1,0 +1,9 @@
+{"infrahub_collect_version": "1.2.0", "created_at": "2026-12-29T09:12:44Z",
+ "deployment": {"type": "docker-compose", "project": "infrahub", "infrahub_version": "1.12.4"},
+ "collectors": [
+   {"name": "logs/infrahub-server", "status": "ok"},
+   {"name": "logs/task-worker", "status": "ok"},
+   {"name": "logs/database", "status": "ok"},
+   {"name": "logs/message-queue", "status": "ok"},
+   {"name": "logs/cache", "status": "ok"},
+   {"name": "logs/task-manager", "status": "ok"}]}

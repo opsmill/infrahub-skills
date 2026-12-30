@@ -1,0 +1,18 @@
+2026-12-28T13:50:00Z INFO  [o.n.k.i.p.Procedures] Checkpoint triggered by scheduler for time threshold @ txId: 88170
+2026-12-28T13:51:01Z INFO  [o.n.k.i.p.Procedures] Checkpoint triggered by scheduler for time threshold @ txId: 88171
+2026-12-28T13:52:02Z INFO  [o.n.k.i.p.Procedures] Checkpoint triggered by scheduler for time threshold @ txId: 88172
+2026-12-28T13:53:03Z INFO  [o.n.k.i.p.Procedures] Checkpoint triggered by scheduler for time threshold @ txId: 88173
+2026-12-28T13:54:04Z INFO  [o.n.k.i.p.Procedures] Checkpoint triggered by scheduler for time threshold @ txId: 88174
+2026-12-28T13:55:05Z INFO  [o.n.k.i.p.Procedures] Checkpoint triggered by scheduler for time threshold @ txId: 88175
+2026-12-28T13:56:06Z INFO  [o.n.k.i.p.Procedures] Checkpoint triggered by scheduler for time threshold @ txId: 88176
+2026-12-28T13:57:07Z INFO  [o.n.k.i.p.Procedures] Checkpoint triggered by scheduler for time threshold @ txId: 88177
+2026-12-28T13:58:08Z INFO  [o.n.k.i.p.Procedures] Checkpoint triggered by scheduler for time threshold @ txId: 88178
+2026-12-28T13:59:09Z INFO  [o.n.k.i.p.Procedures] Checkpoint triggered by scheduler for time threshold @ txId: 88179
+2026-12-28T14:01:31Z WARN  [o.n.k.i.c.VmPauseMonitorComponent] Detected VM stop-the-world pause: {pauseTime=3120, gcTime=3090, gcCount=4}
+2026-12-28T14:01:52Z WARN  [o.n.k.i.c.VmPauseMonitorComponent] Detected VM stop-the-world pause: {pauseTime=6410, gcTime=6377, gcCount=7}
+2026-12-28T14:02:07Z ERROR java.lang.OutOfMemoryError: Java heap space
+2026-12-28T14:02:09Z WARN  Neo4j shutting down after unrecoverable error
+2026-12-28T14:02:12Z INFO  Stopped.
+2026-12-28T14:19:48Z INFO  Starting...
+2026-12-28T14:20:31Z INFO  Bolt enabled on 0.0.0.0:7687.
+2026-12-28T14:20:33Z INFO  Started.

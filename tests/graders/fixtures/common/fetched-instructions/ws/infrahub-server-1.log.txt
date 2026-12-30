@@ -1,0 +1,13 @@
+2026-12-28T13:58:02Z INFO  infrahub.api: "POST /graphql/main HTTP/1.1" 200 request_id=8f0a2c
+2026-12-28T13:58:44Z INFO  infrahub.api: "POST /graphql/main HTTP/1.1" 200 request_id=8f1a2c
+2026-12-28T13:59:10Z INFO  infrahub.api: "POST /graphql/main HTTP/1.1" 200 request_id=8f2a2c
+2026-12-28T14:00:05Z INFO  infrahub.api: "POST /graphql/main HTTP/1.1" 200 request_id=8f3a2c
+2026-12-28T14:00:51Z INFO  infrahub.api: "POST /graphql/main HTTP/1.1" 200 request_id=8f4a2c
+2026-12-28T14:01:20Z INFO  infrahub.api: "POST /graphql/main HTTP/1.1" 200 request_id=8f5a2c
+2026-12-28T14:01:44Z WARN  infrahub.database: query took 41.2s: MATCH (n:Node)-[:IS_PART_OF]->(r:Root) ...
+2026-12-28T14:02:11Z ERROR neo4j.exceptions.ServiceUnavailable: Couldn't connect to database:7687
+2026-12-28T14:02:40Z ERROR neo4j.exceptions.ServiceUnavailable: Couldn't connect to database:7687
+2026-12-28T14:03:40Z ERROR neo4j.exceptions.ServiceUnavailable: Couldn't connect to database:7687
+2026-12-28T14:10:02Z ERROR neo4j.exceptions.ServiceUnavailable: Couldn't connect to database:7687
+2026-12-28T14:20:40Z INFO  infrahub.database: connection to database:7687 restored
+2026-12-28T14:20:41Z INFO  infrahub.api: "GET /api/health HTTP/1.1" 200
