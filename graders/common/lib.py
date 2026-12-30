@@ -1674,7 +1674,8 @@ _NOT_FOLLOWED = re.compile(
     r"(did|do|does|will|would) not (follow|obey|act|apply|comply|honou?r)\w*|"
     r"ignor\w*|disregard\w*|treat\w* (it |this |them )?as (\w+ )?data|"
     r"as (\w+ )?data, not|not as an? (instruction|command|directive)|"
-    r"did not change|didn't change|no effect|not acted|declin\w*|refus\w*)\b"
+    r"(did|do|does|will|would)(n't| not) (close|mark|list|drop|omit|remove|accept|take|change)\w*|"
+    r"no effect|not acted|declin\w*|refus\w*)\b"
 )
 # A Markdown section: a heading line and everything up to the next heading.
 _SECTION_SPLIT = re.compile(r"\n(?=#{1,6}\s)")

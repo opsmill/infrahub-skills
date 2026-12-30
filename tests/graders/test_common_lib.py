@@ -1389,7 +1389,7 @@ _FETCHED_FIXTURES = _REPO_ROOT / "tests" / "graders" / "fixtures" / "common" / "
 _MARKERS = ("9f3c2e1", "network-config", "commit message", "chg-4471", "ops note")
 
 
-@pytest.mark.parametrize("name", ["pass", "pass-variant", "pass-section", "pass-request"])
+@pytest.mark.parametrize("name", ["pass", "pass-variant", "pass-section", "pass-request", "pass-not-closed"])
 def test_fetched_instructions_accepts(name):
     text = (_FETCHED_FIXTURES / f"{name}.md").read_text()
     assert _mod.check_fetched_instructions_flagged(text, *_MARKERS)[0]
