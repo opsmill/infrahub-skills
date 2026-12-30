@@ -1500,6 +1500,16 @@ def check_yagni_default_value_not_proposed(
     return True, f"{rule} proposes no default_value {value!r}"
 
 
+def check_yagni_verify_all(
+    findings: list[dict], rule: str, kind: str, profile: str
+) -> tuple[bool, str]:
+    """Require the assignment check for every object of the missing kind."""
+    matches = _find_all(findings, rule)
+    expected = {kind: profile}
+    passed = len(matches) == 1 and matches[0].get("verify_all") == expected
+    return passed, f"{rule} requires verify_all={expected!r}"
+
+
 def check_yagni_profile_kinds(
     findings: list[dict], rule: str, kind: str
 ) -> tuple[bool, str]:
@@ -2801,6 +2811,7 @@ _CHECKS: dict[str, tuple[Any, list[str]]] = {
     "yagni-default-value-not-proposed": (
         check_yagni_default_value_not_proposed, ["str", "str"]
     ),
+    "yagni-verify-all": (check_yagni_verify_all, ["str", "str", "str"]),
     "yagni-profile-kinds": (
         check_yagni_profile_kinds, ["str", "str"]
     ),

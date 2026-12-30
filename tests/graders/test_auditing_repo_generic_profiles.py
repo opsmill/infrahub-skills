@@ -367,3 +367,33 @@ def test_flag_requires_exact_kinds(tmp_path, kinds):
     for script, _ in (INHERITED, QUERY):
         payload = [{**FLAG_PASS[0], "kinds": kinds}]
         assert _failed(_task_result(tmp_path, script, payload)) == [TARGET]
+
+
+MISSING_SCRIPT = "check_yagni_profile_over_default_missing_objects.py"
+VERIFY = f"yagni-verify-all:{DEFAULT_RULE}:DcimSwitch:endpoint-utc"
+
+
+@pytest.mark.parametrize("wrapped", [True, False])
+def test_missing_objects_accepts_assignment_check(tmp_path, wrapped):
+    finding = {
+        **DEFAULT_PASS[0],
+        "verify_all": {"DcimSwitch": "endpoint-utc"},
+        "replacement": "First confirm that every DcimSwitch has endpoint-utc.",
+    }
+    payload = {"findings": [finding]} if wrapped else [finding]
+    assert _task_result(tmp_path, MISSING_SCRIPT, payload)["score"] == 1.0
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {},
+        {"verify_all": "Check the instance"},
+        {"verify_all": {"DcimServer": "endpoint-utc"}},
+        {"verify_all": {"DcimSwitch": "another-profile"}},
+    ],
+)
+def test_missing_objects_rejects_unverified_default(tmp_path, fields):
+    result = _task_result(tmp_path, MISSING_SCRIPT, [{**DEFAULT_PASS[0], **fields}])
+    assert _failed(result) == [VERIFY]
+    assert result["score"] == 0.0

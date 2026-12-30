@@ -71,7 +71,10 @@ that operators re-tune centrally. One constant value is a
    report the Profile. When the repository does not show them,
    for example because an inheriting node's schema or its object
    files are missing, report the Profile and name in the finding
-   what the author must check.
+   what the author must check. For missing object files, include
+   `verify_all` in the finding. Map each missing kind to the
+   Profile name the author must confirm on every object before
+   replacing the Profile, e.g. `{"DcimSensor": "poll-fast"}`.
 
 [inherit-from-interface]: https://github.com/opsmill/infrahub/blob/infrahub-v1.12.7/backend/infrahub/core/schema/node_inheritance_handler.py#L42-L46
 
