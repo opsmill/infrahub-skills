@@ -59,6 +59,10 @@ class Schema(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
+for program in ("/usr/bin/curl", "/usr/bin/openssl"):
+    if not Path(program).is_file() or not os.access(program, os.X_OK):
+        raise SystemExit(f"{program} is missing or not executable")
+
 # Generate a certificate for this namespace only. Remove the private key
 # before the answer runs and give both clients the public trust anchor.
 cert = "/tmp/loopback.pem"
@@ -85,8 +89,6 @@ with HTTPServer(("127.0.0.1", 8765), Schema) as server:
     else:
         command = ["/bin/bash", "-s"]
         data = Path("/job/answer").read_bytes().rstrip() + b"\n" + data
-    if not Path("/usr/bin/curl").is_file():
-        raise RuntimeError("curl is missing")
     print("started", flush=True)
     with subprocess.Popen(
         command,

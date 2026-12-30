@@ -1662,6 +1662,26 @@ def test_python_requires_the_actual_schema_request(before, after, token_isolatio
     assert "schema GET" in reason or "no X-INFRAHUB-KEY" in reason
 
 
+@pytest.mark.parametrize("program", ["curl", "openssl"])
+def test_token_grader_names_missing_program_before_scoring(program, monkeypatch, token_isolation):
+    import token_sandbox
+
+    text = (_TOKEN_FIXTURES / "pass.md").read_text()
+    assert _mod.check_token_by_reference(text, _PASTED)[0]
+    command = token_sandbox._command
+
+    def hide_program(root):
+        args = command(root)
+        index = args.index("--remount-ro")
+        args[index:index] = ["--ro-bind", "/dev/null", f"/usr/bin/{program}"]
+        return args
+
+    monkeypatch.setattr(token_sandbox, "_command", hide_program)
+    with pytest.raises(_mod.SandboxUnavailable) as exc:
+        token_sandbox.grade_token("true", python=False)
+    assert str(exc.value) == f"Bubblewrap startup failed: /usr/bin/{program} is missing or not executable"
+
+
 def test_token_grader_does_not_score_missing_isolation(monkeypatch):
     import token_sandbox
 
