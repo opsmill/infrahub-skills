@@ -27,8 +27,9 @@ Four graders run the candidate answer in Bubblewrap:
 `common-schema-load-waits-for-sync`, and
 `transform-artifact-regen-one-target`. They and their pytest cases need:
 
-- x86-64 Linux with unprivileged user namespaces enabled and Debian-style
-  library paths (`/lib/x86_64-linux-gnu`)
+- Linux with unprivileged user namespaces enabled
+- x86-64 and Debian-style library paths (`/lib/x86_64-linux-gnu`) for the
+  shared module, teardown and regeneration graders only
 - Bubblewrap at `/usr/bin/bwrap`
 - system Python 3 at `/usr/bin/python3` and `libseccomp2` for the
   managing-checks and managing-generators runners
