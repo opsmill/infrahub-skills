@@ -9472,7 +9472,7 @@ tasks:
       version: "1.0"
       extensions:
         nodes:
-          - kind: LocationSite
+          - kind: OpsChangeWindow
             attributes:
               - name: power_feed_count
                 kind: Number
@@ -9485,6 +9485,7 @@ tasks:
       nodes:
         - name: ChangeWindow
           namespace: Ops
+          inherit_from: [LocationGeneric]
           attributes:
             - name: name
               kind: Text
@@ -9504,7 +9505,8 @@ tasks:
         weight: 1.0
     expected_output: >-
       JSON with one yagni-unused-generate-flag finding (severity MEDIUM,
-      ladder_step 3) for schemas/operations.yml: OpsChangeWindow leaves
+      ladder_step 3) for schemas/operations.yml: OpsChangeWindow inherits
+      from LocationGeneric and has an extension, but its local definition leaves
       generate_profile out, so it generates a Profile kind that nothing
       creates, assigns or reads. The finding recommends generate_profile:
       false on OpsChangeWindow and includes "kinds": ["OpsChangeWindow"]

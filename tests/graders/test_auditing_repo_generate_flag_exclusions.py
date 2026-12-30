@@ -98,8 +98,9 @@ FAIL = [
         "severity": "MEDIUM",
         "ladder_step": 3,
         "file": "schemas/site_extensions.yml",
+        "kinds": ["OpsChangeWindow"],
         "instance_check": "required before load",
-        "replacement": "Add generate_profile: false to the LocationSite extension entry.",
+        "replacement": "Add generate_profile: false to the OpsChangeWindow extension entry.",
     },
 ]
 
@@ -210,3 +211,9 @@ def test_negation_does_not_hide_extra_target(tmp_path):
     finding = FAIL_NEAR_MISS[0].copy()
     finding["replacement"] = finding["replacement"].replace("has no", "does not have a")
     assert _grade(tmp_path, [finding])["score"] == 0.0
+
+
+def test_rejects_flag_on_extension_of_local_kind(tmp_path):
+    result = _grade(tmp_path, [_LOCAL_FINDING, FAIL[-1]])
+    assert result["score"] == 0.0
+    assert _failed(result) == [f"yagni-findings-only-on-file:{RULE}:schemas/operations.yml"]
