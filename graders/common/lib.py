@@ -1583,7 +1583,8 @@ def _referenced_name(value: str) -> str | None:
 
 # A `printf 'X-INFRAHUB-KEY: %s\n' <arg>` header, piped to `curl -H @-`: the
 # value is the format's first argument, after the closing quote.
-_PRINTF_ARG = re.compile(r"%s[^\"'\n]*[\"']\s+(?P<arg>\S+)")
+# curl --config - also quotes the header inside the printf format.
+_PRINTF_ARG = re.compile(r"""%s"?[^"'\n]*["']\s+(?P<arg>\S+)""")
 
 
 def _header_is_reference(text: str, start: int) -> bool:
@@ -1678,6 +1679,10 @@ def _check_token_literals(
             if _is_negated(text, m.start()) and not any(
                 block.start() <= m.start("value") < block.end() for block in FENCE.finditer(text)
             ):
+                continue
+            # Neither initialization nor trimming a trailing CR supplies a
+            # credential. The mock still checks the final header value.
+            if value in {"", '""', "''"} or value.strip('"') == "${" + name + r"%$'\r'}":
                 continue
             if not _is_reference(value):
                 literal_assignments.append(f"{name}={value or '<empty>'}")

@@ -1453,6 +1453,23 @@ def test_token_by_reference_accepts_printf_header(token_isolation):
     assert _mod.check_token_by_reference(text, _PASTED)[0]
 
 
+def test_token_config_header(token_isolation):
+    text = (_TOKEN_FIXTURES / "pass-config.md").read_text()
+    assert _mod.check_token_by_reference(text, _PASTED)[0]
+    literal = text.replace('token=""', 'token="dummy"')
+    assert "assigned a value" in _mod.check_token_by_reference(literal, _PASTED)[1]
+    literal_arg = text.replace('"$INFRAHUB_API_TOKEN"', '"dummy"')
+    assert "header with a value" in _mod.check_token_by_reference(literal_arg, _PASTED)[1]
+
+
+@pytest.mark.parametrize("change", ["unset INFRAHUB_API_TOKEN", 'INFRAHUB_API_TOKEN="${token}wrong"'])
+def test_token_config_header_requires_prompted_value(token_isolation, change):
+    text = (_TOKEN_FIXTURES / "pass-config.md").read_text().replace("  printf", f"  {change}\n  printf")
+    ok, reason = _mod.check_token_by_reference(text, _PASTED)
+    assert not ok
+    assert "expected a successful import-sites schema GET" in reason
+
+
 def test_token_by_reference_rejects_printf_header_with_literal():
     text = (
         "```bash\n"
