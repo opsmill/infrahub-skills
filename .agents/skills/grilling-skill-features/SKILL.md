@@ -218,11 +218,14 @@ build.
 
    With Codex alone, use the command agent. The built-in Codex agent in
    skillgrade 0.5.0 passes `--full-auto`, which recent Codex versions reject.
-   The command agent pipes the prompt to standard input.
+   The command agent pipes the prompt to standard input and combines both
+   output streams. Redirect Codex stderr so paths in the command trace
+   cannot invalidate a trial. The void checks still see the final answer
+   and the exit status.
 
    ```bash
    skillgrade --eval=TASK --trials=5 --agent=command \
-     --command='codex exec --ephemeral --skip-git-repo-check --sandbox workspace-write -'
+     --command='codex exec --ephemeral --skip-git-repo-check --sandbox workspace-write - 2>/dev/null'
    ```
 
    The placeholder gives every trial a zero. Judge the saved trials with
