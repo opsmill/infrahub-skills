@@ -51,7 +51,7 @@ FINDINGS = {
         "ladder_step": 2,
         "replacement": (
             "Extract the six attributes to a generic. Keep the device relationship "
-            "on each concrete kind because a generic would freeze the peer."
+            "on each concrete kind because each port type points to a different device type."
         ),
     },
 }
