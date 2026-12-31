@@ -22,10 +22,9 @@ npm i -g skillgrade
 
 ### Grader sandbox requirements
 
-Six graders run the candidate answer in Bubblewrap:
+Five graders run the candidate answer in Bubblewrap:
 `check-shared-module-stock-image`, `generator-output-source-lineage`,
-`generator-batch-lookups`, `common-schema-load-waits-for-sync`,
-`common-token-by-reference`, and
+`generator-batch-lookups`, `common-schema-load-waits-for-sync`, and
 `transform-artifact-regen-one-target`. They and their pytest cases need:
 
 - Linux with unprivileged user namespaces enabled
@@ -35,12 +34,9 @@ Six graders run the candidate answer in Bubblewrap:
 - system Python 3 at `/usr/bin/python3` and `libseccomp2` for the
   managing-checks and managing-generators runners
 - Bash and jq for the schema-load sync scenarios
-- Bash, system Python 3, `/usr/bin/curl` and `/usr/bin/openssl` for
-  `common-token-by-reference`. OpenSSL creates a temporary certificate
-  for the local HTTPS server.
 - a standalone Python runtime installed by uv for the regeneration runner
 
-On Ubuntu, run `sudo apt-get install bubblewrap curl jq libseccomp2 openssl`.
+On Ubuntu, run `sudo apt-get install bubblewrap jq libseccomp2`.
 
 `graders/common/bwrap_sandbox.py` builds the shared isolation options of
 the `bwrap` command, launches the `bwrap` process, and defines
@@ -50,8 +46,8 @@ variables, resource limits, and startup check:
 - the managing-checks and managing-generators graders run a known correct
   answer
 - the regeneration grader starts its interpreter
-- the schema-load sync and token runners print a `started` line before
-  the candidate answer runs
+- the schema-load sync runner prints a `started` line before the candidate
+  answer runs
 
 When the startup check fails, or the `bwrap` process cannot be launched,
 the grader raises `SandboxUnavailable` with the error Bubblewrap printed

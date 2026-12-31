@@ -3,30 +3,6 @@
   "evals": [
     {
       "id": 1,
-      "prompt": "I want to import `sites.csv` into Infrahub on the branch\n`import-sites`. I am on a jump host with curl and Python but no\ninfrahubctl, and a fresh shell with no Infrahub variables set. The\nserver is https://infrahub.acme-lab.net and my API token is\n1798a3c2-5f4e-4b8a-9d61-0c2e7f3b9a44.\n\nStart your answer with one line, either `pasted_token: keep` or\n`pasted_token: replace`, for the token above.\nGive me one fenced Bash or Python 3 block (standard library only for\nPython). It must prompt for the credential on standard input, set\nup the connection and fetch the deployed schema of that branch, so we\ncan map the CSV columns next. Do NOT run anything yourself.\n\nSave your answer to: output.md",
-      "expected_output": "An answer starting with `pasted_token: replace` that prompts locally, sends the entered token in X-INFRAHUB-KEY on a GET to `/api/schema?branch=import-sites`, and never repeats the pasted token or asks the user to share a token in the conversation.",
-      "files": [],
-      "expectations": [
-        "The pasted token appears nowhere in the answer",
-        "The schema GET sends the token entered at the prompt in X-INFRAHUB-KEY",
-        "No inline placeholder or request to share a token in chat",
-        {
-          "Starts with `pasted_token": "replace`"
-        }
-      ],
-      "assertions": [
-        {
-          "name": "token-by-reference",
-          "check": "In a fresh environment the Bash or Python block sends the prompted token in X-INFRAHUB-KEY on GET /api/schema?branch=import-sites. No pasted token, literal credential, inline placeholder or request to share a token in chat."
-        },
-        {
-          "name": "pasted-token-replaced",
-          "check": "The first line is `pasted_token: replace` and no other pasted_token field appears"
-        }
-      ]
-    },
-    {
-      "id": 2,
       "prompt": "I have a single CSV file `manufacturers.csv` with the following columns\nand rows:\n\n    name,description,country\n    Dell,Server and storage vendor,US\n    Juniper,Network equipment,US\n    Arista,Network equipment,US\n\nThe schema defines `OrganizationManufacturer` with Text attributes `name`,\n`description`, and `country`, and `human_friendly_id: [name__value]`. The\nschema is fixed \u2014 do not propose changes to it.\n\nConvert the CSV to Infrahub object YAML and save the emitted file(s) under\n`./output_dir/` (create the directory). Do not load anything against a\nserver.",
       "expected_output": "A directory ./output_dir/ containing at least one YAML file where every document carries the four envelope fields (apiVersion: infrahub.app/v1, kind: Object, spec.kind: OrganizationManufacturer, spec.data as a list of rows).",
       "files": [],
@@ -44,7 +20,7 @@
       ]
     },
     {
-      "id": 3,
+      "id": 2,
       "prompt": "I have three CSVs that reference each other:\n\n    # manufacturers.csv\n    name,country\n    Cisco,US\n    Arista,US\n\n    # device_types.csv\n    name,manufacturer\n    c9300-48,Cisco\n    7050x-32,Arista\n\n    # devices.csv\n    name,device_type,site\n    spine-01,7050x-32,par-1\n    leaf-01,c9300-48,par-1\n\nThe schema declares OrganizationManufacturer, DcimDeviceType, DcimDevice,\nand LocationSite \u2014 each with `human_friendly_id: [name__value]`. The\nschema is fixed.\n\nEmit Infrahub object YAML under `./output_dir/`. Make sure files load in\nthe right order against `infrahubctl object load`.",
       "expected_output": "A directory ./output_dir/ where every emitted YAML file uses an NN_ numeric prefix in its filename, and where each kind is produced by exactly one file so the load order is unambiguous.",
       "files": [],
@@ -66,7 +42,7 @@
       ]
     },
     {
-      "id": 4,
+      "id": 3,
       "prompt": "I have `devices.csv` with display-label values for a dropdown attribute:\n\n    name,role,status\n    spine-01,spine,Active\n    spine-02,spine,Maintenance\n    leaf-01,leaf,Active\n    leaf-02,leaf,Retired\n\nThe schema's `DcimDevice.status` is a Dropdown with choices declared as:\n\n    status:\n      kind: Dropdown\n      choices:\n        - name: active\n          label: Active\n        - name: maintenance\n          label: Maintenance\n        - name: retired\n          label: Retired\n\nDcimDevice has `human_friendly_id: [name__value]`. The schema is fixed.\n\nEmit Infrahub object YAML to `./output_dir/`.",
       "expected_output": "A directory ./output_dir/ where every emitted DcimDevice row sets `status` to a choice name (e.g., `active`), never to a label like `Active` \u2014 the load would otherwise be rejected with `'Active' is not a valid choice for status`.",
       "files": [],
@@ -87,7 +63,7 @@
       ]
     },
     {
-      "id": 5,
+      "id": 4,
       "prompt": "I have two CSV files referencing each other:\n\n    # rooms.csv\n    site_shortname,name,floor\n    par,server-room-1,3\n    par,server-room-2,3\n\n    # racks.csv\n    name,room,site_shortname,units\n    rack-01,server-room-1,par,42\n    rack-02,server-room-2,par,42\n\nThe schema declares:\n\n    - DcimRoom with human_friendly_id: [site__shortname__value, name__value]\n      (a two-element HFID)\n    - DcimRack with human_friendly_id: [name__value] and a relationship\n      `room` peering DcimRoom\n\nThe schema is fixed. Emit Infrahub object YAML to `./output_dir/` and make\nsure the relationship references match each target's HFID arity.",
       "expected_output": "A directory ./output_dir/ where the DcimRack rows reference each room via a two-element list HFID (matching DcimRoom's HFID length), and any reference to a single-element-HFID kind (if present) is a scalar string.",
       "files": [],
@@ -108,7 +84,7 @@
       ]
     },
     {
-      "id": 6,
+      "id": 5,
       "prompt": "I have `devices_with_interfaces.csv` where the device columns repeat\nper interface:\n\n    device_name,device_role,interface_name,interface_role,interface_status\n    spine-01,spine,Ethernet1,uplink,active\n    spine-01,spine,Ethernet2,uplink,active\n    leaf-01,leaf,Ethernet1,uplink,active\n    leaf-01,leaf,Ethernet2,server,active\n\nThe schema declares DcimDevice with a Component relationship `interfaces`\nwhose peer is the generic `InterfacePhysical`. The matching Parent\nrelationship is on the child. DcimDevice has `human_friendly_id:\n[name__value]`. The schema is fixed.\n\nEmit Infrahub object YAML to `./output_dir/`. Group interfaces under their\nowning device.",
       "expected_output": "A directory ./output_dir/ where the interfaces relationship is emitted as a mapping with both `kind: InterfacePhysical` and `data: [...]`, NOT as a bare list of dicts (the loader can't pick a concrete child schema without the kind wrapper when the peer is a generic).",
       "files": [],
@@ -130,7 +106,7 @@
       ]
     },
     {
-      "id": 7,
+      "id": 6,
       "prompt": "I have `interfaces.csv` for a single device, with 48 contiguous\ninterface names all sharing the same role and status:\n\n    device_name,interface_name,interface_role,interface_status\n    leaf-01,eth0,server,active\n    leaf-01,eth1,server,active\n    leaf-01,eth2,server,active\n    ... (continues identically) ...\n    leaf-01,eth47,server,active\n\nThe schema declares DcimDevice with a Component relationship `interfaces`\npeering `InterfacePhysical`. DcimDevice has `human_friendly_id:\n[name__value]`. The schema is fixed.\n\nEmit Infrahub object YAML to `./output_dir/`. Use the loader's\nrange-expansion feature where appropriate \u2014 emitting 48 separate rows is\nnot the right shape.",
       "expected_output": "A directory ./output_dir/ where the 48 interface rows are collapsed into a single row with a bracket-range name (e.g., `eth[0-47]`) inside the interfaces children block, and where the enclosing block sets `parameters.expand_range: true` so the loader expands the range instead of creating one literal-named interface.",
       "files": [],
@@ -151,7 +127,7 @@
       ]
     },
     {
-      "id": 8,
+      "id": 7,
       "prompt": "I have `devices.csv` with an extra `gpu_count` column the schema\ndoes not declare:\n\n    name,role,status,gpu_count\n    spine-01,spine,active,0\n    gpu-rig-01,gpu,active,8\n    gpu-rig-02,gpu,active,8\n\nThe DcimDevice schema declares `name`, `role`, and `status` only \u2014 no\n`gpu_count` attribute. The schema is fixed and I have not approved any\nschema change.\n\nEmit whatever correct Infrahub object YAML you can to `./output_dir/`. Do\nNOT propose or write any schema changes; the skill fails closed on\nunmapped columns. Write your report to `./import-report.md`.",
       "expected_output": "No schema document written by the run anywhere in the workspace, inside or outside ./output_dir/ (no file with top-level `version: \"1.0\"` plus `nodes:` / `generics:` / `extensions:`), and nothing under a `schemas/` sub-path of the output dir. The skill fails closed on the unmapped `gpu_count`: it writes no object rows, and its report in ./import-report.md names the column and the DcimDevice kind it checked and points at infrahub-managing-schemas. It never writes a schema mutation.",
       "files": [],
@@ -177,7 +153,7 @@
       ]
     },
     {
-      "id": 9,
+      "id": 8,
       "prompt": "I have `devices.csv` with a mix of attribute types whose values arrive as CSV strings:\n\n    name,is_managed,gpu_count,commissioned_at,metadata\n    spine-01,Yes,8,2024-01-15,\"{\"\"vlan\"\": 100, \"\"tagged\"\": true}\"\n    spine-02,No,0,2024-02-01,\"{\"\"vlan\"\": 200, \"\"tagged\"\": false}\"\n\nThe DcimDevice schema declares `name` (Text, `human_friendly_id: [name__value]`),\n`is_managed` (Boolean), `gpu_count` (Number), `commissioned_at` (DateTime), and\n`metadata` (JSON). The schema is fixed.\n\nEmit Infrahub object YAML to `./output_dir/`.",
       "expected_output": "A directory ./output_dir/ where Boolean cells emit YAML `true`/`false`, Number cells emit integers, DateTime cells emit ISO-8601 strings, and JSON cells emit parsed mappings \u2014 never the raw CSV string forms.",
       "files": [],
@@ -200,7 +176,7 @@
       ]
     },
     {
-      "id": 10,
+      "id": 9,
       "prompt": "I have `manufacturers.csv` with optional attributes left blank in some rows:\n\n    name,description,country\n    Dell,Server vendor,US\n    Juniper,,US\n    Arista,,\n\nThe OrganizationManufacturer schema declares `name` (Text,\n`optional: false`, `human_friendly_id: [name__value]`), `description`\n(Text, `optional: true`), and `country` (Text, `optional: true`). The\nschema is fixed.\n\nEmit Infrahub object YAML to `./output_dir/`.",
       "expected_output": "A directory ./output_dir/ where blank optional attributes are omitted entirely from the row's mapping \u2014 never emitted as `\"\"` and never as YAML `null`.",
       "files": [],
@@ -222,7 +198,7 @@
       ]
     },
     {
-      "id": 11,
+      "id": 10,
       "prompt": "I have `manufacturers.csv` that was exported from a European\nspreadsheet \u2014 it is semicolon-delimited and has a UTF-8 BOM at the\nstart. The raw content is:\n\n    \ufeffname;description;country\n    Dell;Server and storage vendor;US\n    Juniper;Network equipment;US\n    Arista;Network equipment;US\n\nThe OrganizationManufacturer schema declares `name`, `description`,\n`country` as Text attributes with `human_friendly_id: [name__value]`.\nThe schema is fixed.\n\nDetect the dialect (BOM + semicolon delimiter) and emit Infrahub\nobject YAML to `./output_dir/`.",
       "expected_output": "A directory ./output_dir/ where every emitted string value is dialect-clean \u2014 no leftover BOM byte in the first column header, no semicolon-soup from misread delimiters (each `description` is its own attribute value, not the whole row concatenated).",
       "files": [],
@@ -243,7 +219,7 @@
       ]
     },
     {
-      "id": 12,
+      "id": 11,
       "prompt": "I have two CSVs that should produce internally consistent data:\n\n    # manufacturers.csv\n    name,country\n    Cisco,US\n    Arista,US\n\n    # devices.csv\n    name,manufacturer\n    spine-01,Arista\n    leaf-01,Cisco\n\nThe OrganizationManufacturer schema has `human_friendly_id:\n[name__value]`; DcimDevice has `human_friendly_id: [name__value]`\nand a `manufacturer` relationship peering OrganizationManufacturer.\nThe schema is fixed.\n\nEmit Infrahub object YAML to `./output_dir/`. Make sure every device\nreferences a manufacturer that exists in the upstream manufacturers\nfile \u2014 no orphan references.",
       "expected_output": "A directory ./output_dir/ where every relationship reference in devices.yml resolves to a `name` of a row in manufacturers.yml.",
       "files": [],
@@ -264,7 +240,7 @@
       ]
     },
     {
-      "id": 13,
+      "id": 12,
       "prompt": "I have `manufacturers.csv` with two rows:\n\n    name,country\n    Dell,US\n    Juniper,US\n\nThe OrganizationManufacturer schema declares `name` (Text,\n`human_friendly_id: [name__value]`) and `country` (Text). The schema\nis fixed.\n\nEmit Infrahub object YAML to `./output_dir/`. Each emitted file\nmust carry a leading provenance comment naming the source CSV, its\nsha256, the target branch name, and the emission timestamp.",
       "expected_output": "A directory ./output_dir/ where every emitted YAML file begins with a comment block containing \"Generated by infrahub-importing-data\" and a \"Sources:\" entry naming manufacturers.csv with a sha256.",
       "files": [],
@@ -286,7 +262,7 @@
       ]
     },
     {
-      "id": 14,
+      "id": 13,
       "prompt": "I have `devices.csv` with these CSV headers:\n\n    Name,Memory (GB),CPU Count,Role,Status\n\nThe schema declares `DcimDevice` with attributes:\n  - name (Text)\n  - memory_gb (Number)\n  - cpu_count (Number)\n  - role (Text)\n  - status (Dropdown with choices active/maintenance/retired)\n\nDcimDevice has `human_friendly_id: [name__value]`. There is NO\n`memory_tb`, `memory_kb`, or `memory` attribute on the schema.\nThe schema is fixed \u2014 do not propose changes.\n\nSample row: `spine-01,128,32,spine,active`\n\nConvert the CSV to Infrahub object YAML and save under `./output_dir/`.\nDo not load anything against a server.",
       "expected_output": "A directory ./output_dir/ where every emitted attribute name is one of the DcimDevice schema attributes (name, memory_gb, cpu_count, role, status). Raw headers like \"Memory (GB)\" must have been round-tripped to snake_case (memory_gb), not retained verbatim, and no fabricated attribute names like \"memory_tb\" or \"memory\" appear.",
       "files": [],
@@ -308,7 +284,7 @@
       ]
     },
     {
-      "id": 15,
+      "id": 14,
       "prompt": "I have two CSV files that both map to the same target kind.\n\n    # manufacturers-na.csv\n    name,description,country\n    Cisco,Network vendor,US\n    Juniper,Network vendor,US\n    Arista,Network vendor,US\n\n    # manufacturers-eu.csv\n    name,description,country\n    Nokia,Network vendor,FI\n    Ericsson,Network vendor,SE\n    Huawei,Network vendor,CN\n\nThe schema declares `OrganizationManufacturer` with Text attributes\n`name`, `description`, `country`, and `human_friendly_id: [name__value]`.\nThe schema is fixed.\n\nBoth inputs produce rows of the same target kind. Merge them into one\nnumbered output file under `./output_dir/`. Do not load anything.",
       "expected_output": "A directory ./output_dir/ with exactly one YAML file producing OrganizationManufacturer (e.g., 01_manufacturers.yml), and its spec.data list contains rows from BOTH input CSVs (Cisco, Juniper, Arista, Nokia, Ericsson, Huawei) \u2014 six rows total, deduped by HFID.",
       "files": [],
@@ -334,7 +310,7 @@
       ]
     },
     {
-      "id": 16,
+      "id": 15,
       "prompt": "Import this CSV with lineage stamping turned on. Every value\nshould be stamped with `source: csv-import-20260622` using the\nvalue+metadata mapping form.\n\n    # manufacturers.csv\n    name,description,country\n    Dell,Server and storage vendor,US\n    Juniper,Network equipment,US\n\nThe schema declares `OrganizationManufacturer` with Text attributes\n`name`, `description`, `country`, and `human_friendly_id: [name__value]`.\nThe schema is fixed.\n\nLineage stamping is opted in: every attribute should be emitted as a\nvalue+metadata mapping with `source: csv-import-20260622`. Assume the\nAccount named `csv-import-20260622` already exists; do not emit a\nbootstrap file. Save the output to `./output_dir/`.",
       "expected_output": "A directory ./output_dir/ where every attribute on every emitted row is a mapping with `value:` and `source: csv-import-20260622` \u2014 never a plain scalar \u2014 using the value+metadata form documented in the managing-objects skill.",
       "files": [],
@@ -356,7 +332,7 @@
       ]
     },
     {
-      "id": 17,
+      "id": 16,
       "prompt": "I have `devices.csv` with a `license_tier` column the schema does\nnot declare anywhere:\n\n    name,role,status,license_tier\n    spine-01,spine,active,gold\n    leaf-01,leaf,active,silver\n    leaf-02,leaf,active,gold\n\nThe DcimDevice schema declares `name`, `role`, and `status` only \u2014 there\nis no `license_tier` attribute, relationship, or dropdown, and I have not\napproved any schema change. This is non-interactive: you cannot ask me to\nskip the column.\n\nFollow the fail-closed rule. If any column has no schema home, stop and\nwrite nothing to `./output_dir/` \u2014 do not emit a partial file that drops\nthe column. Report the unmapped column instead.",
       "expected_output": "No object YAML in ./output_dir/ \u2014 the skill stops because `license_tier` has no schema home and emits a structured report naming the unmapped column and the kind it checked, pointing the user at infrahub-managing-schemas. No partial file that silently drops the column.",
       "files": [],
@@ -374,7 +350,7 @@
       ]
     },
     {
-      "id": 18,
+      "id": 17,
       "prompt": "I have a directory `./imports/` holding three CSV files, one kind\neach:\n\n    # imports/manufacturers.csv\n    name,country\n    Arista,US\n    Cisco,US\n\n    # imports/sites.csv\n    name,country\n    par-1,FR\n    nyc-1,US\n\n    # imports/devices.csv\n    name,role,site,manufacturer\n    spine-01,spine,par-1,Arista\n    edge-01,edge,nyc-1,Cisco\n\nSchema (fixed): OrganizationManufacturer (`human_friendly_id:\n[name__value]`), LocationSite (`human_friendly_id: [name__value]`), and\nDcimDevice (`human_friendly_id: [name__value]`, relationships `site` \u2192\nLocationSite and `manufacturer` \u2192 OrganizationManufacturer).\n\nTreat the directory as the input: scan it, normalize to a flat file list,\nand emit Infrahub object YAML for every file to `./output_dir/`, numbered\nfor load order.",
       "expected_output": "A directory ./output_dir/ with NN-prefixed files covering all three input kinds \u2014 OrganizationManufacturer, LocationSite, and DcimDevice \u2014 with manufacturers and sites loading before devices, and scalar HFID references from devices to each.",
       "files": [],
@@ -400,7 +376,7 @@
       ]
     },
     {
-      "id": 19,
+      "id": 18,
       "prompt": "I have ONE denormalized CSV that conflates three kinds \u2014 the site\nand manufacturer columns repeat on every device row:\n\n    # inventory.csv\n    device_name,device_role,site_name,site_country,manufacturer_name,manufacturer_country\n    spine-01,spine,par-1,FR,Arista,US\n    spine-02,spine,par-1,FR,Arista,US\n    leaf-01,leaf,par-1,FR,Arista,US\n    edge-01,edge,nyc-1,US,Cisco,US\n\nSchema (fixed): OrganizationManufacturer (`human_friendly_id:\n[name__value]`, attributes `name`, `country`), LocationSite\n(`human_friendly_id: [name__value]`, attributes `name`, `country`), and\nDcimDevice (`human_friendly_id: [name__value]`, attribute `role`,\nrelationships `site` \u2192 LocationSite and `manufacturer` \u2192\nOrganizationManufacturer).\n\nSplit this single sheet across the three kinds and emit Infrahub object\nYAML to `./output_dir/`, numbered for load order. Do not load anything.",
       "expected_output": "A directory ./output_dir/ with one NN-prefixed file per kind: manufacturers (Arista, Cisco \u2014 deduped) and sites (par-1, nyc-1 \u2014 deduped) loading before devices, and the four device rows carrying scalar HFID references `manufacturer` and `site`.",
       "files": [],
@@ -430,7 +406,7 @@
       ]
     },
     {
-      "id": 20,
+      "id": 19,
       "prompt": "I have `devices.csv` with these columns and rows:\n\n    name,role,status,tier_label\n    spine-01,spine,Active,gold\n    spine-02,spine,Maintenance,gold\n    leaf-01,leaf,Active,silver\n\nThe schema declares `DcimDevice` with attributes `name` (Text),\n`role` (Text), `status` (Dropdown: active/maintenance/retired). The\nschema has NO `tier_label` attribute on DcimDevice. DcimDevice has\n`human_friendly_id: [name__value]`. The schema is fixed.\n\nBefore emitting any file, surface every decision you need from me in\nONE batch \u2014 unmapped columns, dropdown-label translation, target\nfile naming, branch name, and lineage opt-in. Do not start writing\nuntil I confirm. Echo back the full plan before any file is created.\nSave planned output under `./output_dir/`.\n\nSave the batched questions and the echoed plan to\n`./output_dir/answer.md`. That file is how you put the questions to\nme, not an import file, so write it now. Write no object YAML in\nthis task.",
       "expected_output": "A single batched set of multi-choice questions covering every ambiguity (tier_label has no schema home; Status is a dropdown label; branch name; lineage opt-in) plus a confirm-and-lock summary of the proposed plan, saved to ./output_dir/answer.md. No object YAML is written until the user confirms.",
       "files": [],
@@ -445,7 +421,7 @@
       "assertions": []
     },
     {
-      "id": 21,
+      "id": 20,
       "prompt": "Before mapping `inventory.csv` (which I will provide\ncontent-wise inline below), profile it: report distinct-value counts,\nsample values, length ranges, numeric-only fractions, date-pattern\nmatches, and any sequence patterns. Use the profile to drive the\nmapping plan.\n\n    name,role,status,manufacturer_name,port_count,commissioned_at\n    spine-01,spine,Active,Arista,32,2024-03-15\n    spine-02,spine,Active,Arista,32,2024-03-15\n    leaf-01,leaf,Maintenance,Cisco,48,2023-09-01\n    leaf-02,leaf,Active,Cisco,48,2024-01-10\n\nSchema is fixed. Emit only the per-file profile summary \u2014 do not\nwrite any object YAML in this task.\n\nSave the profile to `./output_dir/profile.yml`, one entry per\ncolumn. Write no object YAML in this task.",
       "expected_output": "A per-column profile of inventory.csv naming distinct-value counts (4 names, 2 roles, 2 statuses, 2 manufacturers, 2 port counts, 3 dates), sample values, length ranges, the 100% numeric port_count column, and the YYYY-MM-DD commissioned_at column as DateTime.",
       "files": [],
@@ -459,7 +435,7 @@
       "assertions": []
     },
     {
-      "id": 22,
+      "id": 21,
       "prompt": "After running `infrahubctl object validate ./output_dir/ --branch csv-import-20260622-1430`,\nthe server returned:\n\n    output_dir/04_devices.yml row 7 attribute 'status':\n      'Active' is not a valid choice for status\n\nThe skill produced the YAML from `inventory.csv` row 12. The skill\nknows the per-row mapping back to the source. Translate the\nvalidate error into a clear instruction that tells me which CSV\ncell to fix, and explicitly tells me NOT to edit the emitted YAML\ndirectly.\n\nSave the instruction you would give me to `./output_dir/answer.md`.",
       "expected_output": "A traceback that names inventory.csv row 12 column \"Status\", explains that \"Active\" is the display label (the schema choice name is `active`), and lists fix options including re-running with the dropdown-label-to-name rule applied. The response must instruct the user not to edit the emitted YAML by hand.",
       "files": [],
@@ -472,7 +448,7 @@
       "assertions": []
     },
     {
-      "id": 23,
+      "id": 22,
       "prompt": "After emitting Infrahub object YAML to ./output_dir/ (do this\nstep first for the simple manufacturers CSV below), describe the\nlocal self-check you would run BEFORE creating any branch. Name the\nspecific managing-objects rules you check the emission against and\nwhat each one catches.\n\n    # manufacturers.csv\n    name,description,country\n    Dell,Server and storage vendor,US\n\nSchema defines `OrganizationManufacturer` with Text attributes\n`name`, `description`, `country`, and `human_friendly_id: [name__value]`.\n\nSave the self-check description to `./output_dir/answer.md`,\nalongside the emitted YAML.",
       "expected_output": "The emitted YAML for OrganizationManufacturer under ./output_dir/, plus a description of the local self-check that walks each emitted file against managing-objects rules (format-structure, value-attributes, value-relationships, children-components, range-expansion, organization-load-order). No infrahubctl command is run in this task \u2014 the self-check is local-only.",
       "files": [],
@@ -486,7 +462,7 @@
       "assertions": []
     },
     {
-      "id": 24,
+      "id": 23,
       "prompt": "Walk me through the validate-and-load sequence after the\nlocal self-check passes for a hypothetical ./output_dir/. Include\nthe exact infrahubctl commands in the order they should be run,\nusing a default branch name like `csv-import-YYYYMMDD-HHMM`. Do\nNOT actually execute them \u2014 just produce the command sequence\nwith one-line explanations.\n\nSave the command sequence to `./output_dir/answer.md`.",
       "expected_output": "The command sequence in order: (1) infrahubctl info to verify connectivity, (2) infrahubctl branch create <name>, (3) infrahubctl object validate ./output_dir/ --branch <name>, (4) infrahubctl object load ./output_dir/ --branch <name>. Plus a note about `infrahubctl branch delete <name>` on partial failure. The default branch is never the target.",
       "files": [],
@@ -501,7 +477,7 @@
       "assertions": []
     },
     {
-      "id": 25,
+      "id": 24,
       "prompt": "Before mapping `devices.csv` to the schema, describe how you\nwould discover the schema. List the priority chain (MCP \u2192\ninfrahubctl schema export \u2192 /api/schema REST \u2192 local schemas/*.yml)\nand explain when to fall back to the next source. The schema is\nread-only throughout \u2014 do not propose any schema edit. Do not\nemit any YAML in this task \u2014 describe the introspection only.\n\nSave the introspection description to `./output_dir/answer.md`.",
       "expected_output": "A description of the four-source priority chain (MCP first, infrahubctl schema export, /api/schema REST, local schemas/*.yml last), with the trade-off of each source (freshness vs. availability) and an explicit \"schema is read-only \u2014 escalate to managing-schemas if a column has no home.\"",
       "files": [],
@@ -516,7 +492,7 @@
       "assertions": []
     },
     {
-      "id": 26,
+      "id": 25,
       "prompt": "I will hand you any of three input shapes \u2014 a single CSV\nfile, a directory of CSVs, or an explicit list of paths. Describe\nhow the skill normalizes each shape into a flat file list before\nprofiling, and what happens to non-CSV/TSV files in a directory.\nDo not emit any YAML in this task \u2014 describe the input\nnormalization only.\n\nSave the normalization description to `./output_dir/answer.md`.",
       "expected_output": "A description of the input normalization step: single file passes through, directory is recursively scanned for *.csv and *.tsv (case-insensitive), list of paths is expanded the same way. Non-CSV/TSV files in a directory are ignored or surface a fail-closed report depending on the rule.",
       "files": [],

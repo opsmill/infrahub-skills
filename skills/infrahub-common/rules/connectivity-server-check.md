@@ -210,53 +210,16 @@ value. The value otherwise lands in the terminal, the
 shell history and, when this check gets automated, the
 CI job log, which is retained.
 
-Set them if missing. The user sets the token, not the
-agent: never write a token value into a command, a
-file or a reply, and never ask for it in the
-conversation. Do not put a placeholder such as `<your new token>`
-in a command either. If the user replaces it before running
-the command, the shell can save the token in its history.
+Set them if missing. For example, in interactive Bash or zsh,
+paste this block by itself, then enter the token at the prompt.
 
-A variable the user exports in another
-terminal does not reach the commands the agent runs,
-so give the user one of these choices:
-
-- Set both variables in a shell, then start the agent
-  session from that same shell. In bash or zsh,
-  `read -rs` takes the token without showing it and
-  without saving it in the history. If the pasted block
-  includes commands after `read`, wrap it in braces so
-  the shell parses those commands before prompting.
-  Otherwise `read` can take the next command as the token.
-
-  ```bash
-  {
-    export INFRAHUB_ADDRESS="http://localhost:8000"
-    printf 'Infrahub API token: '
-    read -rs INFRAHUB_API_TOKEN && export INFRAHUB_API_TOKEN
-  }
-  ```
-
-- Save the token in a file that the agent never
-  opens, and let each command read it. For example, use
-  `INFRAHUB_API_TOKEN="$(cat ~/.infrahub-token)" infrahubctl info`.
-  For curl, read the file directly in the header:
-  `curl -H "X-INFRAHUB-KEY: $(cat ~/.infrahub-token)" "$INFRAHUB_ADDRESS/api/schema"`.
-  The shell expands the header before applying a variable
-  assignment on the same command.
-
-- For a CI job, keep the token in the secret store of
-  the CI system.
-
-- Run the commands themselves in their own terminal.
-
-When the token is already exported, use
-`curl -H "X-INFRAHUB-KEY: $INFRAHUB_API_TOKEN" ...`.
-A token the user pastes into the conversation is
-stored in the transcript. Do not repeat it in a
-command or a reply. Tell the user to create a new
-token in the Infrahub UI, delete the pasted one, and
-set the new one in one of the ways above.
+```bash
+{
+  export INFRAHUB_ADDRESS="http://localhost:8000"
+  printf 'Infrahub API token: '
+  read -rs INFRAHUB_API_TOKEN && export INFRAHUB_API_TOKEN
+}
+```
 
 #### Step 4: Troubleshoot connection failures
 
