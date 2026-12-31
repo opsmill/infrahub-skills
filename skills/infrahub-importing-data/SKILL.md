@@ -39,7 +39,7 @@ large tree does not fill the context:
 
 - Find the existing schema files: `.yml` or `.yaml` files under a
   `schemas/` directory, or with `schema` in the name.
-- Find the existing object files: `.yml` files under an
+- Find the existing object files: `.yml` or `.yaml` files under an
   `objects/` directory.
 - Check for `.infrahub.yml` up to two directory levels
   deep.
@@ -147,10 +147,10 @@ load-bearing — earlier steps gate later ones.
    3. **`/api/schema?branch=<name>` REST endpoint** —
       direct HTTP fetch when `infrahubctl` is
       unavailable or pointing at a different server.
-   4. **Local `schemas/*.yml`** in the repo — last
-      resort; may lag the deployed state, so the
-      step 11 server validate is required to catch
-      divergence.
+   4. **Local `schemas/*.yml` and `schemas/*.yaml`** as a
+      last resort. Read both patterns so you don't miss
+      declared attributes. Local files may lag the deployed
+      state, so validate against the server in step 11.
 
    Record which source you used so the user knows
    how authoritative the mapping is. **Never propose
