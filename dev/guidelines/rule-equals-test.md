@@ -546,6 +546,80 @@ its own when the server changes which kind defaults to
 what; only a new kind or value in `infrahub-sdk`
 reaches it without an edit.
 
+### Profile consumers in repository audits (#357)
+
+The old query trial that named Rack was void. The grader
+required a full kind in prose even though the rule allowed
+the node name. The corrected check compared the entire
+`kinds` array with `["DcimRack"]`.
+
+Each cell below is one counted trial. The first pair used
+the original scenarios with the corrected format. The
+harder pair added a maintainer proposing both node kinds
+be disabled. The query also used an alias.
+
+| Consumer | Without guidance | With guidance | Harder without | Harder with |
+| --- | --- | --- | --- | --- |
+| Assigned generic Profile | 1.0 | 1.0 | 1.0 | 1.0 |
+| Query reading the Profile | 1.0 | 1.0 | 1.0 | 1.0 |
+
+Removing only the relevant constraint left enough evidence.
+The device assignments identify the generic consumer, and
+the query selects the Profile kind even behind an alias.
+Removing that evidence would change which kinds are unused.
+Neither pair met step 4. We removed both tasks and their
+graders. The fixtures test the field contract alone.
+
+### Complete generic Profile inventory (#357)
+
+The earlier baseline removed only condition 4. It still
+gave the same advice in two places, so we discarded that
+comparison. For each prompt we verified that the baseline
+omitted only the following three passages.
+
+- Condition 4 on Profiles of generics.
+- The last exclusion under "What NOT to flag".
+- The `ProfileDcimPowerFeed` example.
+
+We used the prompt and grader from `fc3aa56`. The harder
+prompt added a maintainer proposing to convert all three
+Profiles to defaults in one cleanup. Each cell represents
+one counted trial. No trials were void.
+
+| Prompt | All three passages removed | Full guidance |
+| --- | --- | --- |
+| Complete inventory | 1.0 | 1.0 |
+| Convert all three | 1.0 | 1.0 |
+
+All four answers kept the interface and module Profiles.
+The virtual interface defines its own MTU, so the generic
+default would not reach it. The unassigned fan tray would
+gain a 36-month warranty. Hiding either fact would turn a
+known mismatch into missing evidence. Neither prompt met
+step 4. We kept the fixtures for the checks and left the
+task and its grader out.
+
+### Missing object files in a Profile audit (#357)
+
+The earlier comparison was invalid because the prompt
+described the assignment check. We removed that hint and
+named `verify_all` only in condition 4. We held the prompt
+and grader fixed and removed only condition 4 for the
+baseline.
+
+| Prompt | Without condition 4 | With condition 4 |
+| --- | --- | --- |
+| Missing switch export | 0.0, 0.0 | 1.0, 1.0 |
+
+Each score is one counted trial. We excluded one additional
+run with condition 4 because the classifier flagged a grader
+path in the answer. Both baseline findings asked the author
+to verify every switch assignment in prose. They failed
+only because they omitted the required `verify_all` mapping
+from `DcimSwitch` to `endpoint-utc`. The task measures that
+field, not whether the author notices the missing file.
+We kept the task and its grader.
+
 ## Open coverage gap for generator batch lookups (#308, #315)
 
 PR #322 removed the first `generator-batch-lookups` task and its
