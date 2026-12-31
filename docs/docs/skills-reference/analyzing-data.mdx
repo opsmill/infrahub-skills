@@ -4,16 +4,20 @@ title: Data Analyzer
 
 Skill: `infrahub-analyzing-data`
 
-The Data Analyzer answers operational questions against a live Infrahub instance through the Infrahub MCP server: correlating data across node types, detecting drift, tracing service impact, and auditing data quality. You ask in plain language, and the skill chooses the schema lookups and queries that answer it.
+The Data Analyzer compares the live data of your Infrahub instance with a policy or a design, through the Infrahub MCP server. It reports the nodes that do not comply, the drift from a design, and the gaps in the data. You ask in plain language, and the skill chooses the schema lookups and queries that answer it.
 
 ## When to use
 
-- Answering ad-hoc operational questions about live infrastructure data
-- Cross-referencing two or more node types to find relationships or gaps
-- Investigating the blast radius of a change before executing it
+- Checking live data against a policy: a naming convention, a required value or a capacity limit
+- Detecting drift between a design and the realized nodes
 - Auditing data quality (missing fields, stale records, naming violations)
+- Producing one-time or on-demand reports that combine several kinds
+
+The Infrahub MCP server can provide its own skill, `answer-infra-question`, for questions that only look up data. You have it when the operator of the server turns on agent skills and your AI tool can load skills from an MCP server. When you do not have it, also use the Data Analyzer for:
+
+- Answering any other question about live data: which nodes exist, how many there are, and how they are configured or connected
+- Finding what depends on a node, or what a change or a failure affects
 - Exploring schema structure and data before writing a generator or check
-- Producing one-time or on-demand reports
 
 ## What it produces
 
@@ -27,8 +31,12 @@ A findings report built from live queries, not a stored artifact:
 ## Example prompts
 
 - "Are all devices following the naming convention `<site>-<role>-<number>`?"
-- "Which devices are in the PAR01 maintenance window starting tonight?"
 - "Show me all BGP sessions missing a prefix-list"
+- "Which realized devices differ from their topology design?"
+
+When you do not have `answer-infra-question`:
+
+- "Which devices are in the PAR01 maintenance window starting tonight?"
 - "What services depend on devices in rack PAR01-A01?"
 
 ## Key rules enforced
@@ -70,6 +78,8 @@ Without MCP, the AI can still query Infrahub data by constructing GraphQL API ca
 | **Capacity** | "Which racks are over 80% utilized?" |
 | **Inventory gaps** | "Which devices have no platform or OS version recorded?" |
 | **Change impact** | "What BGP sessions, services, and IP allocations depend on this prefix?" |
+
+Service impact, maintenance windows and change impact are questions that only look up data. When you have `answer-infra-question`, use that skill for them instead.
 
 ## How it works
 
