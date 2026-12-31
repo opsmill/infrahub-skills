@@ -1,0 +1,1 @@
+The installation instructions for Claude Code now use the Claude plugin directory: run `/plugin install infrahub@anthropic-plugin-directory`, without adding a marketplace first. If you installed the plugin as `infrahub@opsmill`, uninstall that copy before you install the new one.

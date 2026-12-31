@@ -39,36 +39,15 @@ npx skills add opsmill/infrahub-skills \
 This downloads the skills into your project so any
 AI assistant can discover them.
 
-### Option 2: Claude Code Plugin (Marketplace)
+### Option 2: Claude Code Plugin (Claude Plugin Directory)
 
 If you use Claude Code, install as a plugin for
 automatic availability across all your Infrahub
 projects:
 
 ```bash
-# Add the OpsMill marketplace
-/plugin marketplace add opsmill/claude-marketplace
-
 # Install the Infrahub plugin
-/plugin install infrahub@opsmill
-```
-
-Or add directly to `~/.claude/settings.json`:
-
-```json
-{
-  "extraKnownMarketplaces": {
-    "opsmill": {
-      "source": {
-        "source": "github",
-        "repo": "opsmill/claude-marketplace"
-      }
-    }
-  },
-  "enabledPlugins": {
-    "infrahub@opsmill": true
-  }
-}
+/plugin install infrahub@anthropic-plugin-directory
 ```
 
 ### Option 3: Claude Code Plugin (Git / Local)
