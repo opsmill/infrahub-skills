@@ -61,7 +61,15 @@ OpsMill publishes the Infrahub plugin in the [Claude plugin directory](https://c
 /plugin install infrahub@anthropic-plugin-directory
 ```
 
-Claude Code includes this directory by default, so the command works without adding a marketplace. Claude Code shows the plugin details and asks for the installation scope. Choose user scope to have the skills in every project you open, project scope to set the plugin up for everyone who works in the repository with Claude Code, or local scope to have the skills in this repository only.
+Claude Code includes this directory by default, so the command works without adding a marketplace. Claude Code shows the plugin details and asks for the installation scope. Choose user scope to have the skills in every project you open, or local scope to have them in this repository only.
+
+Choose project scope to share the plugin with everyone who works in the repository. Claude Code enables the plugin in the repository's `.claude/settings.json`. Commit that file, and ask each person to run the installation command once in their own clone.
+
+If Claude Code installs the plugin without asking, it uses user scope. To set the scope yourself, run the command from your shell in the repository, with `--scope project` or `--scope local`:
+
+```bash
+claude plugin install infrahub@anthropic-plugin-directory --scope project
+```
 
 If you installed the plugin earlier as `infrahub@opsmill`, see [Switch from the OpsMill marketplace](#switch-from-opsmill-marketplace).
 
