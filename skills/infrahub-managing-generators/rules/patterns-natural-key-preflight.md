@@ -24,7 +24,7 @@ Use when the desired behavior is "fail loudly with a friendly
 message if the object already exists."
 
 ```python
-from infrahub_sdk.exceptions import NodeNotFound
+from infrahub_sdk.exceptions import NodeNotFoundError
 
 try:
     existing = await client.get(
@@ -33,7 +33,7 @@ try:
     )
     st.error(f"Prefix {user_input_prefix} already exists.")
     return
-except NodeNotFound:
+except NodeNotFoundError:
     pass
 
 prefix = await client.create(

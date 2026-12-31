@@ -361,13 +361,13 @@ async def generate(self):
 # Task 6 — Natural-key preflight tests
 
 SRC_PREFLIGHT = """
-from infrahub_sdk.exceptions import NodeNotFound
+from infrahub_sdk.exceptions import NodeNotFoundError
 
 async def create_prefix(client, user_prefix):
     try:
         existing = await client.get(kind="IpamPrefix", prefix__value=user_prefix)
         return existing
-    except NodeNotFound:
+    except NodeNotFoundError:
         pass
     prefix = await client.create(kind="IpamPrefix", data={"prefix": user_prefix})
     await prefix.save()
