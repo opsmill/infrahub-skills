@@ -1650,6 +1650,22 @@ def test_empty_input_reclaims_requires_success_without_previous_group(empty_inpu
     assert "no previous group" in message
 
 
+def test_empty_input_reclaims_rejects_fixed_members(empty_input_runner):
+    source = (_EMPTY_FIXTURES / "compliant_reclaim_helper_ids.py.txt").read_text()
+    tree = ast.parse(source.replace("group.members.peer_ids", "['leaf-1', 'leaf-2', 'leaf-3']"))
+    ok, message = check_empty_input_reclaims(tree)
+    assert not ok
+    assert "missing" in message
+
+
+def test_empty_input_reclaims_distinguishes_raise_after_reclaim(empty_input_runner):
+    tree, _ = load_output_py(_EMPTY_FIXTURES / "reclaim_then_raise.py.txt")
+    ok, message = check_empty_input_reclaims(tree)
+    assert not ok
+    assert "raises on empty input" in message
+    assert "returns early" not in message
+
+
 def test_empty_input_reclaims_no_score_without_sandbox(monkeypatch):
     def missing(command, **kwargs):
         assert command[0] == "/usr/bin/bwrap"

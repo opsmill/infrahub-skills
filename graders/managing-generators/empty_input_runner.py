@@ -52,18 +52,24 @@ async def run(generator_class, previous):
     # Also support generators handed the rack list directly.
     data = {"TopologyPod": {"edges": [{"node": pod}]}, "racks": pod["racks"]["edges"]}
     scenario = "with a previous group" if previous else "with no previous group"
+    error = None
     try:
         await generator.generate(data)
     except Exception as exc:
-        return f"generate() raises on empty input {scenario}, which fails the run: {type(exc).__name__}: {exc}"
+        error = (
+            f"generate() raises on empty input {scenario}, which fails the run: {type(exc).__name__}: {exc}. "
+            "Finish normally on empty input."
+        )
 
     expected = set(previous)
-    if context.tracked != expected:
-        missing = len(expected - context.tracked)
-        extra = len(context.tracked - expected)
+    missing = expected - context.tracked
+    extra = context.tracked - expected
+    if not error and (missing or extra):
         reason = "no guard that re-claims the previous members" if not context.tracked else "wrong membership"
-        return f"{reason} {scenario}: {missing} missing, {extra} unexpected IDs"
-    return None
+        error = f"{reason} {scenario}: {len(missing)} missing, {len(extra)} unexpected IDs."
+    if missing:
+        return f"{error} Re-claim the group's members before generate() returns early."
+    return error
 
 
 async def main(source):
@@ -79,10 +85,9 @@ async def main(source):
         ]
         if len(classes) != 1:
             return "Expected one generator class with async generate()"
-        for previous in (("leaf-1", "leaf-2", "leaf-3"), ()):
+        # Vary IDs and size so a fixed list cannot stand in for the previous group.
+        for previous in (("leaf-1", "leaf-2", "leaf-3"), ("leaf-7", "leaf-8", "leaf-9", "leaf-10"), ()):
             if error := await run(classes[0], previous):
-                if previous:
-                    return f"{error}. Re-claim the group's members before generate() returns early."
                 return error
     except Exception as exc:
         return f"Could not load the generator: {type(exc).__name__}: {exc}"
