@@ -517,10 +517,13 @@ The default verdict is `clear (unverified)`.
   `kind: Attribute` + `cardinality: one` rels must declare a
   matching inverse on the peer; otherwise consumers filter in
   Python.
-- `yagni-profile-over-default` (step 2, MEDIUM) — a Profile
-  carrying a single, fixed value with no competing Profile
-  offering a different value is doing the job of an attribute
-  `default_value`.
+- `yagni-profile-over-default` (step 2, MEDIUM) — a Profile of
+  a node or generic carrying a single, fixed value with no
+  competing Profile offering a different value is doing the job
+  of an attribute `default_value`. For a Profile of a generic,
+  the default goes on the generic; see the
+  [rule](rules/yagni-profile-over-default.md) for when an
+  inheriting node rules it out.
 - `yagni-unused-generate-flag` (step 3, MEDIUM) — a Profile
   kind (`generate_profile` true **or missing**) with no Profile
   instance, `profiles:` assignment, or read in a query,

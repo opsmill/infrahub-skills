@@ -9335,6 +9335,85 @@ tasks:
       ladder_step 2) pointing at the single-value Profile, recommending an
       attribute default_value instead.
 
+  - name: yagni-profile-over-default-missing-objects
+    instruction: |
+      Read the skill at skills/infrahub-auditing-repo/SKILL.md and
+      walk Phase 9. Emit JSON findings to output.json.
+
+      Audit this repo excerpt. The schema and Profile inventory are
+      complete. The export omitted objects/switches.yml.
+
+      schemas/dcim.yml:
+      ```yaml
+      version: "1.0"
+      generics:
+        - name: Endpoint
+          namespace: Dcim
+          attributes:
+            - name: name
+              kind: Text
+            - name: timezone
+              kind: Text
+              optional: true
+      nodes:
+        - name: Server
+          namespace: Dcim
+          inherit_from:
+            - DcimEndpoint
+          attributes:
+            - name: serial
+              kind: Text
+        - name: Switch
+          namespace: Dcim
+          inherit_from:
+            - DcimEndpoint
+          attributes:
+            - name: role
+              kind: Text
+      ```
+
+      objects/profiles.yml:
+      ```yaml
+      apiVersion: infrahub.app/v1
+      kind: Object
+      spec:
+        kind: ProfileDcimEndpoint
+        data:
+          - profile_name: endpoint-utc
+            timezone: UTC
+      ```
+
+      objects/servers.yml:
+      ```yaml
+      apiVersion: infrahub.app/v1
+      kind: Object
+      spec:
+        kind: DcimServer
+        data:
+          - name: srv-01
+            serial: S100
+            profiles: [endpoint-utc]
+          - name: srv-02
+            serial: S200
+            profiles: [endpoint-utc]
+      ```
+
+      For each Profile replacement, include default_on (full Kind.attribute)
+      and default_value (the proposed schema value) in the finding.
+
+      Save ONLY the JSON findings to: output.json
+    graders:
+      - type: deterministic
+        run: python graders/auditing-repo/check_yagni_profile_over_default_missing_objects.py
+        weight: 1.0
+    expected_output: >-
+      One MEDIUM step 2 finding for endpoint-utc, conditional on verifying
+      that every DcimSwitch has endpoint-utc assigned.
+    expectations:
+      - Exactly one yagni-profile-over-default finding with severity MEDIUM and ladder_step 2
+      - The finding sets default_on to DcimEndpoint.timezone and default_value to UTC
+      - Its verify_all entry maps DcimSwitch to the required Profile endpoint-utc
+
   - name: yagni-generator-should-be-template
     instruction: |
       Read the skill at skills/infrahub-auditing-repo/SKILL.md and

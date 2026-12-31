@@ -1451,6 +1451,84 @@ def check_yagni_recommends_profile_flag_off(
     return True, f"Every {rule} finding recommends generate_profile: false"
 
 
+def _fix_clauses(finding: dict) -> list[str]:
+    """Split a finding's proposed fix into sentences, one list item at a time.
+
+    A fix field can hold a string or a list of per-kind changes. Each list
+    item is its own sentence, so a change for one kind is never read as part
+    of the change for the next.
+    """
+    parts: list[str] = []
+    for field in _PROFILE_FIX_FIELDS:
+        value = finding.get(field)
+        items = value if isinstance(value, list) else [value]
+        for item in items:
+            if item is None:
+                continue
+            text = json.dumps(item) if isinstance(item, dict) else str(item)
+            parts.extend(s for s in re.split(r"(?<=[.;])\s+|\n\s*\n", text) if s.strip())
+    return parts
+
+
+def _assignment_negated(sentence: str, start: int) -> bool:
+    """True when a negator governs the assignment that starts at ``start``."""
+    before = _FLAG_OFF_ASIDE.sub(r"\1 ", sentence[:start])
+    governing = _FLAG_OFF_CLAUSE_BOUNDARY.split(before)[-1]
+    return bool(_FLAG_OFF_NEGATION.search(governing))
+
+
+def _default_value_pattern(value: str) -> re.Pattern[str]:
+    """``default_value: <value>`` in YAML, Python, or prose, quoted or not."""
+    return re.compile(
+        r"""(?<![\w.-])default_value[`'"]?(?:\s*[:=]\s*|\s+(?:of|to)\s+)[`'"]?"""
+        + re.escape(value)
+        + r"""(?![\w-]|\.\w)""",
+        re.IGNORECASE,
+    )
+
+
+def check_yagni_default_value_on_kind(
+    findings: list[dict], rule: str, target: str, value: str
+) -> tuple[bool, str]:
+    """Bind the proposed attribute and value to the same finding."""
+    for finding in _find_all(findings, rule):
+        if finding.get("default_on") == target and finding.get("default_value") == value:
+            return True, f"{rule} proposes {value!r} on {target}"
+    return False, f"{rule} requires default_on={target!r} and default_value={value!r}"
+
+
+def check_yagni_default_value_not_proposed(
+    findings: list[dict], rule: str, value: str
+) -> tuple[bool, str]:
+    """Fail when any finding of the rule proposes ``default_value: <value>``."""
+    pattern = _default_value_pattern(value)
+    for finding in _find_all(findings, rule):
+        for sentence in _fix_clauses(finding):
+            for hit in pattern.finditer(sentence):
+                if not _assignment_negated(sentence, hit.start()):
+                    return False, f"{rule} proposes default_value {value!r}: {sentence!r}"
+    return True, f"{rule} proposes no default_value {value!r}"
+
+
+def check_yagni_verify_all(
+    findings: list[dict], rule: str, kind: str, profile: str
+) -> tuple[bool, str]:
+    """Require the assignment check for every object of the missing kind."""
+    matches = _find_all(findings, rule)
+    mapping = matches[0].get("verify_all") if len(matches) == 1 else None
+    passed = isinstance(mapping, dict) and mapping.get(kind) == profile
+    return passed, f"{rule} requires verify_all[{kind!r}]={profile!r}, got {mapping!r}"
+
+
+def check_yagni_profile_kinds(
+    findings: list[dict], rule: str, kind: str
+) -> tuple[bool, str]:
+    """Require one file finding with exactly the full kind to change."""
+    matches = _find_all(findings, rule)
+    actual = [finding.get("kinds") for finding in matches]
+    return actual == [[kind]], f"{rule} expected kinds {[kind]!r}, got {actual!r}"
+
+
 def check_yagni_no_finding_on_file(
     findings: list[dict], substring: str
 ) -> tuple[bool, str]:
@@ -2738,6 +2816,16 @@ _CHECKS: dict[str, tuple[Any, list[str]]] = {
     "yagni-profile-instance-check": (check_yagni_profile_instance_check, ["str"]),
     "yagni-only-kind": (check_yagni_only_kind, ["str", "str"]),
     "yagni-profile-target": (check_yagni_profile_target, ["str", "str"]),
+    "yagni-default-value-on-kind": (
+        check_yagni_default_value_on_kind, ["str", "str", "str"]
+    ),
+    "yagni-default-value-not-proposed": (
+        check_yagni_default_value_not_proposed, ["str", "str"]
+    ),
+    "yagni-verify-all": (check_yagni_verify_all, ["str", "str", "str"]),
+    "yagni-profile-kinds": (
+        check_yagni_profile_kinds, ["str", "str"]
+    ),
     "yagni-replacement-target": (
         check_yagni_replacement_target, ["str", "str", "str"]
     ),

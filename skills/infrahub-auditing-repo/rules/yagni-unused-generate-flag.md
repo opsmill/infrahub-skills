@@ -123,7 +123,8 @@ findings. The `replacement` names each node or generic and the
 change for it (`generate_profile: false`, or removing
 `generate_template: true`).
 
-When the finding recommends `generate_profile: false`, include
+When the finding recommends `generate_profile: false`, list the full
+kind names receiving that change in `kinds` and include
 `"instance_check": "required before load"` in that finding.
 The `replacement` also says:
 
@@ -134,4 +135,4 @@ The `replacement` also says:
   Check a running instance for Profile objects of each kind
   before loading the change.
 
-`{ "rule": "yagni-unused-generate-flag", "severity": "MEDIUM", "ladder_step": 3, "file": "<schema file>", "line": "<n>", "instance_check": "required before load", "replacement": "<per-node change and the instance check>" }`
+`{ "rule": "yagni-unused-generate-flag", "severity": "MEDIUM", "ladder_step": 3, "file": "<schema file>", "line": "<n>", "kinds": ["<full kind name>"], "instance_check": "required before load", "replacement": "<per-node change and the instance check>" }`
