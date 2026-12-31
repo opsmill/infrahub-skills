@@ -31,9 +31,11 @@ replaces the sender.
 ### Measure one target twice
 
 Use an isolated fixture because a Generator can write and
-delete data. This project has a registered site inventory
-query. Its `build_generator(client, site)` helper constructs
-a Generator for that query and site on the test branch.
+delete data. Replace the `generators.site_inventory` import
+with your project's helper and `ams-01` with your test site.
+The helper `build_generator(client, site)` must construct
+your Generator with that client, your registered query,
+the site parameters and the test branch.
 
 **Incorrect.** This clone keeps the previous recorder.
 

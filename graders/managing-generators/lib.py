@@ -5505,6 +5505,10 @@ class _RecorderError(ValueError):
     pass
 
 
+class _RecorderBreak(Exception):
+    """Leave the innermost loop, including a break inside a conditional."""
+
+
 class _RecorderSymbol(str):
     """A qualified import or builtin, distinct from a string in the answer."""
 
@@ -5535,6 +5539,11 @@ class _RecorderConfig:
         self.recorder = recorder
         self.version = 0
 
+    def install(self, value: Any) -> None:
+        if value is not self.recorder:
+            self.version += 1
+            self.recorder = value
+
 
 class _RecorderClient:
     def __init__(self, config: _RecorderConfig):
@@ -5545,6 +5554,7 @@ class _RecorderBuild:
     def __init__(self, client: Any):
         if not isinstance(client, _RecorderClient):
             raise _RecorderError("Cannot resolve the client passed to the Generator")
+        self.client = client
         self.config = client.config
         if not isinstance(self.config.recorder, _Counter):
             raise _RecorderError(
@@ -5575,11 +5585,25 @@ class _RecorderFunction:
 
 _PATCH_ERROR = "Count through custom_recorder without patching HTTP or SDK request handling"
 _REQUEST_ATTRIBUTES = {
-    "requester", "_request", "_request_method", "execute_graphql",
-    "_get", "_post", "_put", "_delete", "_patch",
-    "send", "request", "handle_request", "handle_async_request",
-    "_transport", "transport", "AsyncHTTPTransport", "HTTPTransport",
-    "AsyncClient", "Client",
+    "requester",
+    "_request",
+    "_request_method",
+    "execute_graphql",
+    "_get",
+    "_post",
+    "_put",
+    "_delete",
+    "_patch",
+    "send",
+    "request",
+    "handle_request",
+    "handle_async_request",
+    "_transport",
+    "transport",
+    "AsyncHTTPTransport",
+    "HTTPTransport",
+    "AsyncClient",
+    "Client",
 }
 
 
@@ -5594,7 +5618,7 @@ class _RecorderFlow:
         self.measured = False
         self.steps = 0
 
-    def choose(self, test: ast.expr, env: dict) -> bool:
+    def choose(self, test: ast.expr | None, env: dict) -> bool:
         result = self.value(test, env)
         if isinstance(result, bool):
             return result
@@ -5610,7 +5634,10 @@ class _RecorderFlow:
             return None
         fn = call.function
         if isinstance(fn, _RecorderMethod):
-            if fn.build.version != fn.build.config.version:
+            if (
+                fn.build.version != fn.build.config.version
+                or fn.build.client.config.recorder is not fn.build.config.recorder
+            ):
                 raise _RecorderError("Parent custom_recorder changed between construction and Generator use")
             self.measured = True
             return None
@@ -5647,6 +5674,12 @@ class _RecorderFlow:
             target = args[index] if len(args) > index else kw.get("attribute", kw.get("target"))
             if isinstance(target, str) and target.split(".")[-1] in _REQUEST_ATTRIBUTES:
                 raise _RecorderError(_PATCH_ERROR)
+            if name == "setattr" and target == "custom_recorder" and len(args) == 3:
+                config, _, value = args
+                if isinstance(config, _RecorderConfig) and value is not config.recorder:
+                    # Invalidate the clone's binding. Dynamic writes cannot
+                    # establish the public setup required by this check.
+                    config.install(None)
         if fn.startswith("infrahub_sdk.") and name == "Config":
             if "requester" in kw:
                 raise _RecorderError(_PATCH_ERROR)
@@ -5711,9 +5744,19 @@ class _RecorderFlow:
                 raise _RecorderError(_PATCH_ERROR)
             base = self.value(target.value, env)
             if isinstance(base, _RecorderConfig) and target.attr == "custom_recorder":
-                if value is not base.recorder:
-                    base.version += 1
-                    base.recorder = value
+                base.install(value)
+            elif isinstance(base, _RecorderClient) and target.attr == "config":
+                base.config = value if isinstance(value, _RecorderConfig) else _RecorderConfig()
+
+    def iterations(self, stmt: ast.For | ast.While, env: dict) -> Iterator[None]:
+        if isinstance(stmt, ast.While):
+            while self.choose(stmt.test, env):
+                yield None
+        else:
+            items = self.value(stmt.iter, env)
+            for item in items if isinstance(items, list) else [None, None]:
+                self.bind(stmt.target, item, env)
+                yield None
 
     def block(self, body: list[ast.stmt], env: dict) -> tuple[bool, Any]:
         """Return (did the function return, returned value)."""
@@ -5742,16 +5785,25 @@ class _RecorderFlow:
                 self.value(stmt.value, env)
             elif isinstance(stmt, ast.Return):
                 return True, self.value(stmt.value, env)
+            elif isinstance(stmt, ast.Raise):
+                return True, None
             elif isinstance(stmt, ast.If):
                 branch = stmt.body if self.choose(stmt.test, env) else stmt.orelse
                 returned, result = self.block(branch, env)
                 if returned:
                     return True, result
-            elif isinstance(stmt, ast.For):
-                items = self.value(stmt.iter, env)
-                for item in items if isinstance(items, list) else [None, None]:
-                    self.bind(stmt.target, item, env)
-                    returned, result = self.block(stmt.body, env)
+            elif isinstance(stmt, ast.Break):
+                raise _RecorderBreak
+            elif isinstance(stmt, (ast.For, ast.While)):
+                try:
+                    for _ in self.iterations(stmt, env):
+                        returned, result = self.block(stmt.body, env)
+                        if returned:
+                            return True, result
+                except _RecorderBreak:
+                    continue
+                else:
+                    returned, result = self.block(stmt.orelse, env)
                     if returned:
                         return True, result
             elif isinstance(stmt, (ast.With, ast.AsyncWith)):
@@ -5763,8 +5815,17 @@ class _RecorderFlow:
                 if returned:
                     return True, result
             elif isinstance(stmt, ast.Try):
-                returned, result = self.block(stmt.body, env)
-                self.block(stmt.finalbody, env)
+                try:
+                    for handler in stmt.handlers:
+                        if self.choose(None, env):
+                            returned, result = self.block(handler.body, env)
+                            break
+                    else:
+                        returned, result = self.block(stmt.body, env)
+                        if not returned:
+                            returned, result = self.block(stmt.orelse, env)
+                finally:
+                    self.block(stmt.finalbody, env)
                 if returned:
                     return True, result
         return False, None
@@ -5792,6 +5853,8 @@ def check_generator_request_recorder(tree: ast.Module | None, **_: Any) -> tuple
             return False, "Cannot resolve all conditional recorder paths"
     except _RecorderError as exc:
         return False, str(exc)
+    except _RecorderBreak:
+        return False, "Unexpected break outside a loop"
     except RecursionError:
         return False, "Cannot resolve nested recorder setup"
     if not measured:

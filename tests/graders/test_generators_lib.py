@@ -2822,14 +2822,17 @@ def test_request_recorder_inline_rack_setup(setup):
 
 
 def test_request_recorder_nested_helpers():
-    source = _RACK_HELPER + _RECORDER_SCRIPT.replace(_INSTALL + "\n    " + _BUILD, """\
+    source = _RACK_HELPER + _RECORDER_SCRIPT.replace(
+        _INSTALL + "\n    " + _BUILD,
+        """\
 async def prepare(parent, recorder):
         def install(c, r):
             c.config.custom_recorder = r
             return c
         alias = install(r=recorder, c=parent)
         return build_generator(rack="R-101", client=alias)
-    gen = await prepare(recorder=counter, parent=client)""")
+    gen = await prepare(recorder=counter, parent=client)""",
+    )
     assert _check_recorder_script(source) == (True, _RECORDED)
 
 
@@ -2845,13 +2848,20 @@ async def prepare(parent, recorder):
         (_INSTALL, "async def install():\n        " + _INSTALL + "\n    install()", _INSTALL_FIRST),
         (_INSTALL, "# " + _INSTALL, _INSTALL_FIRST),
         ("client=client,", "client=InfrahubClient(),", _INSTALL_FIRST),
-        (_INSTALL + "\n    " + _BUILD, _BUILD + "\n    gen._init_client.config.custom_recorder = counter", _INSTALL_FIRST),
+        (
+            _INSTALL + "\n    " + _BUILD,
+            _BUILD + "\n    gen._init_client.config.custom_recorder = counter",
+            _INSTALL_FIRST,
+        ),
         ("aio.run(main())", "main()", _NO_BUILD),
         (_BUILD, "return", _NO_BUILD),
         (_COLLECT, "client.config.custom_recorder = Counter()\n    " + _COLLECT, _SWAPPED),
         ("await gen.run", "client.config.custom_recorder = Counter()\n    await gen.run", _SWAPPED),
-        (_INSTALL, "def recurse():\n        return recurse()\n    client.config.custom_recorder = recurse()",
-         "Cannot resolve a recursive setup helper"),
+        (
+            _INSTALL,
+            "def recurse():\n        return recurse()\n    client.config.custom_recorder = recurse()",
+            "Cannot resolve a recursive setup helper",
+        ),
     ],
 )
 def test_request_recorder_rejects_bad_setup(original, replacement, message):
@@ -2886,3 +2896,22 @@ def test_request_recorder_replacement_before_new_build(reuse):
 """
     source = _RACK_HELPER + _RECORDER_SCRIPT.replace("aio.run(main())", extra + "\naio.run(main())")
     assert _check_recorder_script(source) == ((False, _SWAPPED) if reuse else (True, _RECORDED))
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "setattr(client.config, 'custom_recorder', replacement)",
+        "client.config = Settings(custom_recorder=replacement)",
+        "try:\n        print('run')\n    except ValueError:\n        client.config.custom_recorder = replacement",
+        "while True:\n        client.config.custom_recorder = replacement\n        break",
+        "try:\n        print('run')\n    except ValueError:\n        return\n    else:\n"
+        "        client.config.custom_recorder = replacement",
+    ],
+)
+@pytest.mark.parametrize("same_counter", [True, False])
+def test_request_recorder_indirect_swap(statement, same_counter):
+    value = "counter" if same_counter else "Counter()"
+    setup = f"replacement = {value}\n    {statement}\n    {_COLLECT}"
+    source = _RACK_HELPER + _RECORDER_SCRIPT.replace(_COLLECT, setup)
+    assert _check_recorder_script(source) == ((True, _RECORDED) if same_counter else (False, _SWAPPED))
