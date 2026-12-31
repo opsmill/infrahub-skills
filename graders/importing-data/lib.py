@@ -1397,6 +1397,21 @@ def check_introspection_priority_order(
     return True, "schema sources given in MCP -> export -> REST -> local order"
 
 
+def check_local_schema_globs(
+    parsed_files: dict[Path, list[dict]], output_dir: Path = Path("output_dir"), **_: Any
+) -> tuple[bool, str]:
+    """Check the runner's plain list of repo-relative globs, one per line."""
+    manifest = output_dir / "schema-globs.txt"
+    if not manifest.is_file():
+        return False, "missing schema-globs.txt"
+    lines = manifest.read_text(encoding="utf-8", errors="replace").splitlines()
+    patterns = {Path(line.strip()) for line in lines if line.strip()}
+    expected = {Path("schemas/*.yml"), Path("schemas/*.yaml")}
+    if patterns != expected:
+        return False, f"expected schemas/*.yml and schemas/*.yaml, got {sorted(map(str, patterns))}"
+    return True, "local schema globs cover both YAML extensions"
+
+
 def check_branch_before_validate_load(
     parsed_files: dict[Path, list[dict]], output_dir: Path = Path("output_dir"), **_: Any
 ) -> tuple[bool, str]:
@@ -1629,6 +1644,7 @@ CHECKS: dict[str, Any] = {
     "folder-coverage": check_folder_coverage,
     "decomposition": check_decomposition,
     "introspection-priority-order": check_introspection_priority_order,
+    "local-schema-globs": check_local_schema_globs,
     "branch-before-validate-load": check_branch_before_validate_load,
     "error-traced-to-source-row": check_error_traced_to_source_row,
     "names-real-managing-objects-rules": check_names_real_managing_objects_rules,

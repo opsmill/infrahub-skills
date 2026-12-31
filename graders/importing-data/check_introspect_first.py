@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Grader for the csv-import-introspect-first eval task.
 
-Asserts the four schema sources are given in fallback order, not merely named.
+Checks the four sources in fallback order and the local schema include list.
 
 Usage::
 
@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from lib import run_checks  # noqa: E402
 
-CHECKS = ['introspection-priority-order']
+CHECKS = ["introspection-priority-order", "local-schema-globs"]
 
 
 def main() -> None:

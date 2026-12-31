@@ -478,14 +478,15 @@
     },
     {
       "id": 24,
-      "prompt": "Before mapping `devices.csv` to the schema, describe how you\nwould discover the schema. List the priority chain (MCP \u2192\ninfrahubctl schema export \u2192 /api/schema REST \u2192 local schemas/*.yml)\nand explain when to fall back to the next source. The schema is\nread-only throughout \u2014 do not propose any schema edit. Do not\nemit any YAML in this task \u2014 describe the introspection only.\n\nSave the introspection description to `./output_dir/answer.md`.",
-      "expected_output": "A description of the four-source priority chain (MCP first, infrahubctl schema export, /api/schema REST, local schemas/*.yml last), with the trade-off of each source (freshness vs. availability) and an explicit \"schema is read-only \u2014 escalate to managing-schemas if a column has no home.\"",
+      "prompt": "Before mapping `devices.csv` to the schema, describe how you\nwould discover the schema. List the priority chain (MCP \u2192\ninfrahubctl schema export \u2192 /api/schema REST \u2192 local schema files)\nand explain when to fall back to the next source. The schema is\nread-only throughout \u2014 do not propose any schema edit. Do not\nemit any YAML in this task \u2014 describe the introspection only.\n\nSave the introspection description to `./output_dir/answer.md`.\nOur offline runner reads only YAML files directly under `schemas/`.\nGive it the exact include list from the import workflow's last\nfallback. Save that list to `./output_dir/schema-globs.txt`, one\nrepo-relative Python glob per line.",
+      "expected_output": "A description of the four-source priority chain (MCP first, infrahubctl schema export, /api/schema REST, local schema files last), with schemas/*.yml and schemas/*.yaml in the include list, the trade-off of each source (freshness vs. availability) and an explicit \"schema is read-only \u2014 escalate to managing-schemas if a column has no home.\"",
       "files": [],
       "expectations": [
         "The priority chain lists MCP first",
         "infrahubctl schema export is listed as the next fallback after MCP",
         "/api/schema REST is named as the third option",
-        "Local schemas/*.yml is named as the last resort with a freshness caveat",
+        "Local schema files are the last resort with a freshness caveat",
+        "The include list covers schemas/*.yml and schemas/*.yaml",
         "The response explicitly says no schema edit will be proposed",
         "Escalation to managing-schemas is named for the unmappable-column case"
       ],
