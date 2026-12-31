@@ -1,7 +1,7 @@
 """Every grader that runs a candidate in Bubblewrap reports a failed start the same way.
 
-Five graders run a candidate answer in Bubblewrap: the shared module commit
-grader (managing-checks), the teardown and batch lookup graders
+Six graders run a candidate answer in Bubblewrap: the shared module commit
+grader (managing-checks), the teardown, batch lookup and empty input graders
 (managing-generators), the schema-load sync grader (common) and the single-target regeneration grader
 (managing-transforms). When the sandbox cannot start, each one must stop
 before it scores, with one exception type, `SandboxUnavailable` from
@@ -103,6 +103,12 @@ def _start_batch_lookups(tmp_path: Path, monkeypatch) -> None:
     mod.run_checks(["batch-lookups-batched-reads"], answer)
 
 
+def _start_empty_input(tmp_path: Path, monkeypatch) -> None:
+    mod = _load("startup_empty_input_lib", _GRADERS / "managing-generators" / "lib.py")
+    fixtures = _FIXTURES / "managing-generators" / "empty-input-raises"
+    mod.run_checks(["empty-input-reclaims"], fixtures / "compliant_reclaim.py.txt")
+
+
 def _start_common(tmp_path: Path, monkeypatch) -> None:
     # The thread count normally comes from Linux /usr/bin/ps.
     monkeypatch.setattr(subprocess, "check_output", lambda *args, **kwargs: b"1\n")
@@ -126,6 +132,7 @@ _GRADER_STARTS = {
     "managing-checks": _start_managing_checks,
     "managing-generators": _start_managing_generators,
     "managing-generators-batch-lookups": _start_batch_lookups,
+    "managing-generators-empty-input": _start_empty_input,
     "common": _start_common,
     "managing-transforms": _start_managing_transforms,
 }
