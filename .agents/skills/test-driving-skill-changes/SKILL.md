@@ -112,9 +112,19 @@ Require both compliant cases to pass and both violations to be rejected.
 After the fixtures pass, while the rule is still absent, rerun every
 `Probe` prompt unchanged. For each claim, create a temporary task in
 `eval.yaml` and a temporary task grader that scores only that claim's
-current check. Run `uv run skillgrade --eval=<temporary task> --trials=5`.
-Discard grader reads, errors and incomplete trials. Apply the retry
-limit in step 7. Count every valid result, including failures.
+current check. Hide the Infrahub and SDK source as described in
+[Prove the task discriminates](../../../dev/guides/running-evals.md#prove-the-task-discriminates).
+Keep the skill pointer in the prompt. Give each run, including retries,
+a new number `<n>` so it keeps its own results.
+
+```bash
+uv run skillgrade --eval=<temporary task> --trials=5 --output=.skill-change-<key>-evidence/provisional-<n>
+```
+
+Run `void_trials.py` on each result file before reading any scores.
+Apply the guide's void reasons and retry limit just as in step 7.
+On a retry, set `--trials` to the number of void trials to replace.
+Count every valid result, including failures.
 Remove the temporary tasks and graders on every exit, before committing.
 
 | Stage | Result | Action |
@@ -128,8 +138,8 @@ If a prompt exposes the gap, return it for a revised scored brief and
 approval. Never retry a valid failure away. If valid evidence cannot
 be obtained, return for scored guidance. Repeat affected trials if the
 check changes. Only on verification, append each claim, prompt, check
-version, valid trial count and individual check scores to `Test plan`.
-Run step 9 and go to Close out.
+version, results paths, valid trial count and individual check scores
+to `Test plan`. Run step 9 and go to Close out.
 
 For scored guidance:
 
@@ -160,17 +170,16 @@ For scored guidance:
    neighbouring rules.
 
 5. Add the `eval.yaml` task. Keep `trials: 3` in the file: that is the value
-   the weekly regression suite runs against. Every local run in this skill
-   still passes `--trials=1` on the command line, because a local check only
+   the weekly regression suite runs against. The red run
+   passes `--trials=1` on the command line, because a local check only
    needs one failing trial to prove the point, not a statistically reliable
    rate. The file value and the local flag are different on purpose.
 
 6. Build and run the four fixtures. See
    [## Four fixtures](#four-fixtures) below.
 
-7. Run the red run: `uv run skillgrade --eval=<task> --trials=1` against the
-   branch with the skill read normally and the new rule still absent. Start
-   it through `uv run`: a bare `skillgrade` on a host without `python` fails
+7. Run the red run with the skill read normally and the new rule still
+   absent. Use `uv run` because a bare `skillgrade` on a host without `python` fails
    every grader with `python: command not found`, as
    `dev/guides/running-evals.md` § "Running Evals Locally" explains. This is the
    failing test, and nothing before it is one. The fixtures prove the grader
@@ -178,15 +187,13 @@ For scored guidance:
    repository as it stands scoring below 1.0. Require a score below 1.0 here.
    A score of 1.0 means the model already produces the wanted behavior
    without the rule, so the rule may be redundant: escalate, do not record it
-   as a pass. Run it with the Infrahub and SDK source hidden, the way
-   `dev/guides/running-evals.md` § "Prove the task discriminates" shows,
-   because an agent that reads that source scores 1.0 without the rule.
-   Before reading the score, run `void_trials.py` on the result file, as that
-   section says: a trial that read the grader or the Infrahub or SDK source,
-   or gave no answer because the agent failed to run (for example, a login or
-   rate-limit error), is void at any score. Record it as `void: <reason>` and
-   re-run it, up to the re-run limit that section sets. Record how many
-   trials were void, per reason, in the handoff file. The discrimination proof, the same task run with the skill
+   as a pass. Hide the Infrahub and SDK source as described in
+   [Prove the task discriminates](../../../dev/guides/running-evals.md#prove-the-task-discriminates).
+   An agent that reads that source can score 1.0 without the rule.
+   Before reading the score, run `void_trials.py` on each result file.
+   Apply that section's void reasons and retry limit. Record each void
+   trial as `void: <reason>` and the counts per reason in the handoff file.
+   The discrimination proof, the same task run with the skill
    unread, belongs to `implementing-skill-changes`: while the rule is absent
    the task scores below 1.0 whether the skill is read or not, so running it
    here proves nothing.
@@ -211,10 +218,8 @@ For scored guidance:
    [`../skill-pipeline-common/handoff-format.md`](../skill-pipeline-common/handoff-format.md)
    gives: the run kind, the exact command, the path of the kept results
    JSON, the score, and the grader output copied from the results JSON in a
-   fenced block. Mark the trial `void: <reason>` if the agent failed to run,
-   read the grader, timed out or hit a grader fault. Record the full entry
-   even when someone asks for the score alone: the score cannot explain a failure once the
-   trial directory is gone.
+   fenced block. Record the full entry even when someone asks for the
+   score alone. A score cannot explain a failure once the trial directory is gone.
 
 8. Add the four fixtures as accept and reject parameter cases in
    `tests/graders/test_<skill>_lib.py`, as the `grader` class does. Then run

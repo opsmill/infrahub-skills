@@ -211,7 +211,9 @@ build.
    file. The judge sees command output and the final answer but cannot
    inspect the saved file directly.
 
-2. Run five trials with a signed-in CLI. If neither CLI is installed,
+2. Hide the Infrahub and SDK source and use the void reasons in
+   [Prove the task discriminates](../../../dev/guides/running-evals.md#prove-the-task-discriminates)
+   for either judge. Run five trials with a signed-in CLI. If neither CLI is installed,
    stop and report the blocker. Replace TASK with the temporary task name.
 
    With Claude Code, run `skillgrade --agent=claude --eval=TASK --trials=5`.
@@ -240,22 +242,18 @@ build.
    installed (`--cli codex` picks Codex when both are). Both start in an
    empty folder. Claude runs without tools. Codex retains some tools in
    a read-only sandbox. The script stops if it cannot list Codex features
-   or find `shell_tool` to disable it. It voids a trial that read a grader
-   or the Infrahub source, names the rubric or `prompts/quality.md`, has no
-   answer, or whose judgment failed. The judge must return one JSON object
+   or find `shell_tool` to disable it. The judge must return one JSON object
    with a numeric `score` from 0 to 1. One Markdown fence around the
-   object is allowed. Extra prose voids the trial. A void trial is not a
-   zero. Fix the cause and rerun until you have five valid trials, passing
+   object is allowed. Extra prose invalidates the judgment.
+   Fix the cause and rerun until you have five valid trials, passing
    every result file of the probe. The printed `mean` averages only the
-   valid trials. See
-   [Prove the task discriminates](../../../dev/guides/running-evals.md).
+   valid trials.
 
    With `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `GEMINI_API_KEY` set, you
    may judge with skillgrade instead: an `llm_rubric` grader with the
    rubric and `provider` set explicitly in place of the placeholder, and
-   `void_trials.py` on the result file. Discard a trial on any judge
-   error, even if it reports a zero. Also discard any trial whose output
-   names `prompts/quality.md`.
+   `void_trials.py` on each result file. Check the probe-specific
+   reasons in the guide by hand.
 
 3. Remove the temporary task. Never commit it or its rubric.
 

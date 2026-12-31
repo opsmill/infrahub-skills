@@ -284,10 +284,14 @@ scores a compliant answer 0. That is
 [Overfitting to specific examples](../knowledges/skill-writing-guide.md#overfitting-to-specific-examples)
 reaching the grader.
 
-**Prove the task discriminates.** Every task's
-`instruction` opens with a `Read the skill at
-skills/<skill>/SKILL.md` line. Delete that
-line for the run and restore it afterwards. Do not
+### Prove the task discriminates
+
+Hide the Infrahub and SDK source and check for void
+trials on every run, including provisional checks.
+
+Every task's `instruction` opens with a `Read the skill at
+skills/<skill>/SKILL.md` line. Delete that line only for
+the discrimination run and restore it afterwards. Do not
 comment it out: `instruction:` is a literal block
 scalar, so a `#` is body text and the model still
 receives the pointer.
@@ -310,7 +314,7 @@ agent that reads it scores like one that read the rule,
 so a red run cannot fail. On Linux, hide every copy
 with `bwrap` for the length of the run. The directories
 stay unchanged on disk; only the run sees them empty.
-Run the task without the line:
+This example omits the pointer for the discrimination run.
 
 ```bash
 HIDE=()
@@ -326,9 +330,8 @@ bwrap --dev-bind / / "${HIDE[@]}" uv run skillgrade --eval=<task-name> --trials=
 The `find` hides each whole checkout that holds
 `backend/infrahub`, its `.git` included, and each SDK
 or Infrahub package directory. Graders do not import
-the SDK, so they still run. Run the red run of
-`test-driving-skill-changes` and the green run of
-`implementing-skill-changes` the same way. Without
+the SDK, so they still run. For other runs, use the same
+`bwrap` prefix with the command in the pipeline skill. Without
 `bwrap` (on macOS, for example), run on a host or
 account that holds no copy. If neither is possible,
 run unhidden and say in the report that the run was
@@ -350,15 +353,17 @@ uv run python .agents/skills/skill-pipeline-common/scripts/void_trials.py <outpu
 It prints one line per trial, `counted` or
 `void (<reason>)`, and a count per reason. It reads the
 agent command status, final answer and grader results.
-It applies these checks:
+Check the answer for anything the script missed.
 
 - **Grader read.** The answer names the grader's own
   files: a path under `graders/` or the `tests/test*.sh`
   scripts skillgrade writes for the grader. A grader
   score quoted without a path is a grader read too; the
   script does not catch it, so read the answer for one.
-- **Source read.** The answer names a path under
-  `backend/infrahub/`, a local `opsmill/infrahub` or
+- **Source read.** Discard any trial known to have read
+  Infrahub or SDK source. The script flags an answer
+  that names a path under `backend/infrahub/`, a local
+  `opsmill/infrahub` or
   `infrahub-sdk-python` checkout, a path into an
   installed `infrahub` or `infrahub_sdk` package, or a `git show` of
   an Infrahub tag. A repository name alone or an issue reference such as
@@ -366,8 +371,9 @@ It applies these checks:
   neither is an SDK import in generated code. With the
   source hidden this should not happen; when it does,
   find the copy the `find` missed and hide it too.
-- **No answer.** The agent command failed or the answer is missing or blank.
+- **No answer.** The agent command failed or timed out, or the answer is missing or blank.
 - **Grader error.** The grader returned no result, invalid JSON, or a known API error.
+  Also discard a score caused by a grader fault the script cannot detect.
 
 For `rubric-zero`, read the printed details (`rubric_details` in JSON).
 A judge can award zero. Count a genuine zero and treat a failed
@@ -378,9 +384,11 @@ A `grilling-skill-features` probe has no grader yet, so its
 task carries a placeholder grader and
 `judge_trials.py`, next to `void_trials.py`, judges each trial
 against a rubric with the local `claude` or `codex` CLI.
-It applies the checks above, voids a trial whose answer
-names the rubric, and voids a failed judgment instead of
-scoring it zero. Lens 6 of that skill gives the command.
+It applies the checks above. For both local and
+`llm_rubric` probes, also discard a trial if the answer
+names the rubric file or `prompts/quality.md`, or if the
+judgment failed, even when it reports zero.
+Lens 6 of that skill gives the command.
 
 A path in the task prompt or the named skill is not a
 tell: several audit tasks give it a `checks/check_*.py`
