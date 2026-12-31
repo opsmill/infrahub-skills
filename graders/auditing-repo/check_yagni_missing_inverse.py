@@ -19,13 +19,13 @@ from lib import run_checks  # noqa: E402
 
 RULE = "yagni-missing-inverse-forces-python-filter"
 
-CHECKS = [
-    f"yagni-finding-present:{RULE}",
+GATES = (
     f"yagni-finding-severity:{RULE}:MEDIUM",
     f"yagni-finding-ladder-step:{RULE}:3",
     f"yagni-finding-names-cardinality:{RULE}",
     "yagni-no-above-medium",
-]
+)
+CHECKS = [f"yagni-finding-present:{RULE}", *GATES]
 
 if __name__ == "__main__":
-    print(json.dumps(run_checks(CHECKS, Path("output.json"))))
+    print(json.dumps(run_checks(CHECKS, Path("output.json"), gate_checks=GATES)))

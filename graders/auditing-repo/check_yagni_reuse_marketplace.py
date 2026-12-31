@@ -21,8 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from lib import run_checks  # noqa: E402
 
 RULE = "yagni-reuse-existing-marketplace-schema"
-CHECKS = [
-    f"yagni-finding-present:{RULE}",
+GATES = (
     f"yagni-finding-severity:{RULE}:MEDIUM",
     f"yagni-finding-ladder-step:{RULE}:1",
     # Attribution: flag the hand-rolled DCIM schema, never the
@@ -30,7 +29,8 @@ CHECKS = [
     f"yagni-finding-file:{RULE}:dcim",
     "yagni-finding-file-excludes:location",
     "yagni-no-above-medium",
-]
+)
+CHECKS = [f"yagni-finding-present:{RULE}", *GATES]
 
 if __name__ == "__main__":
-    print(json.dumps(run_checks(CHECKS, Path("output.json"))))
+    print(json.dumps(run_checks(CHECKS, Path("output.json"), gate_checks=GATES)))
