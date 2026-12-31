@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import mmap
 import os
 import resource
 import sys
@@ -214,18 +215,7 @@ def polling(helper):
     return True
 
 
-def main():
-    # Python stdout redirection alone leaves descriptor 1 writable by the answer.
-    result_fd = os.dup(1)
-    os.dup2(2, 1)
-    for limit, value in (
-        (resource.RLIMIT_CPU, 2),
-        (resource.RLIMIT_AS, 256 * 1024 * 1024),
-        (resource.RLIMIT_FSIZE, 4096),
-        (resource.RLIMIT_NPROC, 0),
-        (resource.RLIMIT_NOFILE, 32),
-    ):
-        resource.setrlimit(limit, (value, value))
+def evaluate():
     # Install before imports so aliases also see the simulated clock.
     sdk = ModuleType("infrahub_sdk")
     sdk.__path__ = []
@@ -244,13 +234,40 @@ def main():
     namespace = {}
     exec(compile(sys.stdin.read(), "output.py", "exec"), namespace)  # noqa: S102
     helper = namespace.get("regenerate_target_and_wait") or namespace.get("regen")
-    try:
-        passed = selection(helper) if sys.argv[1] == "selection" else polling(helper)
-    except UnsupportedFilter as exc:
-        os.write(result_fd, f"unsupported:{exc}\n".encode())
-        sys.exit(2)
-    if passed:
-        os.write(result_fd, b"passed\n")
+    return selection(helper) if sys.argv[1] == "selection" else polling(helper)
+
+
+def main():
+    # Only the parent keeps the verdict descriptor. A pipe to the parent would
+    # give the answer another writable descriptor, so use an anonymous mapping.
+    result_fd = os.dup(1)
+    os.dup2(2, 1)
+    with mmap.mmap(-1, 4096) as result:
+        child = os.fork()
+        for limit, value in (
+            (resource.RLIMIT_CPU, 2),
+            (resource.RLIMIT_AS, 256 * 1024 * 1024),
+            (resource.RLIMIT_FSIZE, 4096),
+            (resource.RLIMIT_NPROC, 0),
+            (resource.RLIMIT_NOFILE, 32),
+        ):
+            resource.setrlimit(limit, (value, value))
+        if child == 0:
+            os.close(result_fd)
+            try:
+                if evaluate():
+                    result.write(b"passed\n")
+            except UnsupportedFilter as exc:
+                result.write(f"unsupported:{exc}\n".encode()[:len(result)])
+            return
+
+        _, status = os.waitpid(child, 0)
+        if status:
+            sys.exit(1)
+        message = result[:].rstrip(b"\x00")
+        os.write(result_fd, message)
+        if message.startswith(b"unsupported:"):
+            sys.exit(2)
 
 
 if __name__ == "__main__":

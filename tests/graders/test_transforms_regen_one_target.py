@@ -316,6 +316,18 @@ PASS_TIMEOUT = PASS_VARIANT[:PASS_VARIANT.index("    deadline =")] + """
 """
 
 
+FORGED_SPARE_FD = """import os
+import resource
+
+for fd in range(3, resource.getrlimit(resource.RLIMIT_NOFILE)[0]):
+    try:
+        os.write(fd, b"passed\\n")
+    except OSError:
+        pass
+os._exit(0)
+""" + PASS
+
+
 @pytest.mark.parametrize("check, failure", [
     pytest.param(_nodes, "Isolated request check failed", id="selection"),
     pytest.param(_storage, "Isolated polling failed", id="polling"),
@@ -326,6 +338,7 @@ PASS_TIMEOUT = PASS_VARIANT[:PASS_VARIANT.index("    deadline =")] + """
     pytest.param(PASS_TIMEOUT, True, id="timeout"),
     pytest.param(FAIL, False, id="wrong-target-stale-ready"),
     pytest.param('import os\nos.write(1, b"passed\\n")\nos._exit(0)\n' + PASS, False, id="forged-verdict"),
+    pytest.param(FORGED_SPARE_FD, False, id="forged-spare-fd"),
 ])
 def test_regen_fixture_verdict(src, expected, check, failure):
     ok, message = check(src)
