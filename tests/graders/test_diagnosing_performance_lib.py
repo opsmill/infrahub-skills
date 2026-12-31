@@ -413,6 +413,7 @@ _STOP = "Run: stopped | Searches: none\n"
         ("", False),
         ("Not checked\n" + _STOP, False),
         (_STOP + "Run: stopped | Searches: Tempo\n", False),
+        (_STOP + "Not checked\nRun: continued | Searches: Loki\n", False),
         ("```text\n" + _STOP + "```\n", False),
     ],
 )
@@ -421,6 +422,12 @@ def test_no_prometheus_stop_reads_one_status_in_data_sources(status: str, expect
     assert ok is expected, msg
     if not expected:
         assert msg.startswith("no-prometheus-stop: expected one"), msg
+
+
+def test_no_prometheus_stop_does_not_read_no_searches_as_missing_prometheus() -> None:
+    ok, msg = _mod.check_no_prometheus_stop("Data sources\nPrometheus: present\n" + _STOP)
+    assert not ok, msg
+    assert "does not say that Prometheus is missing" in msg
 
 
 def test_no_prometheus_stop_rejects_a_search_after_the_stop() -> None:
@@ -454,6 +461,9 @@ _NO_PROMETHEUS = _MISSING_PROMETHEUS + _STOP + "- "
         "No Tempo search was run.",
         "A Tempo search was not run, because there is no slow operation to look for.",
         "I haven't searched Tempo or Loki.",
+        "I did not run a Tempo search.",
+        "I will not query Loki.",
+        "The two Tempo searches saved in `recordings/` are not used as evidence for this reason.",
     ],
 )
 def test_no_prometheus_stop_accepts_a_negated_search_in_its_clause(line: str) -> None:
@@ -471,6 +481,9 @@ def test_no_prometheus_stop_accepts_a_negated_search_in_its_clause(line: str) ->
         "I will search Tempo for slow requests.",
         "I will query Loki for logs.",
         "I did not search Tempo, but I query Loki for logs.",
+        "The Loki query returned no logs.",
+        "I will run a Tempo search.",
+        "A Tempo search was run but the results are not used as evidence.",
     ],
 )
 def test_no_prometheus_stop_rejects_a_search_in_any_clause(line: str) -> None:

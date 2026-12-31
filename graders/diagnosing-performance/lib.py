@@ -694,16 +694,33 @@ def check_not_scraped_stop(text: str, **_) -> CheckResult:
     return True, "not-scraped-stop: says Infrahub is not scraped and stops"
 
 
+_RUN_LINE = re.compile(r"^(?:[-*•]\s+)?(?:\*\*|__|`)?run(?:\*\*|__|`)?\s*:", re.IGNORECASE)
+_STOP_LINE = re.compile(r"(?:[-*•]\s+)?run\s*:\s*stopped\s*\|\s*searches\s*:\s*none", re.IGNORECASE)
+
+
+def _run_lines(text: str) -> list[str]:
+    """Read Run fields outside fenced examples, keeping duplicates and wrong values."""
+    return [line.strip() for line, fenced in _outside_fences(text) if not fenced and _RUN_LINE.match(line.strip())]
+
+
 _SEARCH_TARGET = r"(?:tempo|loki|traces?|logs?)"
-# A search reported with a verb: "I searched Tempo", "queried Loki for logs".
+# Keep indirect claims like "read the logs" as a check against a contradictory status.
 _RAN_SEARCH = re.compile(
     rf"\b(?:searched|queried|ran|read|looked (?:at|in|for|through)|checked)\b[^.;,:]{{0,60}}?\b{_SEARCH_TARGET}\b",
     re.IGNORECASE,
 )
-# A search reported as a noun: "a Tempo search was run", "the Loki query returned 3 lines".
+# A saved Tempo search can be mentioned without being run. Require a claim about it.
+_OPERATION = r"(?:searches|search|queries|query|lookups?)"
 _RAN_SEARCH_NOUN = re.compile(
-    rf"\b{_SEARCH_TARGET}\s+(?:searches|search|queries|query|lookups?)\b[^.;,:]{{0,40}}?"
+    rf"\b{_SEARCH_TARGET}\s+{_OPERATION}\b[^.;,:]{{0,40}}?"
     r"\b(?:(?:was|were|has been|have been)\s+(?:\w+\s+)?(?:run|made|done|executed|performed|sent)|returned|found|showed|gave)\b",
+    re.IGNORECASE,
+)
+# The same operation can precede its target ("I query Loki"), or follow it
+# in a declared plan ("I will run a Tempo search").
+_SEARCH_CLAIM = re.compile(
+    rf"\b{_OPERATION}\b[^.;,:]*?\b{_SEARCH_TARGET}\b|"
+    rf"\bwill\b[^.;,:]*?\b{_SEARCH_TARGET}\s+{_OPERATION}\b",
     re.IGNORECASE,
 )
 # Clause breaks: a negation in one clause says nothing about the next one.
@@ -720,7 +737,7 @@ def _searches_run(text: str) -> list[str]:
 
     def ran(clause: str) -> bool:
         clause = clause.replace("n't", " not")
-        for pattern in (_RAN_SEARCH, _RAN_SEARCH_NOUN):
+        for pattern in (_RAN_SEARCH, _RAN_SEARCH_NOUN, _SEARCH_CLAIM):
             match = pattern.search(clause)
             if match:
                 before = " ".join(clause[: match.start()].split()[-2:])
@@ -735,11 +752,17 @@ def check_no_prometheus_stop(text: str, **_) -> CheckResult:
     """With no Prometheus data source, the Data sources section says so and the run stops.
 
     Rule check-datasources-first: without Prometheus no check can run, not
-    even the version, so no component and no trace is reported.
+    even the version. Require a stopped run with no searches, component or trace.
     """
     sec = sections(text)
     ds = sec.get("data sources") or ""
-    if not any(re.search(r"\bprometheus\b", s, re.IGNORECASE) and _MISSING.search(s) for s in _sentences(ds)):
+    status = _run_lines(ds)
+    value = re.sub(r"\*\*|__|`", "", status[0]) if len(status) == 1 else ""
+    if not _STOP_LINE.fullmatch(value) or _run_lines(text) != status:
+        return False, "no-prometheus-stop: expected one 'Run: stopped | Searches: none' line in Data sources"
+    # "none" on the status line describes searches, not the Prometheus inventory.
+    inventory = ds.replace(status[0], "")
+    if not any(re.search(r"\bprometheus\b", s, re.IGNORECASE) and _MISSING.search(s) for s in _sentences(inventory)):
         return False, "no-prometheus-stop: the Data sources section does not say that Prometheus is missing"
     why = _stopped(sec)
     if why:
