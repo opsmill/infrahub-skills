@@ -22,6 +22,8 @@ dev = [
 test = [
     # Test runner for tests/ — grader libraries and the bundled skill scripts.
     "pytest>=8.0.0",
+    # Read skill code blocks for the SDK exception import test.
+    "markdown-it-py",
     # The graders and the NetBox converter parse YAML.
     "pyyaml>=6.0.0",
     # skills/infrahub-converting-netbox-device-types/scripts/materialize_module_ports.py

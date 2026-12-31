@@ -482,6 +482,23 @@ def test_terminated_candidate_loses_score(commit_sandbox, monkeypatch):
     assert "candidate sandbox terminated" in _entry(result)["message"]
 
 
+@pytest.mark.parametrize(
+    ("names", "valid"),
+    [
+        ("NodeNotFoundError", True),
+        ("(GraphQLError, NodeNotFoundError as Missing, SchemaNotFoundError)", True),
+        ("NodeNotFound", False),
+        ("NodeNotFound as NodeNotFoundError", False),
+    ],
+)
+def test_sdk_exception_imports_in_both_loaders(commit_sandbox, names, valid):
+    source = f"from infrahub_sdk.exceptions import {names}\n" + (_FIXTURES / "pass.py").read_text()
+    ok, message = _check(source)
+    assert ok is valid, message
+    if not valid:
+        assert "must load and log each planner message" in message
+
+
 @pytest.mark.parametrize("variant", ["local", "sdk", "silent", "worker-only", "local-only", "partial"])
 def test_validate_logs_planner_messages_in_both_loaders(commit_sandbox, tmp_path, variant):
     source = (_FIXTURES / "pass.py").read_text()

@@ -375,6 +375,7 @@ dev = [
 ]
 test = [
     { name = "infrahub-sdk" },
+    { name = "markdown-it-py" },
     { name = "pynetbox" },
     { name = "pytest" },
     { name = "pyyaml" },
@@ -392,6 +393,7 @@ dev = [
 ]
 test = [
     { name = "infrahub-sdk", specifier = ">=1.19.0" },
+    { name = "markdown-it-py" },
     { name = "pynetbox", specifier = ">=7.0.0" },
     { name = "pytest", specifier = ">=8.0.0" },
     { name = "pyyaml", specifier = ">=6.0.0" },
