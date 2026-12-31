@@ -6,6 +6,8 @@
 | loki | Loki (localloki) |
 | prometheus | none |
 
+Run: stopped | Searches: none
+
 ## Slow component
 
 Not checked: the diagnosis needs Prometheus first.

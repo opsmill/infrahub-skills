@@ -1,6 +1,8 @@
 Data sources
 - Prometheus: missing, so the version could not be read.
 
+Run: stopped | Searches: none
+
 Slow component
 - The API server, from the traces.
 
