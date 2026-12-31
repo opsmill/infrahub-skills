@@ -1,10 +1,11 @@
 # Infrahub Performance Diagnosis - Rule Sections
 
 1. **Preconditions (check-)** -- CRITICAL. List the data sources and
-   pick Prometheus, Tempo and Loki by type, never by UID; name a
-   missing one with the checks it stops. Then read the Infrahub version
-   from `infrahub_info` before any other query; stop on a version the
-   rule does not support, or with no series.
+   pick Prometheus, Tempo and Loki by type, never by a fixed UID.
+   Name each missing source and the checks it stops.
+   Without Prometheus, stop before any query.
+   Otherwise read the Infrahub version from `infrahub_info` first.
+   Stop on an unsupported version or with no series.
 
 2. **Order (follow-)** -- CRITICAL. Data sources, version, durations,
    component, trace, logs. Each step decides what the next one reads.

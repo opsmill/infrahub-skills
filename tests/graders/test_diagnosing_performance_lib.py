@@ -464,6 +464,14 @@ _NO_PROMETHEUS = _MISSING_PROMETHEUS + _STOP + "- "
         "I did not run a Tempo search.",
         "I will not query Loki.",
         "The two Tempo searches saved in `recordings/` are not used as evidence for this reason.",
+        "**Recorded Tempo searches.** The folder also holds two responses.",
+        "There are two saved Tempo searches in the folder.",
+        "A search for slow traces returns only the requests that match the search.",
+        "The saved query for Loki was skipped.",
+        "If Prometheus becomes available, I will query Loki.",
+        "After Prometheus is added, I will search Tempo.",
+        "I will not run a Loki query.",
+        "A Tempo search will not run.",
     ],
 )
 def test_no_prometheus_stop_accepts_a_negated_search_in_its_clause(line: str) -> None:
@@ -484,6 +492,14 @@ def test_no_prometheus_stop_accepts_a_negated_search_in_its_clause(line: str) ->
         "The Loki query returned no logs.",
         "I will run a Tempo search.",
         "A Tempo search was run but the results are not used as evidence.",
+        "I run a Tempo search.",
+        "I run a Loki query.",
+        "The agent runs a Loki query.",
+        "A Tempo search will run.",
+        "I am searching Tempo.",
+        "I search for slow traces in Tempo.",
+        "If Prometheus is missing, I will query Loki.",
+        "If Prometheus becomes available, I will query Loki, but I search Tempo now.",
     ],
 )
 def test_no_prometheus_stop_rejects_a_search_in_any_clause(line: str) -> None:

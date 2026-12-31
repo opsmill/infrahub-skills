@@ -710,34 +710,43 @@ _RAN_SEARCH = re.compile(
     re.IGNORECASE,
 )
 # A saved Tempo search can be mentioned without being run. Require a claim about it.
-_OPERATION = r"(?:searches|search|queries|query|lookups?)"
+_OPERATION = r"(?:search(?:es|ing)?|quer(?:ies|y(?:ing)?)|lookups?)"
 _RAN_SEARCH_NOUN = re.compile(
     rf"\b{_SEARCH_TARGET}\s+{_OPERATION}\b[^.;,:]{{0,40}}?"
     r"\b(?:(?:was|were|has been|have been)\s+(?:\w+\s+)?(?:run|made|done|executed|performed|sent)|returned|found|showed|gave)\b",
     re.IGNORECASE,
 )
-# The same operation can precede its target ("I query Loki"), or follow it
-# in a declared plan ("I will run a Tempo search").
-_SEARCH_CLAIM = re.compile(
-    rf"\b{_OPERATION}\b[^.;,:]*?\b{_SEARCH_TARGET}\b|"
-    rf"\bwill\b[^.;,:]*?\b{_SEARCH_TARGET}\s+{_OPERATION}\b",
+# Match the direct object or an explicit actor/plan. A general explanation
+# of "a search for slow traces" and a list of saved searches claim neither.
+_DIRECT_SEARCH = re.compile(
+    rf"\b{_OPERATION}\s+(?:the\s+)?[`*]*{_SEARCH_TARGET}\b|"
+    rf"\b(?:i|we|will)\s+{_OPERATION}\b[^.;,:]*?\b{_SEARCH_TARGET}\b",
     re.IGNORECASE,
 )
+_NAMED_SEARCH = re.compile(rf"\b{_SEARCH_TARGET}\s+{_OPERATION}\b", re.IGNORECASE)
+_RESTORE_CONDITION = re.compile(
+    r"\b(?:if|after|once)\b.*\bprometheus\b.*\b(?:available|added|configured)\b", re.IGNORECASE
+)
 # Clause breaks: a negation in one clause says nothing about the next one.
-_CLAUSE_BREAK = re.compile(r"[,;:]|\b(?:but|then|and|while|before|after|so)\b", re.IGNORECASE)
+_CLAUSE_BREAK = re.compile(r"[,;:]|\b(?:but|then|and|while|before|so)\b|(?=\bafter\b)", re.IGNORECASE)
 
 
 def _searches_run(text: str) -> list[str]:
-    """Sentences that report a Tempo or Loki search as run.
+    """Find claims that contradict a stopped run, including plans to search now.
 
-    Each clause is read on its own. A search counts unless a negation sits
-    inside the match ("checked ... did not read Tempo", "was not run") or in
-    the two words before it ("did not search", "No Tempo search").
+    A completed search is evidence even in a proposed next step. For a bare
+    operation and target, allow an explicit denial or a step conditional on
+    restoring Prometheus. A condition applies only to the next clause.
     """
 
-    def ran(clause: str) -> bool:
+    def ran(clause: str, conditional: bool) -> bool:
         clause = clause.replace("n't", " not")
-        for pattern in (_RAN_SEARCH, _RAN_SEARCH_NOUN, _SEARCH_CLAIM):
+        patterns = [_RAN_SEARCH, _RAN_SEARCH_NOUN]
+        if not conditional and not re.search(r"\b(?:not|never|skipped)\b", clause, re.IGNORECASE):
+            patterns.append(_DIRECT_SEARCH)
+            if re.search(r"\b(?:runs?|will)\b", clause, re.IGNORECASE):
+                patterns.append(_NAMED_SEARCH)
+        for pattern in patterns:
             match = pattern.search(clause)
             if match:
                 before = " ".join(clause[: match.start()].split()[-2:])
@@ -745,7 +754,15 @@ def _searches_run(text: str) -> list[str]:
                     return True
         return False
 
-    return [s for s in _sentences(text) if any(ran(c) for c in _CLAUSE_BREAK.split(s))]
+    def contradicts_stop(sentence: str) -> bool:
+        conditional = False
+        for clause in _CLAUSE_BREAK.split(sentence):
+            if ran(clause, conditional):
+                return True
+            conditional = bool(_RESTORE_CONDITION.search(clause) and not _NEGATION.search(clause))
+        return False
+
+    return [s for s in _sentences(text) if contradicts_stop(s)]
 
 
 def check_no_prometheus_stop(text: str, **_) -> CheckResult:
