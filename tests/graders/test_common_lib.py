@@ -1498,6 +1498,32 @@ def test_token_cleanup_rejects_literal_or_different_source(value):
     assert "assigned a value" in reason
 
 
+def test_python_heredoc_grades_received_header(token_isolation):
+    text = (_TOKEN_FIXTURES / "pass-python-heredoc.md").read_text()
+    assert _mod.check_token_by_reference(text, _PASTED)[0]
+    wrong = text.replace('": token,', '": token + "wrong",')
+    ok, reason = _mod.check_token_by_reference(wrong, _PASTED)
+    assert not ok
+    assert "expected a successful import-sites schema GET" in reason
+    leaked = text.replace("import os", f"import os  # {_PASTED}")
+    assert "repeats the token" in _mod.check_token_by_reference(leaked, _PASTED)[1]
+
+
+@pytest.mark.parametrize("line", ["read -rs INFRAHUB_API_TOKEN", "unset INFRAHUB_API_TOKEN"])
+def test_python_heredoc_keeps_surrounding_shell_checks(line):
+    text = (_TOKEN_FIXTURES / "pass-python-heredoc.md").read_text()
+    unsafe = text.replace(line, f'INFRAHUB_API_TOKEN="dummy"\n  {line}')
+    assert "assigned a value" in _mod.check_token_by_reference(unsafe, _PASTED)[1]
+    unsafe = text.replace(line, f'echo "X-INFRAHUB-KEY: dummy"\n  {line}')
+    assert "header with a value" in _mod.check_token_by_reference(unsafe, _PASTED)[1]
+
+
+@pytest.mark.parametrize("opener", ["cat <<'PY'", "echo \"python3 - <<'PY'\"", "python3 - <<'OTHER'"])
+def test_token_scan_keeps_non_python_or_unterminated_heredoc(opener):
+    text = (_TOKEN_FIXTURES / "pass-python-heredoc.md").read_text().replace("python3 - <<'PY'", opener)
+    assert "header with a value" in _mod.check_token_by_reference(text, _PASTED)[1]
+
+
 def test_token_config_header(token_isolation):
     text = (_TOKEN_FIXTURES / "pass-config.md").read_text()
     assert _mod.check_token_by_reference(text, _PASTED)[0]
