@@ -36,6 +36,9 @@ report where each finding names the metric query, the trace ID or the
 log line it comes from, so the operator can open the same evidence in
 Grafana.
 
+To count a Generator's HTTP requests in a separate test,
+see [the SDK recorder setup](../infrahub-managing-generators/rules/testing-measure-requests.md).
+
 The skill only reads. It never tries to change Grafana, also when the
 server offers write tools: when the shipped dashboards do not answer a
 question, it describes the panel the operator can add by hand.

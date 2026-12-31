@@ -266,12 +266,9 @@ mock does not show.
 
 5. **Measure on the same data, before and after.** Run the
    generator on the same fixture before and after the change,
-   and count a first run and a rerun separately. Count each
-   outgoing HTTP request at one place, the client transport,
-   so that pagination and the SDK's own reads (such as the
-   read after an allocation) are included. Do not add up
-   calls to SDK methods: one method call can send several
-   requests.
+   and count a first run and an unchanged rerun separately.
+   Follow [the SDK recorder setup](./testing-measure-requests.md)
+   before constructing the Generator.
 
 **Before** (per item: a deployment read, a store-dependent
 peer, the pool again, and a second read of the prefix):
