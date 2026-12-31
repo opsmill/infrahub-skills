@@ -38,10 +38,5 @@ Set `VERSION` first. With it unset, `jq` writes an empty
 `${1:?}` guard, leaving `plugin.json` blanked and nothing
 else bumped.
 
-`release.yml` validates 1-4 against the tag and fails
-the publish on a mismatch. **Nothing validates 5** —
-check `uv.lock` by hand:
-
-```bash
-grep -A1 'name = "infrahub-skills"' uv.lock
-```
+`release.yml` checks all five against the tag, including
+the project's version in `uv.lock`. A mismatch stops publication.

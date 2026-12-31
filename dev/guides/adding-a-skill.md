@@ -192,47 +192,6 @@ create deterministic grader scripts in
 `graders/my-skill/` to test the skill produces
 correct output.
 
-Each task names the skill to load in its own
-`instruction`, which is how tasks for different skills
-coexist in one file:
-
-```yaml
-tasks:
-  - name: basic-scenario
-    trials: 3
-    instruction: |
-      Read the skill at skills/infrahub-my-skill/SKILL.md
-      and follow its workflow and rules.
-
-      A realistic user request with specific names,
-      namespaces, and field types.
-
-      Save ONLY the final YAML to: output.yml
-    graders:
-      - type: deterministic
-        run: python graders/my-skill/check_basic_scenario.py
-        weight: 1.0
-    expected_output: >-
-      What correct output looks like.
-
-  - name: advanced-scenario
-    trials: 3
-    instruction: |
-      Read the skill at skills/infrahub-my-skill/SKILL.md
-      and follow its workflow and rules.
-
-      A more complex request covering relationships
-      or edge cases.
-
-      Save ONLY the final YAML to: output.yml
-    graders:
-      - type: deterministic
-        run: python graders/my-skill/check_advanced_scenario.py
-        weight: 1.0
-    expected_output: >-
-      What correct output looks like.
-```
-
 `graders` is what skillgrade scores, by weight. The
 full task shape, including the `expectations` and
 `assertions` blocks that document a task without
@@ -260,7 +219,7 @@ that explain what's being tested at a glance (e.g.,
 Run each new task with skillgrade to iterate on quality:
 
 ```bash
-skillgrade --eval=<task-name> --trials=1
+uv run skillgrade --eval=<task-name> --trials=1
 ```
 
 After editing `eval.yaml`, regenerate the JSON
@@ -335,10 +294,10 @@ in one file and link to it from the others.
 one task at a time:
 
 ```bash
-skillgrade --eval=<task-name> --trials=1
+uv run skillgrade --eval=<task-name> --trials=1
 ```
 
-Review results with `skillgrade preview`.
+Review results with `uv run skillgrade preview`.
 
 **Required files checklist:**
 

@@ -32,7 +32,12 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 
 DOCS = [
+    "AGENTS.md",
+    "dev/guides/adding-a-rule.md",
+    "dev/guides/adding-a-skill.md",
     "dev/guides/running-evals.md",
+    ".agents/skills/grilling-skill-features/SKILL.md",
+    ".agents/skills/harvesting-skill-review/SKILL.md",
     ".agents/skills/test-driving-skill-changes/SKILL.md",
     ".agents/skills/implementing-skill-changes/SKILL.md",
 ]

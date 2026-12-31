@@ -30,15 +30,8 @@ pushy — agents under-trigger skills.
 A skill that creates an artifact also changes one. If
 the skill leaves behind anything somebody later edits,
 its TRIGGER clauses name modifying, debugging, and
-extending what already exists too, and the lead-in
-sentence saying so does not count: an agent matches
-against the triggers. Otherwise day-two work does not
-merely fall outside the triggers, it reads as a positive
-signal that the skill does not apply. One session asked
-to investigate an existing
-generator never invoked the skill, and deleted a live
-interface the generator did not own, while the skill's
-own front page warned about that failure twice.
+extending what already exists too. A lead-in sentence
+alone does not count.
 `tests/test_skill_frontmatter.py` fails a description
 that names no modification trigger, and caps its length.
 Every shipped skill is held to it unless listed in that
@@ -52,14 +45,8 @@ altogether.
 
 State triggers, never a workflow summary. A description
 that narrates the steps gives the agent a shortcut: it
-follows the summary instead of reading the body. The
-summary is also lossy in the worst direction, because
-what it drops is whatever did not fit. One skill's
-description omitted the step its own body flags as "the
-one most easily skipped", and the section carrying its
-top-priority rule, so that rule never fired at all. Name
-the action and the triggers; put the ordered steps in
-the body.
+follows the summary instead of reading the body. Put
+the ordered steps in the body.
 
 Widening a TRIGGER clause has two more costs. The
 body's `## When to Use` list must cover every request
@@ -91,6 +78,15 @@ from reasoning better than from imperatives. Use
 imperative form ("Check the namespace", not "You should
 check the namespace"). Avoid piling on MUST / NEVER /
 ALWAYS; too many rigid constraints make a skill brittle.
+
+## Pipeline changes
+
+When a gate, exception or void reason changes under
+`.agents/skills/`, trace each change class from the first
+stage to the last. Update every check, template line,
+escalation list and documentation row that names it.
+State the condition once and link to it. If a step edits
+verified work, name the steps to repeat.
 
 ## Rules
 
@@ -197,14 +193,6 @@ does it check the name a leaf command takes:
 match it against where the skill registers it. Run it, and say which version you ran
 it on.
 
-## Verifying an edit
-
-Invoking the skill in this repository runs the installed
-plugin, not the file you just changed. Check the gap with
-`uv run invoke freshness`, and verify an edit through
-`skillgrade` or by reading the working-tree `SKILL.md`.
-See AGENTS.md § "Using the Skills From This Repo".
-
 ## Examples must stand on their own
 
 An example is copied, not read. Each names only kinds,
@@ -214,6 +202,11 @@ sits next to before shipping it, starting from the state
 a reader starts in: show the call that produces any
 fetched or loaded object, because a fixture copied from
 the example inherits whatever it left out.
+
+Try a failed command, an empty list, an optional
+relationship with no peer and a state that never ends.
+If the snippet reads a user project or an upstream
+release, run it against several real projects or releases.
 
 A green eval is not that check. It shows the model
 followed the rule, never that the rule is right. Check
@@ -251,16 +244,35 @@ it, since a hand-rolled answer looks just as successful.
 Grade that rule on properties only the script's output
 has, not on which command ran.
 
+## Claude plugin directory
+
+Check everything shipped on the `plugin` branch, including
+the README and examples. The directory has flagged these
+patterns during submission.
+
+- Command hooks, inline shell that runs on skill load,
+  restricted files (scripts, shebangs and `.gql`) and
+  `context: fork` require a Verified organization.
+  Even then, a hook needs a literal path under
+  `CLAUDE_PLUGIN_ROOT`. Other variables, substitutions,
+  wildcards, brace or tilde expansion and here-documents
+  can trigger review. Describe project checks in prose.
+- A bundled script that reads credentials from the user's
+  environment can block publication. Let the user enter
+  the token at a hidden terminal prompt. Use dummy values
+  in examples. Even a remote URL next to a credential
+  variable can trigger review.
+- Downloading and running or replacing code after review
+  can block publication. Link to installation instructions
+  and wait for the user to install missing tools. Install
+  commands, clones and even a download piped to a JSON
+  parser have triggered findings in documentation.
+
+When replacing a command with prose, preserve every flag,
+limit and path, including `--depth 1 --filter=blob:none`
+for a shallow, blobless clone.
+
 ## Linting
-
-CI lints Markdown with `rumdl` (config under
-`[tool.rumdl]` in `pyproject.toml`) and YAML with
-`yamllint`. Run them before pushing:
-
-```bash
-uv run rumdl check .
-uv run yamllint -c .yamllint.yml .
-```
 
 A Vale prose style sits in `.vale/styles/Infrahub/`
 (plain wording, Oxford commas, sentence-case headings,

@@ -126,31 +126,9 @@ domain and new ones need no renaming. Registering a
 new prefix touches more than `_sections.md` — see
 [adding-a-rule.md](../guides/adding-a-rule.md#1-write-the-rule).
 
-### One fact, one home
-
-State a list, a claim, or a command in exactly one
-file and point at it from everywhere else. The
-failure is not the duplication itself, it is that the
-copies drift: a read-only command allowlist written
-into four files ends up with three different
-memberships, and nobody can tell which is current.
-
-This binds graders too. A grader that hard-codes a
-command tree, a kind list, or a set of valid flags
-holds a second copy of the skill's prose, and the two
-diverge the first time the prose changes. Derive it
-from one place, or assert the shape rather than the
-membership.
-
-### Say only what you verified
-
-Write the claim you actually tested, at the strength
-you tested it. "Verified against Infrahub 1.11.0"
-means the check ran on 1.11.0 — if it ran on
-something else, or on nothing, drop the line. An
-unverified provenance claim is worse than no claim,
-because the next author trusts it instead of
-re-checking.
+Follow the authoring rules for [keeping one source for each fact](../guidelines/skill-authoring.md#one-fact-one-home)
+and [limiting claims to what you verified](../guidelines/skill-authoring.md#say-only-what-you-verified).
+The [same constraint applies to graders](../guidelines/graders.md#dont-hold-a-second-copy-of-the-prose).
 
 ## Examples File
 
@@ -177,25 +155,7 @@ abstract instructions.
 - Examples that work around bugs or legacy behavior
   (document the current best practice)
 
-### Every snippet must stand on its own
-
-An example is copied, not read. Each one has to name
-only kinds, attributes, fields, and packages that
-exist in what it shows — a snippet referring to an
-attribute the schema above it never defines cannot be
-run, and the quoted error it promises will never
-appear. Before shipping a snippet, load or execute it
-against the artifact it sits next to.
-
-### Read the example back against the rule
-
-The commonest defect in a corrected rule is an
-example that demonstrates something other than the
-sentence introducing it — often the inverse, because
-the rule's lead was rewritten and the example wasn't.
-After editing either half, read the lead sentence and
-the example together and check the example would fail
-for the reason the lead gives.
+Before shipping, [run each example and check it against the rule](../guidelines/skill-authoring.md#examples-must-stand-on-their-own).
 
 ## Common Pitfalls
 

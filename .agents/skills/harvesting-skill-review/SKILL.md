@@ -272,7 +272,7 @@ three digits, not five:
 SCOPE=(dev/guidelines dev/guides dev/knowledges AGENTS.md
        skills/*/*.md skills/*/rules/ .agents/skills/)
 EXCL=(--exclude=examples.md --exclude='*reference.md'
-      --exclude-dir=harvesting-skill-review)
+      --exclude=rule-test-exceptions.md --exclude-dir=harvesting-skill-review)
 
 grep -rnoE "${EXCL[@]}" '\(#[0-9]{2,4}\)|PR #[0-9]+' "${SCOPE[@]}"
 grep -rniE "${EXCL[@]}" \
@@ -282,8 +282,9 @@ grep -rniE "${EXCL[@]}" \
 The exclusions are part of the command, not an instruction to remember:
 `examples.md` and `*reference.md` carry literals — colours, IDs, sample
 payloads — that look like citations and are not, and this skill's own
-directory is skipped because the patterns above appear in it verbatim. Everything else that states a
-rule is in scope, including each skill's `SKILL.md` and its prose files.
+directory is skipped because the patterns above appear in it verbatim.
+`rule-test-exceptions.md` keeps the history of earlier decisions.
+All other rule text stays in scope, including each skill's `SKILL.md`.
 
 **A hit is a candidate, not a defect.** Read it before touching it. A reference
 to an `opsmill/infrahub` issue is documenting upstream behaviour and stays; a
@@ -330,7 +331,7 @@ checklist in `dev/guides/adding-a-rule.md`, then:
 uv run invoke lint
 uv run invoke test
 python scripts/sync-evals.py     # if eval.yaml changed; commit the JSON too
-skillgrade --smoke               # optional, slow, needs an API key
+uv run skillgrade --smoke        # optional, slow
 ```
 
 **Never resolve review threads.** Reply if useful; resolution is the reviewer's

@@ -145,8 +145,9 @@ from.
 
 Use the [feature evidence](../skill-pipeline-common/handoff-format.md#feature-evidence) table for features.
 For verified unscorable guidance, rerun the four check cases after
-editing. Confirm the rule matches the verified claims and record the
-trial evidence in the guideline and PR (or local report). Skip both
+editing. Confirm the rule matches the verified claims and update the
+[exceptions record](../../../dev/knowledges/rule-test-exceptions.md)
+with the trial evidence. Link the entry in the PR or local report. Skip both
 skillgrade runs. Report that the prose's effect remains unmeasured.
 Keep all other gates.
 

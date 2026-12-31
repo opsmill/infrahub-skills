@@ -81,66 +81,9 @@ it down.
 
 ### 2. Add a Grader Check Function
 
-Each skill's grader code lives at
-`graders/<skill>/lib.py`. The library exposes a
-`CHECKS` registry mapping assertion names to check
-functions of the signature:
-
-```python
-def check_my_assertion(schema: dict, **_) -> tuple[bool, str]:
-    """One-line summary of what this asserts."""
-    # ... inspect schema ...
-    if not_compliant:
-        return False, "Specific failure message"
-    return True, "Concise success message"
-```
-
-Add the function and register it in `CHECKS`. What
-the check may and may not do (determinism, parsing
-instead of substring matching, reading commands out of
-Markdown, failing closed) is in
-[graders.md](../guidelines/graders.md), which loads
-when you open the file.
-
-#### Why ranking evidence beats listing phrasings
-
-The constraint and the ranked ladder are in
-[graders.md](../guidelines/graders.md#grading-prose-rank-evidence-dont-list-phrasings).
-This is the measurement behind it, from a check that
-shipped.
-
-Some answers have nothing to parse: a
-`verified_against` field, a `## Verification` section, a
-justification sentence. The reflexive draft enumerates
-the phrasings a bad answer might use. Two answers of
-identical substance, one word apart:
-
-```text
-"the same form the sibling query uses"   -> 1.0, passed
-"same form as the sibling query"         -> 0.8, FAILED
-```
-
-The miss direction was as bad. Three answers naming an
-introspected artifact *and* its pinned version were
-rejected for a turn of phrase — `mirrors the`,
-`elsewhere in the repo` — while `"copied from the
-sibling query"` and `"consistent with the sibling
-query"` sailed through, because neither carried the verb
-the pattern anchored on.
-
-So the terse answer that named an artifact and explained
-nothing scored 1.0, and the thorough one that
-introspected the image *and* named the analogy it had
-ruled out scored 0. The eval was teaching the model to
-strip its reasoning out of the field.
-
-Widening the pattern does not fix this; it was narrowed
-twice against live trials already, and each widening
-re-broke a trial the narrowing had fixed. What fixed it
-was asking what the check was really for — *did you go
-and look* — and testing that directly, strongest
-evidence first. Re-ran against the trial loop: 3/3 at
-1.00, from 0.80.
+Choose [what to observe](../guidelines/graders.md#choose-what-the-check-observes),
+then follow the [function and registration rules](../guidelines/graders.md#check-function-shape)
+for `graders/<skill>/lib.py`. For prose, [rank the evidence](../guidelines/graders.md#grading-prose-rank-evidence-dont-list-phrasings).
 
 ### 3. Add an Eval Task
 
@@ -152,13 +95,12 @@ The prompt is where new tasks go wrong. It has to be
 a realistic user request that *would naturally
 exercise the rule*, and it must not carry the answer:
 
-- **No meta-prompts.** Don't ask the AI to "follow
-  the rule", and don't dictate the output schema — a
-  prompt that names the fields it wants back is
-  answerable without the skill.
+- **Give the format without the answer.** Follow
+  [the prompt rules](./running-evals.md#writing-good-eval-prompts)
+  to decide where to specify fields.
 - **Prove it discriminates.** Delete the
   instruction's `Read the skill at ...` line and run
-  `skillgrade --eval=<task-name> --trials=1`
+  `uv run skillgrade --eval=<task-name> --trials=1`
   ([procedure](./running-evals.md#writing-good-eval-prompts)),
   then restore the line before you run
   `sync-evals.py`. It reads the task's skill off
@@ -174,16 +116,10 @@ exercise the rule*, and it must not carry the answer:
   in the prompt instead of hoping the AI stumbles
   into it.
 - **Do not replay the incident that motivated the
-  rule.** Write a different scenario that exercises
-  the same rule. A rule drafted from one failure and
-  then validated on that same failure is measured
-  only where it was fitted, and a rule that works on
-  exactly one prompt is indistinguishable from one
-  that generalizes. The fixture table in
-  [Step 5](#5-verify-the-grader-both-ways) already
-  applies this idea to the grader, through the
-  compliant-variant row; this is the same test one
-  layer up.
+  rule.** Pick a different scenario from that incident
+  and from the examples in both `examples.md` and the
+  rule files. After an example changes, check again for
+  names borrowed from the task.
 
 Set `trials: 3` for new tasks unless the rule is
 particularly noisy (in which case 5 may help). The
@@ -235,11 +171,9 @@ carve-out checks the parameterized grader can't express
 
 ### 5. Verify the Grader Both Ways
 
-A check is wrong in two directions, and the obvious
-compliant/violating pair catches neither. The four
-fixtures, what each must vary, and where to commit
-them are in
-[graders.md](../guidelines/graders.md#verify-both-directions).
+Start with [the four fixtures](../guidelines/graders.md#verify-both-directions)
+and follow [step 5 of the checklist](../guidelines/rule-equals-test.md#what-a-rule-change-must-include)
+to test each requirement and exemption.
 To try them before committing:
 
 ```bash
@@ -326,11 +260,11 @@ build rather than silent drift.
 ### 8. Run the Task
 
 ```bash
-skillgrade --eval=<task-name> --trials=1
+uv run skillgrade --eval=<task-name> --trials=1
 ```
 
 A passing run means the AI follows the rule under the
-skill's current prose. `skillgrade --smoke` runs the
+skill's current prose. `uv run skillgrade --smoke` runs the
 whole suite and is rarely the question a single rule
 asks. If the task fails:
 
@@ -352,7 +286,7 @@ asks. If the task fails:
   legend all updated
 - [ ] New check function added to
   `graders/<skill>/lib.py` and registered in
-  `CHECKS`, parsing rather than substring-matching
+  `CHECKS` using the observation chosen in step 2
 - [ ] New task block added to `eval.yaml`, run with
   the skill's `Read the skill at ...` line deleted,
   scoring below 1.0 or the 1.0 met by its reading's
@@ -371,12 +305,12 @@ asks. If the task fails:
   pytest under `tests/` asserting our reference
   against the upstream surface in both directions
   takes its place
-- [ ] All four fixtures committed as accept and reject
+- [ ] At least four fixtures committed as accept and reject
   cases in `tests/graders/test_<skill>_lib.py`
 - [ ] Old claims the rule contradicts swept with the
   step 6 command
 - [ ] `python scripts/sync-evals.py` run and the
   regenerated `evaluations/*.json` committed
-- [ ] `skillgrade --eval=<task-name> --trials=1`
+- [ ] `uv run skillgrade --eval=<task-name> --trials=1`
   passes (or its failure informs a rule rewrite
   before merging)

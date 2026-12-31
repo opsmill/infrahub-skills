@@ -142,18 +142,15 @@ For scored guidance:
    new:
    - **Can an existing grader check assert it?** Reuse the function in
      `graders/<skill>/lib.py` and add its name to an existing task's `CHECKS`
-     list. A new check function is only warranted when no existing one parses
-     the right artifact.
+     list. Write a new check only when none observes the required
+     result.
    - **Can it ride an existing eval task?** Add the assertion to a task whose
      prompt already produces the scenario. A new task costs trials times model
      runs on every regression sweep, forever.
 
 3. Write the check in `graders/<skill>/lib.py` and register it in `CHECKS`.
-   Parse the artifact, never substring-match it. Strip comments and
-   docstrings before asserting, or a contrast block in the answer satisfies a
-   check meant to fail it. Extract every fenced block rather than the first,
-   or an answer whose real output sits in the second fence passes on an
-   empty check.
+   Follow [the observation rules](../../../dev/guidelines/graders.md#choose-what-the-check-observes)
+   to choose a sandbox effect, a whole value or a syntax check.
 
 4. Write `graders/<skill>/check_<task>.py`, bundling the new assertion with
    related baseline checks so the task also catches regressions in
@@ -165,8 +162,10 @@ For scored guidance:
    needs one failing trial to prove the point, not a statistically reliable
    rate. The file value and the local flag are different on purpose.
 
-6. Build and run the four fixtures. See
-   [## Four fixtures](#four-fixtures) below.
+6. Run the [four fixtures](#four-fixtures). Before review, have a
+   model write 5 to 10 answers from the prompt and proposed rule. Grade
+   them, read every failure and turn each wrongly rejected answer into a
+   passing test. After fixing the check, repeat this step.
 
 7. Run the red run: `uv run skillgrade --eval=<task> --trials=1` against the
    branch with the skill read normally and the new rule still absent. Start
@@ -232,7 +231,8 @@ why the second and fourth are the ones that find bugs, is written once in
 [`../../../dev/guides/adding-a-rule.md`](../../../dev/guides/adding-a-rule.md)
 § "Verify the Grader Both Ways". Read it there rather than working from memory.
 
-The scores this stage requires, in fixture order: `1.0 / 1.0 / <1.0 / <1.0`.
+Require both compliant answers to score 1.0 and each violation to score
+below 0.8 on the whole task.
 
 ```bash
 REPO=$(git rev-parse --show-toplevel)
@@ -327,8 +327,9 @@ Without `OPEN_PR`, push the branch and report its name.
 
 For features, follow the [feature evidence](../skill-pipeline-common/handoff-format.md#feature-evidence) table.
 For verified unscorable guidance, quote the four passing pytest cases
-and record the per-claim evidence in the guideline and PR (or report
-it locally for the eventual PR). This replaces the failing test only
+and record per-claim evidence in the
+[exceptions record](../../../dev/knowledges/rule-test-exceptions.md).
+Link the entry in the PR or local report. This replaces the failing test only
 for that exception. A perfect red run alone never qualifies.
 
 Otherwise, never hand off without a failing test. Scored guidance requires

@@ -1677,8 +1677,8 @@ def test_empty_input_reclaims_rejects_assert():
 # ---------------------------------------------------------------------------
 # Event-triggered Generator checks (rule-equals-test carve-out, #227)
 #
-# The generator-event-trigger task was removed under the carve-out in
-# dev/guidelines/rule-equals-test.md: three hardened red runs scored 1.00
+# The generator-event-trigger task was removed under the exception in
+# dev/knowledges/rule-test-exceptions.md. Three hardened red runs scored 1.00
 # without the rule. These cases guard the three check functions, not the
 # prose of architecture-components.md.
 # ---------------------------------------------------------------------------

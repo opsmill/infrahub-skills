@@ -12,9 +12,9 @@ paths:
 Full reference: `dev/guides/adding-a-rule.md` §2 and §5,
 `dev/guides/running-evals.md`
 
-Graders are deterministic: no LLM grading, no network
-calls. Inspect the parsed artifact and return a hard
-pass/fail.
+Keep graders deterministic. Make no network calls and
+use no model to judge the answer. Each check returns
+a pass or fail.
 
 A gate is a grader too. A `scripts/check-*.py`, a
 pytest asserting something about this repository's own
@@ -22,17 +22,45 @@ text, or a bundled script whose empty output means
 "nothing found" makes the same mistakes, and every rule
 below applies to it.
 
-## Parse the answer; never substring-match it
+## Choose what the check observes
 
-`"x" in text` is the reflexive first draft, and the
-commonest way a check goes wrong. It passes an answer
-that merely mentions the trap and fails a correct answer
-that words it differently. Parse the artifact instead:
+- **Behavior.** Run the code or script in the sandbox
+  and compare its effects. Start with
+  [bwrap_sandbox.py](../../graders/common/bwrap_sandbox.py).
+- **Decision or list of names.** Ask for a field or one
+  labelled line. Compare the whole value. A report can
+  mention a device and still exclude it from the list.
+- **Syntax.** For a required field, import or command
+  form, parse the artifact with the table below.
+
+A substring match can reward a comment that mentions
+the right answer. If a fix for one correct answer makes
+another fail, change what you observe. Stop adding patterns.
+
+For a report that must list exactly the affected devices
+in order, compare these checks on the same JSON answer.
+
+```python
+# Non-compliant. A note about a skipped device can satisfy this.
+def correct(report, expected):
+    return all(name in report for name in expected)
+```
+
+```python
+# Compliant. Extra devices and missing devices both fail.
+import json
+
+def correct(report, expected):
+    try:
+        return json.loads(report)["affected"] == expected
+    except (ValueError, KeyError, TypeError):
+        return False
+```
 
 | Artifact | Parse with |
 | -------- | ---------- |
 | Schema / object / menu YAML | `yaml.safe_load`, then walk the structure |
-| Python (checks, generators, transforms) | `ast` |
+| Python syntax, such as an import | `ast` |
 | Shell commands | `shlex` over the whole line, after joining `\` continuations; see "Reading commands out of Markdown" |
 | Prose reports | locate the section, then rank evidence — see "Grading prose" below |
 
@@ -61,10 +89,9 @@ Failure modes that follow from matching raw text:
 
 ## Reading commands out of Markdown
 
-A check asking "did the answer run X" counts only a
-command that would run. Splitting on operators first and
-then tokenizing each piece is the tempting shape, and it
-fabricates segments inside quotes:
+When checking command syntax, distinguish commands from
+quoted text. Splitting on operators before tokenizing
+fabricates segments inside quotes.
 
 ```python
 # Non-compliant: "a; b" becomes two commands
@@ -106,11 +133,6 @@ Each case below shipped as a false pass or a false fail:
 Build `infrahubctl` command sets from `GROUPS` and
 `LEAVES` in `graders/common/cli_tree.py`, never a
 hand-kept list.
-
-After the second review round that extends a shell
-parser for one task, ask whether to narrow the task's
-contract (one command per line, no heredocs) instead.
-That is a decision for the maintainers, not the author.
 
 ## A must-not check fails closed
 
@@ -184,15 +206,6 @@ The same idea applies to other prose:
   which rows are about a decision, match the decision
   itself, not word-order filters for each way a row can
   be phrased.
-- **Scope a negation to its clause.** In "Paste the
-  token here; I will not log it", the `not` belongs to
-  `log`, not to `paste`. Each clause boundary (`;`,
-  `and`, a colon that is not in a URL) gets a fixture on
-  both sides.
-
-The measurement behind this, on a check that shipped, is
-in
-[adding-a-rule.md](../guides/adding-a-rule.md#why-ranking-evidence-beats-listing-phrasings).
 
 ## Check function shape
 
@@ -231,15 +244,18 @@ answer's text) depends on the library: read its
 
 ## Verify both directions
 
-The obvious compliant/violating pair catches neither
-failure mode. Hand-craft **four** fixtures:
+For every limit, filter or exception, include input where
+ignoring it changes the result. For a filter on active
+devices, supply both active and inactive devices.
+
+Handcraft at least **four** fixtures.
 
 | Fixture | Expected |
 | ------- | -------- |
 | Compliant, written the way the rule shows | 1.0 |
 | Compliant, refactored the way the check's traversal is vulnerable to | 1.0 |
-| Violating, obviously | < 1.0 |
-| Violating **near-miss**: carries every token the check reads, bound to the wrong subject or holding the wrong value; one per binding the check draws (file to row, flag to command, call to receiver) | < 1.0 |
+| Violating, obviously | < 0.8 |
+| Violating **near-miss** with the right tokens on the wrong subject or holding the wrong value, one per binding (file to row, flag to command, call to receiver) | < 0.8 |
 
 Build each violating fixture from a compliant one by
 changing one shape, and assert the failure message, not
@@ -276,12 +292,49 @@ The last of each pair finds the bugs:
   width, a clause anchor, a function scope, a word edge)
   gets a fixture on each side.
 
-Commit the four as accept and reject cases in
+Commit the fixtures as accept and reject cases in
 `tests/graders/test_<skill>_lib.py`. Fixtures you only
 run once in a terminal protect nothing from the next
 refactor. The compliant fixture is the rule's example
 copied verbatim; when a review round edits the example,
 copy it again.
+
+Before review, have a model write 5 to 10 answers from
+the prompt and rule. Grade them and read every failure.
+If a correct answer fails, fix the check and keep that
+answer as a passing test case.
+
+## Simulating an SDK, server or command
+
+Read the source at the version the prompt names. Match
+the calls it accepts and rejects, including arguments.
+Adding a method for each failed answer misses the states
+those calls can return.
+
+For example, suppose an SDK method takes one job ID and
+raises `KeyError` for unknown IDs. Test an import that
+stays pending.
+
+```python
+# Non-compliant. Any call succeeds and every import finishes.
+def status(*args, **kwargs):
+    return "done"
+```
+
+```python
+# Compliant. Polling job 42 never yields success.
+def status(job_id):
+    return {41: "done", 42: "pending"}[job_id]
+```
+
+- Load each passing YAML fixture with the real validator.
+- Write the verdict to a separate file descriptor.
+  Redirect the answer's stdout to stderr. A log line
+  must leave the score unchanged. Printing `passed`
+  must never earn a pass.
+- Measure call counts for a correct answer that validates
+  its input and for the violation. Set the limit between
+  them so validation still fits.
 
 ## Changing an existing check
 
@@ -289,9 +342,10 @@ A fix for a false fail is the usual way a check starts
 passing violations. Every fix in a review round tends to
 break the opposite direction, so:
 
-- Run the base-branch grader and the new one on the same
-  inputs. Every input whose result flips gets a
-  committed fixture, and each flip must be intended.
+- Run the base and new graders on the fixtures, the skill's
+  example and a real document such as an earlier change's
+  design brief. Confirm each score change was intended
+  and commit a fixture for it.
 - Keep every existing reject fixture failing. Add a
   near-miss for the shape the change now accepts.
 - Before you remove or swap a check in a task, run the

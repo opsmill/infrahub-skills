@@ -12,6 +12,7 @@ skills themselves. For user-facing docs, see
 | Install the plugin and run the workflow | [`guides/getting-started.md`](guides/getting-started.md) |
 | Create a new skill | [`guides/adding-a-skill.md`](guides/adding-a-skill.md) |
 | Add or tighten a rule | [`guides/adding-a-rule.md`](guides/adding-a-rule.md) |
+| Look up a rule test exception | [`knowledges/rule-test-exceptions.md`](knowledges/rule-test-exceptions.md) |
 | Run or write evals | [`guides/running-evals.md`](guides/running-evals.md) |
 | Write skill prose that works | [`knowledges/skill-writing-guide.md`](knowledges/skill-writing-guide.md) |
 | Look up an Infrahub concept | [`knowledges/infrahub-concepts.md`](knowledges/infrahub-concepts.md) |

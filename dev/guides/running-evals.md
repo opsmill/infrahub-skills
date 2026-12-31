@@ -70,9 +70,9 @@ python scripts/sync-evals.py
 ```
 
 Commit the regenerated `evaluations/*.json` files
-together with the `eval.yaml` change. CI does not
-run sync-evals automatically, so missing this step
-silently desynchronizes the two formats.
+together with the `eval.yaml` change. The `evals-sync` job
+in `ci.yml` runs the script and fails on a diff under
+`evaluations/`.
 
 ## Running Evals Locally
 
@@ -198,32 +198,9 @@ deterministic Python scripts. A task grader reads the
 artifact the instruction told the AI to save (usually
 `output.yml` in the working directory), calls
 `run_checks` from its skill's `lib.py`, and prints
-the skillgrade JSON result to stdout:
-
-```python
-#!/usr/bin/env python3
-"""Grader for the my-rule-task eval."""
-
-from __future__ import annotations
-import json
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from lib import run_checks  # noqa: E402
-
-CHECKS = ["schema-version", "<assertion-name>"]
-
-if __name__ == "__main__":
-    print(json.dumps(run_checks(CHECKS, Path("output.yml"))))
-```
-
-The individual assertions live in
-`graders/<skill>/lib.py` under a `CHECKS` registry.
-Writing one — including how to parse rather than
-substring-match the answer, and the four fixtures
-that prove it works — is covered in
-[adding-a-rule.md](./adding-a-rule.md#2-add-a-grader-check-function).
+the skillgrade JSON result to stdout. See the
+[task grader template](./adding-a-rule.md#4-add-a-task-grader-script)
+and [how to choose what a check observes](../guidelines/graders.md#choose-what-the-check-observes).
 
 **Keep graders deterministic.** No LLM grading, no
 network calls, no dependence on timing.
@@ -255,34 +232,33 @@ field names, missing bidirectional identifiers), write
 eval prompts that would expose these mistakes without
 the skill's guidance.
 
-**Don't put the answer in the question.** A prompt
-that dictates the output schema, names the fields it
-wants back, or tells the AI to "follow the rule" is
-answerable without the skill. Keep the prompt at the
-abstraction level a real user would type and let the
-skill supply the shape.
+**Don't put the answer in the question.** Give the model
+the format it needs to submit an answer.
+
+- If the skill defines the format, teach every required
+  field there. For example, ask for the skill's audit
+  findings format without listing the fields.
+- If the skill defines no format, specify the whole
+  contract in the prompt. Include file names, keys,
+  function signatures, allowed values and limits.
+
+In either case, leave out the value to choose, the
+condition to test and the step the rule teaches.
+Avoid instructions to follow a particular rule.
+
+For a trial without the rule, keep the field description
+and remove every passage that teaches the constraint,
+including examples. Otherwise the baseline can fail on
+format alone or learn the answer elsewhere. Repeat that
+trial after every prompt change.
 
 **Don't reuse the skill's own worked example.**
-`examples.md` ships with the skill and the model reads
-it on demand, so a task built on the scenario it already
-teaches measures retrieval, not transfer: the model
-copies the worked answer rather than applying the
-pattern to something new. Three tasks
-shipped this way. One used a generator identical to
-`skills/infrahub-managing-generators/examples.md` §5;
-another shared nine domain identifiers
-with its rule's example and spelled out the relationship
-chain, so a model without the rule would very likely
-produce the same traversal.
-
-Pick a different domain and keep the taught example as
-the teaching example. The tell that you did not is the
-grader: a check hard-coded to the example's literals
-(one kind name, one relationship, one concept slug) only
-works for that one prompt, and re-wording the task
-scores a compliant answer 0. That is
-[Overfitting to specific examples](../knowledges/skill-writing-guide.md#overfitting-to-specific-examples)
-reaching the grader.
+Compare the task with both `examples.md` and the examples
+in rule files. Pick a different domain and different
+names so the model has to apply the rule to a new case.
+After editing an example, check again that it hasn't
+borrowed the task's names. A grader that depends on the
+example's literals can [reject a correct answer when the scenario changes](../knowledges/skill-writing-guide.md#overfitting-to-specific-examples).
 
 **Prove the task discriminates.** Every task's
 `instruction` opens with a `Read the skill at
@@ -394,11 +370,14 @@ that reads the grader or the source and does not say
 so cannot be detected, because skillgrade records only
 the model's final text.
 
-Record the counts per reason in the handoff file
-(`### Notes for downstream`) and in the pull request
-body, next to the score. A run that spent five trials
-to get two that count is weaker evidence than its score
-alone shows.
+Keep one set of trial counts, including voids by reason.
+Move the handoff totals to the pull request description
+when you open it and link back to it from the handoff.
+If the [exceptions record](../knowledges/rule-test-exceptions.md)
+already holds the counts, link to that entry instead.
+Update the description in the same push as any change
+to the evidence. Link to an issue tracking missing
+trials without using `Closes`.
 
 Stop re-running when three trials in a row, counted
 across runs, are void for any reason, including `no-answer`
@@ -415,7 +394,7 @@ It has three readings:
   inconclusive, not failed.
 - **The task measures the model.** The answer is right
   and never reaches for the rule. Harden the prompt, or
-  grade something only the rule produces.
+  grade something only the rule produces, then rerun.
 - **The defect is not model behaviour.** Where the rule
   corrects drift between our reference and an upstream
   surface, the model answers from training knowledge

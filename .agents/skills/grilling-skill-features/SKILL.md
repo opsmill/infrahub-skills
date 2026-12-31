@@ -156,9 +156,9 @@ if they choose to continue, resume at Lens 4.
 
 ## Lens 4: What can a grader actually assert
 
-The lens that decides whether this idea survives. If the outcome is not
-observable in a parsed artifact (YAML structure, a Python AST, a named
-section of a report), the rule is advisory, not testable. Say that
+[Choose what to observe](../../../dev/guidelines/graders.md#choose-what-the-check-observes).
+If neither an effect in the sandbox nor an artifact reveals the
+outcome, the rule is advisory, not testable. Say that
 plainly, and give it an eval task with an `expectations` block for human
 review instead of writing a check that only pretends to grade it.
 
@@ -175,11 +175,9 @@ vocabulary instead of substance.
 For a `script` change, skip the probe. Record `Probe: n/a (script)` and
 name the failing pytest and its cases in the test plan. Go to Lens 7.
 
-For `guidance`, describe a realistic request that would naturally produce
-the scenario. Not a meta-prompt that asks the model to "follow the rule", and
-not one that dictates the output schema back to it. Put the antipattern
-conditions in the prompt itself, so the model is tempted into the wrong
-shape rather than hoped to stumble into it on its own.
+For `guidance`, write a realistic request that makes the wrong choice
+tempting. Follow [the prompt rules](../../../dev/guides/running-evals.md#writing-good-eval-prompts)
+to give the format without revealing the answer.
 
 Do not replay the failure from Lens 1. Pick a different scenario that
 exercises the same rule. A rule drafted from one incident and then measured
@@ -214,7 +212,7 @@ build.
 2. Run five trials with a signed-in CLI. If neither CLI is installed,
    stop and report the blocker. Replace TASK with the temporary task name.
 
-   With Claude Code, run `skillgrade --agent=claude --eval=TASK --trials=5`.
+   With Claude Code, run `uv run skillgrade --agent=claude --eval=TASK --trials=5`.
 
    With Codex alone, use the command agent. The built-in Codex agent in
    skillgrade 0.5.0 passes `--full-auto`, which recent Codex versions reject.
@@ -224,7 +222,7 @@ build.
    and the exit status.
 
    ```bash
-   skillgrade --eval=TASK --trials=5 --agent=command \
+   uv run skillgrade --eval=TASK --trials=5 --agent=command \
      --command='codex exec --ephemeral --skip-git-repo-check --sandbox workspace-write - 2>/dev/null'
    ```
 
