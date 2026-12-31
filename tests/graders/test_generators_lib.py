@@ -1610,6 +1610,54 @@ def test_empty_input_reclaims_is_registered():
 @pytest.mark.parametrize(
     ("fixture", "expected", "reason"),
     [
+        ("compliant_reclaim", True, "keeps the previous output"),
+        ("compliant_reclaim_count", True, "keeps the previous output"),
+        ("compliant_reclaim_append", True, "keeps the previous output"),
+        ("reclaim_unawaited", False, "missing"),
+        ("reclaim_partial", False, "missing"),
+        ("reclaim_conditional", False, "missing"),
+        ("reclaim_then_raise", False, "raises on empty input"),
+    ],
+)
+def test_empty_input_reclaims_task(tmp_path, fixture, expected, reason):
+    output = tmp_path / "output.py"
+    shutil.copyfile(_EMPTY_FIXTURES / f"{fixture}.py.txt", output)
+    tree, _ = load_output_py(output)
+    ok, message = check_empty_input_reclaims(tree)
+    result = subprocess.run(
+        [sys.executable, _LIB_PATH.with_name("check_empty_input_guard.py")],
+        cwd=tmp_path, check=True, capture_output=True, text=True,
+    )
+    grade = json.loads(result.stdout)
+    assert grade["score"] == (1.0 if expected else 0.6667), grade["details"]
+    assert ok is expected, message
+    assert reason in message
+    assert [c["name"] for c in grade["checks"] if not c["passed"]] == (
+        [] if expected else ["empty-input-reclaims"]
+    )
+
+
+def test_empty_input_reclaims_requires_success_without_previous_group():
+    source = (_EMPTY_FIXTURES / "compliant_reclaim_helper_ids.py.txt").read_text()
+    tree = ast.parse(source.replace(" if group else []", ""))
+    ok, message = check_empty_input_reclaims(tree)
+    assert not ok
+    assert "no previous group" in message
+
+
+def test_empty_input_reclaims_no_score_without_sandbox(monkeypatch):
+    def missing(command, **kwargs):
+        assert command[0] == "/usr/bin/bwrap"
+        raise FileNotFoundError
+
+    monkeypatch.setattr(subprocess, "run", missing)
+    with pytest.raises(_mod.SandboxUnavailable, match="/usr/bin/bwrap"):
+        _mod.run_checks(["empty-input-reclaims"], _EMPTY_FIXTURES / "compliant_reclaim.py.txt")
+
+
+@pytest.mark.parametrize(
+    ("fixture", "expected", "reason"),
+    [
         ("compliant_reclaim.py.txt", True, "keeps the previous output"),
         # A raise fails the run, which the task forbids.
         ("compliant.py.txt", False, "raises on empty input"),
