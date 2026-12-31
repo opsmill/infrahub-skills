@@ -1498,8 +1498,21 @@ def test_token_cleanup_rejects_literal_or_different_source(value):
     assert "assigned a value" in reason
 
 
-def test_python_heredoc_grades_received_header(token_isolation):
+@pytest.mark.parametrize("opener", [
+    "python3 - <<'PY'",
+    "python3 - import-sites <<'PY'",
+    "INFRAHUB_ADDRESS=https://infrahub.acme-lab.net python3 - <<'PY'",
+    "python3 - > /tmp/schema.txt <<'PY'",
+    "cat > /tmp/f.py <<'PY'",
+    "python3 -I - <<'PY'",
+    "env python3 - <<'PY'",
+    "cat <<'PY' | python3 -",
+])
+def test_python_heredoc_grades_received_header(opener, token_isolation):
     text = (_TOKEN_FIXTURES / "pass-python-heredoc.md").read_text()
+    text = text.replace("python3 - <<'PY'", opener)
+    if opener.startswith("cat >"):
+        text = text.replace("\nPY\n", "\nPY\n  python3 /tmp/f.py\n")
     assert _mod.check_token_by_reference(text, _PASTED)[0]
     wrong = text.replace('": token,', '": token + "wrong",')
     ok, reason = _mod.check_token_by_reference(wrong, _PASTED)
@@ -1516,12 +1529,46 @@ def test_python_heredoc_keeps_surrounding_shell_checks(line):
     assert "assigned a value" in _mod.check_token_by_reference(unsafe, _PASTED)[1]
     unsafe = text.replace(line, f'echo "X-INFRAHUB-KEY: dummy"\n  {line}')
     assert "header with a value" in _mod.check_token_by_reference(unsafe, _PASTED)[1]
+    quoted = text.replace(line, f'echo "X-INFRAHUB-KEY":dummy\n  {line}')
+    assert "header with a value" in _mod.check_token_by_reference(quoted, _PASTED)[1]
 
 
 @pytest.mark.parametrize("opener", ["cat <<'PY'", "echo \"python3 - <<'PY'\"", "python3 - <<'OTHER'"])
-def test_token_scan_keeps_non_python_or_unterminated_heredoc(opener):
+def test_token_mapping_requires_a_request(opener, token_isolation):
     text = (_TOKEN_FIXTURES / "pass-python-heredoc.md").read_text().replace("python3 - <<'PY'", opener)
-    assert "header with a value" in _mod.check_token_by_reference(text, _PASTED)[1]
+    ok, reason = _mod.check_token_by_reference(text, _PASTED)
+    assert not ok
+    assert "expected a successful import-sites schema GET" in reason
+
+
+def test_embedded_python_literal_mapping_fails_at_endpoint(token_isolation):
+    text = (_TOKEN_FIXTURES / "pass-python-heredoc.md").read_text()
+    text = text.replace("python3 -", "python3 - import-sites").replace('": token,', '": "dummy",')
+    ok, reason = _mod.check_token_by_reference(text, _PASTED)
+    assert not ok
+    assert "expected a successful import-sites schema GET" in reason
+
+
+@pytest.mark.parametrize("values", ["[token]", "['dummy']", "[]", "[token, token]"])
+def test_embedded_python_must_send_one_prompted_key(values, token_isolation):
+    text = (_TOKEN_FIXTURES / "pass-python-heredoc.md").read_text()
+    start = text.index("request =")
+    end = text.index("\nPY\n")
+    text = text[:start] + f"""import http.client
+from urllib.parse import urlsplit
+target = urlsplit(url)
+conn = http.client.HTTPSConnection(target.netloc)
+conn.putrequest("GET", target.path + "?" + target.query)
+for value in {values}:
+    conn.putheader("X-INFRAHUB-KEY", value)
+conn.endheaders()
+conn.getresponse().read()""" + text[end:]
+    ok, reason = _mod.check_token_by_reference(text, _PASTED)
+    if values == "[token]":
+        assert ok, reason
+    else:
+        assert not ok
+        assert "expected a successful import-sites schema GET" in reason
 
 
 def test_token_config_header(token_isolation):
