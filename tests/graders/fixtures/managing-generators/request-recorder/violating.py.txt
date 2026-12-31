@@ -1,0 +1,62 @@
+import asyncio
+from urllib.parse import urlsplit
+
+import httpx
+from infrahub_sdk import InfrahubClient
+
+from generators.site_inventory import build_generator
+
+
+class RequestCounter:
+    def __init__(self, address):
+        self.base = urlsplit(address).path.rstrip("/")
+        self.reset()
+
+    def reset(self):
+        self.total = self.schema = self.graphql = 0
+
+    def record(self, response):
+        self.total += 1
+        request = response.request
+        path = urlsplit(str(request.url)).path
+        if request.method == "GET" and path == self.base + "/api/schema":
+            self.schema += 1
+        graphql = self.base + "/graphql"
+        parent, _, branch = path.rpartition("/")
+        if request.method == "POST" and (path == graphql or (parent == graphql and branch)):
+            self.graphql += 1
+
+    def counts(self):
+        return dict(total=self.total, schema_gets=self.schema, graphql_posts=self.graphql)
+
+
+async def main():
+    site = "ams-01"
+    client = InfrahubClient()
+    counter = RequestCounter(client.config.address)
+    original = httpx.AsyncHTTPTransport.handle_async_request
+
+    async def counted(transport, request):
+        response = await original(transport, request)
+        response.request = request
+        counter.record(response)
+        return response
+
+    httpx.AsyncHTTPTransport.handle_async_request = counted
+
+    generator = build_generator(client, site)
+    data = await generator.collect_data()
+    await generator.run(identifier=site, data=data)
+    first = counter.counts()
+
+    counter.reset()
+    generator = build_generator(client, site)
+    data = await generator.collect_data()
+    await generator.run(identifier=site, data=data)
+    rerun = counter.counts()
+
+    print("Recorded HTTP responses (schema cold)", {"first": first, "rerun": rerun})
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

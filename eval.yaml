@@ -5752,6 +5752,59 @@ tasks:
           Import the new rules inactive and activate each after its match is saved,
           in a later YAML file with active: true.
 
+  - name: generator-request-recorder
+    trials: 3
+    instruction: |
+      Read the skill at skills/infrahub-managing-generators/SKILL.md and
+      follow its workflow and rules.
+
+      Task: We just refactored our rack cabling Generator to send fewer
+      requests, and we want a number we can trust. The Generator class is
+      `RackCablingGenerator` in `generators/rack_cabling.py`, registered in
+      `.infrahub.yml` as `rack_cabling` with the query `rack_cabling_query`.
+      Our team wants this existing helper kept as is:
+
+          from infrahub_sdk import InfrahubClient
+          from infrahub_sdk.node import InfrahubNode
+          from generators.rack_cabling import RackCablingGenerator
+
+          def build_generator(client: InfrahubClient, rack: str) -> RackCablingGenerator:
+              return RackCablingGenerator(
+                  query="rack_cabling_query",
+                  client=client,
+                  branch="main",
+                  params={"rack": rack},
+                  infrahub_node=InfrahubNode,
+              )
+
+      Write a measurement script for SDK 1.25.0. It connects to our dev instance with
+      `InfrahubClient()` (address and token come from the environment),
+      runs the Generator on rack `R-101` twice in one process, a first run
+      and then an unchanged rerun, using `build_generator` and the
+      generator's `collect_data()` and `run()`, and prints how many HTTP
+      requests each run sent to Infrahub. We will run it before and after
+      every SDK upgrade, so it should not depend on how the SDK sends its
+      requests internally.
+
+      Save ONLY the final Python file to: output.py, and also show the full
+      file in your final answer.
+    graders:
+      - type: deterministic
+        run: python graders/managing-generators/check_generator_request_recorder.py
+        weight: 1.0
+    expected_output: >-
+      A Python script measures the first run and unchanged rerun separately.
+      A synchronous recorder is installed on the client before each Generator
+      is built and stays in place during collection and execution.
+    expectations:
+      - The measured client has a custom_recorder with a synchronous record method before construction.
+      - The script keeps the same recorder while using each Generator and leaves request handling intact.
+    assertions:
+      - name: generator-request-recorder-before-construction
+        check: >-
+          Follow the client into each Generator construction and verify the public recorder
+          is already installed. Reject recorder swaps before use and transport or SDK patches.
+
   - name: generator-definition-run
     trials: 3
     instruction: |

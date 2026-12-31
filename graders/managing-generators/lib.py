@@ -5497,7 +5497,310 @@ def _batch_lookup_check(claim: str):
 BATCH_LOOKUP_CHECKS = {f"batch-lookups-{claim}": _batch_lookup_check(claim) for claim in _BATCH_LOOKUP_CLAIMS}
 
 
+# Recorder setup is a property of a particular client at construction time.
+# Follow only the script's local calls. Never import or execute the answer.
+
+
+class _RecorderError(ValueError):
+    pass
+
+
+class _RecorderSymbol(str):
+    """A qualified import or builtin, distinct from a string in the answer."""
+
+
+class _Counter:
+    """Identity of one instance of a class with a usable record method."""
+
+
+def _accepts_response(cls: ast.ClassDef) -> bool:
+    for fn in reversed(cls.body):
+        if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and fn.name == "record":
+            args = fn.args
+            positional = len(args.posonlyargs) + len(args.args)
+            static = any(isinstance(d, ast.Name) and d.id == "staticmethod" for d in fn.decorator_list)
+            supplied = 1 if static else 2
+            return (
+                isinstance(fn, ast.FunctionDef)
+                and positional - len(args.defaults) <= supplied
+                and (args.vararg is not None or supplied <= positional)
+                and None not in args.kw_defaults
+                and not any(isinstance(n, (ast.Yield, ast.YieldFrom)) for n in ast.walk(fn))
+            )
+    return False
+
+
+class _RecorderConfig:
+    def __init__(self, recorder: Any = None):
+        self.recorder = recorder
+        self.version = 0
+
+
+class _RecorderClient:
+    def __init__(self, config: _RecorderConfig):
+        self.config = config
+
+
+class _RecorderBuild:
+    def __init__(self, client: Any):
+        if not isinstance(client, _RecorderClient):
+            raise _RecorderError("Cannot resolve the client passed to the Generator")
+        self.config = client.config
+        if not isinstance(self.config.recorder, _Counter):
+            raise _RecorderError(
+                "Install custom_recorder with synchronous record(response) on the measured client before construction"
+            )
+        self.version = self.config.version
+
+
+class _RecorderCall:
+    """A local async call or Generator operation, deferred until awaited."""
+
+    def __init__(self, function: Any, args: list, kwargs: dict):
+        self.function = function
+        self.args = args
+        self.kwargs = kwargs
+
+
+class _RecorderMethod:
+    def __init__(self, build: _RecorderBuild):
+        self.build = build
+
+
+class _RecorderFunction:
+    def __init__(self, node: ast.FunctionDef | ast.AsyncFunctionDef, scope: dict):
+        self.node = node
+        self.scope = scope
+
+
+_PATCH_ERROR = "Count through custom_recorder without patching HTTP or SDK request handling"
+_REQUEST_ATTRIBUTES = {
+    "requester", "_request", "_request_method", "execute_graphql",
+    "_get", "_post", "_put", "_delete", "_patch",
+    "send", "request", "handle_request", "handle_async_request",
+    "_transport", "transport", "AsyncHTTPTransport", "HTTPTransport",
+    "AsyncClient", "Client",
+}
+
+
+class _RecorderFlow:
+    """Replay unknown branches separately so helper mutations retain object identity."""
+
+    def __init__(self, choices: tuple[bool, ...], pending: list):
+        self.choices = iter(choices)
+        self.path: tuple[bool, ...] = ()
+        self.pending = pending
+        self.active: set[ast.AST] = set()
+        self.measured = False
+        self.steps = 0
+
+    def choose(self, test: ast.expr, env: dict) -> bool:
+        result = self.value(test, env)
+        if isinstance(result, bool):
+            return result
+        choice = next(self.choices, None)
+        if choice is None:
+            self.pending.append((*self.path, False))
+            choice = True
+        self.path += (choice,)
+        return choice
+
+    def execute(self, call: Any) -> Any:
+        if not isinstance(call, _RecorderCall):
+            return None
+        fn = call.function
+        if isinstance(fn, _RecorderMethod):
+            if fn.build.version != fn.build.config.version:
+                raise _RecorderError("Parent custom_recorder changed between construction and Generator use")
+            self.measured = True
+            return None
+        if fn.node in self.active:
+            raise _RecorderError("Cannot resolve a recursive setup helper")
+        self.active.add(fn.node)
+        local = fn.scope.copy()
+        params = _param_names(fn.node)
+        local.update(dict.fromkeys(params))
+        local.update(zip(params, call.args))
+        local.update(call.kwargs)
+        _, result = self.block(fn.node.body, local)
+        self.active.remove(fn.node)
+        return result
+
+    def call(self, node: ast.Call, env: dict) -> Any:
+        fn = self.value(node.func, env)
+        args = [self.value(arg, env) for arg in node.args]
+        kw = {arg.arg: self.value(arg.value, env) for arg in node.keywords}
+        if isinstance(fn, _RecorderFunction):
+            call = _RecorderCall(fn, args, kw)
+            return call if isinstance(fn.node, ast.AsyncFunctionDef) else self.execute(call)
+        if isinstance(fn, _RecorderMethod):
+            return _RecorderCall(fn, args, kw)
+        if isinstance(fn, ast.ClassDef):
+            return _Counter() if _accepts_response(fn) else None
+        if not isinstance(fn, _RecorderSymbol):
+            return None
+        name = fn.split(".")[-1]
+        if fn == "asyncio.run" or name == "run_until_complete":
+            return self.execute(args[0] if args else kw.get("main"))
+        if name in {"setattr", "patch"} or fn.endswith(".patch.object"):
+            index = 0 if name == "patch" else 1
+            target = args[index] if len(args) > index else kw.get("attribute", kw.get("target"))
+            if isinstance(target, str) and target.split(".")[-1] in _REQUEST_ATTRIBUTES:
+                raise _RecorderError(_PATCH_ERROR)
+        if fn.startswith("infrahub_sdk.") and name == "Config":
+            if "requester" in kw:
+                raise _RecorderError(_PATCH_ERROR)
+            return _RecorderConfig(kw.get("custom_recorder"))
+        if fn.startswith("infrahub_sdk.") and name == "InfrahubClient":
+            config = kw.get("config", args[1] if len(args) > 1 else _RecorderConfig())
+            if isinstance(config, _RecorderConfig):
+                return _RecorderClient(config)
+        if name in {"build_generator", "RackCablingGenerator"}:
+            index = 0 if name == "build_generator" else 1
+            return _RecorderBuild(kw.get("client", args[index] if len(args) > index else None))
+        return None
+
+    def value(self, node: ast.AST | None, env: dict) -> Any:
+        if isinstance(node, ast.Name):
+            return env.get(node.id)
+        if isinstance(node, ast.Constant):
+            return node.value
+        if isinstance(node, ast.Attribute):
+            base = self.value(node.value, env)
+            if isinstance(base, _RecorderSymbol):
+                return _RecorderSymbol(f"{base}.{node.attr}")
+            if isinstance(base, _RecorderClient) and node.attr == "config":
+                return base.config
+            if isinstance(base, _RecorderConfig) and node.attr == "custom_recorder":
+                return base.recorder
+            if isinstance(base, _RecorderBuild) and node.attr in {"collect_data", "run"}:
+                return _RecorderMethod(base)
+        elif isinstance(node, ast.Call):
+            return self.call(node, env)
+        elif isinstance(node, ast.Await):
+            return self.execute(self.value(node.value, env))
+        elif isinstance(node, ast.IfExp):
+            return self.value(node.body if self.choose(node.test, env) else node.orelse, env)
+        elif isinstance(node, ast.Compare) and len(node.ops) == 1:
+            left = self.value(node.left, env)
+            right = self.value(node.comparators[0], env)
+            if left is not None and right is not None and isinstance(node.ops[0], (ast.Eq, ast.NotEq)):
+                return (left == right) == isinstance(node.ops[0], ast.Eq)
+        elif isinstance(node, (ast.Tuple, ast.List)):
+            return [self.value(item, env) for item in node.elts]
+        elif isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+            return not self.choose(node.operand, env)
+        elif isinstance(node, ast.BoolOp):
+            for expr in node.values[:-1]:
+                if self.choose(expr, env) != isinstance(node.op, ast.And):
+                    return None
+            return self.value(node.values[-1], env)
+        elif node is not None and not isinstance(node, ast.Lambda):
+            for child in ast.iter_child_nodes(node):
+                self.value(child, env)
+        return None
+
+    def bind(self, target: ast.expr, value: Any, env: dict) -> None:
+        if isinstance(target, ast.Name):
+            env[target.id] = value
+        elif isinstance(target, (ast.Tuple, ast.List)) and isinstance(value, list):
+            for item, element in zip(target.elts, value):
+                self.bind(item, element, env)
+        elif isinstance(target, ast.Attribute):
+            if target.attr in _REQUEST_ATTRIBUTES:
+                raise _RecorderError(_PATCH_ERROR)
+            base = self.value(target.value, env)
+            if isinstance(base, _RecorderConfig) and target.attr == "custom_recorder":
+                if value is not base.recorder:
+                    base.version += 1
+                    base.recorder = value
+
+    def block(self, body: list[ast.stmt], env: dict) -> tuple[bool, Any]:
+        """Return (did the function return, returned value)."""
+        for stmt in body:
+            self.steps += 1
+            if self.steps > 2000:
+                raise _RecorderError("Cannot resolve setup within the statement limit")
+            if isinstance(stmt, (ast.Import, ast.ImportFrom)):
+                for alias in stmt.names:
+                    if isinstance(stmt, ast.ImportFrom):
+                        env[alias.asname or alias.name] = _RecorderSymbol(f"{stmt.module}.{alias.name}")
+                    else:
+                        root = alias.name.split(".")[0]
+                        env[alias.asname or root] = _RecorderSymbol(alias.name if alias.asname else root)
+            elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for decorator in stmt.decorator_list:
+                    self.value(decorator, env)
+                env[stmt.name] = _RecorderFunction(stmt, env)
+            elif isinstance(stmt, ast.ClassDef):
+                env[stmt.name] = stmt
+            elif isinstance(stmt, (ast.Assign, ast.AnnAssign)) and stmt.value is not None:
+                result = self.value(stmt.value, env)
+                for target in stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]:
+                    self.bind(target, result, env)
+            elif isinstance(stmt, ast.Expr):
+                self.value(stmt.value, env)
+            elif isinstance(stmt, ast.Return):
+                return True, self.value(stmt.value, env)
+            elif isinstance(stmt, ast.If):
+                branch = stmt.body if self.choose(stmt.test, env) else stmt.orelse
+                returned, result = self.block(branch, env)
+                if returned:
+                    return True, result
+            elif isinstance(stmt, ast.For):
+                items = self.value(stmt.iter, env)
+                for item in items if isinstance(items, list) else [None, None]:
+                    self.bind(stmt.target, item, env)
+                    returned, result = self.block(stmt.body, env)
+                    if returned:
+                        return True, result
+            elif isinstance(stmt, (ast.With, ast.AsyncWith)):
+                for item in stmt.items:
+                    value = self.value(item.context_expr, env)
+                    if item.optional_vars:
+                        self.bind(item.optional_vars, value, env)
+                returned, result = self.block(stmt.body, env)
+                if returned:
+                    return True, result
+            elif isinstance(stmt, ast.Try):
+                returned, result = self.block(stmt.body, env)
+                self.block(stmt.finalbody, env)
+                if returned:
+                    return True, result
+        return False, None
+
+
+def check_generator_request_recorder(tree: ast.Module | None, **_: Any) -> tuple[bool, str]:
+    """Track recorder installation and lifetime in a local measurement script.
+
+    Model direct imports, local helpers, simple branches and repeated runs.
+    Dynamic imports, reflection, arbitrary iterators and callbacks are outside
+    the model. This checks setup, not the counter's arithmetic or reporting.
+    """
+    if tree is None or not tree.body:
+        return False, "Missing or invalid Python in output.py"
+    pending: list[tuple[bool, ...]] = [()]
+    measured = False
+    try:
+        for _path in range(64):
+            flow = _RecorderFlow(pending.pop(), pending)
+            flow.block(tree.body, {"__name__": "__main__", "setattr": _RecorderSymbol("setattr")})
+            measured |= flow.measured
+            if not pending:
+                break
+        else:
+            return False, "Cannot resolve all conditional recorder paths"
+    except _RecorderError as exc:
+        return False, str(exc)
+    except RecursionError:
+        return False, "Cannot resolve nested recorder setup"
+    if not measured:
+        return False, "No reachable Generator build used by collect_data() or run()"
+    return True, "The measured Generator inherits the public recorder before construction"
+
+
 CHECKS: dict[str, Any] = {
+    "generator-request-recorder-before-construction": check_generator_request_recorder,
     "traversal-uses-relationship-filter": check_traversal_uses_relationship_filter,
     "traversal-enumerates-and-checks-truncation": check_traversal_enumerates_and_checks_truncation,
     "shared-save-opts-out-of-tracking": check_shared_save_opts_out_of_tracking,
