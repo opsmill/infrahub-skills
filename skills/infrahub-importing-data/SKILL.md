@@ -148,9 +148,10 @@ load-bearing — earlier steps gate later ones.
       direct HTTP fetch when `infrahubctl` is
       unavailable or pointing at a different server.
    4. **Local `schemas/*.yml` and `schemas/*.yaml`** as a
-      last resort. Read both patterns so you don't miss
-      declared attributes. Local files may lag the deployed
-      state, so validate against the server in step 11.
+      last resort. Read all files matching either pattern
+      so you don't miss declared attributes. Local files
+      may lag the deployed state, so validate against
+      the server in step 11.
 
    Record which source you used so the user knows
    how authoritative the mapping is. **Never propose
