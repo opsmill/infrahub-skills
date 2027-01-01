@@ -129,8 +129,12 @@ before any fix exists. It routes on defect class:
 
 For a provisional exception, first verify the four fixtures. Then run
 each unchanged prompt against the current check for each claim before
-adding the rule. Every prompt must score 1.0 in five valid trials per
-claim. Any lower score sends the brief back for scored guidance.
+adding the rule. As in the red run, hide the Infrahub and SDK source
+and apply the [void trial checks](https://github.com/opsmill/infrahub-skills/blob/main/dev/guides/running-evals.md#prove-the-task-discriminates)
+with `void_trials.py` before counting scores. Keep each run's results
+under `.skill-change-<key>-evidence/provisional-<n>/` with `--output`.
+Every prompt must score 1.0 in five valid trials per claim.
+Any lower valid score sends the brief back for scored guidance.
 
 A guidance test runs against **four fixtures**, and the fourth is the one
 that matters:
@@ -198,9 +202,9 @@ exact command, the path of the kept results JSON, the score, and the grader
 output copied from that file. The results files live in
 `.skill-change-<key>-evidence/`, which is never committed either.
 Handoff normally requires red evidence and close-out requires both red and green.
-Provisional guidance uses the four passing fixture cases and five valid 1.0
-check scores per prompt for each claim in `Test plan` instead. Before close-out,
-verify those trials against the current check and rerun all four cases.
+For provisional guidance, record the results paths and five valid 1.0
+check scores per prompt for each claim in `Test plan`. Before close-out,
+verify those trials against the current check and rerun all four fixture cases.
 The [handoff format](https://github.com/opsmill/infrahub-skills/blob/main/.agents/skills/skill-pipeline-common/handoff-format.md#eval-evidence)
 specifies which classes use skillgrade scores and which use pytest results.
 

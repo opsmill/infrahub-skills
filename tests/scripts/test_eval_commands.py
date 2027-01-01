@@ -1,4 +1,4 @@
-"""Assert the local skillgrade commands in the eval docs give graders a `python`.
+"""Check the local skillgrade commands in the eval docs.
 
 skillgrade 0.5.0 writes each grader's `run:` line from `eval.yaml` into
 `tests/test.sh` (`#!/bin/bash` then the command) and its local provider runs
@@ -257,6 +257,33 @@ def test_eval_docs_run_skillgrade_through_uv(rel: str) -> None:
     assert findings == [], (
         f"{rel} prints local skillgrade runs without `uv run`, so graders fail with "
         f"`python: command not found` on a host without `python`: {findings}"
+    )
+
+
+def test_provisional_trials_keep_results_and_check_for_voids() -> None:
+    """Only the temporary check trials can verify the exception (#369)."""
+    skill = ROOT / ".agents/skills/test-driving-skill-changes/SKILL.md"
+    guidance = skill.read_text().split("## Guidance class\n", 1)[1]
+    provisional, boundary, _ = guidance.partition("For scored guidance:")
+    assert boundary, "Cannot separate the provisional and scored routes"
+    commands = [
+        command
+        for line in _command_lines(provisional)
+        for command in _simple_commands(line)
+    ]
+    runs = [
+        cmd[i + 1 :]
+        for cmd in commands
+        for i, token in enumerate(cmd[:-1])
+        if token == "skillgrade" and cmd[i + 1].startswith("-")
+    ]
+    assert runs, "Missing provisional skillgrade command"
+    for args in runs:
+        assert any(re.fullmatch(r"--output=.+", arg) for arg in args), (
+            f"Provisional run has no --output directory: {args}"
+        )
+    assert any(Path(arg).name == "void_trials.py" for cmd in commands for arg in cmd), (
+        "Missing void_trials.py in the provisional route"
     )
 
 

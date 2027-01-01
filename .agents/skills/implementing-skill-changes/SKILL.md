@@ -77,8 +77,10 @@ Two guards, both hard stops, checked in this order before anything else runs:
   against this change. Say so, and stop.
 
 For provisional guidance, require the test stage's check results in
-`Test plan` before editing, with or without a PR. Verify five valid
-1.0 scores for every prompt and claim against the current check.
+`Test plan` before editing, with or without a PR. Run `void_trials.py`
+on each saved result file and apply the
+[void reasons](../../../dev/guides/running-evals.md#prove-the-task-discriminates).
+Verify five valid 1.0 scores for every prompt and claim against the current check.
 Rubric scores alone cannot qualify. Rerun the four check cases.
 Stop if the rule is already present, the check or evidence has changed,
 or any case fails. In local mode this replaces the failing-test guard
@@ -182,9 +184,9 @@ uv run skillgrade --eval=<task> --trials=1 --output=.skill-change-<key>-evidence
 ```
 
 Run both the green run and this one with the Infrahub and SDK source hidden,
-and run `void_trials.py` on each result file before reading its score, as
-`dev/guides/running-evals.md` § "Prove the task discriminates" shows. A trial
-that read the grader or that source, or gave no answer, is void at any score.
+and run `void_trials.py` on each result file before reading its score.
+Apply the void reasons and retry limit in
+[Prove the task discriminates](../../../dev/guides/running-evals.md#prove-the-task-discriminates).
 Record how many trials were void, per reason, in the pull request body. On a
 trial that counts, below 1.0 and the proof lands. A 1.0 does not mean the task
 is broken: the line is a pointer and the sandbox still ships the skill, so read
@@ -201,9 +203,7 @@ Record the green run and the discrimination run in the handoff's
 § "Eval evidence" gives: the run kind, the exact command, the path of the
 kept results JSON, the score, and the grader output copied from that file.
 `<n>` counts the runs of that kind, so a re-run keeps the earlier results.
-Mark a run `void: <reason>` if the agent failed to run (such as a login or
-rate-limit error), read the grader, timed out or hit a grader fault.
-Exclude it from the proof regardless of score.
+Mark each void trial `void: <reason>` and exclude it from the proof at any score.
 For the `grader` and `script` classes, record the passing
 pytest command and its result line as the `green` entry.
 

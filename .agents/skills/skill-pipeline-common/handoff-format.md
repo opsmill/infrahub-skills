@@ -77,7 +77,7 @@ its value and that rule; or: none>
 - command: `<the exact command, for example uv run skillgrade --eval=<task> --trials=1 --output=.skill-change-<key>-evidence/red-1>`
 - results: `.skill-change-<key>-evidence/red-1/<repository directory name>/results/<task>_<timestamp>.json`
 - score: <the trial's reward>
-- void: <reason, if the agent failed to run, read the grader, timed out or hit a grader fault>
+- void: <reason, only for a void trial>
 - grader output, copied from `grader_results[].details` of the results JSON:
 
   ```text
@@ -101,11 +101,13 @@ directory is never committed.
 
 Except for provisional guidance, require a red entry before handoff and
 both red and green before close-out.
-Void entries never count. Use the row for the defect class.
+Apply the [void reasons](../../../dev/guides/running-evals.md#prove-the-task-discriminates)
+to every trial, including provisional guidance. Void entries never count.
+Use the row for the defect class.
 
 | Class | Handoff (red) | Close-out (green) |
 | --- | --- | --- |
-| Provisional guidance | Four passing fixture cases and five valid 1.0 check scores per prompt for each claim in `Test plan` | Verify the same trials against the current check and rerun all four cases. Neither red nor green entries are required. |
+| Provisional guidance | Four passing fixture cases and five valid 1.0 check scores per prompt for each claim, with results paths in `Test plan` | Verify the same trials against the current check and rerun all four cases. Neither red nor green entries are required. |
 | Scored `guidance` | Score below 1.0 with the skill read and the rule absent | Score of 1.0 with the skill read and the rule present |
 | `grader` or `script` | A failing pytest command and its failure message | The same pytest command and its passing result line |
 
