@@ -54,8 +54,8 @@ AI command definitions live in [dev/commands/](dev/commands/).
 
 | Task | Command |
 | ---- | ------- |
-| One eval | `skillgrade --eval=<task-name> --trials=1` |
-| Whole eval suite | `skillgrade --smoke` (expensive, opt in) |
+| One eval | `uv run skillgrade --eval=<task-name> --trials=1` |
+| Whole eval suite | `uv run skillgrade --smoke` (expensive, opt in) |
 | Full test suite | `uv run invoke test` |
 | One test | `uv run --group test pytest tests/graders/test_common_lib.py -v` |
 | Lint everything | `uv run invoke lint` |
@@ -70,7 +70,7 @@ AI command definitions live in [dev/commands/](dev/commands/).
 `pytest`, `scripts/check-symlinks.py`, and `npm run build` in `docs/`.
 
 The single-eval line is the one that matters for cost. A full
-`skillgrade --smoke` run is the expensive default people reach for out of
+`uv run skillgrade --smoke` run is the expensive default people reach for out of
 habit; `--eval=<task> --trials=1` answers "does this one rule work" for a
 fraction of it, and that is the question nearly every change asks.
 
@@ -97,7 +97,7 @@ Path-scoped rules live in [dev/guidelines/](dev/guidelines/), which `.claude/rul
 | Rule | What it constrains |
 | ---- | ------------------ |
 | [rule-equals-test.md](dev/guidelines/rule-equals-test.md) | A new skill rule ships with its grader and eval in the same change; when the two disagree, decide which side moves |
-| [graders.md](dev/guidelines/graders.md) | Parse the answer, never substring-match it; verify both directions |
+| [graders.md](dev/guidelines/graders.md) | Choose what to observe and verify both directions |
 | [minimum-change.md](dev/guidelines/minimum-change.md) | The smallest artifact that closes the gap, and what to delete |
 | [skill-authoring.md](dev/guidelines/skill-authoring.md) | Description, body, examples, and how to verify an edit |
 | [skill-registration.md](dev/guidelines/skill-registration.md) | Every surface a new skill has to appear in, the reference page shape, and which surfaces go stale when behavior changes |
@@ -166,23 +166,9 @@ the skill fires at all.
 
 ### Rule = Test (Required)
 
-A new rule under `skills/<skill>/rules/` ships with its
-eval coverage in the same change: the rule linked from
-`SKILL.md`, a check function in `graders/<skill>/lib.py`,
-an `eval.yaml` task and its task grader, four committed
-fixtures, contradicted claims swept, and
-`evaluations/*.json` regenerated. A verified rule that no
-prompt can make a current model break drops the task and
-its task grader together. A rule correcting our reference
-against an upstream surface replaces them with a pytest
-asserting the reference both ways.
-
-The steps, the carve-out's bar, and what each step guards
-against are in
-[dev/guidelines/rule-equals-test.md](dev/guidelines/rule-equals-test.md),
-which loads when you touch a rule, a grader, or
-`eval.yaml`. Walkthrough:
-[dev/guides/adding-a-rule.md](dev/guides/adding-a-rule.md).
+Ship each new or tightened skill rule with its eval coverage in the same change.
+Follow [the checklist and exception policy](dev/guidelines/rule-equals-test.md)
+and [the walkthrough](dev/guides/adding-a-rule.md).
 
 ### Changelog
 

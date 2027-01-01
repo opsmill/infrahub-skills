@@ -283,9 +283,9 @@ def test_query_help_limit_matches_the_rule() -> None:
     assert {int(n) for n in stated} == {default}, (stated, default)
 
 
-# not-scraped-stop has no eval task: rule-equals-test.md records the carve-out
-# (three trials with no skill installed scored 1.0). These fixtures guard the
-# check, not the prose.
+# The not-scraped-stop entry in dev/knowledges/rule-test-exceptions.md
+# explains why there is no eval task. These fixtures guard the check,
+# not the prose.
 _NOT_SCRAPED = _FIXTURES / "not_scraped"
 
 

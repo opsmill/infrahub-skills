@@ -27,6 +27,17 @@ GitHub at the tag is a fifth rung, run only when the user passes `--fetch`
 or asks directly. `UNVERIFIED` is already an accepted outcome, so the network
 round trip, the auth, and the rate limit are not worth paying by default.
 
+## Which states does the claim cover?
+
+At each named release, check every state the claim covers.
+Compare a first load with a load where the node already exists,
+create with update, both sides of a relationship, and save with merge.
+
+Read the feature's documentation page. For each step the rule teaches,
+identify its precondition and check what happens when it is false.
+Teach the cases that return no error and how to spot a missing change.
+[The source decides disagreements](#when-a-doc-page-contradicts-the-source).
+
 ## Finding the local checkout
 
 ```bash

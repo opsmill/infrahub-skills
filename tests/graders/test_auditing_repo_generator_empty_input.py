@@ -4,8 +4,7 @@ These guard the check, not the audit prose. No eval task wires the check:
 an audit task for the empty-input guard could not be made to fail on the
 defect: the model reaches the 1.24.0 behavior through the SDK source or
 the generator skill's general cleanup rule, with or without the audit
-rule (see
-dev/guidelines/rule-equals-test.md § "When no task can score the rule").
+rule (see the #239 entry in dev/knowledges/rule-test-exceptions.md).
 
 The scenario the fixtures model: generators/pod_leaf.py returns early on an
 empty racks list at lines 8-10, and the finding has to cite that guard. The

@@ -2,12 +2,10 @@
 
 ## System Design
 
-This repository is a **Claude Code plugin** — a
-collection of Markdown-based skills that provide
-domain-specific guidance to AI coding assistants when
-working with Infrahub repositories. It contains no
-Python code; all guidance is expressed as structured
-Markdown documents.
+This Claude Code plugin guides AI coding assistants
+working with Infrahub repositories. Skills use Markdown.
+Python powers the graders, tests, repository checks and
+some bundled skill scripts.
 
 ### Key Concepts
 
@@ -111,14 +109,14 @@ other files:
 Run evals locally with skillgrade:
 
 ```bash
-skillgrade --smoke
+uv run skillgrade --smoke
 ```
 
 CI runs `skillgrade --ci --provider=local --threshold=0.8`
 per skill in a matrix, failing if the pass rate drops
 below the threshold. The eval workflow: run prompts,
 grade outputs with graders, view results with
-`skillgrade preview`, and refine the skill based on
+`uv run skillgrade preview`, and refine the skill based on
 failures.
 
 ## Design Decisions

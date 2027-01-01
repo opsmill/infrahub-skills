@@ -4355,7 +4355,7 @@ def check_detach_iterates_id_list(
 
 # The schema the check compares create() fields against, kept next to the
 # grader so the check never reads it from the answer. No eval task wires the
-# check (see the #193 entry in dev/guidelines/rule-equals-test.md);
+# check (see the #193 entry in dev/knowledges/rule-test-exceptions.md).
 # tests/graders/test_generators_create_fields.py holds its fixtures.
 CREATE_FIELDS_SCHEMA = Path(__file__).resolve().parent / "fixtures" / "create_fields_interfaces_schema.yml"
 

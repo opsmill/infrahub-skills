@@ -7,8 +7,8 @@ graders/managing-generators/fixtures/create_fields_interfaces_schema.yml.
 
 These tests guard the check, not the skill's prose. No eval task runs the
 check: no task tried made a model break either claim of the rule, so it took
-the carve-out in dev/guidelines/rule-equals-test.md § "When no task can score
-the rule", where the #193 entry records the measurements. The check and these
+the exception recorded in dev/knowledges/rule-test-exceptions.md
+under "Fields passed to `client.create()`". The check and these
 fixtures are what a future task would wire.
 
 The four fixtures under fixtures/managing-generators/create-fields-match-kind/
