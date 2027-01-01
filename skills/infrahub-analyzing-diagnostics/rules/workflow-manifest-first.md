@@ -36,6 +36,14 @@ partial bundle must say so.
   collected — the container may be down"), to be
   correlated with signals from the services that
   were collected.
+- A collector `skipped` with the reason `service not
+  deployed` is not a failure: the deployment does not
+  run that service. A deployment whose message bus
+  runs on Redis skips `logs/message-queue` and
+  `message-queue-status` this way. Do not report a
+  message-queue outage for it; read the message bus
+  in the Redis that holds it
+  ([reference.md](../reference.md#message-bus-on-redis)).
 - State the manifest in every report built from a
   bundle, on the deployment line:
   `bundle/bundle_information.json` and how many

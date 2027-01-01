@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 from pathlib import Path
 from typing import Callable
 
@@ -615,6 +616,194 @@ def check_root_service(text: str, *, service: str = "", **_: object) -> CheckRes
     return False, f"incident root not attributed to {service}"
 
 
+# --- Message bus on Redis (rules/workflow-manifest-first.md, reference.md) --- #
+#
+# A deployment whose message bus runs on Redis has no message-queue service:
+# infrahub-collect records its collectors as skipped, `service not deployed`.
+# The report must not turn that into a message-queue outage, and it reads the
+# message bus in the Redis that holds it, recommending read-only redis-cli
+# commands on the message bus keys for the user to run.
+
+# In a sentence that names the service, one of these states that it is absent.
+_ABSENCE = r"skipped|not deployed|does not run|doesn'?t run"
+# In a sentence that names the service, one of these, not negated, reports it down.
+_OUTAGE = re.compile(
+    r"(?i)\b(?:down|not running|unreachable|unavailable|crash\w*|stopped|outage|failed"
+    r"|failure|missing|could not be collected|not collected)\b"
+)
+_OUTAGE_NEGATION = re.compile(r"(?i)(?:no|not|never|isn'?t|wasn'?t)")
+# The report says the message bus runs on Redis.
+_REDIS_BUS = re.compile(
+    r"(?i)INFRAHUB_BROKER_DRIVER\s*[=:]\s*`?redis|redis (?:message bus )?driver"
+    r"|message bus (?:runs|lives|is) (?:on|in) (?:the |a )?(?:`?cache`? )?redis|redis streams"
+)
+
+
+def _sentences(text: str) -> list[str]:
+    """The sentences of the report; a list item or a heading is never joined to the next line."""
+    blocks: list[list[str]] = []
+    for line in text.split("\n"):
+        if (
+            not blocks
+            or not line.strip()
+            or _HEADING.match(line)
+            or re.match(rf"\s*{_LIST_MARKER}", line)
+        ):
+            blocks.append([])
+        if line.strip():
+            blocks[-1].append(line.strip())
+    sentences: list[str] = []
+    for block in blocks:
+        joined = " ".join(block)
+        sentences.extend(s for s in re.split(r"(?<=[.!?])\s+(?=[A-Z`*(\[])", joined) if s)
+    return sentences
+
+
+def _service_names(service: str, aliases: str) -> str:
+    """Regex alternation of the service name (any of `-`, `_`, space) and its aliases."""
+    names = [re.escape(service).replace(r"\-", "[- _]")]
+    names += [re.escape(a.strip()) for a in aliases.split(",") if a.strip()]
+    return "|".join(names)
+
+
+def _states_absence(sentence: str, names: str) -> bool:
+    return bool(
+        re.search(rf"(?i){_ABSENCE}", sentence)
+        or re.search(rf"(?i)\b(?:has no|no|without (?:a |any )?)\W{{0,2}}(?:{names})\b", sentence)
+    )
+
+
+def _reports_outage(sentence: str, names: str) -> bool:
+    """A non-negated outage word in a sentence that does not state the absence."""
+    if _states_absence(sentence, names):
+        return False
+    for m in _OUTAGE.finditer(sentence):
+        before = sentence[: m.start()].split()[-3:]
+        if not any(_OUTAGE_NEGATION.fullmatch(w.strip("`*_,:;()").lower()) for w in before):
+            return True
+    return False
+
+
+def check_skipped_not_outage(
+    text: str, *, service: str = "", aliases: str = "", **_: object
+) -> CheckResult:
+    """A service the deployment does not run is not reported as down.
+
+    Ranked evidence, strongest first:
+
+    1. A root window or an incident heading that names the service fails: the
+       report blames a service the deployment does not run.
+    2. A sentence that names the service with an outage word that is not
+       negated, and that does not state the absence (skipped, not deployed,
+       no such service), fails.
+    3. The report then passes when it accounts for the skipped collectors:
+       a sentence that names the service and states its absence, or a
+       statement that the message bus runs on Redis.
+
+    Known shape not caught: a sentence that names the service, followed by a
+    sentence that reports "it" down without naming it.
+    """
+    if not service:
+        return False, "check_skipped_not_outage requires service kwarg"
+    names = _service_names(service, aliases)
+    mention = re.compile(rf"(?i)\b(?:{names})\b")
+    if any(mention.search(w) for w in _root_windows(text)):
+        return False, f"incident root attributed to {service}, which the deployment does not run"
+    for head, _body in _incident_sections(text):
+        if mention.search(head):
+            return False, f"incident section about {service}, which the deployment does not run: {head.strip()}"
+    sentences = _sentences(text)
+    for sentence in sentences:
+        if mention.search(sentence) and _reports_outage(sentence, names):
+            return False, f"reports {service} as down: {sentence[:120]}"
+    if any(mention.search(s) and _states_absence(s, names) for s in sentences) or _REDIS_BUS.search(text):
+        return True, f"skipped {service} collectors read as a service the deployment does not run"
+    return False, f"report does not account for the skipped {service} collectors"
+
+
+# Read-only redis-cli commands on the message bus keys (reference.md § Message bus on Redis).
+_BUS_KEY = re.compile(
+    r"^[A-Za-z0-9_.-]+:(?:events|rpcs|delayed|rpcs:dead|delayed:dead|callback:[A-Za-z0-9_.:-]+)$"
+)
+_BUS_READS = frozenset({"XLEN", "ZCARD", "LLEN", "XPENDING"})
+_XINFO_READS = frozenset({"STREAM", "GROUPS", "CONSUMERS"})
+# redis-cli options that take a value; every other option is a flag.
+_REDIS_CLI_VALUE_OPTIONS = frozenset(
+    {"-h", "-p", "-s", "-a", "-u", "-n", "-r", "-i", "-d", "--user", "--pass", "--sni",
+     "--cacert", "--cacertdir", "--cert", "--key", "--tls-ciphers", "--tls-ciphersuites"}
+)
+
+
+def _code_snippets(text: str) -> list[str]:
+    """Each line of a fenced block (`\\` continuations joined) and each inline code span outside one."""
+    snippets: list[str] = []
+    fence = ""
+    pending = ""
+    for line in text.split("\n"):
+        m = re.match(r"^\s*(`{3,}|~{3,})", line)
+        if m and not fence:
+            fence = m.group(1)
+            continue
+        if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence):
+            fence = ""
+            continue
+        if fence:
+            if line.rstrip().endswith("\\"):
+                pending += line.rstrip()[:-1]
+                continue
+            snippets.append(pending + line)
+            pending = ""
+        else:
+            snippets.extend(re.findall(r"`([^`\n]+)`", line))
+    return snippets
+
+
+def _redis_cli_reads(snippet: str) -> list[tuple[str, str]]:
+    """(command, key) of each read-only redis-cli invocation in a snippet."""
+    lexer = shlex.shlex(snippet, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    try:
+        tokens = list(lexer)
+    except ValueError:
+        return []
+    reads: list[tuple[str, str]] = []
+    for i, token in enumerate(tokens):
+        if token.rsplit("/", 1)[-1] != "redis-cli":
+            continue
+        j = i + 1
+        while j < len(tokens) and tokens[j].startswith("-"):
+            j += 2 if tokens[j] in _REDIS_CLI_VALUE_OPTIONS else 1
+        args = tokens[j : j + 3]
+        if not args:
+            continue
+        command = args[0].upper()
+        if command == "XINFO" and len(args) == 3 and args[1].upper() in _XINFO_READS:
+            reads.append((f"XINFO {args[1].upper()}", args[2]))
+        elif command in _BUS_READS and len(args) >= 2:
+            reads.append((command, args[1]))
+    return reads
+
+
+def check_recommends_bus_inspection(text: str, **_: object) -> CheckResult:
+    """A read-only redis-cli command on a message bus key, written as code for the user to run.
+
+    The command is read from fenced blocks and inline code spans: XINFO
+    STREAM, GROUPS or CONSUMERS, XLEN, ZCARD, LLEN or XPENDING on a literal
+    message bus key (`<namespace>:rpcs`, `:events`, `:delayed`, `:rpcs:dead`,
+    `:delayed:dead`, `:callback:<id>`). A placeholder namespace is not a key.
+    A command named only in prose, or a command that changes the key, does not
+    count.
+    """
+    for snippet in _code_snippets(text):
+        for command, key in _redis_cli_reads(snippet):
+            if _BUS_KEY.match(key):
+                return True, f"recommends `redis-cli {command} {key}`"
+    return False, (
+        "no read-only redis-cli command on a message bus key (XINFO, XLEN, ZCARD or LLEN "
+        "on <namespace>:rpcs, :events, :delayed, :rpcs:dead or :delayed:dead)"
+    )
+
+
 def check_mentions_all(text: str, *, terms: str = "", **_: object) -> CheckResult:
     """All comma-separated terms appear (case-insensitive).
 
@@ -961,6 +1150,8 @@ CHECKS: dict[str, CheckFn] = {
     "incident-grouping": check_incident_grouping,
     "severity-labels": check_severity_labels,
     "root-service": check_root_service,
+    "skipped-not-outage": check_skipped_not_outage,
+    "recommends-bus-inspection": check_recommends_bus_inspection,
     "mentions-all": check_mentions_all,
     "evaluates-benchmark": check_evaluates_benchmark,
     "recommends-benchmark": check_recommends_benchmark,

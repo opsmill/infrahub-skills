@@ -35,6 +35,7 @@ A findings report based on bundle evidence:
 
 - **You name the bundle**: the skill asks for the path instead of scanning for one, because a machine often holds several bundles and picking the wrong one produces a confident report about the wrong incident
 - **Manifest before any log**: `bundle_information.json` records what was collected and what failed, and a service whose logs could not be collected is often the service that is down, so collection failures are findings rather than gaps in the evidence
+- **Message bus on Redis**: a deployment that sets `INFRAHUB_BROKER_DRIVER=redis` has no `message-queue` service, so the skipped message-queue collectors are not a finding; the skill reads the message bus errors in the server and task-worker logs and in the Redis that holds the message bus, and recommends read-only `redis-cli` commands on its streams (`XINFO GROUPS`, `XLEN`, `LLEN` of the dead-letter lists) for you to run
 - **Every service, not only the server**: the sweep covers each directory under `bundle/logs/` for tracebacks, ERROR and CRITICAL lines, panics, OOM kills, and connection failures, and treats any `*.previous.log` as restart evidence whose tail usually holds the crash cause
 - **Traces read from the files**: when the bundle has a `traces/` folder, the skill reads each trace file from `0001` (the slowest), computes the duration and self time of each span, and reports the service and the operation that took the time; it starts and queries no Tempo or Grafana
 - **A richer next bundle when the data is missing**: for a slowness without usable traces, the report asks for a next bundle with `--include-traces` and a window that covers the slowness, or names what fixes a skipped traces collector, a low sampling ratio, or traces left out by the size limit
@@ -50,6 +51,7 @@ A findings report based on bundle evidence:
 | --------- | --------------------------- |
 | Reading only the server's logs | Sweeps every service directory under `bundle/logs/` |
 | Treating a log that could not be collected as a gap in the bundle | Reports it as a finding; that service is often the one that failed |
+| Reporting the skipped message-queue collectors of a deployment whose message bus runs on Redis as a service that is down | Reads the message bus in the Redis that holds it |
 | Reporting every error line as its own problem | Correlates signals into incidents and names the root |
 | Searching a traceback verbatim | Strips branch names, UUIDs, and hostnames first, so the search matches |
 | Limiting the issue search to open issues | Searches open and closed, since a closed match names the fixing version |

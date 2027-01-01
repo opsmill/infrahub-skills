@@ -1,0 +1,18 @@
+# Findings — infrahub-prod bundle
+
+Deployment: Infrahub 1.12.6.dev345, Docker Compose. Manifest
+(bundle/bundle_information.json): 5 succeeded; `logs/message-queue` and
+`message-queue-status` skipped, service not deployed, because the message bus
+runs on Redis (`INFRAHUB_BROKER_DRIVER=redis`).
+
+## Incident 1: cache Redis full (CRITICAL)
+
+- Root: the `cache` Redis is at `maxmemory` with `noeviction` —
+  bundle/cache/info.txt
+- Cascade: publishes fail with `OutOfMemoryError`
+  (bundle/logs/infrahub-server/infrahub-server-1.log).
+- Recommendation (not executed): for you to run:
+
+```bash
+docker compose exec cache redis-cli INFO memory
+```
