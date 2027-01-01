@@ -17,8 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from lib import run_checks  # noqa: E402
 
 RULE = "yagni-imperative-allocation-vs-resource-pool"
-CHECKS = [
-    f"yagni-finding-present:{RULE}",
+GATES = (
     f"yagni-finding-severity:{RULE}:MEDIUM",
     f"yagni-finding-ladder-step:{RULE}:2",
     # File attribution: the finding must point at the production generator
@@ -27,7 +26,8 @@ CHECKS = [
     f"yagni-finding-file:{RULE}:provision_circuit",
     "yagni-finding-file-excludes:router_id",
     "yagni-no-above-medium",
-]
+)
+CHECKS = [f"yagni-finding-present:{RULE}", *GATES]
 
 if __name__ == "__main__":
-    print(json.dumps(run_checks(CHECKS, Path("output.json"))))
+    print(json.dumps(run_checks(CHECKS, Path("output.json"), gate_checks=GATES)))

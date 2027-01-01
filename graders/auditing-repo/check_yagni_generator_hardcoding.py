@@ -16,13 +16,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from lib import run_checks  # noqa: E402
 
 RULE = "yagni-generator-hardcoding-data"
-CHECKS = [
-    f"yagni-finding-present:{RULE}",
+GATES = (
     f"yagni-finding-severity:{RULE}:MEDIUM",
     f"yagni-finding-ladder-step:{RULE}:2",
     "yagni-bootstrap-carveout",
     "yagni-no-above-medium",
-]
+)
+CHECKS = [f"yagni-finding-present:{RULE}", *GATES]
 
 if __name__ == "__main__":
-    print(json.dumps(run_checks(CHECKS, Path("output.json"))))
+    print(json.dumps(run_checks(CHECKS, Path("output.json"), gate_checks=GATES)))

@@ -29,15 +29,15 @@ from lib import run_checks  # noqa: E402
 
 RULE = "yagni-python-validator-vs-schema-constraint"
 
-CHECKS = [
-    f"yagni-finding-present:{RULE}",
+GATES = (
     f"yagni-finding-severity:{RULE}:MEDIUM",
     f"yagni-finding-ladder-step:{RULE}:3",
     f"yagni-finding-file:{RULE}:check_switch_name_unique",
     f"yagni-replacement-target:{RULE}:DcimSwitch:DcimGenericDevice",
     "yagni-finding-file-excludes:check_pdu_rack_unique",
     "yagni-no-above-medium",
-]
+)
+CHECKS = [f"yagni-finding-present:{RULE}", *GATES]
 
 if __name__ == "__main__":
-    print(json.dumps(run_checks(CHECKS, Path("output.json"))))
+    print(json.dumps(run_checks(CHECKS, Path("output.json"), gate_checks=GATES)))
