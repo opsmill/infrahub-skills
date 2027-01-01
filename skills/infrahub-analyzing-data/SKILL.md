@@ -1,8 +1,9 @@
 ---
 name: infrahub-analyzing-data
 description: >-
-  Analyzes and correlates live Infrahub data via the MCP server — answers operational questions, detects drift, and investigates impact.
-  TRIGGER when: querying infrastructure data, checking compliance, investigating change impact, producing ad-hoc reports.
+  Compares live Infrahub data with a policy or a design via the MCP server — finds compliance violations, drift and gaps.
+  TRIGGER when: checking live data against a policy, naming convention, required value or capacity limit, detecting drift, finding missing or inconsistent data, producing ad-hoc reports that combine several kinds.
+  When querying infrastructure data (which nodes exist, how many, how they are configured or connected, what depends on a node, what a change or failure affects): use the answer-infra-question skill of the Infrahub MCP server if it is available, otherwise TRIGGER this skill.
   DO NOT TRIGGER when: writing automated checks, building transforms, designing schemas, populating data files, planning an Infrahub version upgrade (use infrahub-planning-upgrades).
   ALWAYS pass the user's question verbatim as args — this skill runs in a forked context and cannot see the parent conversation. Invoking without args will fail.
 context: fork
@@ -14,33 +15,42 @@ metadata:
 
 ## Overview
 
-Expert guidance for interactive data analysis
-against a live Infrahub instance. This skill uses
-the **Infrahub MCP server** to query, correlate,
-and reason over infrastructure data on demand —
-answering operational questions that span multiple
-node types and relationships.
-
-Use this skill for any question of the form
-*"what does Infrahub currently know about X,
-and how does it relate to Y?"*
+Expert guidance for comparing the live data of an
+Infrahub instance with a policy or a design. This
+skill uses the **Infrahub MCP server** to query and
+correlate nodes of one or more kinds, and to report
+which nodes do not comply, differ from the design or
+have missing values.
 
 Typical question patterns:
 
 - **Compliance** — "Are all devices following
   the naming convention?"
+- **Drift detection** — "Which realized devices
+  differ from their topology design?"
+- **Capacity** — "Which racks are over 80% full?"
+- **Inventory gaps** — "Which devices have no
+  platform or OS version recorded?"
+- **Combined reports** — "Check the device names,
+  platforms and loopback IPs of site PAR01, and
+  report the results together."
+
+The Infrahub MCP server can provide its own skill,
+`answer-infra-question`, for questions that only look
+up data. It does so when its operator turns on agent
+skills. When `answer-infra-question` is not available,
+this skill answers those questions too. If you receive
+one as args, answer it:
+
+- **Lookup** — "Which devices are in site PAR01, and
+  how many are there?"
 - **Service impact** — "Which services are hosted
   on devices in this rack?"
 - **Maintenance windows** — "Which devices are
   currently in a maintenance window, and what
   depends on them?"
-- **Drift detection** — "Which realized devices
-  differ from their topology design?"
-- **Capacity** — "Which racks are over 80% full?"
 - **Change impact** — "What BGP sessions, services,
   and IPs depend on this prefix?"
-- **Inventory gaps** — "Which devices have no
-  platform or OS version recorded?"
 
 For **automated, pipeline-enforced** checks that
 block proposed changes, see
@@ -66,15 +76,22 @@ parent conversation. The user's question MUST be passed via arguments.
 
 ## When to Use
 
-- Answering operational questions interactively
-  via natural language
-- Cross-referencing two or more node types to find
-  relationships or gaps
-- Investigating the blast radius of a change before
-  executing it
-- Auditing data quality across the inventory
-- Producing one-time or on-demand reports for
-  stakeholders
+- Checking live data against a policy: a naming
+  convention, a required value or a capacity limit
+- Detecting drift between a design and the realized
+  nodes
+- Finding missing or inconsistent data across the
+  inventory
+- Producing one-time or on-demand reports that
+  combine several kinds
+
+When `answer-infra-question` is not available, also:
+
+- Answering any other question about live data: which
+  nodes exist, how many there are, and how they are
+  configured or connected
+- Finding what depends on a node, or what a change or
+  a failure affects
 - Exploring schema structure and data before writing
   a generator or check
 
