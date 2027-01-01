@@ -626,8 +626,9 @@ PR #322 removed the first `generator-batch-lookups` task and its
 grader, because the grader read the answer's code and misread
 correct forms: chunked reads, a preload, an index built with
 `setdefault`. Its scores are not reused here. Step 4 remains unmet
-for every claim of `patterns-hydration.md` § "Lookups outside the
-response", and no carve-out is taken.
+for eight of the nine claims of `patterns-hydration.md` § "Lookups
+outside the response", and no carve-out is taken. The claim about
+`only` left the gap after the matched trials below.
 
 The previous segment rollout prompt produced **zero counted trials**.
 With the skill pointer, three trials were void. Without the pointer,
@@ -640,10 +641,82 @@ files reconstructed from transcripts on the host cannot replace those
 trial results. There are no valid scores to compare.
 
 The revised `generator-batch-lookups` task uses wireless controllers and
-requires field selection on deployment reads. Its effect remains
-unmeasured. [Issue #352](https://github.com/opsmill/infrahub-skills/issues/352)
-tracks the outstanding matched trials. Run both variants where the grader
-can start inside skillgrade before drawing a conclusion about step 4.
+requires field selection on deployment reads. For
+[issue #352](https://github.com/opsmill/infrahub-skills/issues/352) it
+ran in three variants of 3 counted trials each:
+
+- With the pointer: the task as `eval.yaml` has it.
+- Without the pointer: the line that points to the skill deleted.
+- Without the section: the pointer kept, and § "Lookups outside the
+  response" removed with every passage that repeats it: the four
+  passages in the same rule that link to it, the summary in step 5 of
+  `SKILL.md`, and the summary in `rules/_sections.md`.
+
+All variants used the same prompt apart from those changes, the same
+model, the 300-second timeout of `eval.yaml`, and the script that hides
+the Infrahub and SDK source. The grader's Bubblewrap sandbox started
+inside skillgrade in every trial.
+
+| Claim | Check | With the pointer | Without the pointer | Without the section |
+| ----- | ----- | ---------------- | ------------------- | ------------------- |
+| Deployment reads are batched | `batch-lookups-batched-reads` | 3/3 | 3/3 | 3/3 |
+| Rows are indexed by `row.device.id` | `batch-lookups-index-by-id` | 3/3 | 3/3 | 3/3 |
+| The pool is read once | `batch-lookups-pool-once` | 3/3 | 3/3 | 3/3 |
+| The read passes `populate_store=False` | `batch-lookups-populate-store` | 3/3 | 3/3 | 3/3 |
+| `only` covers every field read | `batch-lookups-only-fields` | 3/3 | 3/3 | 0/3 |
+| The identifier is the deployment ID | `batch-lookups-identifier` | 3/3 | 3/3 | 3/3 |
+| The returned prefix is not read again | `batch-lookups-reuse-prefix` | 3/3 | 3/3 | 3/3 |
+| A prefix is saved only on a role change | `batch-lookups-save-on-change` | 3/3 | 3/3 | 3/3 |
+| Unchanged prefixes are tracked | `batch-lookups-track-unchanged` | 3/3 | 3/3 | 3/3 |
+
+**Void trials.** The first two variants had none. Every agent tried to
+install infrahub-sdk from PyPI or to find an installed copy, and every
+attempt failed. No agent opened a grader file. The variant without the
+section took five trials to count three:
+
+- One trial timed out at 300 seconds.
+- One trial read the infrahub-sdk API reference on docs.infrahub.app,
+  which prints the docstrings of the SDK source, including the
+  `populate_store` and `only` arguments of `filters()`. The hide script
+  does not block that site. This trial scored 1.00 and is not counted.
+  Had it counted, the first three counted trials would give 1/3 for
+  the `only` claim.
+
+No transcript shows the removed text.
+
+**The variant without the pointer does not measure the guidance.** Each
+of its three agents invoked the `infrahub-managing-generators` skill on
+its own, because skillgrade installs every skill in the sandbox, and
+read `patterns-hydration.md`. The variant without the section is the
+matched comparison.
+
+**The `only` claim differs in favor of the guidance: 3/3 against 0/3.**
+All three counted agents without the section read the deployments in
+one batch with `populate_store=False`, and without `only`. One passed
+`exclude=[...]`, two passed no field selection. The claim leaves the open
+gap and stays in the task.
+
+**The other eight claims score equally, 3/3 against 3/3,** so these
+trials do not show that the section changes them. They stay in the open
+gap with these scores. Three trials per variant are few, and the trials
+do not show why the scores are equal. Passages that teach parts of the
+same behavior stayed in place, because they are general guidance and
+not a repeat of the section. All three counted agents without the
+section read the first four:
+
+- `rules/tracking-idempotent.md`: tracking, upserts, and adding the
+  previous members with `group_context.add_related_nodes`.
+- `rules/tracking-output-source.md`: a teardown read with
+  `only=["name"]` and `populate_store=False`.
+- `reference.md`: pass a stable `identifier=` when allocating from a
+  pool.
+- `infrahub-auditing-repo/rules/yagni-imperative-allocation-vs-resource-pool.md`:
+  allocate from a resource pool instead of computing the value.
+- `infrahub-auditing-repo/rules/yagni-generator-redundant-save-on-rerun.md`:
+  skip an unchanged save and keep the node with `add_related_nodes`.
+  One of the three counted agents read it.
+- The `NodeNotFoundError` note on `.peer` under "When NOT to refactor"
+  in `patterns-hydration.md`.
 
 ## When the grader and the rule disagree, decide which side moves
 
