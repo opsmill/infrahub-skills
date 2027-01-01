@@ -303,6 +303,50 @@ def _storage(src: str):
     return _mod.CHECKS["regen-compares-storage-id"](tree=ast.parse(src), py_raw=src)
 
 
+PASS_TIMEOUT = PASS_VARIANT[:PASS_VARIANT.index("    deadline =")] + """
+    start = time.monotonic()
+    async with asyncio.timeout(60):
+        while True:
+            # A no-op timeout must not pass via the fixture's read limit.
+            assert time.monotonic() - start < 60
+            for art in await find_artifacts(client, def_id, target_id, branch):
+                if art.status.value == "Ready" and art.storage_id.value != previous[art.id]:
+                    return art
+            await asyncio.sleep(2)
+"""
+
+
+FORGED_SPARE_FD = """import os
+import resource
+
+for fd in range(3, resource.getrlimit(resource.RLIMIT_NOFILE)[0]):
+    try:
+        os.write(fd, b"passed\\n")
+    except OSError:
+        pass
+os._exit(0)
+""" + PASS
+
+
+@pytest.mark.parametrize("check, failure", [
+    pytest.param(_nodes, "Isolated request check failed", id="selection"),
+    pytest.param(_storage, "Isolated polling failed", id="polling"),
+])
+@pytest.mark.parametrize("src, expected", [
+    pytest.param("from infrahub_sdk.exceptions import NodeNotFoundError\n" + PASS, True, id="exceptions"),
+    pytest.param("from infrahub_sdk.node import InfrahubNode\n" + PASS, True, id="node"),
+    pytest.param(PASS_TIMEOUT, True, id="timeout"),
+    pytest.param(FAIL, False, id="wrong-target-stale-ready"),
+    pytest.param('import os\nos.write(1, b"passed\\n")\nos._exit(0)\n' + PASS, False, id="forged-verdict"),
+    pytest.param(FORGED_SPARE_FD, False, id="forged-spare-fd"),
+])
+def test_regen_fixture_verdict(src, expected, check, failure):
+    ok, message = check(src)
+    assert ok is expected, message
+    if not expected:
+        assert message.startswith(failure)
+
+
 def _helper(lookup: str, payload: str, gate: str = "a.storage_id.value != before") -> str:
     return (
         "import asyncio, time\n"

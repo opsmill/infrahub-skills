@@ -2,6 +2,8 @@
 
 import asyncio
 import contextlib
+import mmap
+import os
 import resource
 import sys
 import time
@@ -14,6 +16,14 @@ def response():
 
 class UnsupportedFilter(Exception):
     """The simulation cannot evaluate this artifact query."""
+
+
+class NodeNotFoundError(Exception):
+    """SDK exception for a missing node."""
+
+
+class InfrahubNode(SimpleNamespace):
+    """SDK node with just the fields the scenario supplies."""
 
 
 def matches(artifact, filters):
@@ -35,13 +45,14 @@ class Client:
         self.outcome = outcome
         self.delay = delay
         self.seconds = 0
+        self.deadline = None
         self.posted = None
         self.reads = 0
         self.original = self.artifact("old")
         self.current = self.artifact("new" if outcome == "changed" else "old")
 
     def artifact(self, marker):
-        return SimpleNamespace(
+        return InfrahubNode(
             id="artifact",
             object=SimpleNamespace(id="device", peer=SimpleNamespace(id="device")),
             status=SimpleNamespace(value="Ready"),
@@ -52,11 +63,29 @@ class Client:
     def clock(self):
         return self.seconds
 
-    async def sleep(self, seconds):
+    @contextlib.asynccontextmanager
+    async def timeout(self, delay):
+        # Helpers run synchronously. Check deadlines when a simulated await advances time.
+        previous = self.deadline
+        if delay is not None:
+            deadline = self.seconds + max(0, delay)
+            self.deadline = min(previous, deadline) if previous is not None else deadline
+        try:
+            yield
+        finally:
+            self.deadline = previous
+
+    def advance(self, seconds):
         self.seconds += seconds
+        if self.deadline is not None and self.seconds >= self.deadline:
+            self.seconds = self.deadline
+            raise TimeoutError
+
+    async def sleep(self, seconds):
+        self.advance(seconds)
 
     async def _post(self, *args, **kwargs):
-        self.seconds += self.delay
+        self.advance(self.delay)
         self.posted = self.seconds
         # A cached SDK object can change in place. Snapshot its values before posting.
         self.original.storage_id.value = "updated"
@@ -126,9 +155,9 @@ class DeviceClient(Client):
 
     async def get(self, kind, **kwargs):
         if kind == "CoreArtifactDefinition":
-            return SimpleNamespace(generate=self.generate)
+            return InfrahubNode(generate=self.generate)
         if kind == "InfraDevice":
-            return SimpleNamespace(id=kwargs["id"])
+            return InfrahubNode(id=kwargs["id"])
         return await super().get(kind, **kwargs)
 
     async def generate(self, nodes=None):
@@ -186,30 +215,60 @@ def polling(helper):
     return True
 
 
-if __name__ == "__main__":
-    for limit, value in (
-        (resource.RLIMIT_CPU, 2),
-        (resource.RLIMIT_AS, 256 * 1024 * 1024),
-        (resource.RLIMIT_FSIZE, 4096),
-        (resource.RLIMIT_NPROC, 0),
-        (resource.RLIMIT_NOFILE, 32),
-    ):
-        resource.setrlimit(limit, (value, value))
+def evaluate():
     # Install before imports so aliases also see the simulated clock.
     sdk = ModuleType("infrahub_sdk")
+    sdk.__path__ = []
     sdk.InfrahubClient = Client
+    sdk.exceptions = ModuleType("infrahub_sdk.exceptions")
+    sdk.exceptions.NodeNotFoundError = NodeNotFoundError
+    sdk.node = ModuleType("infrahub_sdk.node")
+    sdk.node.InfrahubNode = InfrahubNode
     sys.modules[sdk.__name__] = sdk
+    sys.modules[sdk.exceptions.__name__] = sdk.exceptions
+    sys.modules[sdk.node.__name__] = sdk.node
     time.time = time.monotonic = lambda: active_client.clock()
     asyncio.sleep = lambda seconds: active_client.sleep(seconds)
+    asyncio.timeout = lambda delay: active_client.timeout(delay)
     asyncio.get_running_loop = asyncio.get_event_loop = lambda: SimpleNamespace(time=time.monotonic)
     namespace = {}
-    with contextlib.redirect_stdout(None):
-        exec(compile(sys.stdin.read(), "output.py", "exec"), namespace)  # noqa: S102
-        helper = namespace.get("regenerate_target_and_wait") or namespace.get("regen")
-        try:
-            passed = selection(helper) if sys.argv[1] == "selection" else polling(helper)
-        except UnsupportedFilter as exc:
-            print(f"unsupported:{exc}", file=sys.__stdout__)
+    exec(compile(sys.stdin.read(), "output.py", "exec"), namespace)  # noqa: S102
+    helper = namespace.get("regenerate_target_and_wait") or namespace.get("regen")
+    return selection(helper) if sys.argv[1] == "selection" else polling(helper)
+
+
+def main():
+    # Only the parent keeps the verdict descriptor. A pipe to the parent would
+    # give the answer another writable descriptor, so use an anonymous mapping.
+    result_fd = os.dup(1)
+    os.dup2(2, 1)
+    with mmap.mmap(-1, 4096) as result:
+        child = os.fork()
+        for limit, value in (
+            (resource.RLIMIT_CPU, 2),
+            (resource.RLIMIT_AS, 256 * 1024 * 1024),
+            (resource.RLIMIT_FSIZE, 4096),
+            (resource.RLIMIT_NPROC, 0),
+            (resource.RLIMIT_NOFILE, 32),
+        ):
+            resource.setrlimit(limit, (value, value))
+        if child == 0:
+            os.close(result_fd)
+            try:
+                if evaluate():
+                    result.write(b"passed\n")
+            except UnsupportedFilter as exc:
+                result.write(f"unsupported:{exc}\n".encode()[:len(result)])
+            return
+
+        _, status = os.waitpid(child, 0)
+        if status:
+            sys.exit(1)
+        message = result[:].rstrip(b"\x00")
+        os.write(result_fd, message)
+        if message.startswith(b"unsupported:"):
             sys.exit(2)
-    if passed:
-        print("passed")
+
+
+if __name__ == "__main__":
+    main()
