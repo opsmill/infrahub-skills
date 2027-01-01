@@ -57,6 +57,7 @@
 7. **Testing (testing-)** -- LOW. infrahubctl generator
    commands, listing and running Generators locally,
    running a registered definition on the server from a
-   script with `CoreGeneratorDefinitionRun`, and the
+   script with `CoreGeneratorDefinitionRun`, counting
+   HTTP responses with the SDK recorder, and the
    integration-test workflow (run end-to-end against a live
    instance before declaring done).

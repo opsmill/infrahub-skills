@@ -67,3 +67,5 @@ infrahubctl generator <generator-name> --branch=<branch>
 Pass `--branch` to choose the Infrahub branch. From infrahub-sdk 1.24.0 (Infrahub 1.12), a run without it uses `INFRAHUB_DEFAULT_BRANCH` (`main` unless set), not your current Git branch. Set `INFRAHUB_DEFAULT_BRANCH_FROM_GIT=true` to use the Git branch again.
 
 To run a registered definition on the server for chosen targets from a script, without a checkout or a proposed change, send the `CoreGeneratorDefinitionRun` GraphQL mutation with the definition ID, the target node IDs and the branch. The skill shows the call in `rules/testing-commands.md`.
+
+The skill shows how to count a Generator's HTTP requests with the SDK recorder, reporting recorded responses separately for the first run and an unchanged rerun.

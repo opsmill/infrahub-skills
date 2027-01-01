@@ -1,0 +1,42 @@
+import asyncio
+
+from infrahub_sdk import InfrahubClient
+from infrahub_sdk.config import Config
+
+from generators.site_inventory import build_generator
+
+
+class RequestCounter:
+    def __init__(self, previous):
+        self.previous = previous
+        self.reset()
+
+    def record(self, response):
+        self.total += 1
+        self.previous.record(response)
+
+    def reset(self):
+        self.total = 0
+
+
+def make_client(counter):
+    return InfrahubClient(config=Config(custom_recorder=counter))
+
+
+async def run_once(client, label):
+    generator = build_generator(client, "ams-01")
+    data = await generator.collect_data()
+    await generator.run(identifier="ams-01", data=data)
+    print(label, "recorded HTTP responses", client.config.custom_recorder.total)
+
+
+async def main():
+    counter = RequestCounter(Config().custom_recorder)
+    client = make_client(counter)
+    await run_once(client, "first")
+    counter.reset()
+    await run_once(client, "rerun")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

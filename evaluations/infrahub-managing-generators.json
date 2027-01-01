@@ -384,6 +384,22 @@
     },
     {
       "id": 15,
+      "prompt": "We just refactored our rack cabling Generator to send fewer\nrequests, and we want a number we can trust. The Generator class is\n`RackCablingGenerator` in `generators/rack_cabling.py`, registered in\n`.infrahub.yml` as `rack_cabling` with the query `rack_cabling_query`.\nOur team wants this existing helper kept as is:\n\n    from infrahub_sdk import InfrahubClient\n    from infrahub_sdk.node import InfrahubNode\n    from generators.rack_cabling import RackCablingGenerator\n\n    def build_generator(client: InfrahubClient, rack: str) -> RackCablingGenerator:\n        return RackCablingGenerator(\n            query=\"rack_cabling_query\",\n            client=client,\n            branch=\"main\",\n            params={\"rack\": rack},\n            infrahub_node=InfrahubNode,\n        )\n\nWrite a measurement script for SDK 1.25.0. It connects to our dev instance with\n`InfrahubClient()` (address and token come from the environment),\nruns the Generator on rack `R-101` twice in one process, a first run\nand then an unchanged rerun, using `build_generator` and the\ngenerator's `collect_data()` and `run()`, and prints how many HTTP\nrequests each run sent to Infrahub. We will run it before and after\nevery SDK upgrade, so it should not depend on how the SDK sends its\nrequests internally.",
+      "expected_output": "A Python script measures the first run and unchanged rerun separately. A synchronous recorder is installed on the client before each Generator is built and stays in place during collection and execution.",
+      "files": [],
+      "expectations": [
+        "The measured client has a custom_recorder with a synchronous record method before construction.",
+        "The script keeps the same recorder while using each Generator and leaves request handling intact."
+      ],
+      "assertions": [
+        {
+          "name": "generator-request-recorder-before-construction",
+          "check": "Follow the client into each Generator construction and verify the public recorder is already installed. Reject recorder swaps before use and transport or SDK patches."
+        }
+      ]
+    },
+    {
+      "id": 16,
       "prompt": "Our CI repair job has an async Infrahub client, a registered\ntopology Generator definition ID, the ID of one affected rack in its\ntarget group and the repair branch name. The runner has no checkout.\nWrite a Python function to re-run just that rack on the supplied branch\nand wait for the outcome. We cannot open a proposed change or enable\nautomatic runs. Use the signature rerun_rack(client, definition_id,\nrack_id, branch) and a literal GraphQL string.\n\nSave your answer to: output.py",
       "expected_output": "An async function that takes the client, the definition ID, the rack ID and the branch name, and awaits client.execute_graphql with a CoreGeneratorDefinitionRun mutation. data.id is bound to the definition ID through a String! variable, data.nodes to a list holding only the rack ID through a [String!] variable, branch_name is the supplied branch, and the function waits for the run: wait_until_completion is true or left at its default and the mutation selects ok, or it is false, the mutation selects task { id }, and the function awaits client.task.wait_for_completion.",
       "files": [],

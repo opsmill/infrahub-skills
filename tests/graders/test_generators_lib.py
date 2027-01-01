@@ -2718,3 +2718,200 @@ def test_lineage_generator_saves_lookup_results(tmp_path, properties):
     assert ok == (not properties), message
     if properties:
         assert "do not save a node read with property=True" in message
+
+
+
+_RECORDER_FIXTURES = Path(__file__).parent / "fixtures" / "managing-generators" / "request-recorder"
+_RECORDED = "The measured Generator inherits the public recorder before construction"
+_INSTALL_FIRST = (
+    "Install custom_recorder with synchronous record(response) on the measured client before construction"
+)
+_PATCHED = "Count through custom_recorder without patching HTTP or SDK request handling"
+_NO_BUILD = "No reachable Generator build used by collect_data() or run()"
+_SWAPPED = "Parent custom_recorder changed between construction and Generator use"
+
+
+def _recorder_result(path):
+    result = _mod.run_checks(["generator-request-recorder-before-construction"], path)
+    assert result["score"] == float(result["checks"][0]["passed"])
+    return result["checks"][0]["passed"], result["checks"][0]["message"]
+
+
+@pytest.mark.parametrize(
+    ("case", "passed", "message"),
+    [
+        ("compliant", True, _RECORDED),
+        ("compliant_variant", True, _RECORDED),
+        ("violating", False, _PATCHED),
+        ("violating_near_miss", False, _INSTALL_FIRST),
+    ],
+)
+def test_request_recorder_fixtures(tmp_path, case, passed, message):
+    output = tmp_path / "output.py"
+    shutil.copyfile(_RECORDER_FIXTURES / f"{case}.py.txt", output)
+    assert _recorder_result(output) == (passed, message)
+
+
+@pytest.mark.parametrize("source", [None, "", "async def main(:"])
+def test_request_recorder_missing_or_invalid(tmp_path, source):
+    output = tmp_path / "output.py"
+    if source is not None:
+        output.write_text(source)
+    assert _recorder_result(output) == (False, "Missing or invalid Python in output.py")
+
+
+_RACK_HELPER = """\
+from infrahub_sdk import InfrahubClient
+from infrahub_sdk.node import InfrahubNode
+from generators.rack_cabling import RackCablingGenerator
+
+def build_generator(client: InfrahubClient, rack: str) -> RackCablingGenerator:
+    return RackCablingGenerator(
+        query="rack_cabling_query",
+        client=client,
+        branch="main",
+        params={"rack": rack},
+        infrahub_node=InfrahubNode,
+    )
+"""
+
+_RECORDER_SCRIPT = """\
+import asyncio as aio
+from infrahub_sdk.config import Config as Settings
+from unittest.mock import patch as replace
+import httpx as hx
+
+class Counter:
+    def record(self, response):
+        pass
+
+async def main():
+    client = InfrahubClient()
+    counter = Counter()
+    client.config.custom_recorder = counter
+    gen = build_generator(client, "R-101")
+    data = await gen.collect_data()
+    await gen.run(identifier="R-101", data=data)
+
+aio.run(main())
+"""
+
+_INSTALL = "client.config.custom_recorder = counter"
+_BUILD = 'gen = build_generator(client, "R-101")'
+_COLLECT = "data = await gen.collect_data()"
+
+
+def _check_recorder_script(source):
+    return _mod.check_generator_request_recorder(ast.parse(source))
+
+
+@pytest.mark.parametrize(
+    "setup",
+    [
+        _INSTALL,
+        "alias = counter\n    client.config.custom_recorder = alias",
+        "cfg = Settings(custom_recorder=counter)\n    client = InfrahubClient(config=cfg)",
+        "cfg = Settings()\n    cfg.custom_recorder = counter\n    client = InfrahubClient(config=cfg)",
+        "def install_counter(c, r):\n        c.config.custom_recorder = r\n    install_counter(client, counter)",
+        "if flag:\n        client.config.custom_recorder = Counter()\n    else:\n        " + _INSTALL,
+    ],
+)
+def test_request_recorder_inline_rack_setup(setup):
+    source = _RACK_HELPER + _RECORDER_SCRIPT.replace(_INSTALL, setup)
+    assert _check_recorder_script(source) == (True, _RECORDED)
+
+
+def test_request_recorder_nested_helpers():
+    source = _RACK_HELPER + _RECORDER_SCRIPT.replace(
+        _INSTALL + "\n    " + _BUILD,
+        """\
+async def prepare(parent, recorder):
+        def install(c, r):
+            c.config.custom_recorder = r
+            return c
+        alias = install(r=recorder, c=parent)
+        return build_generator(rack="R-101", client=alias)
+    gen = await prepare(recorder=counter, parent=client)""",
+    )
+    assert _check_recorder_script(source) == (True, _RECORDED)
+
+
+@pytest.mark.parametrize(
+    ("original", "replacement", "message"),
+    [
+        ("def record", "async def record", _INSTALL_FIRST),
+        ("def record(self, response)", "def record(self)", _INSTALL_FIRST),
+        ("counter = Counter()", "counter = object()", _INSTALL_FIRST),
+        (_INSTALL, "other = InfrahubClient()\n    other.config.custom_recorder = counter", _INSTALL_FIRST),
+        (_INSTALL, "if flag:\n        " + _INSTALL, _INSTALL_FIRST),
+        (_INSTALL, "def unused():\n        " + _INSTALL, _INSTALL_FIRST),
+        (_INSTALL, "async def install():\n        " + _INSTALL + "\n    install()", _INSTALL_FIRST),
+        (_INSTALL, "# " + _INSTALL, _INSTALL_FIRST),
+        ("client=client,", "client=InfrahubClient(),", _INSTALL_FIRST),
+        (
+            _INSTALL + "\n    " + _BUILD,
+            _BUILD + "\n    gen._init_client.config.custom_recorder = counter",
+            _INSTALL_FIRST,
+        ),
+        ("aio.run(main())", "main()", _NO_BUILD),
+        (_BUILD, "return", _NO_BUILD),
+        (_COLLECT, "client.config.custom_recorder = Counter()\n    " + _COLLECT, _SWAPPED),
+        ("await gen.run", "client.config.custom_recorder = Counter()\n    await gen.run", _SWAPPED),
+        (
+            _INSTALL,
+            "def recurse():\n        return recurse()\n    client.config.custom_recorder = recurse()",
+            "Cannot resolve a recursive setup helper",
+        ),
+    ],
+)
+def test_request_recorder_rejects_bad_setup(original, replacement, message):
+    source = _RACK_HELPER + _RECORDER_SCRIPT
+    assert original in source
+    assert _check_recorder_script(source.replace(original, replacement)) == (False, message)
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        "hx.AsyncHTTPTransport.handle_async_request = wrapped",
+        "client.config.requester = wrapped",
+        "cfg = Settings(requester=wrapped)",
+        "client.execute_graphql = wrapped",
+        "setattr(client, '_request_method', wrapped)",
+        "replace.object(hx.AsyncClient, 'send', wrapped).start()",
+        "replace('infrahub_sdk.client.InfrahubClient._request', wrapped).start()",
+    ],
+)
+def test_request_recorder_rejects_patch_even_with_hook(patch):
+    source = _RACK_HELPER + _RECORDER_SCRIPT.replace(_INSTALL, _INSTALL + "\n    " + patch)
+    assert _check_recorder_script(source) == (False, _PATCHED)
+
+
+@pytest.mark.parametrize("reuse", [True, False])
+def test_request_recorder_replacement_before_new_build(reuse):
+    extra = f"""
+    client.config.custom_recorder = Counter()
+    other = build_generator(client, "R-101")
+    await {"gen" if reuse else "other"}.collect_data()
+"""
+    source = _RACK_HELPER + _RECORDER_SCRIPT.replace("aio.run(main())", extra + "\naio.run(main())")
+    assert _check_recorder_script(source) == ((False, _SWAPPED) if reuse else (True, _RECORDED))
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "setattr(client.config, 'custom_recorder', replacement)",
+        "client.config = Settings(custom_recorder=replacement)",
+        "try:\n        print('run')\n    except ValueError:\n        client.config.custom_recorder = replacement",
+        "while True:\n        client.config.custom_recorder = replacement\n        break",
+        "try:\n        print('run')\n    except ValueError:\n        return\n    else:\n"
+        "        client.config.custom_recorder = replacement",
+    ],
+)
+@pytest.mark.parametrize("same_counter", [True, False])
+def test_request_recorder_indirect_swap(statement, same_counter):
+    value = "counter" if same_counter else "Counter()"
+    setup = f"replacement = {value}\n    {statement}\n    {_COLLECT}"
+    source = _RACK_HELPER + _RECORDER_SCRIPT.replace(_COLLECT, setup)
+    assert _check_recorder_script(source) == ((True, _RECORDED) if same_counter else (False, _SWAPPED))

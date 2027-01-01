@@ -211,6 +211,9 @@ Follow these steps when creating a generator:
    See [rules/testing-commands.md](./rules/testing-commands.md),
    which also shows how a script runs a registered
    definition on the server for one target.
+   To count a Generator's HTTP requests, read
+   [rules/testing-measure-requests.md](./rules/testing-measure-requests.md)
+   before constructing it.
 
 ## Supporting References
 
