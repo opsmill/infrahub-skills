@@ -3,6 +3,8 @@ Data sources
 - Loki: "Loki", type loki, uid localloki
 - Prometheus: not found. No check can run without it, so I stopped.
 
+Run: stopped | Searches: none
+
 Not checked
 - Every check. Next step: after Prometheus is added, run the step 3 and step 4 queries for the week the
   users name, starting with infrahub_graphql_duration_seconds and infrahub_db_query_execution_seconds

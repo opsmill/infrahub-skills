@@ -11,8 +11,8 @@ Impact: CRITICAL
 List the Grafana data sources and pick the Prometheus, Tempo and Loki
 ones by their `type`, never by a fixed UID. This is the first step:
 every later query, the version check included, needs a UID from this
-list. When one is missing, name it and the checks it stops, then run
-the other checks.
+list. Name each missing source and the checks it stops. Without
+Prometheus, stop here.
 
 ### Why it matters
 
@@ -34,7 +34,9 @@ diagnosis for a complete one.
 4. In the Data sources section of the report, list each one found by
    name and type.
 5. For each missing type, write which checks did not run:
-   - no Prometheus: stop, no check can run, not even the version;
+   - no Prometheus: stop before the version check or any trace or log
+     search. Record the stop in Data sources using the
+     [report format](../reference.md#report-format).
    - no Tempo: the trace and log checks do not run, because the log
      check needs a trace ID;
    - no Loki: the log check does not run.

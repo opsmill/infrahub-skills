@@ -18,7 +18,7 @@ The Performance Diagnoser answers "why is Infrahub slow?" from the live data of 
 A report in six sections:
 
 - **Instance**: the Infrahub version, read from the `infrahub_info` metric, and the time window read
-- **Data sources**: the Prometheus, Tempo and Loki data sources found, and the checks that could not run when one is missing
+- **Data sources**: the Prometheus, Tempo and Loki data sources found, and the checks that could not run. When Prometheus is missing, the report ends here with `Run: stopped | Searches: none`
 - **Slow component**: Neo4j, the API server, the task workers, the code of a generator, or "not found"
 - **Findings**: one entry per finding, each with its metric query and value, trace ID, or log line with its time, and the data source
 - **Not checked**: each check that did not run, why, and the next step, for example raising the trace sampling ratio for a limited time when no trace was recorded
@@ -36,7 +36,7 @@ A report in six sections:
 ## Key rules enforced
 
 - **Version before any other query**: once it has found the Prometheus data source, the skill reads the Infrahub version before any other query and supports Infrahub 1.12 and later, because Infrahub 1.12.0 added metrics it reads; on an earlier version it tells you to upgrade instead of reporting on metrics that do not exist, and when Prometheus has no Infrahub series at all it says so and stops
-- **Data sources by type**: it finds the Prometheus, Tempo and Loki data sources by type, never by a fixed ID, so it works with your own Grafana; when one is missing, it says which checks did not run and runs the others
+- **Data sources by type**: it finds each source by type so it works with your own Grafana. Without Prometheus it stops before any query. With Prometheus it runs the checks that the available sources support
 - **The query durations decide**: a stress ratio above 1.0 with fast database queries is reported as a finding, not as a Neo4j problem
 - **A fixed order**: data sources and version, then durations, then the component metrics, then one slow trace, then the log lines of that trace, so a single outlier trace does not decide the diagnosis
 - **Evidence for each finding**: every finding names its query and value, trace ID or log line, and the data source, so you can check it and run it again after a fix

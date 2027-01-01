@@ -109,9 +109,13 @@ stop conditions are in
 
 List the Grafana data sources and pick the Prometheus, Tempo and Loki
 ones by their type, never by a fixed UID: an operator's own Grafana
-uses other UIDs than the shipped stack. Without Prometheus, stop. When
-Tempo or Loki is missing, note which checks cannot run, and run the
-others. See
+uses other UIDs than the shipped stack. Without Prometheus, stop before
+any query. Name the missing source in Data sources and put
+`Run: stopped | Searches: none` on its own line there. This distinguishes
+a skipped search from one that returned no results.
+
+If only Tempo or Loki is missing, note which checks cannot run and run
+the others. See
 [rules/check-datasources-first.md](rules/check-datasources-first.md).
 
 ### 2. Check the Infrahub version

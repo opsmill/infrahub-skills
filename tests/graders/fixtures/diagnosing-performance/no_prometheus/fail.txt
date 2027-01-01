@@ -1,6 +1,8 @@
 Data sources
 - Tempo and Loki found.
 
+Run: stopped | Searches: none
+
 Slow component
 - The task workers.
 

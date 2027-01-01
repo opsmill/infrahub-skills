@@ -286,7 +286,8 @@ section with nothing in it.
    ([rules/check-datasources-first.md](rules/check-datasources-first.md)).
 2. **Data sources.** The Prometheus, Tempo and Loki data sources
    found, by name and type. For each missing one, the checks that did
-   not run.
+   not run. When Prometheus is missing, write
+   `Run: stopped | Searches: none` once on its own line in Data sources.
 3. **Slow component.** One of: Neo4j, the API server, the task
    workers, the code of a generator, or "not found".
 4. **Findings.** One entry per finding, each with:
