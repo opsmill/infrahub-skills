@@ -1607,6 +1607,75 @@ def test_empty_input_reclaims_is_registered():
     assert _mod.CHECKS["empty-input-reclaims"] is check_empty_input_reclaims
 
 
+@pytest.fixture(scope="module")
+def empty_input_runner():
+    _mod._sandbox.require_in_tests(_mod._require_empty_input_runner)
+
+
+@pytest.mark.parametrize(
+    ("fixture", "expected", "reason"),
+    [
+        ("compliant_reclaim", True, "keeps the previous output"),
+        ("compliant_reclaim_count", True, "keeps the previous output"),
+        ("compliant_reclaim_append", True, "keeps the previous output"),
+        ("reclaim_unawaited", False, "missing"),
+        ("reclaim_partial", False, "missing"),
+        ("reclaim_conditional", False, "missing"),
+        ("reclaim_then_raise", False, "raises on empty input"),
+    ],
+)
+def test_empty_input_reclaims_task(empty_input_runner, tmp_path, fixture, expected, reason):
+    output = tmp_path / "output.py"
+    shutil.copyfile(_EMPTY_FIXTURES / f"{fixture}.py.txt", output)
+    tree, _ = load_output_py(output)
+    ok, message = check_empty_input_reclaims(tree)
+    result = subprocess.run(
+        [sys.executable, _LIB_PATH.with_name("check_empty_input_guard.py")],
+        cwd=tmp_path, check=True, capture_output=True, text=True,
+    )
+    grade = json.loads(result.stdout)
+    assert grade["score"] == (1.0 if expected else 0.6667), grade["details"]
+    assert ok is expected, message
+    assert reason in message
+    assert [c["name"] for c in grade["checks"] if not c["passed"]] == (
+        [] if expected else ["empty-input-reclaims"]
+    )
+
+
+def test_empty_input_reclaims_requires_success_without_previous_group(empty_input_runner):
+    source = (_EMPTY_FIXTURES / "compliant_reclaim_helper_ids.py.txt").read_text()
+    tree = ast.parse(source.replace(" if group else []", ""))
+    ok, message = check_empty_input_reclaims(tree)
+    assert not ok
+    assert "no previous group" in message
+
+
+def test_empty_input_reclaims_rejects_fixed_members(empty_input_runner):
+    source = (_EMPTY_FIXTURES / "compliant_reclaim_helper_ids.py.txt").read_text()
+    tree = ast.parse(source.replace("group.members.peer_ids", "['leaf-1', 'leaf-2', 'leaf-3']"))
+    ok, message = check_empty_input_reclaims(tree)
+    assert not ok
+    assert "missing" in message
+
+
+def test_empty_input_reclaims_distinguishes_raise_after_reclaim(empty_input_runner):
+    tree, _ = load_output_py(_EMPTY_FIXTURES / "reclaim_then_raise.py.txt")
+    ok, message = check_empty_input_reclaims(tree)
+    assert not ok
+    assert "raises on empty input" in message
+    assert "returns early" not in message
+
+
+def test_empty_input_reclaims_no_score_without_sandbox(monkeypatch):
+    def missing(command, **kwargs):
+        assert command[0] == "/usr/bin/bwrap"
+        raise FileNotFoundError
+
+    monkeypatch.setattr(subprocess, "run", missing)
+    with pytest.raises(_mod.SandboxUnavailable, match="/usr/bin/bwrap"):
+        _mod.run_checks(["empty-input-reclaims"], _EMPTY_FIXTURES / "compliant_reclaim.py.txt")
+
+
 @pytest.mark.parametrize(
     ("fixture", "expected", "reason"),
     [
@@ -1641,14 +1710,14 @@ def test_empty_input_reclaims_is_registered():
         ("reclaim_helper_ids_unrelated.py.txt", False, "returns early"),
     ],
 )
-def test_empty_input_reclaims_fixtures(fixture, expected, reason):
+def test_empty_input_reclaims_fixtures(empty_input_runner, fixture, expected, reason):
     tree, _raw = load_output_py(_EMPTY_FIXTURES / fixture)
     ok, msg = check_empty_input_reclaims(tree)
     assert ok is expected, msg
     assert reason in msg
 
 
-def test_empty_input_reclaims_accepts_previous_group_read_before_the_guard():
+def test_empty_input_reclaims_accepts_previous_group_read_before_the_guard(empty_input_runner):
     # The skill's documented form, with the read hoisted above the guard.
     ok, msg = check_empty_input_reclaims(_gen(
         "previous = await self.client.group_context.get_group()\n"
@@ -1663,7 +1732,7 @@ def test_empty_input_reclaims_accepts_previous_group_read_before_the_guard():
     assert ok, msg
 
 
-def test_empty_input_reclaims_rejects_assert():
+def test_empty_input_reclaims_rejects_assert(empty_input_runner):
     ok, msg = check_empty_input_reclaims(_gen(
         "racks = data['racks']\n"
         "assert racks, 'no racks'\n"
@@ -1672,6 +1741,33 @@ def test_empty_input_reclaims_rejects_assert():
     ))
     assert not ok
     assert "fails the run" in msg
+
+
+@pytest.mark.parametrize(
+    ("edit", "expected", "reason"),
+    [
+        ("", True, "keeps the previous output"),
+        ("ids.pop()", False, "1 missing"),
+        ("ids.append('unrelated')", False, "1 unexpected"),
+    ],
+)
+def test_empty_input_reclaims_compares_all_calls_with_original_members(empty_input_runner, edit, expected, reason):
+    tree = _gen(
+        "racks = data['racks']\n"
+        "if not racks:\n"
+        "    group = await self.client.group_context.get_group()\n"
+        "    if group:\n"
+        "        ids = group.members.peer_ids\n"
+        f"        {edit}\n"
+        "        for member in ids:\n"
+        "            await self.client.group_context.add_related_nodes(ids=[member])\n"
+        "    return\n"
+        "for rack in racks:\n"
+        "    pass"
+    )
+    ok, message = check_empty_input_reclaims(tree)
+    assert ok is expected, message
+    assert reason in message
 
 
 # ---------------------------------------------------------------------------

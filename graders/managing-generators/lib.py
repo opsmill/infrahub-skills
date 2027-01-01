@@ -1071,8 +1071,7 @@ def check_no_raw_create_without_handler(
 # From infrahub-sdk 1.24.0 a generator run that saves nothing deletes every
 # object the previous run with the same parameters tracked. The tracking
 # context only reconciles the group when generate() exits without an
-# exception, so the guard has to raise: returning early is a run that saved
-# nothing.
+# exception. A successful empty run must re-claim the previous members.
 
 _LOOPS = (ast.For, ast.AsyncFor, ast.While)
 _FUNCS = (ast.FunctionDef, ast.AsyncFunctionDef)
@@ -1510,9 +1509,7 @@ def check_empty_input_raises(
     (``group_context.get_group()``, then ``add_related_nodes`` with ids from
     that group). A re-claim followed by a raise counts as a raise.
 
-    With ``allow_raise=False`` (registered as ``empty-input-reclaims``) only
-    the re-claim passes. That is the rule's answer when the user says the
-    run must not fail on empty input, since a raise fails the run.
+    With ``allow_raise=False``, delegate to the empty-rack task's runner.
 
     The guard has to test a collection the generator loops over. A guard on
     something else (the query returning no design object, a missing name)
@@ -1520,6 +1517,8 @@ def check_empty_input_raises(
     saves nothing. A generator with no loop at all has nothing to bind the
     guard to, and fails closed.
     """
+    if not allow_raise:
+        return check_empty_input_reclaims(tree)
     if tree is None:
         return False, "No Python source to inspect"
     defs = _function_defs(tree)
@@ -1538,12 +1537,6 @@ def check_empty_input_raises(
                     kind == "nonempty" and _subject_keys(subject, fn, defs) & loop_keys
                     for kind, subject in _guards(node.test, fn)
                 ):
-                    if not allow_raise:
-                        return False, (
-                            f"{fn.name}() asserts the input is not empty (line "
-                            f"{node.lineno}), which fails the run; re-claim the "
-                            "previous members instead"
-                        )
                     kept = True
                 continue
             if not isinstance(node, ast.If):
@@ -1578,31 +1571,60 @@ def check_empty_input_raises(
                     "from infrahub-sdk 1.24.0 a run that saves nothing deletes "
                     "the previous run's output"
                 )
-            if outcome == "raise" and not allow_raise:
-                return False, (
-                    f"{fn.name}() raises on empty input (line {node.lineno}), "
-                    "which fails the run; re-claim the previous members instead"
-                )
             if outcome in ("raise", "reclaim"):
                 kept = True
 
     if not kept:
-        wanted = "raises or re-claims" if allow_raise else "re-claims the previous members"
         return False, (
-            f"generate() has no guard that {wanted} when the collection it "
+            "generate() has no guard that raises or re-claims when the collection it "
             "loops over is empty; a run that saves nothing deletes the "
             "previous run's output from infrahub-sdk 1.24.0"
         )
-    how = "raises, or re-claims the previous members" if allow_raise else "re-claims the previous members"
-    return True, f"generate() keeps the previous output on empty input ({how})"
+    return True, "generate() keeps the previous output on empty input (raises, or re-claims the previous members)"
+
+
+@cache
+def _require_empty_input_runner() -> None:
+    """Prove the runner can execute a known correct answer before scoring."""
+    probe = """
+from infrahub_sdk.generator import InfrahubGenerator
+
+class PodLeafGenerator(InfrahubGenerator):
+    async def generate(self, data):
+        pod = data["TopologyPod"]["edges"][0]["node"]
+        if not pod["racks"]["edges"]:
+            previous = await self.client.group_context.get_group()
+            if previous:
+                await self.client.group_context.add_related_nodes(ids=previous.members.peer_ids)
+"""
+    verdict = _run_isolated("empty_input_runner.py", probe, what="Empty input sandbox", preflight=True)
+    if verdict != b"passed":
+        raise SandboxUnavailable(f"Empty input sandbox self-test failed: {verdict!r}")
 
 
 def check_empty_input_reclaims(
-    tree: ast.Module | None, **kw: Any
+    tree: ast.Module | None, **_: Any
 ) -> tuple[bool, str]:
-    """``check_empty_input_raises`` with only the re-claim accepted."""
-    kw.pop("allow_raise", None)
-    return check_empty_input_raises(tree, allow_raise=False, **kw)
+    """On empty racks, generate() must finish and track exactly the previous members.
+
+    Run with and without a previous group. The sandbox stubs the group
+    context and logging, not the client calls used to build nonempty racks.
+    """
+    _require_empty_input_runner()
+    if tree is None:
+        return False, "No Python source to inspect"
+    functions = _reachable_functions(tree)
+    if not functions:
+        return False, "No generate() method found"
+    if not _loop_keys(functions, _function_defs(tree)):
+        return False, "generate() iterates no collection"
+    source = _isolated_source(tree, keep=("infrahub_sdk",))
+    verdict = _run_isolated("empty_input_runner.py", source, what="Empty input sandbox", preflight=False)
+    if verdict == b"passed":
+        return True, "generate() keeps the previous output on empty input"
+    if not verdict:
+        return False, "The empty input runner did not finish"
+    return False, verdict.decode(errors="replace")
 
 
 # ---------------------------------------------------------------------------
