@@ -91,7 +91,7 @@ tracked separately.
      ad-hoc scripts) and bootstrap data may have already seeded
      the natural key, pre-flight check before creating.
    - **Pattern A — pre-flight check** (`client.get` + branch on
-     `NodeNotFound`): use when the desired behavior is "fail
+     `NodeNotFoundError`): use when the desired behavior is "fail
      loudly with a friendly message if the object already
      exists."
    - **Pattern B — upsert** (`save(allow_upsert=True)`): use when

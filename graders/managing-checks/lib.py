@@ -666,7 +666,7 @@ def _verify_commit_imports(
             (path / "infrahub_sdk/checks.py").write_text(sdk)
             (path / "infrahub_sdk/exceptions.py").write_text(
                 "class GraphQLError(Exception): pass\n"
-                "class NodeNotFound(Exception): pass\n"
+                "class NodeNotFoundError(Exception): pass\n"
                 "class SchemaNotFoundError(Exception): pass\n"
             )
             (path / "infrahub_sdk/node.py").write_text("class InfrahubNode: pass\n")
