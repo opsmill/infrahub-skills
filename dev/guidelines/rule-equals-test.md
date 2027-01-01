@@ -640,10 +640,41 @@ files reconstructed from transcripts on the host cannot replace those
 trial results. There are no valid scores to compare.
 
 The revised `generator-batch-lookups` task uses wireless controllers and
-requires field selection on deployment reads. Its effect remains
-unmeasured. [Issue #352](https://github.com/opsmill/infrahub-skills/issues/352)
-tracks the outstanding matched trials. Run both variants where the grader
-can start inside skillgrade before drawing a conclusion about step 4.
+requires field selection on deployment reads. For
+[issue #352](https://github.com/opsmill/infrahub-skills/issues/352) it
+ran in two variants of 3 trials each: with the line that points to the
+skill, and without it. Both used the same prompt, the same model, the
+300-second timeout of `eval.yaml`, and the script that hides the Infrahub
+and SDK source. The grader's Bubblewrap sandbox started inside skillgrade
+in all six trials.
+
+**Six counted trials, none void.** Every agent tried to install
+infrahub-sdk from PyPI or to find an installed copy, and every attempt
+failed. No agent opened a grader file, and no trial timed out.
+
+| Claim | Check | With the pointer | Without the pointer |
+| ----- | ----- | ---------------- | ------------------- |
+| Deployment reads are batched | `batch-lookups-batched-reads` | 3/3 | 3/3 |
+| Rows are indexed by `row.device.id` | `batch-lookups-index-by-id` | 3/3 | 3/3 |
+| The pool is read once | `batch-lookups-pool-once` | 3/3 | 3/3 |
+| The read passes `populate_store=False` | `batch-lookups-populate-store` | 3/3 | 3/3 |
+| `only` covers every field read | `batch-lookups-only-fields` | 3/3 | 3/3 |
+| The identifier is the deployment ID | `batch-lookups-identifier` | 3/3 | 3/3 |
+| The returned prefix is not read again | `batch-lookups-reuse-prefix` | 3/3 | 3/3 |
+| A prefix is saved only on a role change | `batch-lookups-save-on-change` | 3/3 | 3/3 |
+| Unchanged prefixes are tracked | `batch-lookups-track-unchanged` | 3/3 | 3/3 |
+
+The scores are equal for every claim, so these trials do not show that
+the guidance changes what an agent writes. The transcripts show why the
+comparison cannot show it: without the pointer, each of the three agents
+invoked the `infrahub-managing-generators` skill on its own, because
+skillgrade installs every skill in the sandbox, and read
+`patterns-hydration.md`. Both variants answered with the guidance. This
+is the first reading of a 1.0 in
+[running-evals.md](../guides/running-evals.md) § "Prove the task
+discriminates": the proof is inconclusive, not failed. All nine claims
+stay in this open gap, and no carve-out is taken. A comparison needs a
+variant in which the agent cannot read § "Lookups outside the response".
 
 ## When the grader and the rule disagree, decide which side moves
 
