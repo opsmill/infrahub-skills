@@ -3,8 +3,9 @@ title: Introspect the Schema Before Mapping
 impact: CRITICAL
 description: >-
   Discover the schema read-only via MCP → infrahubctl schema export →
-  /api/schema REST → local schemas/*.yml, stop at the first source that
-  returns the kinds the CSV needs, never propose a schema edit.
+  /api/schema REST → local schemas/*.yml and schemas/*.yaml.
+  Stop at the first source that returns the kinds the CSV needs.
+  Never propose a schema edit.
 tags: workflow, schema, introspection, mcp, infrahubctl, api, fallback
 ---
 
@@ -13,9 +14,9 @@ tags: workflow, schema, introspection, mcp, infrahubctl, api, fallback
 Impact: CRITICAL
 
 Read the schema first, write nothing. Walk a fixed
-priority chain — **MCP → `infrahubctl` → REST API →
-local `schemas/*.yml`** — and stop at the first source
-that returns the kinds the CSV needs. The schema is
+priority chain of **MCP → `infrahubctl` → REST API →
+local `schemas/*.yml` and `schemas/*.yaml`**. Stop at the first
+source that returns the kinds the CSV needs. The schema is
 **read-only** throughout the import; this skill never
 proposes a schema edit.
 
@@ -36,7 +37,7 @@ trade-off:
 | MCP server | live, branch-aware | The `infrahub` MCP server is configured in the session | Same surface `infrahub-analyzing-data` uses |
 | `infrahubctl schema export` | live, branch-aware | A reachable server + `infrahubctl` configured | CLI export against the configured server |
 | `/api/schema` REST | live, branch-aware | The server is reachable but `infrahubctl` is not configured locally | Plain HTTP; useful in CI / containers |
-| Local `schemas/*.yml` | may lag deployed state | No server reachable at all | Last resort; step 11 server validate catches divergence |
+| Local `schemas/*.yml` and `schemas/*.yaml` | may lag deployed state | No server reachable at all | Validate against the server in step 11 to catch divergence |
 
 ### Before introspecting
 
@@ -81,8 +82,8 @@ all the kinds you need.
    repository and delete it afterwards, so it never
    overwrites a project file.
 
-4. **Local `schemas/*.yml`** in the repo. Read every
-   schema YAML in the working tree. Resolve
+4. **Local `schemas/*.yml` and `schemas/*.yaml`.** Read every
+   schema YAML file in the working tree. Resolve
    `inherit_from` chains. Note which kinds carry
    HFIDs and which relationship blocks declare
    component/parent identifier pairs. Step 11 server
@@ -106,8 +107,8 @@ all the kinds you need.
   is reachable.** The on-disk copy may lag deployed
   state. Prefer MCP / `infrahubctl` / API whenever
   one of them works.
-- **Trusting an attribute lookup against a stale
-  `schemas/*.yml`.** When a live source is
+- **Trusting a stale attribute lookup from
+  `schemas/*.yml` or `schemas/*.yaml`.** When a live source is
   unavailable, plan to re-run `infrahubctl object
   validate` after emission to catch divergence.
 - **Inferring HFID order.** Read it from the

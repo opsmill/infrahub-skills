@@ -44,9 +44,9 @@ at the right schema and reading what it tells you.
 Before converting, look at the project with read-only
 tools:
 
-- Find the target schema files: `.yml` files with
+- Find the target schema files: `.yml` or `.yaml` files with
   `schema` in their path.
-- Find any existing mapping profiles: `.yml` files with
+- Find any existing mapping profiles: `.yml` or `.yaml` files with
   `mappings` in their path.
 
 ## When to Use

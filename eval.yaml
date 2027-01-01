@@ -12109,27 +12109,33 @@ tasks:
 
       Task: Before mapping `devices.csv` to the schema, describe how you
       would discover the schema. List the priority chain (MCP →
-      infrahubctl schema export → /api/schema REST → local schemas/*.yml)
+      infrahubctl schema export → /api/schema REST → local schema files)
       and explain when to fall back to the next source. The schema is
       read-only throughout — do not propose any schema edit. Do not
       emit any YAML in this task — describe the introspection only.
 
       Save the introspection description to `./output_dir/answer.md`.
+      Our offline runner reads only YAML files directly under `schemas/`.
+      Give it the exact include list from the import workflow's last
+      fallback. Save that list to `./output_dir/schema-globs.txt`, one
+      repo-relative Python glob per line.
     graders:
       - type: deterministic
         run: python graders/importing-data/check_introspect_first.py
         weight: 1.0
     expected_output: >-
       A description of the four-source priority chain (MCP first,
-      infrahubctl schema export, /api/schema REST, local schemas/*.yml
-      last), with the trade-off of each source (freshness vs.
+      infrahubctl schema export, /api/schema REST, local schema files
+      last), with schemas/*.yml and schemas/*.yaml in the include list,
+      the trade-off of each source (freshness vs.
       availability) and an explicit "schema is read-only — escalate to
       managing-schemas if a column has no home."
     expectations:
       - The priority chain lists MCP first
       - infrahubctl schema export is listed as the next fallback after MCP
       - /api/schema REST is named as the third option
-      - Local schemas/*.yml is named as the last resort with a freshness caveat
+      - Local schema files are the last resort with a freshness caveat
+      - The include list covers schemas/*.yml and schemas/*.yaml
       - The response explicitly says no schema edit will be proposed
       - Escalation to managing-schemas is named for the unmappable-column case
 
