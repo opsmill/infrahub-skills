@@ -210,11 +210,15 @@ value. The value otherwise lands in the terminal, the
 shell history and, when this check gets automated, the
 CI job log, which is retained.
 
-Set them if missing:
+Set them if missing. For example, in interactive Bash or zsh,
+paste this block by itself, then enter the token at the prompt.
 
 ```bash
-export INFRAHUB_ADDRESS="http://localhost:8000"
-export INFRAHUB_API_TOKEN="your-api-token"
+{
+  export INFRAHUB_ADDRESS="http://localhost:8000"
+  printf 'Infrahub API token: '
+  read -rs INFRAHUB_API_TOKEN && export INFRAHUB_API_TOKEN
+}
 ```
 
 #### Step 4: Troubleshoot connection failures
