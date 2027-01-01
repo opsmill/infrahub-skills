@@ -29,7 +29,7 @@ It rejects the whole `.infrahub.yml` file. Check your target version before addi
 
 | AI Tool | Installation Method | Auto-detection | Direct Skill Invocation |
 | --------- | ------------------- | ---------------- | ------------------------ |
-| Claude Code (plugin) | `/plugin install infrahub@opsmill` | Yes (skill descriptions) | Yes (`/infrahub:managing-schemas`, etc.) |
+| Claude Code (plugin) | `/plugin install infrahub@anthropic-plugin-directory` | Yes (skill descriptions) | Yes (`/infrahub:managing-schemas`, etc.) |
 | Claude Code (npx) | `npx skills add` | Yes (skill descriptions) | Yes |
 | GitHub Copilot | `npx skills add` | No, passive only | No, passive only |
 | Cursor | `npx skills add` | No, passive only | No, passive only |
@@ -50,8 +50,33 @@ AI applies the right skill.
 
 ## Installation
 
+On Claude Code, install the plugin. Use `npx` on any other assistant, or when your team uses several assistants and commits the skill files to a repository.
+
 <Tabs>
-<TabItem value="npx" label="npx (Recommended)" default>
+<TabItem value="plugin" label="Claude Code Plugin" default>
+
+OpsMill publishes the Infrahub plugin in the [Claude plugin directory](https://claude.com/marketplace/plugins/infrahub). Run this command in a Claude Code session:
+
+```bash
+/plugin install infrahub@anthropic-plugin-directory
+```
+
+Claude Code includes this directory by default, so the command works without adding a marketplace. Claude Code shows the plugin details and asks for the installation scope. Choose user scope to have the skills in every project you open, or local scope to have them in this repository only.
+
+Choose project scope to share the plugin with everyone who works in the repository. Claude Code enables the plugin in the repository's `.claude/settings.json`. Commit that file, and ask each person to run the installation command once in their own clone.
+
+If Claude Code installs the plugin without asking, it uses user scope. To set the scope yourself, run the command from your shell in the repository, with `--scope project` or `--scope local`:
+
+```bash
+claude plugin install infrahub@anthropic-plugin-directory --scope project
+```
+
+If you installed the plugin earlier as `infrahub@opsmill`, see [Switch from the OpsMill marketplace](#switch-from-opsmill-marketplace).
+
+Claude Code chooses a skill from its description when your request matches it. See [Claude Code (plugin)](#claude-code-plugin) for a `CLAUDE.md` section that makes it read the right skill before editing a file by path.
+
+</TabItem>
+<TabItem value="npx" label="npx">
 
 The `npx` installer detects which AI tools you have configured and installs the skills in the correct format for each one automatically.
 
@@ -60,18 +85,6 @@ npx skills add opsmill/infrahub-skills
 ```
 
 The installer determines whether to install the skills in the current project directory or globally. If installing per-project, run the command from your Infrahub project root.
-
-</TabItem>
-<TabItem value="plugin" label="Claude Code Plugin">
-
-Install from the Claude Code plugin marketplace for a global installation that works across all Infrahub projects:
-
-```bash
-/plugin marketplace add opsmill/claude-marketplace
-/plugin install infrahub@opsmill
-```
-
-Claude Code chooses a skill from its description when your request matches it. See [Claude Code (plugin)](#claude-code-plugin) for a `CLAUDE.md` section that makes it read the right skill before editing a file by path.
 
 </TabItem>
 <TabItem value="manual" label="Manual Copy">
@@ -205,17 +218,17 @@ Without MCP, the AI can still query Infrahub data by constructing GraphQL API ca
 ## Upgrading
 
 <Tabs>
-<TabItem value="npx-upgrade" label="npx" default>
+<TabItem value="plugin-upgrade" label="Claude Code Plugin" default>
 
 ```bash
-npx skills update
+/plugin update infrahub@anthropic-plugin-directory
 ```
 
 </TabItem>
-<TabItem value="plugin-upgrade" label="Claude Code Plugin">
+<TabItem value="npx-upgrade" label="npx">
 
 ```bash
-/plugin update infrahub@opsmill
+npx skills update
 ```
 
 </TabItem>
@@ -231,3 +244,12 @@ rm -rf infrahub-skills
 
 </TabItem>
 </Tabs>
+
+### Switch from the OpsMill marketplace {#switch-from-opsmill-marketplace}
+
+If you installed the plugin from `opsmill/claude-marketplace`, uninstall that copy before you install the one from the Claude plugin directory. Claude Code lists them as two separate plugins, and both stay enabled until you remove one:
+
+```bash
+/plugin uninstall infrahub@opsmill
+/plugin install infrahub@anthropic-plugin-directory
+```

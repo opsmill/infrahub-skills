@@ -136,7 +136,19 @@ Each skill lives in `skills/infrahub-<name>/` with a `SKILL.md` entry point, ref
 
 ## Installation
 
-### npx (Recommended)
+### Claude Code Plugin
+
+On Claude Code, install the Infrahub plugin from the [Claude plugin directory](https://claude.com/marketplace/plugins/infrahub). Choose user scope when Claude Code asks, to have the skills in every project you open:
+
+```bash
+/plugin install infrahub@anthropic-plugin-directory
+```
+
+If you installed the plugin earlier as `infrahub@opsmill`, uninstall that copy first with `/plugin uninstall infrahub@opsmill`.
+
+Claude Code chooses a skill from its description when your request matches it. To make it read the right skill before editing a file by path, add the `CLAUDE.md` section under "Claude Code (plugin)" in the [installation guide](docs/docs/installation-setup.mdx).
+
+### npx
 
 The `npx skills` CLI automatically installs skills for whichever AI tools you have configured:
 
@@ -145,17 +157,6 @@ npx skills add opsmill/infrahub-skills
 ```
 
 This detects your installed AI tools (Claude Code, GitHub Copilot, Cursor, Amp, Cline, Codex, and others) and installs the skills in the correct format for each one. Use `--yes` to skip the interactive skill selection prompt and install all skills.
-
-### Claude Code Plugin
-
-If you use Claude Code, you can also install as a plugin via the OpsMill marketplace:
-
-```bash
-/plugin marketplace add opsmill/claude-marketplace
-/plugin install infrahub@opsmill
-```
-
-Claude Code chooses a skill from its description when your request matches it. To make it read the right skill before editing a file by path, add the `CLAUDE.md` section under "Claude Code (plugin)" in the [installation guide](docs/docs/installation-setup.mdx).
 
 ### Manual Copy
 
